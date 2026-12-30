@@ -40,6 +40,8 @@
 //! `(this, in_chrg)`. The `lq`/`sq` pair of the state template keeps the 16-byte address mask
 //! (`& !0xf`). Kernel services: none.
 
+/// `cRider::cRider(cRider*, int)` (`Rider_ctor`).
+const RIDER_CTOR: u32 = 0x0011_b698;
 use crate::abi::{arg, arg64, set_ret};
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
@@ -64,8 +66,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `cRider::cRider(cRider*, int)` (`Rider_ctor`).
-const RIDER_CTOR: u32 = 0x0011_b698;
 /// `RiderGroundState_ctor(void* this, int)`.
 const GROUND_STATE_CTOR: u32 = 0x0013_c650;
 /// `RiderWipeoutState_ctor(void* this, int)`.
@@ -318,6 +318,7 @@ pub fn rider_base_ctor(c: &mut Cpu, this: u32, in_chrg: u64) -> R<u32> {
             for off in VBASE_LINKS {
                 set_vbase(c, plus(this, off), vb);
             }
+            // Stays on `gcall`: a test's fake records the argument a direct call would drop.
             gcall(c, RIDER_CTOR, [vb, in_chrg as u32])?;
         }
         ctor_call(c, GROUND_STATE_CTOR, plus(this, GROUND_MOTION))?;
@@ -406,6 +407,46 @@ fn a_rider_base_ctor(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// RiderBase_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_base_ctor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0010fcd8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_base_ctor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, ssx3_ee_rt::cpu::sx(x1), 0, 0, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let res = rider_base_ctor(c, x0, ssx3_ee_rt::cpu::sx(x1));
+        if let Ok(this) = res {
+            set_ret(c, this);
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0010_fcd8, a_rider_base_ctor, "RiderBase_ctor")];
 
 #[cfg(test)]
@@ -414,7 +455,7 @@ mod tests {
 
     /// The virtual base's back pointer to the object (`rider_handler`).
     const VB_OWNER: u32 = 0x77c;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, SP as TEST_SP, elf_image};
 
     /// The gate word of this module's fakes and its magic.
@@ -487,7 +528,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     let v: u32 = $body;
                     $c.g[V0][0] = sx(v);
@@ -496,7 +537,7 @@ mod tests {
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

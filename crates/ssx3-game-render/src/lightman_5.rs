@@ -205,7 +205,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, SP, fill};
     use ssx3_ee_rt::cpu::sx;
 
@@ -222,14 +222,14 @@ mod tests {
 
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_memset));
+            return fall_back(c);
         }
         fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
     }
 
     fn fake_memcpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_memcpy));
+            return fall_back(c);
         }
         fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
     }
@@ -238,14 +238,14 @@ mod tests {
     /// here the old whole-texture body runs them as the typed pages.
     fn fake_page_t4(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_page_t4));
+            return fall_back(c);
         }
         fakes::fold(c, crate::lightman_4::a_tex_man_swizzle_t4_page)
     }
 
     fn fake_page_t8(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_page_t8));
+            return fall_back(c);
         }
         fakes::fold(c, crate::lightman_4::a_tex_man_swizzle_t8_page)
     }
@@ -253,10 +253,10 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
-            hook(0x0041_605c, fake_memcpy, prev_cell(fake_memcpy));
-            hook(0x0038_f9c0, fake_page_t4, prev_cell(fake_page_t4));
-            hook(0x0038_fc48, fake_page_t8, prev_cell(fake_page_t8));
+            hook(0x0041_6210, fake_memset);
+            hook(0x0041_605c, fake_memcpy);
+            hook(0x0038_f9c0, fake_page_t4);
+            hook(0x0038_fc48, fake_page_t8);
         });
     }
 

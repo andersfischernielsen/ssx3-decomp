@@ -1239,13 +1239,13 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name));
+                        return fakes::fall_back(c);
                     }
                     fake_body(c, $address);
                 }
             )*
             fn install_fakes() {
-                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $name, fakes::prev_cell($name));)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $name);)*
             }
         };
     }
@@ -1588,13 +1588,13 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name));
+                        return fakes::fall_back(c);
                     }
                     $old(c);
                 }
             )*
             fn install_real() {
-                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $name, fakes::prev_cell($name));)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $name);)*
             }
         };
     }

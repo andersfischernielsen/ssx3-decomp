@@ -510,7 +510,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, SP, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -560,7 +560,7 @@ mod tests {
     /// Copies the point's 16 bytes into the caller's out vector.
     fn fake_v92(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_v92));
+            return fall_back(c);
         }
         let idx = next_call(c);
         if unwind_if_due(c, idx) {
@@ -578,7 +578,7 @@ mod tests {
     /// angle bits, written to the two output pointers.
     fn fake_sin_cos(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_sin_cos));
+            return fall_back(c);
         }
         let idx = next_call(c);
         if unwind_if_due(c, idx) {
@@ -619,7 +619,7 @@ mod tests {
     /// `PS2GraphicsMan_UpdateViewMatrices` (0x0037_d968): no guest outputs read back here.
     fn fake_update_view(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_update_view));
+            return fall_back(c);
         }
         let idx = next_call(c);
         if unwind_if_due(c, idx) {
@@ -631,9 +631,9 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0037_dd20, fake_v92, prev_cell(fake_v92));
-            hook(0x0031_be50, fake_sin_cos, prev_cell(fake_sin_cos));
-            hook(0x0037_d968, fake_update_view, prev_cell(fake_update_view));
+            hook(0x0037_dd20, fake_v92);
+            hook(0x0031_be50, fake_sin_cos);
+            hook(0x0037_d968, fake_update_view);
         });
     }
 

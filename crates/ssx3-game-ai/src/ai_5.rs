@@ -49,42 +49,8 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `Rider_CheckResetPath(rider, force, 0)`, `Rider_TryStartHandplant(rider, dir)`,
-/// `Rider_TryStartRailslide(rider)`, `Rider_HandleBoostInput(rider, 0, 0)`.
-const RIDER_CHECK_RESET_PATH: u32 = 0x0011_6120;
-const RIDER_TRY_START_HANDPLANT: u32 = 0x0010_7578;
-const RIDER_TRY_START_RAILSLIDE: u32 = 0x0010_6848;
-const RIDER_HANDLE_BOOST_INPUT: u32 = 0x0011_4130;
-/// `RiderSpinSub_UpdateTrick(self, trick, held)` (answers whether a trick plays),
-/// `RiderSpinSub_TryReverse(self)`, `RiderSpinSub_SetSpinDirection(self)` (`f12` = flip,
-/// `f13` = spin).
-const UPDATE_TRICK: u32 = 0x0013_52a8;
-const TRY_REVERSE: u32 = 0x0013_5be0;
-const SET_SPIN_DIRECTION: u32 = 0x0013_5b30;
-/// `AnimController_GetLayerAnimId(model, layer)`, `GetLayerAnimEntry`, `IsLayerAnimFinished`,
-/// `GetCurrentAnimLength(model, id)` (answers a float in `f0`), `PlayAnim(model, id, flags)`
-/// (`f12` = blend).
-const ANIM_GET_LAYER_ANIM_ID: u32 = 0x0031_2aa0;
-const ANIM_GET_LAYER_ANIM_ENTRY: u32 = 0x0031_1ae8;
-const ANIM_IS_LAYER_ANIM_FINISHED: u32 = 0x0031_2ae8;
-const ANIM_GET_CURRENT_ANIM_LENGTH: u32 = 0x0031_2790;
-const ANIM_PLAY_ANIM: u32 = 0x0031_28e8;
-/// `Input_QuantizeStickDirection(rider, &flip, &spin)` (`f12`, `f13` = the angle and zero).
-const INPUT_QUANTIZE_STICK_DIRECTION: u32 = 0x0011_58b8;
-/// `RiderMetrix_StartSpinTrick(metrix, switched)`, `SetSpinAmount(metrix)` and
-/// `SetFlipAmount(metrix)` (`f12` = amount): each answers a boost in `f0`;
-/// `Rider_AddBoost(rider, 1)` takes it in `f12`.
-const METRIX_START_SPIN_TRICK: u32 = 0x0011_9c98;
-const METRIX_SET_SPIN_AMOUNT: u32 = 0x0011_9898;
-const METRIX_SET_FLIP_AMOUNT: u32 = 0x0011_98d8;
-const RIDER_ADD_BOOST: u32 = 0x0010_e098;
 /// `Math_Atan(f12)` (answers in `f0`).
 const MATH_ATAN: u32 = 0x0031_c228;
-/// `BELibrary_GetInstance()`, `BELibrary_GetInterface(lib, 3)`,
-/// `BECharInt_GetAttrib4Factor(iface, player, character)` (answers a float in `f0`).
-const BE_LIBRARY_GET_INSTANCE: u32 = 0x0014_dc80;
-const BE_LIBRARY_GET_INTERFACE: u32 = 0x0014_dd58;
-const BE_CHAR_INT_GET_ATTRIB4_FACTOR: u32 = 0x0014_95a8;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -359,22 +325,18 @@ fn stick(word: u32, shl: u32, shr: u32, k: FpuF32) -> FpuF32 {
 
 /// `BECharInt_GetAttrib4Factor` of the rider's character (through the behaviour engine).
 fn attrib4(c: &mut Cpu, rider: u32) -> R<FpuF32> {
-    let lib = gcall(c, BE_LIBRARY_GET_INSTANCE, [0u32; 0])?;
-    let iface = gcall(c, BE_LIBRARY_GET_INTERFACE, [lib, 3])?;
+    let _lib = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+    let _iface = ssx3_game_be::library::call_be_library_get_interface(c, 3)?;
     let character = character_of(c, rider);
     let player = player_of(c, rider);
-    gcall(
-        c,
-        BE_CHAR_INT_GET_ATTRIB4_FACTOR,
-        [iface, player, character],
-    )?;
+    ssx3_game_be::rider_attributes::call_attrib4_factor(c, player, character)?;
     Ok(FpuF32(c.f[0]))
 }
 
 /// The animation id of layer 2 of the rider's model.
 fn layer_anim_id(c: &mut Cpu, rider: u32) -> R<u32> {
     let model = anim_model(c, rider);
-    gcall(c, ANIM_GET_LAYER_ANIM_ID, [model, 2])
+    ssx3_game_animation::track_blend::call_get_layer_anim_id(c, model, 2)
 }
 
 /// `atan2(y, x)` as the game computes it: `x == 0` gives zero, +-pi/2 by the sign of `y`,
@@ -694,7 +656,9 @@ fn phase2(c: &mut Cpu, this: u32, rider: u32, busy: u32, mut flip_adj: FpuF32) -
     }
     let mut lean = true;
     if busy == 0 && layer_anim_id(c, rider)? != 0x120 {
-        on_spin_sub(c, this, |c| gcall(c, TRY_REVERSE, [this]))?;
+        on_spin_sub(c, this, |c| {
+            crate::ai_10::call_rider_spin_sub_try_reverse(c, this)
+        })?;
         lean = false;
     }
     if lean {
@@ -829,7 +793,7 @@ fn pick_anim(
     let phase = geti(c, this, G_PHASE);
     if moving {
         let model = anim_model(c, rider);
-        if gcall(c, ANIM_GET_LAYER_ANIM_ENTRY, [model, 2])? != 9 {
+        if ssx3_game_animation::root_rotation::call_layer_anim_entry(c, model, 2)? != 9 {
             let mut x = chan_cur(c, rider, 14);
             if stance(c, rider) != 0 {
                 x = -x;
@@ -868,12 +832,12 @@ fn pick_anim(
     } else if phase == 1 {
         if geti(c, this, G_TURNED) != 0 {
             let model = anim_model(c, rider);
-            if gcall(c, ANIM_GET_LAYER_ANIM_ENTRY, [model, 2])? == 2 {
+            if ssx3_game_animation::root_rotation::call_layer_anim_entry(c, model, 2)? == 2 {
                 let at_spin = getf(c, this, G_SPIN).eq_s(getf(c, this, G_SPIN_TARGET));
                 let at_target = at_spin && getf(c, this, G_FLIP).eq_s(getf(c, this, G_FLIP_TARGET));
                 if !at_target {
                     let model = anim_model(c, rider);
-                    let finished = gcall(c, ANIM_IS_LAYER_ANIM_FINISHED, [model, 2])?;
+                    let finished = ssx3_game_animation::anim_pose::call_anim_controller_is_layer_anim_finished(c, model, 2)?;
                     if finished != 0 || anim == 0x11f {
                         let des_flip = getf(c, this, G_FLIP_TARGET);
                         let cur_flip = getf(c, this, G_FLIP);
@@ -902,7 +866,9 @@ fn pick_anim(
         };
         if anim != cur {
             let model = anim_model(c, rider);
-            gcall(c, ANIM_GET_CURRENT_ANIM_LENGTH, [model, anim])?;
+            ssx3_game_animation::rideranimbase::call_anim_controller_get_current_anim_length(
+                c, model, anim,
+            )?;
             let len = FpuF32(c.f[0]);
             let spin_dist = (getf(c, this, G_SPIN) - getf(c, this, G_SPIN_TARGET)).abs();
             let flip_dist = (getf(c, this, G_FLIP) - getf(c, this, G_FLIP_TARGET)).abs();
@@ -945,7 +911,9 @@ fn pick_anim(
         if kind == 1 || kind == 3 {
             let remaining = end - pos;
             let model = anim_model(c, rider);
-            gcall(c, ANIM_GET_CURRENT_ANIM_LENGTH, [model, 0x131])?;
+            ssx3_game_animation::rideranimbase::call_anim_controller_get_current_anim_length(
+                c, model, 0x131,
+            )?;
             let len = FpuF32(c.f[0]);
             if anim == 0x11f {
                 if remaining.le(len) {
@@ -991,18 +959,18 @@ pub fn rider_spin_sub_handle_input(c: &mut Cpu, this: u32, pad: u32) -> R<()> {
     let buttons = rd32(c, pad + PAD_BUTTONS);
     let rider = vbase(c, this + RIDER);
     let force = ((buttons as i32) >> 12) as u32 & 1;
-    if gcall(c, RIDER_CHECK_RESET_PATH, [rider, force, 0])? != 0 {
+    if crate::race_state::call_rider_check_reset_path(c, rider, force, 0)? != 0 {
         return Ok(());
     }
     if (rd32(c, pad + PAD_BUTTONS) & 0x2000) != 0 && geti(c, this, G_PHASE) == 3 {
         let sticks = rd32(c, pad + PAD_STICKS);
         let k = lit(c, L_PAD_SCALE_HANDPLANT);
-        let lean = stick(sticks, 20, 26, k);
-        if gcall(c, RIDER_TRY_START_HANDPLANT, [rider, HALF.lt(lean) as u32])? != 0 {
+        let _lean = stick(sticks, 20, 26, k);
+        if crate::rider_17::call_rider_try_start_handplant(c, rider)? != 0 {
             return Ok(());
         }
     }
-    if gcall(c, RIDER_TRY_START_RAILSLIDE, [rider])? != 0 {
+    if crate::rider_2::call_rider_try_start_railslide(c, rider)? != 0 {
         return Ok(());
     }
 
@@ -1051,7 +1019,9 @@ pub fn rider_spin_sub_handle_input(c: &mut Cpu, this: u32, pad: u32) -> R<()> {
 
     // The trick update; a parked hold mode ends once no trick plays.
     let held = ((rd32(c, pad + PAD_BUTTONS) as i32) >> 14) as u32 & 1;
-    let busy = on_spin_sub(c, this, |c| gcall(c, UPDATE_TRICK, [this, trick, held]))?;
+    let busy = on_spin_sub(c, this, |c| {
+        crate::ai_8::call_rider_spin_sub_update_trick(c, this, trick, held, c.f[12])
+    })?;
     if busy == 0 && geti(c, this, G_MODE) == 3 {
         seti(c, this, S_MODE, 0);
     }
@@ -1078,7 +1048,7 @@ pub fn rider_spin_sub_handle_input(c: &mut Cpu, this: u32, pad: u32) -> R<()> {
         };
         set_lean_dir(c, rider, lean);
     }
-    gcall(c, RIDER_HANDLE_BOOST_INPUT, [rider, 0, 0])?;
+    crate::rider_13::call_rider_handle_boost_input(c, rider, 0, 0)?;
 
     // A running trick parks the hold mode; an idle spin starts on a stick push.
     let state0 = geti(c, this, G_PHASE);
@@ -1090,7 +1060,9 @@ pub fn rider_spin_sub_handle_input(c: &mut Cpu, this: u32, pad: u32) -> R<()> {
         }
     } else if state0 == 3
         && layer_anim_id(c, rider)? != 0x120
-        && on_spin_sub(c, this, |c| gcall(c, TRY_REVERSE, [this]))? == 0
+        && on_spin_sub(c, this, |c| {
+            crate::ai_10::call_rider_spin_sub_try_reverse(c, this)
+        })? == 0
         && (!spin.eq_s(ZERO) || !flip.eq_s(ZERO))
     {
         c.f[12] = lit(c, L_QUANTIZE_ANGLE).0;
@@ -1099,12 +1071,21 @@ pub fn rider_spin_sub_handle_input(c: &mut Cpu, this: u32, pad: u32) -> R<()> {
         (flip, spin) = ssx3_game_base::scratch::lend(c, 8, |c, buf| -> R<(FpuF32, FpuF32)> {
             wrf(c, buf, flip);
             wrf(c, buf + 4, spin);
-            gcall(c, INPUT_QUANTIZE_STICK_DIRECTION, [rider, buf, buf + 4])?;
+            crate::rider_motion::call_quantize_stick_direction(
+                c,
+                rider,
+                buf,
+                buf + 4,
+                c.f[12],
+                c.f[13],
+            )?;
             Ok((rdf(c, buf), rdf(c, buf + 4)))
         })?;
         c.f[12] = flip.0;
         c.f[13] = spin.0;
-        on_spin_sub(c, this, |c| gcall(c, SET_SPIN_DIRECTION, [this]))?;
+        on_spin_sub(c, this, |c| {
+            crate::ai_11::call_rider_spin_sub_set_spin_direction(c, this, c.f[12], c.f[13])
+        })?;
         let start_spin = lit(c, L_START_SPIN_RATE);
         setf(c, this, S_FLIP_AMOUNT, ZERO);
         setf(c, this, S_SPIN_AMOUNT, ZERO);
@@ -1117,13 +1098,8 @@ pub fn rider_spin_sub_handle_input(c: &mut Cpu, this: u32, pad: u32) -> R<()> {
         let stance = stance(c, rider);
         let takeoff = stance_takeoff(c, rider);
         let metrix = metrix_of(c, rider);
-        gcall(
-            c,
-            METRIX_START_SPIN_TRICK,
-            [metrix, (stance != takeoff) as u32],
-        )?;
-        c.f[12] = c.f[0];
-        gcall(c, RIDER_ADD_BOOST, [rider, 1])?;
+        crate::ridermetrix_3::call_start_spin_trick(c, metrix, (stance != takeoff) as u32)?;
+        crate::computer_3::call_rider_add_boost(c, rider, 1, c.f[0])?;
     }
 
     // The phases.
@@ -1238,15 +1214,12 @@ pub fn rider_spin_sub_handle_input(c: &mut Cpu, this: u32, pad: u32) -> R<()> {
         amount = -amount;
     }
     let metrix = metrix_of(c, rider);
-    c.f[12] = amount.0;
-    gcall(c, METRIX_SET_SPIN_AMOUNT, [metrix])?;
-    c.f[12] = c.f[0];
-    gcall(c, RIDER_ADD_BOOST, [rider, 1])?;
+    crate::ridermetrix_3::call_set_spin_amount(c, metrix, amount.0)?;
+    crate::computer_3::call_rider_add_boost(c, rider, 1, c.f[0])?;
     c.f[12] = getf(c, this, G_FLIP_AMOUNT).0;
     let metrix = metrix_of(c, rider);
-    gcall(c, METRIX_SET_FLIP_AMOUNT, [metrix])?;
-    c.f[12] = c.f[0];
-    gcall(c, RIDER_ADD_BOOST, [rider, 1])?;
+    crate::ridermetrix_3::call_set_flip_amount(c, metrix, c.f[12])?;
+    crate::computer_3::call_rider_add_boost(c, rider, 1, c.f[0])?;
 
     // The animation channels follow the velocities, then the trick layer picks its animation.
     let cur = layer_anim_id(c, rider)?;
@@ -1266,8 +1239,13 @@ pub fn rider_spin_sub_handle_input(c: &mut Cpu, this: u32, pad: u32) -> R<()> {
     }
     if anim != cur {
         let model = anim_model(c, rider);
-        c.f[12] = MINUS_ONE.0;
-        gcall(c, ANIM_PLAY_ANIM, [model, anim, 0])?;
+        ssx3_game_animation::anim_play::call_anim_controller_play_anim(
+            c,
+            model,
+            anim,
+            0,
+            MINUS_ONE.0,
+        )?;
         let model = anim_model(c, rider);
         set_frame_rate(c, model, ONE);
     }
@@ -1333,7 +1311,7 @@ mod tests {
     const R_ANIM: u32 = 0x784;
     const R_ANIM_STATE: u32 = 0x788;
     const R_METRIX: u32 = 0x790;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill, put_equal_floats, put_floats};
 
     const SEEDS: u32 = 1500;
@@ -1479,7 +1457,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     let f: fn(&mut Cpu) -> u32 = $ans;
                     let v = f(c);
@@ -1490,7 +1468,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

@@ -41,6 +41,21 @@
 //! saved registers, FPU condition bits and the scratch values the old bodies left in registers
 //! (and `v0` of the void functions).
 
+/// `InSeq_FindChannelData(self, entity)`.
+#[cfg(test)]
+const FIND_CHANNEL_DATA: u32 = 0x0027_4d90;
+/// `InSeq_GetBlockPayload(channel, variation)`.
+#[cfg(test)]
+const GET_BLOCK_PAYLOAD: u32 = 0x0027_4318;
+/// `InSeq_ChannelGetBlockPayload(self)`.
+#[cfg(test)]
+const CHANNEL_GET_BLOCK_PAYLOAD: u32 = 0x0027_42e0;
+/// `ScriptEngine_ListGetEntryType(list, 1, 0)`.
+#[cfg(test)]
+const LIST_GET_ENTRY_TYPE: u32 = 0x0027_9148;
+/// `ScriptEngine_ListSkip(list, 1, kind, 1)`.
+#[cfg(test)]
+const LIST_SKIP: u32 = 0x0027_9070;
 use crate::abi::{arg, farg, ret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::FpuF32;
@@ -94,48 +109,52 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `ScriptEngine_ListGetEntryType(list, 1, 0)`.
-const LIST_GET_ENTRY_TYPE: u32 = 0x0027_9148;
-/// `ScriptEngine_ListSkip(list, 1, kind, 1)`.
-const LIST_SKIP: u32 = 0x0027_9070;
-/// `InSeq_FindChannelData(self, entity)`.
-const FIND_CHANNEL_DATA: u32 = 0x0027_4d90;
-/// `InSeq_GetBlockPayload(channel, variation)`.
-const GET_BLOCK_PAYLOAD: u32 = 0x0027_4318;
-/// `InSeq_ChannelGetBlockPayload(self)`.
-const CHANNEL_GET_BLOCK_PAYLOAD: u32 = 0x0027_42e0;
 /// `Math_Atan(x)` (`f12` in, `f0` out).
 const MATH_ATAN: u32 = 0x0031_c228;
 /// `ScriptAudio_ReadFields(self, out)`.
+#[cfg(test)]
 const READ_FIELDS: u32 = 0x0027_cc28;
 /// `cBE_getBE()`, `cBE_getInterface(be, 0)`.
 const GET_BE: u32 = 0x0014_dc80;
+#[cfg(test)]
 const GET_INTERFACE: u32 = 0x0014_dd58;
 /// `GetSSXScriptHeader(owner)` (a pointer to the header; its first byte is the transport flag).
+#[cfg(test)]
 const SCRIPT_DATA_INFO: u32 = 0x0027_c070;
 /// `cSSXScriptEngine::GetTransportWorldSectionID(engine)`.
+#[cfg(test)]
 const ENGINE_WORLD_SECTION: u32 = 0x0027_a688;
 /// `cBENewRaceInterface::getLocation(iface)`: a pointer whose first word is the location id.
+#[cfg(test)]
 const BE_TRACK_INFO: u32 = 0x0014_4bc0;
 /// `cSectionMan::getWorldSectionIDFromBELocationID(manager, location)`.
+#[cfg(test)]
 const SECTION_OWNER: u32 = 0x0022_e098;
 /// `cWScriptMan::runFunc(man, owner, event)`.
+#[cfg(test)]
 const WSCRIPT_CALL: u32 = 0x0030_9e50;
 /// `cAudioInterface::bxAudio()`.
 const AUDIO_INSTANCE: u32 = 0x0028_b180;
 /// `cSSXAudio::HandleMusicEvent(snd, id, 0)`.
+#[cfg(test)]
 const MUSIC_EVENT: u32 = 0x0028_e8c0;
 /// `cSSXAudio::PlayScriptSpeechEvent(snd, id)`.
+#[cfg(test)]
 const SPEECH_EVENT: u32 = 0x002a_19d8;
 /// `BANKMONITOR_StopHandle(monitor, handle, 1, f12 = 0.0)`.
+#[cfg(test)]
 const BANK_MONITOR_STOP: u32 = 0x002a_d5f0;
 /// `memset(dst, 0, 8)`.
+#[cfg(test)]
 const MEMSET: u32 = 0x0041_6210;
 /// `ScriptAudioObj_GetSoundBankEntry(self, id, &index, &bank)`.
+#[cfg(test)]
 const SOUND_BANK_ENTRY: u32 = 0x0028_1000;
 /// `cSSXAudio::GetCurrAppliedVolumePtr(snd, 4, 0)`.
+#[cfg(test)]
 const CHANNEL_GAIN: u32 = 0x0028_7968;
 /// `cBankSys::SFX_End(snd)`: pushes the described sound, its handle.
+#[cfg(test)]
 const PLAY_PUSHED_SOUND: u32 = 0x0029_06b8;
 
 // --- Guest data. -------------------------------------------------------------------------------
@@ -275,10 +294,10 @@ const REC_SIZE_SHIFT: u32 = 4;
 /// 2, 1; any other type 0), `ScriptEngine_ListSkip(list, 1, kind, 1)`, and the result is whether
 /// the kind is above zero. `a3` goes on to the first call untouched, as the old body left it.
 pub fn script_engine_skip_finish_script(c: &mut Cpu, list: u32, a3: u32) -> R<u32> {
-    let entry_type = gcall(c, LIST_GET_ENTRY_TYPE, [list, 1, 0, a3])?;
+    let entry_type = crate::ssxscriptengine::call_list_get_entry_type(c, list, 1, 0, a3)?;
     let index = entry_type.wrapping_sub(0xc);
     let kind = SKIP_KIND.get(index as usize).copied().unwrap_or(0);
-    gcall(c, LIST_SKIP, [list, 1, kind, 1])?;
+    crate::ssxscriptengine::call_list_skip(c, list, 1, kind, 1)?;
     Ok((kind as i32 > 0) as u32)
 }
 
@@ -390,8 +409,8 @@ pub fn script_engine_get_rider_pose(
 
 /// `void* Script*_GetKeyBlock(self)` (0x27c0a0, 0x27c2b0, 0x27c4c0, 0x27c6a8, 0x27c890,
 /// 0x27c960): `InSeq_ChannelGetBlockPayload(self)`. `a1`..`a3` go on as the entry left them.
-pub fn script_get_key_block(c: &mut Cpu, this: u32, a1: u32, a2: u32, a3: u32) -> R<u32> {
-    gcall(c, CHANNEL_GET_BLOCK_PAYLOAD, [this, a1, a2, a3])
+pub fn script_get_key_block(c: &mut Cpu, this: u32, a1: u32, _a2: u32, _a3: u32) -> R<u32> {
+    crate::ssxscriptengine::call_inseq_channel_get_block_payload(c, this, a1)
 }
 
 /// `void* Script*_GetTrackBlock(self, entity, variation)` (0x27c0c0, 0x27c2d0, 0x27c4e0,
@@ -403,10 +422,10 @@ pub fn script_get_track_block(
     this: u32,
     entity: u32,
     variation: u32,
-    a3: u32,
+    _a3: u32,
 ) -> R<u32> {
-    let channel = gcall(c, FIND_CHANNEL_DATA, [this, entity, variation, a3])?;
-    gcall(c, GET_BLOCK_PAYLOAD, [channel, variation, variation, a3])
+    let channel = ssx3_game_replay::replaycache_8::call_find_channel_data(c, this, entity)?;
+    ssx3_game_replay::replaycache_7::call_get_block_payload(c, channel, variation)
 }
 
 /// `void* ScriptCam_GetSubjectParams(self)` / `ScriptCam_GetAlgorithmicParams(self)` (0x27c4b8,
@@ -660,7 +679,9 @@ fn push_sound(c: &mut Cpu, this: u32, snd: u32, s: SoundEntry, bank: u32, index:
     // routine: the slot is lent).
     let cur = push_cursor(c, p0);
     let record = sub.wrapping_add(cur << 3).wrapping_add(SUB_INLINE_RECORDS);
-    c.lend_at(&[record], |c| gcall(c, MEMSET, [record, 0, 8]))?;
+    c.lend_at(&[record], |c| {
+        ssx3_game_libc::mem::call_memset(c, record, 0, 8)
+    })?;
     store_indexed(c, p0, |a| a.opts_ptr, 2, 0, 0);
     store_indexed(c, p0, |a| a.opts_viewport, 2, 0, 0);
     store_indexed(c, p0, |a| a.opts_vanish, 2, 0, 0);
@@ -709,7 +730,7 @@ fn push_sound(c: &mut Cpu, this: u32, snd: u32, s: SoundEntry, bank: u32, index:
     );
 
     // The volume setting.
-    let setting = gcall(c, CHANNEL_GAIN, [snd, 4, 0])?;
+    let setting = ssx3_game_sound::audio_update::call_get_channel_gain_ptr(c, snd, 4, 0)?;
     let p1 = volume_push(c, snd);
     let cur = push_cursor(c, p1);
     let arr = bm(c, p1, |a| a.opts_vol_control);
@@ -720,7 +741,7 @@ fn push_sound(c: &mut Cpu, this: u32, snd: u32, s: SoundEntry, bank: u32, index:
     wr32(c, arr.wrapping_add(cur << 2), 0);
 
     // Start it: the handle, the sound and the end flag into the trigger.
-    let handle = gcall(c, PLAY_PUSHED_SOUND, [snd])?;
+    let handle = ssx3_game_sound::soundsys_15::call_audio_play_pushed_sound(c, snd)?;
     start_trigger(c, this, s.slot, handle, s.id);
     Ok(())
 }
@@ -751,22 +772,22 @@ pub fn script_audio_obj_apply(
     flags: u32,
 ) -> R<()> {
     lend(c, INFO_SIZE, |c, info| -> R<()> {
-        gcall(c, READ_FIELDS, [obj, info])?;
-        let be = gcall(c, GET_BE, NO_ARGS)?;
-        let iface = gcall(c, GET_INTERFACE, [be, 0])?;
+        crate::ssxscriptengine_4::call_audio_read_fields(c, obj, info)?;
+        let _be = gcall(c, GET_BE, NO_ARGS)?;
+        let _iface = ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
         let source = read_script_player_entity(c, obj, |e| e.owner);
-        let header = gcall(c, SCRIPT_DATA_INFO, [source])?;
+        let header = crate::ssxscriptengine_7::call_data_get_info(c, source)?;
         let transport = c.lb(header) != 0;
         let world = rd32(c, GP_BASE.wrapping_sub(GP_WORLD));
         let owner = if transport {
-            let engine = script_engine(c);
-            gcall(c, ENGINE_WORLD_SECTION, [engine])?
+            let _engine = script_engine(c);
+            crate::ssxscriptengine::call_get_world_section2b(c, 0, 0)?
         } else {
             let manager = rd32(c, world.wrapping_add(WORLD_SECTION_MAN));
-            let name = c.read_object::<GameModule, _>(manager, |g| g.section_man);
-            let location = gcall(c, BE_TRACK_INFO, [iface, 0])?;
+            let _name = c.read_object::<GameModule, _>(manager, |g| g.section_man);
+            let location = ssx3_game_fe::profile_support::call_get_track_info_adapter(c)?;
             let location_id = rd32(c, location);
-            gcall(c, SECTION_OWNER, [name, location_id])?
+            ssx3_game_main::game::call_section_man_get_event_world_section(c, location_id)?
         };
 
         // The world script events and their abort pairs.
@@ -779,7 +800,9 @@ pub fn script_audio_obj_apply(
                 let event = events.wrapping_add((i as u32) << 3);
                 let man = the_wscript_man(c);
                 let event_id = read_event_entry(c, event, |e| e.event_id as u32);
-                gcall(c, WSCRIPT_CALL, [man, owner, event_id])?;
+                ssx3_game_wscript::wscriptman::call_wscript_man_call_table_function(
+                    c, man, owner, event_id,
+                )?;
                 // The script call may change the frame's records: read the tag after it.
                 let custom = read_event_entry(c, event, |e| e.custom);
                 let hash = rd32(c, custom);
@@ -811,7 +834,9 @@ pub fn script_audio_obj_apply(
                     e.event_id as u32
                 });
                 if id != 0xff {
-                    gcall(c, MUSIC_EVENT, [snd, id, 0])?;
+                    ssx3_game_sound::bankmanager_6::call_ssx_audio_system_handle_music_event(
+                        c, snd, id, 0,
+                    )?;
                 }
                 i += 1;
                 if i >= rd32(c, info.wrapping_add(INFO_MUSIC_COUNT)) as i32 {
@@ -832,7 +857,9 @@ pub fn script_audio_obj_apply(
                     if id == 16 {
                         with_obj_event(c, this, |e| e.check_for_stop_on_speech_end = 1);
                     } else {
-                        gcall(c, SPEECH_EVENT, [snd, id])?;
+                        ssx3_game_sound::soundsys_33::call_ssx_audio_system_trigger_speech_event(
+                            c, snd, id,
+                        )?;
                         with_obj_event(c, this, |e| e.has_triggered_speech_events = 1);
                     }
                 }
@@ -874,20 +901,18 @@ pub fn script_audio_obj_apply(
                 } else {
                     // Another sound holds the trigger: stop it first.
                     let monitor = volume_push(c, snd).wrapping_add(PS_SUB);
-                    c.f[12] = 0;
-                    gcall(c, BANK_MONITOR_STOP, [monitor, handle, 1])?;
+                    ssx3_game_sound::bank_lookup::call_bank_monitor_stop_handle(
+                        c, monitor, handle, 1, 0,
+                    )?;
                     true
                 };
                 if play {
-                    gcall(
+                    call_audio_sound_bank_entry(
                         c,
-                        SOUND_BANK_ENTRY,
-                        [
-                            this,
-                            s.id,
-                            info.wrapping_add(INFO_SOUND_INDEX),
-                            info.wrapping_add(INFO_SOUND_BANK),
-                        ],
+                        this,
+                        s.id,
+                        info.wrapping_add(INFO_SOUND_INDEX),
+                        info.wrapping_add(INFO_SOUND_BANK),
                     )?;
                     let bank = rd32(c, info.wrapping_add(INFO_SOUND_BANK));
                     let index = rd32(c, info.wrapping_add(INFO_SOUND_INDEX));
@@ -966,6 +991,150 @@ fn a_audio_apply(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// ScriptCam_GetAlgorithmicParams called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_cam_get_params_27c6a0(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0027c6a0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_cam_get_params)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = script_cam_get_params(c, x0);
+        set_ret(c, v);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ScriptRider_GetKeyBlock called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_get_key_block_27c960(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0027c960;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_get_key_block)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = script_get_key_block(c, x0, x1, x2, x3);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ScriptObjCam_SetWeight called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_obj_cam_set_weight(
+    c: &mut Cpu,
+    x0: u32,
+    f0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0027d788;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_obj_cam_set_weight)
+    {
+        c.f[12] = f0;
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter_f(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0], [f0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.f[12] = f0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let weight = ssx3_game_base::ps2f::FpuF32(f0);
+        script_obj_cam_set_weight(c, x0, weight);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ScriptAudioObj_GetSoundBankEntry called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_audio_sound_bank_entry(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00281000;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_audio_sound_bank_entry)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let entry = read_obj_event(c, x0, |e| e.sound_bank_info);
+        script_get_sound_bank_entry(c, entry, x1, x2, x3);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0027_a9f0,
@@ -1034,7 +1203,6 @@ mod tests {
     use ssx3_game_base::script_engine::{GP_SCRIPT_ENGINE as GP_ENGINE, ScriptObjCamera};
     use ssx3_game_base::vbase::VbPtr;
     use ssx3_game_base::wscript_state::GP_WSCRIPT_MAN;
-    use std::sync::atomic::AtomicUsize;
 
     const SECTION_MAN_NAME: u32 = 0x78;
     /// `cScriptObjEvent::mpSoundBankInfo`.
@@ -1199,10 +1367,9 @@ mod tests {
     macro_rules! gate_fakes {
         ($(($fake:ident, $prev:ident, $addr:expr, $slot:path, $generated:path)),* $(,)?) => {
             $(
-                static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$prev);
+                        return fall_back(c);
                     }
                     fake_answer(c, $addr);
                 }
@@ -1210,7 +1377,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and gate them on for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, &$prev); )*
+                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $fake); )*
                 c.bus.write32(GATE, MAGIC);
                 c.bus.write32(COUNTER, 0);
                 c.bus.write32(ANS_VCALL, 0);

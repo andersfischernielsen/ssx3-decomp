@@ -131,7 +131,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
@@ -150,7 +150,7 @@ mod tests {
 
     fn fake_free_caches(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_free_caches));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, PS2_BEZIER_MAN_FREE_CACHES, ra);
@@ -158,7 +158,7 @@ mod tests {
 
     fn fake_base_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_base_dtor));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, BEZIER_MAN_BASE_DTOR, ra);
@@ -166,7 +166,7 @@ mod tests {
 
     fn fake_base_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_base_ctor));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, BEZIER_MAN_BASE_CTOR, ra);
@@ -174,7 +174,7 @@ mod tests {
 
     fn fake_cache_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_cache_ctor));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, BEZIER_PATCH_CACHE_CTOR, ra);
@@ -182,7 +182,7 @@ mod tests {
 
     fn fake_init(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_init));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, PS2_BEZIER_MAN_INIT, ra);
@@ -191,11 +191,11 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0038_b0f8, fake_free_caches, prev_cell(fake_free_caches));
-            hook(0x0037_4ca8, fake_base_dtor, prev_cell(fake_base_dtor));
-            hook(0x0037_4c90, fake_base_ctor, prev_cell(fake_base_ctor));
-            hook(0x0037_2b30, fake_cache_ctor, prev_cell(fake_cache_ctor));
-            hook(0x0038_af30, fake_init, prev_cell(fake_init));
+            hook(0x0038_b0f8, fake_free_caches);
+            hook(0x0037_4ca8, fake_base_dtor);
+            hook(0x0037_4c90, fake_base_ctor);
+            hook(0x0037_2b30, fake_cache_ctor);
+            hook(0x0038_af30, fake_init);
         });
     }
 

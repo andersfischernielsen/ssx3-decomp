@@ -506,7 +506,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3};
@@ -560,7 +560,7 @@ mod tests {
 
     fn fake_get_world_matrix(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_world_matrix));
+            return fall_back(c);
         }
         let dst = c.g[A1][0] as u32;
         for i in 0..16u32 {
@@ -572,7 +572,7 @@ mod tests {
 
     fn fake_instance_get_node_matrix(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_instance_get_node_matrix));
+            return fall_back(c);
         }
         let dst = c.g[A2][0] as u32;
         for i in 0..16u32 {
@@ -583,16 +583,8 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(
-            0x0035_c5a0,
-            fake_get_world_matrix,
-            prev_cell(fake_get_world_matrix),
-        );
-        hook(
-            0x0034_fed8,
-            fake_instance_get_node_matrix,
-            prev_cell(fake_instance_get_node_matrix),
-        );
+        hook(0x0035_c5a0, fake_get_world_matrix);
+        hook(0x0034_fed8, fake_instance_get_node_matrix);
         c.bus.write32(GATE, MAGIC);
     }
 

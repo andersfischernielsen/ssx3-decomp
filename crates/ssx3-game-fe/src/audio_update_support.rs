@@ -195,6 +195,87 @@ fn banks_and_streams_adapter(c: &mut Cpu) {
     }
 }
 
+/// MusicPlayer_PostEvent called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_post_event_adapter(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002b3b88;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(post_event_adapter)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let return_address = c.g[RA][0];
+        let player = ssx3_ee_rt::cpu::sx(x0);
+        let event = ssx3_ee_rt::cpu::sx(x1);
+        if post_event(c, player, event).is_ok() {
+            c.g[RA][0] = return_address;
+            abi::ret(c);
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SongInstance_GetStreamHandle called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_stream_handle_adapter(c: &mut Cpu) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002b2488;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(stream_handle_adapter)
+    {
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let return_address = c.g[RA][0];
+        if let Ok(handle) = stream_handle(c) {
+            c.g[V0][0] = handle;
+            c.g[RA][0] = return_address;
+            abi::ret(c);
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x002b_3b88, post_event_adapter, "MusicPlayer_PostEvent"),
     (0x002b_4388, update_music_adapter, "MusicPlayer_Update"),
@@ -215,7 +296,6 @@ mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
-    use std::sync::atomic::AtomicUsize;
 
     const GATE: u32 = DATA + 0x3f080;
     const MAGIC: u32 = 0x6e12_0015;
@@ -291,11 +371,9 @@ mod tests {
 
     macro_rules! gated_fake {
         ($fake:ident, $previous:ident, $target:expr, $old:path, $body:expr) => {
-            static $previous: AtomicUsize = AtomicUsize::new(0);
-
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back(c, &$previous);
+                    return fakes::fall_back(c);
                 }
                 let (arguments, index) = record(c, $target);
                 ($body)(c, arguments, index);
@@ -478,17 +556,17 @@ mod tests {
         c.bus.write64(RESULT, 0);
         c.bus.write32(UNWIND_PC, 0);
         c.bus.write32(UPDATE_MODE, 0);
-        fakes::hook(0x002b_20c8, fake_post_event, &PREV_POST_EVENT);
-        fakes::hook(0x002b_21e0, fake_song_update, &PREV_SONG_UPDATE);
-        fakes::hook(0x002b_4620, fake_attach_loop_bank, &PREV_ATTACH_LOOP_BANK);
-        fakes::hook(0x003d_3030, fake_get_track_stream, &PREV_GET_TRACK_STREAM);
-        fakes::hook(0x002a_dfb0, fake_get_track_data, &PREV_GET_TRACK_DATA);
-        fakes::hook(0x0028_aaf8, fake_load_queue, &PREV_LOAD_QUEUE);
-        fakes::hook(0x002a_6d18, fake_crowd_update, &PREV_CROWD_UPDATE);
-        fakes::hook(0x002a_dc10, fake_monitor_update, &PREV_MONITOR_UPDATE);
-        fakes::hook(0x002b_4388, fake_music_update, &PREV_MUSIC_UPDATE);
-        fakes::hook(0x002b_0c78, fake_speech_update, &PREV_SPEECH_UPDATE);
-        fakes::hook(0x002a_ac28, fake_streams_update, &PREV_STREAMS_UPDATE);
+        fakes::hook(0x002b_20c8, fake_post_event);
+        fakes::hook(0x002b_21e0, fake_song_update);
+        fakes::hook(0x002b_4620, fake_attach_loop_bank);
+        fakes::hook(0x003d_3030, fake_get_track_stream);
+        fakes::hook(0x002a_dfb0, fake_get_track_data);
+        fakes::hook(0x0028_aaf8, fake_load_queue);
+        fakes::hook(0x002a_6d18, fake_crowd_update);
+        fakes::hook(0x002a_dc10, fake_monitor_update);
+        fakes::hook(0x002b_4388, fake_music_update);
+        fakes::hook(0x002b_0c78, fake_speech_update);
+        fakes::hook(0x002a_ac28, fake_streams_update);
         c.g[A0][0] = wide(seed, PLAYER);
     }
 

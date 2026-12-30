@@ -503,7 +503,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -575,7 +575,7 @@ mod tests {
         ($name:ident, $shard:ident, $gen:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 fake_finish(c);
             }
@@ -600,55 +600,18 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x002c_a280,
-                fake_menu_sys_item_dtor,
-                prev_cell(fake_menu_sys_item_dtor),
-            );
-            hook(
-                0x002c_aa80,
-                fake_menu_sys_page_dtor,
-                prev_cell(fake_menu_sys_page_dtor),
-            );
-            hook(
-                0x002c_aa58,
-                fake_menu_sys_page_ctor,
-                prev_cell(fake_menu_sys_page_ctor),
-            );
-            hook(
-                0x002c_d2a0,
-                fake_menu_sys_label_item_ctor,
-                prev_cell(fake_menu_sys_label_item_ctor),
-            );
-            hook(
-                0x002c_d350,
-                fake_menu_sys_spacer_item_ctor,
-                prev_cell(fake_menu_sys_spacer_item_ctor),
-            );
-            hook(
-                0x002c_ccc8,
-                fake_menu_sys_submenu_item_ctor,
-                prev_cell(fake_menu_sys_submenu_item_ctor),
-            );
-            hook(
-                0x002c_bcc8,
-                fake_menu_sys_page_insert_item,
-                prev_cell(fake_menu_sys_page_insert_item),
-            );
-            hook(
-                0x002c_bf60,
-                fake_menu_sys_page_on_activate,
-                prev_cell(fake_menu_sys_page_on_activate),
-            );
-            hook(
-                0x002c_bfd0,
-                fake_menu_sys_page_on_deactivate,
-                prev_cell(fake_menu_sys_page_on_deactivate),
-            );
+            hook(0x002c_a280, fake_menu_sys_item_dtor);
+            hook(0x002c_aa80, fake_menu_sys_page_dtor);
+            hook(0x002c_aa58, fake_menu_sys_page_ctor);
+            hook(0x002c_d2a0, fake_menu_sys_label_item_ctor);
+            hook(0x002c_d350, fake_menu_sys_spacer_item_ctor);
+            hook(0x002c_ccc8, fake_menu_sys_submenu_item_ctor);
+            hook(0x002c_bcc8, fake_menu_sys_page_insert_item);
+            hook(0x002c_bf60, fake_menu_sys_page_on_activate);
+            hook(0x002c_bfd0, fake_menu_sys_page_on_deactivate);
             hook(
                 0x0025_0cb0,
                 fake_ai_visual_effects_menus_static_init_destroy,
-                prev_cell(fake_ai_visual_effects_menus_static_init_destroy),
             );
         });
         c.bus.write32(GATE, MAGIC);

@@ -19,6 +19,9 @@
 //! stale argument registers the old bodies pass on to callees that take fewer arguments, the
 //! stack saves of the static initialiser, and the register leftovers.
 
+/// `Replay_StaticInitDestroy(construct, priority)`.
+#[cfg(test)]
+const REPLAY_STATIC_INIT_DESTROY: u32 = 0x0027_18e8;
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
@@ -30,13 +33,13 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-/// `Replay_StaticInitDestroy(construct, priority)`.
-const REPLAY_STATIC_INIT_DESTROY: u32 = 0x0027_18e8;
 /// `InSeq_HeapDelete(p)` (`operator delete`).
 const INSEQ_HEAP_DELETE: u32 = 0x0027_24e8;
 /// `InSeq_FreeSequence(self, sequence)`.
+#[cfg(test)]
 const INSEQ_FREE_SEQUENCE: u32 = 0x0027_29a8;
 /// `InSeq_Play(self, sequence, arg)`.
+#[cfg(test)]
 const INSEQ_PLAY: u32 = 0x0027_2ad0;
 /// `InSeq_Stop(self, sequence)`.
 const INSEQ_STOP: u32 = 0x0027_2b58;
@@ -47,12 +50,16 @@ const INSEQ_RESUME: u32 = 0x0027_2c48;
 /// `InSeq_GetInstance(self, id)`.
 const INSEQ_GET_INSTANCE: u32 = 0x0027_2cc0;
 /// `InSeq_BlockGetField4(block)`.
+#[cfg(test)]
 const INSEQ_BLOCK_GET_FIELD4: u32 = 0x0027_4398;
 /// `InSeq_InstanceRelease(instance, flags)` (`cScriptPlayerMain_DeInit`).
+#[cfg(test)]
 const INSEQ_INSTANCE_RELEASE: u32 = 0x0027_46f8;
 /// `InSeq_InstancePause(instance)`.
+#[cfg(test)]
 const INSEQ_INSTANCE_PAUSE: u32 = 0x0027_49e8;
 /// `InSeq_InstanceResume(instance)`.
+#[cfg(test)]
 const INSEQ_INSTANCE_RESUME: u32 = 0x0027_4a08;
 /// `InSeq_InstanceGetData(instance)`.
 const INSEQ_INSTANCE_GET_DATA: u32 = 0x0027_4c58;
@@ -61,8 +68,10 @@ const INSEQ_INSTANCE_GET_OWNER: u32 = 0x0027_4c60;
 /// `InSeq_GetChannelCount(sequence)`.
 const INSEQ_GET_CHANNEL_COUNT: u32 = 0x0027_4c68;
 /// `InSeq_FindChannelData(sequence, index)`.
+#[cfg(test)]
 const INSEQ_FIND_CHANNEL_DATA: u32 = 0x0027_4d90;
 /// `operator delete(p)`.
+#[cfg(test)]
 const OPERATOR_DELETE: u32 = 0x0031_7e50;
 
 // --- Guest data. --------------------------------------------------------------------------------
@@ -355,7 +364,7 @@ pub fn replay_static_init_destroy(c: &mut Cpu, construct: u32, priority: u32) {
 
 /// `void Replay_GlobalCtors()` (0x2722c0): `Replay_StaticInitDestroy(1, 0xffff)`.
 pub fn replay_global_ctors(c: &mut Cpu) -> R<()> {
-    gcall(c, REPLAY_STATIC_INIT_DESTROY, [1, STATIC_INIT_PRIORITY])?;
+    call_static_init_destroy(c, 1, STATIC_INIT_PRIORITY)?;
     Ok(())
 }
 
@@ -381,7 +390,7 @@ pub fn insseq_free_all(c: &mut Cpu, this: u32) -> R<()> {
     let mut node = used_head(c, this);
     while node != 0 {
         let (sequence, next) = node_links(c, node);
-        gcall(c, INSEQ_FREE_SEQUENCE, [this, sequence])?;
+        crate::replaycache::call_free_sequence(c, this, sequence)?;
         node = next;
     }
     Ok(())
@@ -393,7 +402,7 @@ pub fn insseq_play_all(c: &mut Cpu, this: u32, play_arg: u32) -> R<()> {
     let mut node = used_head(c, this);
     while node != 0 {
         let (sequence, _) = node_links(c, node);
-        gcall(c, INSEQ_PLAY, [this, sequence, play_arg])?;
+        crate::replaycache::call_in_seq_play(c, this, sequence, play_arg)?;
         node = node_links(c, node).1;
     }
     Ok(())
@@ -430,13 +439,13 @@ pub fn insseq_resume_all(c: &mut Cpu, this: u32) -> R<()> {
 /// `InSeq_InstancePause` answered (the compiled body leaves it in `v0`).
 pub fn insseq_pause(c: &mut Cpu, this: u32, id: u32) -> R<u32> {
     let instance = gcall(c, INSEQ_GET_INSTANCE, [this, id])?;
-    gcall(c, INSEQ_INSTANCE_PAUSE, [instance])
+    crate::replaycache::call_a5_instance_pause(c, instance)
 }
 
 /// `InSeq_Resume(self, id)` (0x272c48): resumes the instance of channel `id`.
 pub fn insseq_resume(c: &mut Cpu, this: u32, id: u32) -> R<u32> {
     let instance = gcall(c, INSEQ_GET_INSTANCE, [this, id])?;
-    gcall(c, INSEQ_INSTANCE_RESUME, [instance])
+    crate::replaycache::call_a5_instance_resume(c, instance)
 }
 
 /// `InSeq_GetInstanceData(self, id)` (0x272ce0): tail call of `InSeq_InstanceGetData` with the
@@ -458,8 +467,8 @@ pub fn insseq_get_channel_count(c: &mut Cpu, a: [u32; 4]) -> R<u32> {
 /// `InSeq_GetChannelBlockField4(self, id)` (0x272d40): the field-4 word of the block
 /// `InSeq_FindChannelData(self, id)` finds.
 pub fn insseq_get_channel_block_field4(c: &mut Cpu, this: u32, id: u32) -> R<u32> {
-    let block = gcall(c, INSEQ_FIND_CHANNEL_DATA, [this, id])?;
-    gcall(c, INSEQ_BLOCK_GET_FIELD4, [block])
+    let block = crate::replaycache_8::call_find_channel_data(c, this, id)?;
+    call_block_get_field4(c, block)
 }
 
 /// `void* InSeq_GetBlockPayload(seq, index)` (0x274318): the payload of block `index` of a
@@ -490,9 +499,9 @@ pub fn in_seq_block_get_size(c: &mut Cpu, block: u32) -> u32 {
 /// `cScriptPlayerMain::~cScriptPlayerMain(this, flags)` (0x274578): releases the instance, then
 /// frees `this` with `operator delete` when bit 0 of `flags` is set.
 pub fn in_seq_instance_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
-    gcall(c, INSEQ_INSTANCE_RELEASE, [this, flags])?;
+    crate::replaycache_6::call_instance_release(c, this)?;
     if flags & 1 != 0 {
-        gcall(c, OPERATOR_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -635,11 +644,255 @@ adapter_void!(a_instance_dtor, |c| {
 });
 leaf_void!(a_instance_set_speed, |c| {
     let a = arg(c, 0);
-    let speed = f32::from_bits(c.f[12]);
+    let speed = f32::from_bits(crate::abi::farg(c, 0).0);
     in_seq_instance_set_speed(c, a, speed)
 });
 
 /// The replacements of this unit: (address, adapter, name).
+/// Replay_StaticInitDestroy called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_static_init_destroy(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002718e8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_static_init_destroy)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        {
+            let (a, b) = (x0, x1);
+            replay_static_init_destroy(c, a, b)
+        };
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// InSeq_PauseAll called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_pause_all(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00272bf8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_pause_all)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r: R<()> = {
+            let a = x0;
+            insseq_pause_all(c, a)
+        };
+        if r.is_ok() {
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// InSeq_ResumeAll called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_resume_all(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00272c70;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_resume_all)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r: R<()> = {
+            let a = x0;
+            insseq_resume_all(c, a)
+        };
+        if r.is_ok() {
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// InSeq_BlockGetField4 called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_block_get_field4(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00274398;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_block_get_field4)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v: u32 = {
+            let a = x0;
+            in_seq_block_get_field4(c, a)
+        };
+        set_ret(c, v);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// InSeq_BlockGetSize called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_block_get_size(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002743c0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_block_get_size)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v: u32 = {
+            let a = x0;
+            in_seq_block_get_size(c, a)
+        };
+        set_ret(c, v);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// InSeq_GetBlockPayload called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_get_block_payload(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00274318;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_get_block_payload)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v: u32 = {
+            let (a, b) = (x0, x1);
+            in_seq_get_block_payload(c, a, b)
+        };
+        set_ret(c, v);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// InSeq_InstanceSetSpeed called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_instance_set_speed(
+    c: &mut Cpu,
+    x0: u32,
+    f0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00274808;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_instance_set_speed)
+    {
+        c.f[12] = f0;
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter_f(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0], [f0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.f[12] = f0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        {
+            let a = x0;
+            let speed = f32::from_bits(ssx3_game_base::ps2f::FpuF32(f0).0);
+            in_seq_instance_set_speed(c, a, speed)
+        };
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0027_18e8,
@@ -678,7 +931,6 @@ mod tests {
     use crate::difftest::{DATA, Rng, adopt_stale};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::inseq_state::{InSeq, NODE_PLAYER, ScriptMainNode};
-    use std::sync::atomic::AtomicUsize;
 
     const SEEDS: u32 = 100;
     /// Gate, call counter and where the wrappers store `v0` (this file's own words).
@@ -758,10 +1010,9 @@ mod tests {
     macro_rules! gate_fakes {
         ($(($fake:ident, $prev:ident, $addr:expr, $slot:path, $generated:path)),* $(,)?) => {
             $(
-                static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$prev);
+                        return fall_back(c);
                     }
                     fake_answer(c, $addr);
                 }
@@ -769,7 +1020,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and gate them on for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, &$prev); )*
+                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $fake); )*
                 c.bus.write32(GATE, MAGIC);
             }
         };

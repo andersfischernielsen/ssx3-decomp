@@ -33,12 +33,9 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const C_BX_STRING_CTOR_CSTR: u32 = 0x0031_82d8;
 const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
-const LOBBY_MAN_INIT_STRING_FIELDS: u32 = 0x0026_8890;
 const LOBBY_MAN_RESET_ACCOUNT_INFO: u32 = 0x0026_0f10;
 const LOBBY_MAN_DISCONNECT: u32 = 0x0025_b800;
-const C_BX_STRING_DTOR: u32 = 0x0031_8260;
 const STD_LIST_CLEAR: u32 = 0x001d_b718;
 const OPERATOR_DELETE: u32 = 0x0031_7e50;
 
@@ -129,11 +126,11 @@ fn destroy_account(c: &mut Cpu, base: u32) -> R<()> {
     if options != 0 && options != base.wrapping_add(ACCOUNT_NAME_OPTIONS + 0x10) {
         for i in (0..4u32).rev() {
             let a = options.wrapping_add(4 * i);
-            gcall(c, C_BX_STRING_DTOR, [a, 0])?;
+            ssx3_game_bx::bxstring::call_bx_string_dtor(c, a, 0)?;
         }
     }
     for off in [0x10u32, 0x0c, 0x08, 0x04, 0x00] {
-        gcall(c, C_BX_STRING_DTOR, [base.wrapping_add(off), 2])?;
+        ssx3_game_bx::bxstring::call_bx_string_dtor(c, base.wrapping_add(off), 2)?;
     }
     Ok(())
 }
@@ -190,10 +187,10 @@ pub fn lobby_man_ctor(c: &mut Cpu, self_: u64) -> R<u64> {
     ] {
         c.sw(s.wrapping_add(off), empty);
     }
-    gcall(
+    ssx3_game_bx::bxstring::call_bx_string_ctor_cstr(
         c,
-        C_BX_STRING_CTOR_CSTR,
-        [s.wrapping_add(SERVER_NAME), LOBBY_SERVER_HOST],
+        s.wrapping_add(SERVER_NAME),
+        LOBBY_SERVER_HOST,
     )?;
     let alloc = call_full(
         c,
@@ -209,12 +206,8 @@ pub fn lobby_man_ctor(c: &mut Cpu, self_: u64) -> R<u64> {
     for off in [CONFIG, RANK_SLOT, UNK_0FC, SLOT_TAG] {
         c.sw(s.wrapping_add(off), 0);
     }
-    gcall(
-        c,
-        LOBBY_MAN_INIT_STRING_FIELDS,
-        [s.wrapping_add(NEW_ACCOUNT)],
-    )?;
-    gcall(c, LOBBY_MAN_INIT_STRING_FIELDS, [s.wrapping_add(ACCOUNT)])?;
+    crate::tagsunk_24::call_lobby_man_init_string_fields(c, s.wrapping_add(NEW_ACCOUNT))?;
+    crate::tagsunk_24::call_lobby_man_init_string_fields(c, s.wrapping_add(ACCOUNT))?;
     for i in 0..RANK_SNAPSHOT_COUNT {
         c.sw(s.wrapping_add(RANK_SNAPSHOT_LAST).wrapping_sub(4 * i), 0);
     }
@@ -239,7 +232,7 @@ pub fn lobby_man_dtor(c: &mut Cpu, self_: u64, flags: u64) -> R<u64> {
     destroy_account(c, s.wrapping_add(NEW_ACCOUNT))?;
     gcall(c, STD_LIST_CLEAR, [s.wrapping_add(EVENT_LIST)])?;
     let head = c.lw(s.wrapping_add(EVENT_LIST_HEAD));
-    gcall(c, OPERATOR_DELETE, [head as u32])?;
+    ssx3_game_mem::delete::call_builtin_delete_a(c, head as u32)?;
     for off in [
         SERVER_NAME,
         AUTH,
@@ -251,16 +244,16 @@ pub fn lobby_man_dtor(c: &mut Cpu, self_: u64, flags: u64) -> R<u64> {
         ROOM_NAME,
         PERSONA,
     ] {
-        gcall(c, C_BX_STRING_DTOR, [s.wrapping_add(off), 2])?;
+        ssx3_game_bx::bxstring::call_bx_string_dtor(c, s.wrapping_add(off), 2)?;
     }
     let personas = s.wrapping_add(PERSONAS);
     if personas != 0 && personas != s.wrapping_add(PERSONA) {
         for i in (0..4u32).rev() {
-            gcall(c, C_BX_STRING_DTOR, [personas.wrapping_add(4 * i), 0])?;
+            ssx3_game_bx::bxstring::call_bx_string_dtor(c, personas.wrapping_add(4 * i), 0)?;
         }
     }
     for off in [PASSWORD, USER_NAME] {
-        gcall(c, C_BX_STRING_DTOR, [s.wrapping_add(off), 2])?;
+        ssx3_game_bx::bxstring::call_bx_string_dtor(c, s.wrapping_add(off), 2)?;
     }
     if flags & 1 != 0 {
         let v = call_full(c, OPERATOR_DELETE, [self_, 0, 0, 0, 0, 0, 0, 0])?;
@@ -359,6 +352,36 @@ fn a_lobby_man_on_rank_list_changed(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// LobbyMan_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_lobby_man_ctor(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002594d0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_lobby_man_ctor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [ssx3_ee_rt::cpu::sx(x0), 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = lobby_man_ctor(c, ssx3_ee_rt::cpu::sx(x0));
+        done_u64(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0025_94d0, a_lobby_man_ctor, "LobbyMan_ctor"),
     (0x0025_9628, a_lobby_man_dtor, "LobbyMan_dtor"),
@@ -379,7 +402,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
@@ -441,7 +464,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_alloc));
+            return fall_back(c);
         }
         let n = c.bus.read32(CFG + CFG_ALLOC_CNT);
         c.bus.write32(CFG + CFG_ALLOC_CNT, n.wrapping_add(1));
@@ -456,7 +479,7 @@ mod tests {
 
     fn fake_list_clear(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_list_clear));
+            return fall_back(c);
         }
         if c.bus.read32(CFG + CFG_CLEAR_MUTATE) != 0 {
             let addr = c.bus.read32(CFG + CFG_CLEAR_MUTATE_ADDR);
@@ -471,7 +494,7 @@ mod tests {
         ($name:ident, $shard:ident, $gen:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let v = c.bus.read64(CFG + CFG_VOID_ANS);
                 clobber(c, v);
@@ -489,26 +512,14 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
-            hook(0x0031_82d8, fake_ctor_cstr, prev_cell(fake_ctor_cstr));
-            hook(0x0031_8260, fake_string_dtor, prev_cell(fake_string_dtor));
-            hook(
-                0x0031_7e50,
-                fake_operator_delete,
-                prev_cell(fake_operator_delete),
-            );
-            hook(
-                0x0026_8890,
-                fake_init_string_fields,
-                prev_cell(fake_init_string_fields),
-            );
-            hook(
-                0x0026_0f10,
-                fake_reset_account_info,
-                prev_cell(fake_reset_account_info),
-            );
-            hook(0x0025_b800, fake_disconnect, prev_cell(fake_disconnect));
-            hook(0x001d_b718, fake_list_clear, prev_cell(fake_list_clear));
+            hook(0x0031_7d70, fake_alloc);
+            hook(0x0031_82d8, fake_ctor_cstr);
+            hook(0x0031_8260, fake_string_dtor);
+            hook(0x0031_7e50, fake_operator_delete);
+            hook(0x0026_8890, fake_init_string_fields);
+            hook(0x0026_0f10, fake_reset_account_info);
+            hook(0x0025_b800, fake_disconnect);
+            hook(0x001d_b718, fake_list_clear);
         });
         c.bus.write32(GATE, MAGIC);
     }

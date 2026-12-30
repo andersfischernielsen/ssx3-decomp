@@ -410,6 +410,160 @@ fn a_rewards_file_poll_load(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// BE_ClearOptionState5308b8 called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_be_clear_option_state_5308b8(
+    c: &mut Cpu,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0015c228;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_be_clear_option_state_5308b8)
+    {
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = be_clear_option_state(c);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// cBXString_assign_cstr called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_c_bx_string_assign_cstr(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003184e8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_c_bx_string_assign_cstr)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = c_bx_string_assign_cstr(c, ssx3_ee_rt::cpu::sx(x0), ssx3_ee_rt::cpu::sx(x1));
+        done_u64(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// AlgorithmList_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_algorithm_list_ctor(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0015c930;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_algorithm_list_ctor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [ssx3_ee_rt::cpu::sx(x0), 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = algorithm_list_ctor(c, ssx3_ee_rt::cpu::sx(x0));
+        c.g[V0][0] = v;
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// AlgorithmList_dtor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_algorithm_list_dtor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0015c940;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_algorithm_list_dtor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = algorithm_list_dtor(c, ssx3_ee_rt::cpu::sx(x0), ssx3_ee_rt::cpu::sx(x1));
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0015_ae00, a_rewards_file_unload, "RewardsFile_Unload"),
     (
@@ -452,7 +606,7 @@ mod tests {
     use super::*;
     use ssx3_game_base::race::BERace;
 
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -538,7 +692,7 @@ mod tests {
 
     fn fake_release_file(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_release_file));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0], c.g[A1][0], c.g[A2][0]]);
         mutate(c);
@@ -547,7 +701,7 @@ mod tests {
 
     fn fake_free_file(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_free_file));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0], c.g[A2][0]]);
         answer(c, 0);
@@ -555,7 +709,7 @@ mod tests {
 
     fn fake_mem_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mem_free));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0]]);
         answer(c, 0);
@@ -563,7 +717,7 @@ mod tests {
 
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_memset));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0], c.g[A1][0], c.g[A2][0]]);
         answer(c, 0);
@@ -571,7 +725,7 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_delete));
+            return fall_back(c);
         }
         let object = c.g[A0][0] as u32;
         let a0 = c.g[A0][0];
@@ -583,7 +737,7 @@ mod tests {
 
     fn fake_static_init_destroy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_static_init_destroy));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0], c.g[A1][0]]);
         answer(c, 0);
@@ -591,7 +745,7 @@ mod tests {
 
     fn fake_algorithm_list_clear(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_algorithm_list_clear));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0]]);
         answer(c, 0);
@@ -599,7 +753,7 @@ mod tests {
 
     fn fake_rewards_parse(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_rewards_parse));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0], c.g[A1][0]]);
         answer(c, 0);
@@ -607,7 +761,7 @@ mod tests {
 
     fn fake_file_size(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_file_size));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0]]);
         let __v = c.bus.read64(CFG_SIZE);
@@ -616,7 +770,7 @@ mod tests {
 
     fn fake_operator_new(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_operator_new));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0]]);
         mutate(c);
@@ -626,7 +780,7 @@ mod tests {
 
     fn fake_file_load(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_file_load));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0], c.g[A1][0], c.g[A2][0]]);
         answer(c, 0);
@@ -634,7 +788,7 @@ mod tests {
 
     fn fake_request_file(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_request_file));
+            return fall_back(c);
         }
         journal(
             c,
@@ -648,7 +802,7 @@ mod tests {
 
     fn fake_is_file_loaded(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_is_file_loaded));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0], c.g[A1][0], c.g[A2][0]]);
         let v = c.bus.read64(CFG_LOADED);
@@ -660,7 +814,7 @@ mod tests {
 
     fn fake_detach_file(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_detach_file));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0], c.g[A1][0], c.g[A2][0]]);
         let __v = c.bus.read64(CFG_DATA);
@@ -669,7 +823,7 @@ mod tests {
 
     fn fake_strlen(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_strlen));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0]]);
         let __v = c.bus.read64(CFG_STRLEN);
@@ -678,49 +832,29 @@ mod tests {
 
     fn fake_init_from_cstring(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_init_from_cstring));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0], c.g[A1][0], c.g[A2][0]]);
         answer(c, 0);
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x0019_dc20, fake_release_file, prev_cell(fake_release_file));
-        hook(0x0019_d4b8, fake_free_file, prev_cell(fake_free_file));
-        hook(0x0031_7e98, fake_mem_free, prev_cell(fake_mem_free));
-        hook(0x003e_6448, fake_memset, prev_cell(fake_memset));
-        hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
-        hook(
-            0x0015_b028,
-            fake_static_init_destroy,
-            prev_cell(fake_static_init_destroy),
-        );
-        hook(
-            0x0015_cb08,
-            fake_algorithm_list_clear,
-            prev_cell(fake_algorithm_list_clear),
-        );
-        hook(
-            0x0015_a818,
-            fake_rewards_parse,
-            prev_cell(fake_rewards_parse),
-        );
-        hook(0x0031_7f60, fake_file_size, prev_cell(fake_file_size));
-        hook(0x0031_7e30, fake_operator_new, prev_cell(fake_operator_new));
-        hook(0x003e_1bb8, fake_file_load, prev_cell(fake_file_load));
-        hook(0x0019_da10, fake_request_file, prev_cell(fake_request_file));
-        hook(
-            0x0019_e238,
-            fake_is_file_loaded,
-            prev_cell(fake_is_file_loaded),
-        );
-        hook(0x0019_e330, fake_detach_file, prev_cell(fake_detach_file));
-        hook(0x0041_6810, fake_strlen, prev_cell(fake_strlen));
-        hook(
-            0x0031_83d8,
-            fake_init_from_cstring,
-            prev_cell(fake_init_from_cstring),
-        );
+        hook(0x0019_dc20, fake_release_file);
+        hook(0x0019_d4b8, fake_free_file);
+        hook(0x0031_7e98, fake_mem_free);
+        hook(0x003e_6448, fake_memset);
+        hook(0x0031_7e50, fake_delete);
+        hook(0x0015_b028, fake_static_init_destroy);
+        hook(0x0015_cb08, fake_algorithm_list_clear);
+        hook(0x0015_a818, fake_rewards_parse);
+        hook(0x0031_7f60, fake_file_size);
+        hook(0x0031_7e30, fake_operator_new);
+        hook(0x003e_1bb8, fake_file_load);
+        hook(0x0019_da10, fake_request_file);
+        hook(0x0019_e238, fake_is_file_loaded);
+        hook(0x0019_e330, fake_detach_file);
+        hook(0x0041_6810, fake_strlen);
+        hook(0x0031_83d8, fake_init_from_cstring);
         c.bus.write32(GATE, MAGIC);
     }
 

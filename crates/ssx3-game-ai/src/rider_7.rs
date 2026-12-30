@@ -42,19 +42,10 @@ type V4 = [VuF32; 4];
 /// `int Rider_GetSubState(Rider*)`.
 /// The spin sub-state's pose record (`RiderSpinSub_ApplyPoseRotation`'s first argument).
 const SPIN_SUB_POSE: u32 = 0x230;
-const GET_SUB_STATE: u32 = 0x0011_fee8;
-/// `void RiderSpinSub_ApplyPoseRotation(SpinSub*, Xform* root)`.
-const SPIN_SUB_APPLY_POSE_ROTATION: u32 = 0x0013_4dd0;
-/// `void Rider_UpdateBoardLean(Rider*, Xform* root)`.
-const UPDATE_BOARD_LEAN: u32 = 0x0011_fa10;
-/// `void RiderModel_ApplyPose(RiderModel*, Pose*)`.
-const MODEL_APPLY_POSE: u32 = 0x0031_0200;
 /// `float Math_Asin(float)` (`f12` in, `f0` out).
 const MATH_ASIN: u32 = 0x0031_c128;
 /// `void Math_SinCos(float angle /*f12*/, float* sin, float* cos)`.
 const MATH_SIN_COS: u32 = 0x0031_be50;
-/// `void Rider_SolveLegIK(Rider*, LegDesc*, Xform* target)`, the weight in `f12`.
-const SOLVE_LEG_IK: u32 = 0x0011_f3d8;
 /// `void Rider_UpdateSphereTree(Rider*)`.
 const UPDATE_SPHERE_TREE: u32 = 0x0010_6828;
 
@@ -322,23 +313,23 @@ pub fn rider_update_skeleton(c: &mut Cpu, r: u32) -> R<()> {
     let (pos, rot) = lend(c, 0x20, |c, xf| {
         wrq(c, xf + XF_ROT, rot);
         wrq(c, xf + XF_POS, pos);
-        let sub = gcall(c, GET_SUB_STATE, [r])?;
+        let sub = crate::rider_accessors::call_get_sub_state(c, r)?;
         if sub == SUB_STATE_SPIN {
             let spin_sub = read_rider(c, r, |x| x.rider_handler);
-            gcall(
+            crate::ai_6::call_rider_spin_sub_apply_pose_rotation(
                 c,
-                SPIN_SUB_APPLY_POSE_ROTATION,
-                [spin_sub.wrapping_add(SPIN_SUB_POSE), xf],
+                spin_sub.wrapping_add(SPIN_SUB_POSE),
+                xf,
             )?;
         }
-        gcall(c, UPDATE_BOARD_LEAN, [r, xf])?;
+        crate::rider_8::call_rider_update_board_lean(c, r, xf)?;
         Ok::<_, Unwound>((rdq(c, xf + XF_POS), rdq(c, xf + XF_ROT)))
     })?;
 
     // The pose root: the transform twice (position, rotation, position, rotation), the first
     // position offset along the Y axis by the spin.
     let mut pose_pos = pos;
-    let sub = gcall(c, GET_SUB_STATE, [r])?;
+    let sub = crate::rider_accessors::call_get_sub_state(c, r)?;
     if sub != SUB_STATE_NO_LEGS {
         let spin = FpuF32::from_f32(read_rider(c, r, |x| x.slewed[SPIN_CHANNEL].cur));
         if !spin.eq_s(FpuF32::ZERO) {
@@ -366,7 +357,7 @@ pub fn rider_update_skeleton(c: &mut Cpu, r: u32) -> R<()> {
         wrq(c, pose + 0x10, rot);
         wrq(c, pose + 0x20, root_pos);
         wrq(c, pose + 0x30, root_rot);
-        gcall(c, MODEL_APPLY_POSE, [model, pose])
+        ssx3_game_animation::skeleton::call_apply_pose(c, model, pose)
     })?;
 
     // The spine: twist, tilt, and the pelvis hung from it.
@@ -391,7 +382,7 @@ pub fn rider_update_skeleton(c: &mut Cpu, r: u32) -> R<()> {
     }
 
     // The legs.
-    let sub = gcall(c, GET_SUB_STATE, [r])?;
+    let sub = crate::rider_accessors::call_get_sub_state(c, r)?;
     if sub != SUB_STATE_NO_LEGS {
         let weight = FpuF32::from_f32(read_rider(c, r, |x| x.leg_ik));
         if !weight.eq_s(FpuF32::ZERO) {
@@ -412,6 +403,7 @@ pub fn rider_update_skeleton(c: &mut Cpu, r: u32) -> R<()> {
             floats(pos),
         ];
     });
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     gcall(c, UPDATE_SPHERE_TREE, [r])?;
     Ok(())
 }
@@ -573,7 +565,7 @@ fn leg(c: &mut Cpu, r: u32, model: u32, pelvis_bone: u32, desc: u32) -> R<()> {
         wrq(c, target + 0x20, pos);
         wrq(c, target + 0x30, rot);
         wrq(c, target + 0x40, pos);
-        gcall(c, SOLVE_LEG_IK, [r, r.wrapping_add(desc), target])
+        crate::rider_8::call_rider_solve_leg_ik(c, r, r.wrapping_add(desc), target, c.f[12])
     })?;
     Ok(())
 }
@@ -614,7 +606,7 @@ mod tests {
     const R_PELVIS_BONE: u32 = 0x8a4;
     const LEG_OFFSET: u32 = 0x10;
     const LEG_ROTATION: u32 = 0x20;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, SP, elf_image};
 
     /// The gate word of this module's fakes and its magic.
@@ -703,7 +695,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     let v: u32 = $body;
                     $c.g[V0][0] = sx(v);
@@ -714,7 +706,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate
             /// for this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

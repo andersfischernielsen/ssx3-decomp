@@ -821,7 +821,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -941,7 +941,7 @@ mod tests {
 
     fn fake_ipu_wait_busy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ipu_wait_busy));
+            return fall_back(c);
         }
         let seq = begin_fake(c, LIBMPEG_IPU_WAIT_BUSY);
         maybe_unwind(c, seq);
@@ -949,7 +949,7 @@ mod tests {
 
     fn fake_dispatch_callback(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_dispatch_callback));
+            return fall_back(c);
         }
         let seq = begin_fake(c, LIBMPEG_DISPATCH_CALLBACK);
         let count = c.bus.read32(CFG_DISPATCH_COUNT);
@@ -975,7 +975,7 @@ mod tests {
 
     fn fake_dintr(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_dintr));
+            return fall_back(c);
         }
         let seq = begin_fake(c, DINTR);
         let v = c.bus.read64(CFG_DINTR);
@@ -985,7 +985,7 @@ mod tests {
 
     fn fake_eintr(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_eintr));
+            return fall_back(c);
         }
         let seq = begin_fake(c, EINTR);
         maybe_unwind(c, seq);
@@ -993,7 +993,7 @@ mod tests {
 
     fn fake_error(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_error));
+            return fall_back(c);
         }
         let seq = begin_fake(c, LIBMPEG_ERROR);
         maybe_unwind(c, seq);
@@ -1001,7 +1001,7 @@ mod tests {
 
     fn fake_errorf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_errorf));
+            return fall_back(c);
         }
         let seq = begin_fake(c, LIBMPEG_ERRORF);
         maybe_unwind(c, seq);
@@ -1009,7 +1009,7 @@ mod tests {
 
     fn fake_ipu_vdec(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ipu_vdec));
+            return fall_back(c);
         }
         let seq = begin_fake(c, LIBMPEG_IPU_VDEC);
         let base = c.bus.read32(CFG_VLC_BASE);
@@ -1026,7 +1026,7 @@ mod tests {
 
     fn fake_show_bits(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_show_bits));
+            return fall_back(c);
         }
         let seq = begin_fake(c, LIBMPEG_SHOW_BITS);
         let base = c.bus.read32(CFG_PEEK_BASE);
@@ -1043,7 +1043,7 @@ mod tests {
 
     fn fake_flush_bits(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_flush_bits));
+            return fall_back(c);
         }
         let seq = begin_fake(c, LIBMPEG_FLUSH_BITS);
         maybe_unwind(c, seq);
@@ -1051,7 +1051,7 @@ mod tests {
 
     fn fake_decode_slice(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_decode_slice));
+            return fall_back(c);
         }
         let seq = begin_fake(c, LIBMPEG_DECODE_SLICE);
         let base = c.bus.read32(CFG_SLICE_BASE);
@@ -1073,7 +1073,7 @@ mod tests {
 
     fn fake_wait_bdec(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_wait_bdec));
+            return fall_back(c);
         }
         let seq = begin_fake(c, LIBMPEG_WAIT_BDEC);
         let v = c.bus.read64(CFG_WAIT_BDEC_RET);
@@ -1083,33 +1083,25 @@ mod tests {
 
     fn fake_add_pred(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_add_pred));
+            return fall_back(c);
         }
         let seq = begin_fake(c, LIBMPEG_ADD_PRED_AND_STORE);
         maybe_unwind(c, seq);
     }
 
     fn arm(c: &mut Cpu) {
-        hook(
-            0x0040_6e20,
-            fake_ipu_wait_busy,
-            prev_cell(fake_ipu_wait_busy),
-        );
-        hook(
-            0x0040_2c30,
-            fake_dispatch_callback,
-            prev_cell(fake_dispatch_callback),
-        );
-        hook(0x0042_c078, fake_dintr, prev_cell(fake_dintr));
-        hook(0x0042_c0c0, fake_eintr, prev_cell(fake_eintr));
-        hook(0x0040_34a8, fake_error, prev_cell(fake_error));
-        hook(0x0040_3470, fake_errorf, prev_cell(fake_errorf));
-        hook(0x0040_6f78, fake_ipu_vdec, prev_cell(fake_ipu_vdec));
-        hook(0x0040_70f0, fake_show_bits, prev_cell(fake_show_bits));
-        hook(0x0040_71f8, fake_flush_bits, prev_cell(fake_flush_bits));
-        hook(0x0040_6318, fake_decode_slice, prev_cell(fake_decode_slice));
-        hook(0x0040_5b70, fake_wait_bdec, prev_cell(fake_wait_bdec));
-        hook(0x0040_4b78, fake_add_pred, prev_cell(fake_add_pred));
+        hook(0x0040_6e20, fake_ipu_wait_busy);
+        hook(0x0040_2c30, fake_dispatch_callback);
+        hook(0x0042_c078, fake_dintr);
+        hook(0x0042_c0c0, fake_eintr);
+        hook(0x0040_34a8, fake_error);
+        hook(0x0040_3470, fake_errorf);
+        hook(0x0040_6f78, fake_ipu_vdec);
+        hook(0x0040_70f0, fake_show_bits);
+        hook(0x0040_71f8, fake_flush_bits);
+        hook(0x0040_6318, fake_decode_slice);
+        hook(0x0040_5b70, fake_wait_bdec);
+        hook(0x0040_4b78, fake_add_pred);
         c.bus.write32(GATE, MAGIC);
     }
 
@@ -1539,7 +1531,7 @@ mod tests {
         ($name:ident, $target:expr, $generated:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let (seq, v) = hashed_answer(c, $target);
                 c.g[V0][0] = v;
@@ -1597,32 +1589,12 @@ mod tests {
             &|c, seed| {
                 let mut r = prepare(c, seed, 0x0040_6318);
                 arm(c);
-                hook(0x0040_72e8, fake_get_bits, prev_cell(fake_get_bits));
-                hook(
-                    0x0040_7438,
-                    fake_next_start_code,
-                    prev_cell(fake_next_start_code),
-                );
-                hook(
-                    0x0040_74b8,
-                    fake_slice_header_tail,
-                    prev_cell(fake_slice_header_tail),
-                );
-                hook(
-                    0x0040_8af8,
-                    fake_ipu_from_dma_start,
-                    prev_cell(fake_ipu_from_dma_start),
-                );
-                hook(
-                    0x0040_8988,
-                    fake_fetch_ref_blocks,
-                    prev_cell(fake_fetch_ref_blocks),
-                );
-                hook(
-                    0x0040_4758,
-                    fake_setup_pred_block,
-                    prev_cell(fake_setup_pred_block),
-                );
+                hook(0x0040_72e8, fake_get_bits);
+                hook(0x0040_7438, fake_next_start_code);
+                hook(0x0040_74b8, fake_slice_header_tail);
+                hook(0x0040_8af8, fake_ipu_from_dma_start);
+                hook(0x0040_8988, fake_fetch_ref_blocks);
+                hook(0x0040_4758, fake_setup_pred_block);
                 put32(c, HASH, seed.wrapping_mul(0x9e37_79b9) ^ 0x51ce);
                 put32(c, HASH + 4, 0);
 

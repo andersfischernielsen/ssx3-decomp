@@ -44,15 +44,6 @@ type V4 = [VuF32; 4];
 const SCRIPT_CAM_TARGET_GET_POS: u32 = 0x0027_c2a8;
 /// `ScriptCam_ReadTargetFields(cam, float* out)` (ten floats).
 const SCRIPT_CAM_READ_TARGET_FIELDS: u32 = 0x0027_c300;
-/// `CameraWobble_UpdateTarget(wobble, float amount)` / `_UpdateRoll(wobble, float amount)`.
-const WOBBLE_UPDATE_TARGET: u32 = 0x0016_0028;
-const WOBBLE_UPDATE_ROLL: u32 = 0x0016_0130;
-/// `CameraWobble_GetAngle(wobble)` (`CameraWobble_GetOffset`, `Math_SinCos` and
-/// `Mat4_ToPosQuat` are called through `scriptcontroller`'s lending helpers).
-const WOBBLE_PHASE: u32 = 0x0016_03f0;
-/// `ScriptCameraAlgo_ctor(this)` and `CameraWobble_Init(wobble)`.
-const SCRIPT_CAMERA_ALGO_CTOR: u32 = 0x0016_9418;
-const CAMERA_WOBBLE_INIT: u32 = 0x0015_fff0;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -310,10 +301,10 @@ pub fn target_script_camera_algo_update(c: &mut Cpu, this: u32) -> R<()> {
     let pos = rdq(c, this + SC_POS);
     wrq(c, this + SC_TARGET, vsub(pos, scaled));
 
-    c.f[12] = rdf(c, this + SC_R6C).0;
-    gcall(c, WOBBLE_UPDATE_TARGET, [this + TARGET_WOBBLE])?;
-    c.f[12] = rdf(c, this + SC_R70).0;
-    gcall(c, WOBBLE_UPDATE_ROLL, [this + TARGET_WOBBLE])?;
+    let target = rdf(c, this + SC_R6C).0;
+    crate::camera::call_camera_wobble_update_target(c, this + TARGET_WOBBLE, target)?;
+    let roll = rdf(c, this + SC_R70).0;
+    crate::camera::call_camera_wobble_update_roll(c, this + TARGET_WOBBLE, roll)?;
     Ok(())
 }
 
@@ -340,7 +331,7 @@ pub fn target_script_camera_get_view(c: &mut Cpu, out: u64, cam: u32) -> R<u64> 
     let pos = rdq(c, cam + CAM_POSITION);
     m[3] = vecmat(&m, vadd(pos, offset));
 
-    gcall(c, WOBBLE_PHASE, [wobble])?;
+    crate::camera_shake::call_wobble_angle(c, wobble)?;
     let phase = FpuF32(c.f[0]);
     let pitch = rdf(c, cam + CAM_ANGLE_PITCH) + phase;
     rotate_axis(c, &mut m, AXIS_X, pitch)?;
@@ -360,9 +351,9 @@ pub fn target_script_camera_get_view(c: &mut Cpu, out: u64, cam: u32) -> R<u64> 
 /// wobble, copy the origin vector into `this->+0x30`, set the algorithm type (0x58) and clear
 /// the three angles (+0x40..+0x48). Returns `this`.
 pub fn subject_script_camera_algo_ctor(c: &mut Cpu, this: u32) -> R<u32> {
-    gcall(c, SCRIPT_CAMERA_ALGO_CTOR, [this])?;
+    crate::scriptcontroller::call_script_camera_algo_ctor(c, this)?;
     wr32(c, this + SC_VTABLE, SUBJECT_VTABLE);
-    gcall(c, CAMERA_WOBBLE_INIT, [this + SUBJECT_WOBBLE])?;
+    crate::camera::call_camera_wobble_init(c, this + SUBJECT_WOBBLE)?;
     let quad = rdq(c, SUBJECT_POSITION_VECTOR);
     wr32(c, this + SC_ALGORITHM_TYPE, SUBJECT_ALGORITHM_TYPE);
     wrq(c, this + SC_TARGET, quad);
@@ -477,7 +468,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill, put_vec};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::script_engine::ScriptObjCamera;
@@ -551,7 +542,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
@@ -560,7 +551,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

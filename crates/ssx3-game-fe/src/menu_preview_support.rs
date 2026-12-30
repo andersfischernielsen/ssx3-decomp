@@ -10,7 +10,7 @@ mod tests {
     use crate::abi;
     use crate::call::{Flow, gcall};
     use crate::difftest::{DATA, fakes, fill};
-    use fakes::{fall_back, hook, prev_cell};
+    use fakes::{fall_back, hook};
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3};
     use ssx3_ee_rt::cpu::sx;
@@ -61,7 +61,7 @@ mod tests {
 
     fn fake_copy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_copy));
+            return fall_back(c);
         }
         assert_eq!(c.bus.read32(COUNT), 0);
         c.bus.write32(COUNT, 1);
@@ -103,7 +103,7 @@ mod tests {
         let mut random = fakes::machine(c, seed, 0x6e13_000f_0037_c808, 0);
         fill(c, &mut random, BASE, 0x200 / 4);
         fill(c, &mut random, OBJECT - 16, (OBJECT_BYTES + 16) / 4);
-        hook(0x003e_6574, fake_copy, prev_cell(fake_copy));
+        hook(0x003e_6574, fake_copy);
         let graphics = OBJECT + (seed % 4) * 4;
         c.bus.write32(GATE, MAGIC);
         c.bus.write32(COUNT, 0);

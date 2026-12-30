@@ -23,8 +23,14 @@
 //! stack stores of the diagonal components, FPU register leftovers, and stale argument lanes
 //! for callees that ignore them. Kernel services: none.
 
+/// `SprStream_BeginBlock(stream, buf, -1, 0)` (0x0038f460).
+#[cfg(test)]
+const SPR_STREAM_BEGIN_BLOCK: u32 = 0x0038_f460;
+/// `SprStream_EndBlockAligned(stream, end, quads)` (0x0038f668).
+#[cfg(test)]
+const SPR_STREAM_END_BLOCK_ALIGNED: u32 = 0x0038_f668;
 use crate::abi::{arg, set_ret};
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{GP, RA};
@@ -33,11 +39,6 @@ use ssx3_ee_rt::funcs::GuestFn;
 type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
-
-/// `SprStream_BeginBlock(stream, buf, -1, 0)` (0x0038f460).
-const SPR_STREAM_BEGIN_BLOCK: u32 = 0x0038_f460;
-/// `SprStream_EndBlockAligned(stream, end, quads)` (0x0038f668).
-const SPR_STREAM_END_BLOCK_ALIGNED: u32 = 0x0038_f668;
 
 // --- Guest offsets and constants. --------------------------------------------------------------
 
@@ -182,7 +183,7 @@ pub fn ps2_bezier_man_draw_patch_fx(
 
     let buf = c.lw(handle) as u32;
     let stream = c.lw(gp.wrapping_add(GP_STREAM)) as u32;
-    let p = gcall(c, SPR_STREAM_BEGIN_BLOCK, [stream, buf, 0xffff_ffff, 0])?;
+    let p = crate::scratchpad::call_begin(c, stream, buf, 0xffff_ffff)?;
 
     c.sd(p, FX_CMD_HEADER);
     c.sd(p.wrapping_add(0x08), 0);
@@ -214,7 +215,7 @@ pub fn ps2_bezier_man_draw_patch_fx(
 
     let stream = c.lw(gp.wrapping_add(GP_STREAM)) as u32;
     let end = p.wrapping_add(FX_END_OFFSET);
-    let next = gcall(c, SPR_STREAM_END_BLOCK_ALIGNED, [stream, end, FX_END_QUADS])?;
+    let next = crate::scratchpad::call_end_aligned(c, stream, end, FX_END_QUADS)?;
     c.sw(handle, next as u64);
 
     let ring = c.lw(gfx.wrapping_add(GFX_RING)) as u32;
@@ -277,7 +278,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -304,7 +305,7 @@ mod tests {
     /// `SprStream_BeginBlock` gated fake: boundary mode answers a deterministic block pointer.
     fn fake_begin_block(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_begin_block));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, SPR_STREAM_BEGIN_BLOCK, ra);
@@ -313,7 +314,7 @@ mod tests {
     /// `SprStream_EndBlockAligned` gated fake.
     fn fake_end_block_aligned(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_end_block_aligned));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, SPR_STREAM_END_BLOCK_ALIGNED, ra);
@@ -322,12 +323,8 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0038_f460, fake_begin_block, prev_cell(fake_begin_block));
-            hook(
-                0x0038_f668,
-                fake_end_block_aligned,
-                prev_cell(fake_end_block_aligned),
-            );
+            hook(0x0038_f460, fake_begin_block);
+            hook(0x0038_f668, fake_end_block_aligned);
         });
     }
 

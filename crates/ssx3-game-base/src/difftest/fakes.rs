@@ -654,31 +654,33 @@ pub mod hook {
     pub const FIRMWARE: u32 = 0xfff0_0006;
 }
 
-/// Puts the gated test fake `fake` in the slot of the function at `addr`, remembering in `prev`
-/// what the slot held (the body the fake runs when its gate is off).
+/// The (address, fake) pairs [`hook`] installed. By address too: rustc merges fakes with the same
+/// code into one function.
+static HOOKED: std::sync::Mutex<Option<std::collections::HashSet<(u32, usize)>>> =
+    std::sync::Mutex::new(None);
+
+/// Intercepts calls of the function at `addr` with the gated test fake `fake`
+/// ([`crate::ports::intercept`]): with its gate off, the fake hands the call on with
+/// [`fall_back`], to the fake below it or to the port.
 ///
-/// Each fake is hooked once per process: later calls do nothing. A fake that
-/// re-records `prev` after another fake was chained on top of it would make
-/// the two fall back to each other, and a test reaching the slot with neither
-/// gate set would loop forever. Hooked once, every chain follows install
-/// order and ends at the generated body. Never put the old body back on drop
-/// either (a fake chained on top meanwhile would be lost or loop).
-pub fn hook(addr: u32, fake: fn(&mut Cpu), prev: &std::sync::atomic::AtomicUsize) {
+/// Each fake is hooked once per process and address: later calls do nothing, so every chain
+/// follows install order and ends at the port. Interceptions are never taken away (a fake chained on top
+/// meanwhile would be lost).
+pub fn hook(addr: u32, fake: fn(&mut Cpu)) {
     // The port is in the slot before a fake chains onto it.
     super::install_ports();
     use std::collections::HashSet;
-    use std::sync::Mutex;
-    static HOOKED: Mutex<Option<HashSet<usize>>> = Mutex::new(None);
     let mut hooked = HOOKED.lock().unwrap_or_else(|p| p.into_inner());
     if !hooked
         .get_or_insert_with(HashSet::new)
-        .insert(fake as usize)
+        .insert((addr, fake as usize))
     {
         return;
     }
-    let old = crate::ports::get(addr).unwrap_or_else(|| panic!("no function starts at {addr:#x}"));
-    prev.store(old as usize, std::sync::atomic::Ordering::Relaxed);
-    crate::ports::set(addr, fake);
+    assert!(
+        crate::ports::intercept(addr, fake),
+        "no function starts at {addr:#x}"
+    );
 }
 
 fn record_hook(c: &mut Cpu, rec: [u64; 7]) -> u64 {
@@ -1139,54 +1141,32 @@ pub fn vtable(c: &mut Cpu, r: &mut Rng, slots: &[u32]) -> u32 {
     vt
 }
 
-/// What a gated fake runs with its gate off: the body [`hook`] found in the slot (`prev`).
-pub fn fall_back(c: &mut Cpu, prev: &std::sync::atomic::AtomicUsize) {
-    let p = prev.load(std::sync::atomic::Ordering::Relaxed);
-    assert!(p != 0, "a fake that was never hooked");
-    // SAFETY: `hook` stored a `fn(&mut Cpu)` read from a slot.
-    let f = unsafe { std::mem::transmute::<usize, fn(&mut Cpu)>(p) };
-    f(c)
+/// What a gated fake runs with its gate off: the fake below it, or the port
+/// ([`crate::ports::fall_back`]).
+pub fn fall_back(c: &mut Cpu) {
+    crate::ports::fall_back(c)
 }
 
-/// The `prev` cell of a fake that has no static of its own (fakes a macro
-/// stamps out without naming one): one leaked cell per fake, for [`hook`] to
-/// fill and [`fall_back`] to read. Fakes look it up on every gate-off call,
-/// so the common path is a shared read lock.
-///
-/// `fake` is the fake itself, not a pointer to it (a pointer fails to build):
-/// the cell is the fake's by its type, and each fake calls its own copy of
-/// this function. Fakes with the same code would otherwise be merged into one
-/// function (rustc merges identical functions), and the second would never be
-/// hooked: [`hook`] skips a fake it has seen.
-pub fn prev_cell<F: Fn(&mut Cpu) + Copy + 'static>(
-    fake: F,
-) -> &'static std::sync::atomic::AtomicUsize {
-    use std::any::TypeId;
-    use std::collections::HashMap;
-    use std::sync::RwLock;
-    use std::sync::atomic::AtomicUsize;
-    const {
-        assert!(
-            std::mem::size_of::<F>() == 0,
-            "prev_cell takes the fake itself, not a pointer to it"
-        )
+/// What the fake `fake` hands a call on to, from anywhere (another fake, an arming function):
+/// the fake below it, or the port. A fake merged with one at another address (the same code)
+/// resolves to the address being intercepted, else the lowest of its addresses.
+pub fn fall_back_from(c: &mut Cpu, fake: fn(&mut Cpu)) {
+    let addrs: Vec<u32> = {
+        let hooked = HOOKED.lock().unwrap_or_else(|p| p.into_inner());
+        let mut v: Vec<u32> = hooked
+            .iter()
+            .flatten()
+            .filter(|&&(_, f)| f == fake as usize)
+            .map(|&(a, _)| a)
+            .collect();
+        v.sort_unstable();
+        v
     };
-    let _ = fake;
-    static CELLS: RwLock<Option<HashMap<TypeId, &'static AtomicUsize>>> = RwLock::new(None);
-    let key = TypeId::of::<F>();
-    if let Some(cell) = CELLS
-        .read()
-        .unwrap_or_else(|p| p.into_inner())
-        .as_ref()
-        .and_then(|m| m.get(&key).copied())
-    {
-        return cell;
-    }
-    let mut cells = CELLS.write().unwrap_or_else(|p| p.into_inner());
-    *cells
-        .get_or_insert_with(HashMap::new)
-        .entry(key)
-        .or_insert_with(|| Box::leak(Box::new(AtomicUsize::new(0))))
+    assert!(!addrs.is_empty(), "a fake that was never hooked");
+    let addr = ssx3_ee_rt::funcs::intercepting()
+        .filter(|a| addrs.contains(a))
+        .unwrap_or(addrs[0]);
+    ssx3_ee_rt::funcs::fall_back_from(c, addr, fake)
 }
 
 /// The arguments [`in_child`] gives the test binary to run the test at `path` alone.

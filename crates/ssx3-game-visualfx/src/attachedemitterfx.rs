@@ -43,13 +43,6 @@ const ATTACHED_EMITTER_FX_INIT: u32 = 0x002f_18d8;
 const ATTACHED_EMITTER_FX_RESET: u32 = 0x002f_1a00;
 const ATTACHED_EMITTER_FX_FIND_BONES: u32 = 0x002f_22c8;
 const NOISE_FRACTAL1D: u32 = 0x002d_1928;
-const DYNAMIC_EMITTER_SPAWN: u32 = 0x0037_10d0;
-const DYNAMIC_EMITTER_RENDER: u32 = 0x0037_1380;
-const ATTACHED_EMITTER_TYPE_FREE_PART1: u32 = 0x002f_8ff8;
-const ATTACHED_EMITTER_TYPE_FREE_PART2: u32 = 0x002f_a5f8;
-const ATTACHED_EMITTER_TYPE_INIT_PART1: u32 = 0x002f_83b0;
-const ATTACHED_EMITTER_TYPE_INIT_PART2: u32 = 0x002f_9838;
-const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
 const OPERATOR_DELETE: u32 = 0x0031_7e98;
 const RIDER_MODEL_FIND_BONE: u32 = 0x0031_0c48;
 
@@ -277,8 +270,8 @@ fn transform_vec(rows: &[Vec4; 4], v: Vec4) -> Vec4 {
 /// `void AttachedEmitterFX_FreeTypeData(void)` (0x2f1810): run the two type-data shutdown hooks;
 /// if the global type-data array is present, free it; clear the global.
 pub fn attached_emitter_fx_free_type_data(c: &mut Cpu) -> R<()> {
-    let _ = gcall(c, ATTACHED_EMITTER_TYPE_FREE_PART1, [])?;
-    let _ = gcall(c, ATTACHED_EMITTER_TYPE_FREE_PART2, [])?;
+    let _ = crate::worldlightman_7::call_attached_emitter_type_data_free_part1(c)?;
+    let _ = crate::worldlightman_7::call_attached_emitter_type_data_free_part2(c)?;
     let gp = gp32(c);
     let data = c.lw(gp.wrapping_add(GP_TYPE_DATA_ARRAY));
     if data != 0 {
@@ -499,8 +492,9 @@ fn attached_emitter_fx_update_one(
         // Real boundary: the spawn reads the position through `a1`.
         lend(c, 0x10, |c, base| -> R<()> {
             c.bus.write128(base, pos.to_bits());
-            c.f[12] = c.bus.read32(gp.wrapping_sub(GP_IDLE_STEP));
-            let _ = gcall(c, DYNAMIC_EMITTER_SPAWN, [em, base])?;
+            let step = c.bus.read32(gp.wrapping_sub(GP_IDLE_STEP));
+            let _ =
+                ssx3_game_render::particle::call_dynamic_emitter_spawn(c, em, base, 0, 0, step)?;
             Ok(())
         })
     } else {
@@ -530,8 +524,15 @@ fn attached_emitter_fx_update_one(
         lend(c, 0x20, |c, base| -> R<()> {
             c.bus.write128(base, pos.to_bits());
             c.bus.write128(base + 0x10, emit_vel.to_bits());
-            c.f[12] = c.bus.read32(gp.wrapping_sub(GP_UPDATE_STEP));
-            let _ = gcall(c, DYNAMIC_EMITTER_SPAWN, [em, base, base + 0x10, 1])?;
+            let step = c.bus.read32(gp.wrapping_sub(GP_UPDATE_STEP));
+            let _ = ssx3_game_render::particle::call_dynamic_emitter_spawn(
+                c,
+                em,
+                base,
+                base + 0x10,
+                1,
+                step,
+            )?;
             Ok(())
         })
     }
@@ -652,7 +653,11 @@ pub fn attached_emitter_fx_render(c: &mut Cpu, fx: u32) -> R<()> {
                 visible = c.lw(info.wrapping_add(INFO_VISIBLE)) != 0;
             }
             if visible {
-                let _ = gcall(c, DYNAMIC_EMITTER_RENDER, [emitter, level as u32])?;
+                let _ = ssx3_game_render::particle_10::call_dynamic_emitter_render(
+                    c,
+                    emitter,
+                    level as u32,
+                )?;
             }
         }
     }
@@ -664,11 +669,11 @@ pub fn attached_emitter_fx_render(c: &mut Cpu, fx: u32) -> R<()> {
 /// `void AttachedEmitterFX_LoadTypeData(void)` (0x2f17d0): allocate the 5440-byte type-data array,
 /// store it at `gp+0xac0`, and run the two fill halves.
 pub fn attached_emitter_fx_load_type_data(c: &mut Cpu) -> R<()> {
-    let ptr = gcall(c, OPERATOR_NEW_NAMED, [0x1540, 0x0048_7c98, 0, 0])?;
+    let ptr = ssx3_game_mem::allocate::call_operator_new_named_a(c, 0x1540, 0x0048_7c98, 0, 0)?;
     let gp = gp32(c);
     c.sw(gp.wrapping_add(GP_TYPE_DATA_ARRAY), ptr as u64);
-    let _ = gcall(c, ATTACHED_EMITTER_TYPE_INIT_PART1, [])?;
-    let _ = gcall(c, ATTACHED_EMITTER_TYPE_INIT_PART2, [])?;
+    let _ = crate::worldlightman_5::call_attached_emitter_type_data_init_part1(c)?;
+    let _ = crate::worldlightman_6::call_attached_emitter_type_data_init_part2(c)?;
     Ok(())
 }
 
@@ -784,6 +789,118 @@ fn a_attached_emitter_fx_find_bones(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// AttachedEmitterFX_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_attached_emitter_fx_ctor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002f1850;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_attached_emitter_fx_ctor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = attached_emitter_fx_ctor(c, ssx3_ee_rt::cpu::sx(x0), ssx3_ee_rt::cpu::sx(x1));
+        done_u64(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// AttachedEmitterFX_SetModel called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_attached_emitter_fx_set_model(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002f19f0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_attached_emitter_fx_set_model)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        attached_emitter_fx_set_model(c, x0, x1);
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// AttachedEmitterFX_Reset called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_attached_emitter_fx_reset(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002f1a00;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_attached_emitter_fx_reset)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        attached_emitter_fx_reset(c, x0);
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x002f_1810,
@@ -848,7 +965,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::Rng;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP};
     use ssx3_game_base::race::Rider;
@@ -942,7 +1059,7 @@ mod tests {
         ($name:ident, $generated:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 c.g[V0][0] = 0;
                 c.pc = c.g[RA][0] as u32;
@@ -980,7 +1097,7 @@ mod tests {
 
     fn fake_load_type_data(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_load_type_data));
+            return fall_back(c);
         }
         let patch = c.bus.read32(CFG);
         if patch != u32::MAX {
@@ -993,7 +1110,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_alloc));
+            return fall_back(c);
         }
         c.g[V0][0] = ALLOC_RESULT as u64;
         c.pc = c.g[RA][0] as u32;
@@ -1001,7 +1118,7 @@ mod tests {
 
     fn fake_noise(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_noise));
+            return fall_back(c);
         }
         let phase_bits = c.f[12] as u32;
         c.f[0] = if phase_bits & 1 != 0 {
@@ -1015,7 +1132,7 @@ mod tests {
 
     fn fake_virtual_velocity(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_virtual_velocity));
+            return fall_back(c);
         }
         // The fixture picks the rider's own velocity (the game's getter) or a separate vector.
         let at = match c.bus.read32(VEL_ANSWER) {
@@ -1028,7 +1145,7 @@ mod tests {
 
     fn fake_bone_lookup(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_bone_lookup));
+            return fall_back(c);
         }
         let n = c.bus.read32(BONE_COUNTER);
         c.bus.write32(BONE_COUNTER, n.wrapping_add(1));
@@ -1039,7 +1156,7 @@ mod tests {
 
     fn fake_spawn(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_spawn));
+            return fall_back(c);
         }
         let n = c.bus.read32(JOURNAL_COUNT);
         let at = JOURNAL_START + 0x40 * n;
@@ -1068,33 +1185,21 @@ mod tests {
     }
 
     fn arm_hooks() {
-        hook(0x002f_8ff8, fake_free_part1, prev_cell(fake_free_part1));
-        hook(0x002f_a5f8, fake_free_part2, prev_cell(fake_free_part2));
-        hook(0x0031_7e98, fake_mem_free, prev_cell(fake_mem_free));
-        hook(0x002f_18d8, fake_init, prev_cell(fake_init));
-        hook(0x002f_1a00, fake_reset, prev_cell(fake_reset));
-        hook(
-            0x002f_17d0,
-            fake_load_type_data,
-            prev_cell(fake_load_type_data),
-        );
-        hook(0x002f_22c8, fake_find_bones, prev_cell(fake_find_bones));
-        hook(0x002d_1928, fake_noise, prev_cell(fake_noise));
-        hook(0x0037_10d0, fake_spawn, prev_cell(fake_spawn));
-        hook(
-            0x0037_1380,
-            fake_render_emitter,
-            prev_cell(fake_render_emitter),
-        );
-        hook(0x0031_0c48, fake_bone_lookup, prev_cell(fake_bone_lookup));
-        hook(0x0031_7e30, fake_alloc, prev_cell(fake_alloc));
-        hook(0x002f_83b0, fake_init_part1, prev_cell(fake_init_part1));
-        hook(0x002f_9838, fake_init_part2, prev_cell(fake_init_part2));
-        hook(
-            0x002f_19f0,
-            fake_virtual_velocity,
-            prev_cell(fake_virtual_velocity),
-        );
+        hook(0x002f_8ff8, fake_free_part1);
+        hook(0x002f_a5f8, fake_free_part2);
+        hook(0x0031_7e98, fake_mem_free);
+        hook(0x002f_18d8, fake_init);
+        hook(0x002f_1a00, fake_reset);
+        hook(0x002f_17d0, fake_load_type_data);
+        hook(0x002f_22c8, fake_find_bones);
+        hook(0x002d_1928, fake_noise);
+        hook(0x0037_10d0, fake_spawn);
+        hook(0x0037_1380, fake_render_emitter);
+        hook(0x0031_0c48, fake_bone_lookup);
+        hook(0x0031_7e30, fake_alloc);
+        hook(0x002f_83b0, fake_init_part1);
+        hook(0x002f_9838, fake_init_part2);
+        hook(0x002f_19f0, fake_virtual_velocity);
     }
 
     fn prepare(c: &mut Cpu, seed: u32, salt: u64) -> Rng {

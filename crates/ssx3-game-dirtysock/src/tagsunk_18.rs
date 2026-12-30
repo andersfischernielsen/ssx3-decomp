@@ -47,13 +47,8 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const NET_CONN_MAC: u32 = 0x003f_3f78;
-const LOBBY_HASH_MEMORY_RANGES: u32 = 0x003e_fd30;
 const C_BX_STRING_ASSIGN: u32 = 0x0031_8448;
-const EA_MEM_ALLOC: u32 = 0x0031_7d70;
-const LOBBY_MAN_QUERY_OWN_STATS: u32 = 0x0025_cfe0;
 const LOBBY_MAN_REQUEST_NEWS: u32 = 0x0025_e0c8;
-const LOBBY_MAN_PARSE_NAME_SUGGESTIONS: u32 = 0x0025_bc48;
 
 // --- Guest constants, field names and tags. ----------------------------------------------------
 
@@ -126,7 +121,7 @@ const STATS_PING: u32 = 0xc8;
 /// Allocate `size` bytes tagged `tag` through the game's named allocator (`gcall` arguments
 /// `(size, tag, 0x20000000, 0)`).
 fn alloc_named(c: &mut Cpu, size: u32, tag: u32) -> R<u32> {
-    gcall(c, EA_MEM_ALLOC, [size, tag, ALLOC_FLAGS, 0])
+    ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, size, tag, ALLOC_FLAGS, 0)
 }
 
 /// Store the event pointer into the 12-byte list node (`{next, prev, event}`) when the computed
@@ -154,7 +149,7 @@ pub fn lobby_man_on_select_persona_reply(c: &mut Cpu, self_: u32, msg: u32) -> R
     let status = c.lw(msg.wrapping_add(8)) as u32;
     let (event, head) = if status == 0 {
         // The twin leaves `a1 = RODATA_PAGE` from the shared branch setup at the call.
-        gcall(c, LOBBY_MAN_QUERY_OWN_STATS, [self_, RODATA_PAGE])?;
+        crate::tagsunk_2::call_lobby_man_query_own_stats(c, self_)?;
         let event = alloc_named(c, 8, NET_EVENT_TAG)?;
         let head = c.lw(self_.wrapping_add(LOBBY_EVENT_HEAD)) as u32;
         c.sw(event, EVENT_PERSONA_SELECTED as u64);
@@ -195,7 +190,7 @@ pub fn lobby_man_on_create_persona_reply(c: &mut Cpu, self_: u32, msg: u32) -> R
         (event, head)
     } else {
         if status == STATUS_DUPL {
-            gcall(c, LOBBY_MAN_PARSE_NAME_SUGGESTIONS, [self_, msg])?;
+            crate::tagsunk::call_lobby_man_parse_name_suggestions(c, self_, msg)?;
         }
         let event = alloc_named(c, 0xc, NET_EVENT_TAG)?;
         let st = c.lw(msg.wrapping_add(8)) as u32;
@@ -279,7 +274,7 @@ fn login_accepted(c: &mut Cpu, this: u32, msg: u32) -> R<u64> {
             let at = sp.wrapping_add(CPAT_AT);
             write_text(c, at, cpat.text());
             c.g[V0][0] = len.into();
-            gcall(c, LOBBY_HASH_MEMORY_RANGES, [at, len, token, CPAT_SIZE])
+            crate::lobbyutil_3::call_lobby_hash_memory_ranges(c, at, len, token, CPAT_SIZE)
         })?;
     }
     wr32(c, this.wrapping_add(LOBBY_HAVE_CPAT), (cpat != 0).into());
@@ -357,7 +352,7 @@ pub fn lobby_man_select_persona(c: &mut Cpu, this: u64, name: u64) -> R<u64> {
     call_wide(c, C_BX_STRING_ASSIGN_CSTR, [string, name])?;
     let mut record = TagRecord::new(PERSONA_RECORD);
     c.g[V0][0] = record.set_string(c, TAG_PERS.into(), name)?;
-    gcall(c, NET_CONN_MAC, [])?;
+    crate::lobbyutil_6::call_net_conn_mac(c)?;
     let mac = c.g[V0][0];
     record.set_string(c, TAG_MID.into(), mac)?;
     c.g[V0][0] = record.set_string(c, TAG_PID.into(), PID_VALUE.into())?;
@@ -464,6 +459,51 @@ fn a_lobby_man_create_persona(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// LobbyMan_SelectPersona called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_lobby_man_select_persona(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0025cd50;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_lobby_man_select_persona)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = lobby_man_select_persona(c, ssx3_ee_rt::cpu::sx(x0), ssx3_ee_rt::cpu::sx(x1));
+        done_u64(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0025_c8a8,
@@ -502,7 +542,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
@@ -590,7 +630,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_alloc));
+            return fall_back(c);
         }
         let n = c.bus.read32(CFG + CFG_ALLOC_CNT);
         c.bus.write32(CFG + CFG_ALLOC_CNT, n.wrapping_add(1));
@@ -609,14 +649,14 @@ mod tests {
 
     fn fake_query_own_stats(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_query_own_stats));
+            return fall_back(c);
         }
         finish(c, 0);
     }
 
     fn fake_parse_name_suggestions(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_parse_name_suggestions));
+            return fall_back(c);
         }
         finish(c, 0);
     }
@@ -624,17 +664,9 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
-            hook(
-                0x0025_cfe0,
-                fake_query_own_stats,
-                prev_cell(fake_query_own_stats),
-            );
-            hook(
-                0x0025_bc48,
-                fake_parse_name_suggestions,
-                prev_cell(fake_parse_name_suggestions),
-            );
+            hook(0x0031_7d70, fake_alloc);
+            hook(0x0025_cfe0, fake_query_own_stats);
+            hook(0x0025_bc48, fake_parse_name_suggestions);
         });
         c.bus.write32(GATE, MAGIC);
     }

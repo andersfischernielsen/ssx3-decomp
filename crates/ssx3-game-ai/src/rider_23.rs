@@ -24,7 +24,7 @@
 //! the stale `f12` the old body left at callees that take no float), the VU0 register leftovers
 //! and the stack temporaries the old body kept its values in. Kernel services: none.
 
-use crate::abi::arg;
+use crate::abi::{arg, farg};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
@@ -45,39 +45,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `void RiderMetrix_Reset(Metrix*)`.
-const RIDER_METRIX_RESET: u32 = 0x0011_7540;
-/// `void AnimController_Reset(RiderAnim*)` (`cRiderAnimBase::reset`).
-const ANIM_RESET: u32 = 0x0031_1a50;
-/// `void* BELibrary_GetInstance()`, `void* BELibrary_GetInterface(be, kind)`.
-const BE_GET_INSTANCE: u32 = 0x0014_dc80;
-const BE_GET_INTERFACE: u32 = 0x0014_dd58;
-/// `int BECharacterInterface_GetIsGoofyFoot(iface, riderIndex)`.
-const BE_IS_GOOFY: u32 = 0x0014_ef70;
-/// `int BENewPlayerInterface_IsFirstTimeWC(iface, index)`.
-const BE_FIRST_TIME_WC: u32 = 0x0014_5c38;
-/// `int* BENewRaceInterface_GetLocation(iface)`.
-const BE_GET_LOCATION: u32 = 0x0014_4bc0;
-/// `void Rider_InitTrackPaths(Rider*, int)` (`cRider_initPath`).
-const INIT_TRACK_PATHS: u32 = 0x0011_2180;
-/// `void Rider_PlaceAtStart(Rider*)` (`cRider::putAtDropOffBC`).
-const PLACE_AT_START: u32 = 0x0011_dd98;
-/// `void Rider_PlaceAtMarker(Rider*, int id, int type)` (`cRider::putAtStartpoint`).
-const PLACE_AT_MARKER: u32 = 0x0011_de60;
-/// `void Rider_ResetMotion(Rider*, int notify)` (`cRider::cleanupAfterPutAt`).
-const RESET_MOTION: u32 = 0x0011_df18;
-/// `void Rider_SetMainState(Rider*, int)` and `Rider_SetSubState(Rider*, int)`.
-const SET_MAIN_STATE: u32 = 0x0011_fe78;
-const SET_SUB_STATE: u32 = 0x0011_fec8;
-/// `void RiderMetrix_InterruptTrick(Metrix*, int, int)` (`cRiderMetrix_evTakeoff`).
-const METRIX_INTERRUPT_TRICK: u32 = 0x0011_9e38;
-/// `void Rider_ResetBoostMeter(Rider*)` (`cRider::initBoost`).
-const RESET_BOOST_METER: u32 = 0x0012_0d58;
-/// `void RiderBase_ResetFX(Handler*)`.
-const BASE_RESET_FX: u32 = 0x0011_1890;
-/// `void Rider_StopTransition(Rider*)` (`cRider_cancelRiderTransitions`).
-const STOP_TRANSITION: u32 = 0x0012_5038;
-
 /// `float Math_Atan(float)`, `float Math_Asin(float)`, `void Math_SinCos(float* s, float* c,
 /// float angle)` (the angle in `f12`).
 const MATH_ATAN: u32 = 0x0031_c228;
@@ -87,24 +54,18 @@ const MATH_SIN_COS: u32 = 0x0031_be50;
 const SEGMENT_CTOR: u32 = 0x0032_e100;
 /// `float Nash_FindClosestContact(nash, line*, hit*, hint)` (`cBXNash_terrainIntersect1`).
 const TERRAIN_INTERSECT: u32 = 0x0033_6850;
-/// `void Rider_BuildWorldMatrix(Rider*)` (`cRider_updateOrientationImplicit`).
-const BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
 /// `AnimController_PlayAnim(anim, id, flags, f12 = blend)` and
 /// `AnimController_EvaluatePose(anim, minParts)`.
 const ANIM_PLAY: u32 = 0x0031_28e8;
-const ANIM_SETUP: u32 = 0x0031_2598;
 /// `void Rider_TickAnimation(Rider*, f12 = step)`, `Rider_UpdateSkeleton(Rider*)`,
 /// `RiderModel_BuildBoneMatrices(model)`, `Rider_UpdateBounds(Rider*, int)`,
 /// `OverlapList_GatherAll(list, bounds)` (called by value: the box core),
 /// `Rider_FindNearbyLights(Rider*)` and `RaceProgress_ResetRider(aiIndex)`.
 const TICK_ANIMATION: u32 = 0x0011_eb60;
 const UPDATE_SKELETON: u32 = 0x0011_eb98;
-const BUILD_BONE_MATRICES: u32 = 0x0031_03f0;
 const UPDATE_BOUNDS: u32 = 0x0011_e150;
 #[cfg(test)]
 const OVERLAP_GATHER_ALL: u32 = 0x0033_2db8;
-const FIND_NEARBY_LIGHTS: u32 = 0x0012_2088;
-const RESET_RADAR_RIDER: u32 = 0x0021_05b0;
 
 // --- Guest struct offsets and constants. ----------------------------------------------------------
 
@@ -303,13 +264,13 @@ fn sin_cos(c: &mut Cpu, angle: FpuF32) -> R<(FpuF32, FpuF32)> {
 
 /// `BELibrary_GetInterface(BELibrary_GetInstance(), kind)`.
 fn be_interface(c: &mut Cpu, kind: u32) -> R<u32> {
-    let lib = gcall(c, BE_GET_INSTANCE, [0u32; 0])?;
-    gcall(c, BE_GET_INTERFACE, [lib, kind])
+    let _lib = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+    ssx3_game_be::library::call_be_library_get_interface(c, kind)
 }
 
 /// `location = *BENewRaceInterface_GetLocation(iface)`.
-fn race_location(c: &mut Cpu, iface: u32) -> R<i32> {
-    let p = gcall(c, BE_GET_LOCATION, [iface])?;
+fn race_location(c: &mut Cpu, _iface: u32) -> R<i32> {
+    let p = ssx3_game_fe::profile_support::call_get_track_info_adapter(c)?;
     Ok(rd32(c, p) as i32)
 }
 
@@ -349,20 +310,21 @@ pub fn rider_reset(c: &mut Cpu, rider: u32) -> R<()> {
         r.check_id = -1;
         metrix
     });
-    gcall(c, RIDER_METRIX_RESET, [metrix])?;
+    crate::ridermetrix::call_reset(c, metrix)?;
 
     // The anim controller, the stance and the track paths.
     let anim = read_rider(c, rider, |r| r.rider_anim);
-    gcall(c, ANIM_RESET, [anim])?;
-    let iface = be_interface(c, 2)?;
+    ssx3_game_animation::anim_layers::call_anim_reset(c, anim)?;
+    let _iface = be_interface(c, 2)?;
     let ai = read_rider(c, rider, |r| r.ai_index) as u32;
-    let goofy = gcall(c, BE_IS_GOOFY, [iface, ai])?;
+    let goofy = ssx3_game_be::beintnetwork::call_be_get_rider_char_db_flag14(c, ai)?;
     with_rider(c, rider, |r| r.is_goofy_stance = goofy as i32);
-    gcall(c, INIT_TRACK_PATHS, [rider, 1])?;
+    crate::computer_13::call_rider_init_track_paths(c, rider, 1)?;
     let race_iface = be_interface(c, 0)?;
-    let player_iface = be_interface(c, 1)?;
+    let _player_iface = be_interface(c, 1)?;
     let ai = read_rider(c, rider, |r| r.ai_index) as u32;
-    let first_time = gcall(c, BE_FIRST_TIME_WC, [player_iface, ai])?;
+    let first_time =
+        ssx3_game_be::beintplayer::call_be_new_player_int_get_first_time_wc_flag(c, ai)?;
 
     // The drop-off: a first-time world-circuit rider at ABC1 in free ride.
     let mut dropped = false;
@@ -372,11 +334,11 @@ pub fn rider_reset(c: &mut Cpu, rider: u32) -> R<()> {
         let location = race_location(c, race_iface)?;
         if location == LOCATION_ABC1 {
             if race_byte(c, NR_GAME_MODE) as u8 == GAMEMODE_FREERIDE {
-                gcall(c, PLACE_AT_START, [rider])?;
-                gcall(c, SET_MAIN_STATE, [rider, 1])?;
-                gcall(c, SET_SUB_STATE, [rider, 4])?;
+                crate::rider::call_rider_place_at_start(c, rider)?;
+                crate::rider_main_state::call_rider_set_main_state(c, rider, 1)?;
+                crate::rider_main_state::call_rider_set_sub_state(c, rider, 4)?;
                 let metrix = read_rider(c, rider, |r| r.metrix);
-                gcall(c, METRIX_INTERRUPT_TRICK, [metrix, 0, 0])?;
+                crate::ridermetrix_4::call_interrupt_trick(c, metrix, 0, 0)?;
                 dropped = true;
             } else {
                 free_ride_counts = false;
@@ -402,17 +364,17 @@ pub fn rider_reset(c: &mut Cpu, rider: u32) -> R<()> {
             } else {
                 (1, 2)
             };
-            gcall(c, PLACE_AT_MARKER, [rider, id, kind])?;
-            gcall(c, RESET_MOTION, [rider, 0])?;
+            crate::rider_5::call_rider_place_at_marker(c, rider, id, kind)?;
+            crate::rider_5::call_rider_reset_motion(c, rider, 0)?;
         } else {
-            gcall(c, SET_MAIN_STATE, [rider, 3])?;
-            gcall(c, SET_SUB_STATE, [rider, 6])?;
+            crate::rider_main_state::call_rider_set_main_state(c, rider, 3)?;
+            crate::rider_main_state::call_rider_set_sub_state(c, rider, 6)?;
         }
     }
 
     // Off the world circuit the boost starts afresh.
     if race_byte(c, NR_GAME_PATH) != 0 {
-        gcall(c, RESET_BOOST_METER, [rider])?;
+        crate::rider_accessors::call_reset_boost_meter(c, rider)?;
     }
 
     // The timers and counters.
@@ -439,7 +401,9 @@ pub fn rider_reset(c: &mut Cpu, rider: u32) -> R<()> {
     // The reset writes the FX parts (`+0x3b0..+0xd30`) through the handler pointer.
     let fx = handler.wrapping_add(BOARD_WAKE_FX);
     let fx_len = CHEAT_FX + CheatFx::SIZE - BOARD_WAKE_FX;
-    c.lend_span(fx, fx_len, |c| gcall(c, BASE_RESET_FX, [handler]))?;
+    c.lend_span(fx, fx_len, |c| {
+        crate::computer_3::call_rider_base_reset_fx(c, handler)
+    })?;
     with_rider(c, rider, |r| {
         r.vertical_jump = 0.0;
         r.did_pop = 0;
@@ -449,7 +413,7 @@ pub fn rider_reset(c: &mut Cpu, rider: u32) -> R<()> {
         r.pissed_ai_index = -1;
         r.should_celebrate_at_finish = 1;
     });
-    gcall(c, STOP_TRANSITION, [rider])?;
+    crate::rider_12::call_rider_stop_transition(c, rider)?;
     with_rider(c, rider, |r| r.danger_level = 0);
     Ok(())
 }
@@ -586,7 +550,7 @@ pub fn rider_place(
             r.rotation = floats(quat_mul(axis_quat(unit, sin, cos), heading_rot));
         });
     }
-    gcall(c, BUILD_WORLD_MATRIX, [rider])?;
+    crate::rider_orientation::call_rider_build_world_matrix(c, rider)?;
 
     // The ground frame: the normal, the forward row flattened against it and normalised,
     // and the side.
@@ -641,7 +605,7 @@ pub fn rider_place(
     // (the yaw of the flipped stance is minus zero or minus pi). The reset may repoint the
     // controller or change the stance: both are read back after it.
     let anim = read_rider(c, rider, |r| r.rider_anim);
-    gcall(c, ANIM_RESET, [anim])?;
+    ssx3_game_animation::anim_layers::call_anim_reset(c, anim)?;
     let (anim, stance) = read_rider(c, rider, |r| (r.rider_anim, r.is_riding_fakie as u32));
     with_anim(c, anim, |a| a.is_flipped = stance as i32);
     let yaw = if stance == 0 { -zero } else { -PI };
@@ -657,20 +621,20 @@ pub fn rider_place(
     let anim = read_rider(c, rider, |r| r.rider_anim);
     fcall(c, ANIM_PLAY, DEFAULT_BLEND, &[anim, anim_id, 0])?;
     let anim = read_rider(c, rider, |r| r.rider_anim);
-    gcall(c, ANIM_SETUP, [anim, 0])?;
+    ssx3_game_animation::anim_pose::call_anim_controller_evaluate_pose(c, anim, 0)?;
     // Refresh everything that follows from the pose.
     fcall(c, TICK_ANIMATION, FpuF32::ONE, &[rider])?;
     gcall(c, UPDATE_SKELETON, [rider])?;
     let model = read_rider(c, rider, |r| r.anim_model);
-    gcall(c, BUILD_BONE_MATRICES, [model])?;
+    ssx3_game_animation::skeleton::call_build_matrices(c, model)?;
     gcall(c, UPDATE_BOUNDS, [rider, 0])?;
     let (overlap, min, max) =
         read_rider(c, rider, |r| (r.overlap_list, r.bounds_min, r.bounds_max));
     let corner = |v: [f32; 4]| [v[0], v[1], v[2]].map(FpuF32::from_f32);
     overlap_list_gather_all_box(c, overlap, corner(min), corner(max))?;
-    gcall(c, FIND_NEARBY_LIGHTS, [rider])?;
+    crate::rider_frame::call_rider_find_nearby_lights(c, rider)?;
     let ai = read_rider(c, rider, |r| r.ai_index) as u32;
-    gcall(c, RESET_RADAR_RIDER, [ai])?;
+    ssx3_game_fe::festatesmisc_5::call_race_progress_reset_rider_a(c, ai)?;
     gvcall(c, rider, R_VTABLE, VT_VIBRATION_RESET, &[])?;
 
     // A rider with a view resets its camera.
@@ -692,7 +656,7 @@ pub fn rider_place(
 /// `a1` and `a2` and the drop height is `f12`.
 fn a_rider_place(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let hold = FpuF32(c.f[12]);
+    let hold = farg(c, 0);
     let (rider, pos_ptr, dir_ptr, anim) = (arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
     // The place is often the rider's own path point (`path_pos`).
     let (pos, dir) = c.peek_at(&[pos_ptr, dir_ptr], |c| {
@@ -706,6 +670,88 @@ fn a_rider_place(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// Rider_Reset called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_reset(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0011d390;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_reset)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        if rider_reset(c, x0).is_ok() {
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// Rider_Place called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_place(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+    f0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0011d660;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_place)
+    {
+        c.f[12] = f0;
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter_f(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+        [f0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.f[12] = f0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let hold = ssx3_game_base::ps2f::FpuF32(f0);
+        let (rider, pos_ptr, dir_ptr, anim) = (x0, x1, x2, x3);
+        // The place is often the rider's own path point (`path_pos`).
+        let (pos, dir) = c.peek_at(&[pos_ptr, dir_ptr], |c| {
+            let pos = rdq(c, pos_ptr);
+            (pos, (rdf(c, dir_ptr), rdf(c, dir_ptr.wrapping_add(4))))
+        });
+        if rider_place(c, rider, pos, dir, anim, hold).is_ok() {
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0011_d390, a_rider_reset, "Rider_Reset"),
     (0x0011_d660, a_rider_place, "Rider_Place"),
@@ -714,7 +760,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, SP, elf_image};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::difftest::Portable as _;
@@ -897,7 +943,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     let v: u32 = $body;
                     disturb($c);
@@ -909,7 +955,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

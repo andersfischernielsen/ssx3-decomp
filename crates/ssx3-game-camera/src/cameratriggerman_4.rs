@@ -39,7 +39,7 @@
 //!
 
 use crate::abi::{arg, arg64, ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::cameratriggerfactory::camera_trigger_get_bounds_value;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
@@ -57,8 +57,6 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `Math_SinCos(float* sin, float* cos, float angle)` (angle in `f12`).
-const MATH_SIN_COS: u32 = 0x0031_be50;
 /// `CameraTriggerMan_Unload(man)`, `CameraTriggerMan_Parse(man, stream)`.
 const CTM_UNLOAD: u32 = 0x0016_c9b0;
 const CTM_PARSE: u32 = 0x0016_c228;
@@ -72,12 +70,6 @@ const CTM_UPDATE_TRIGGERS: u32 = 0x0016_cf48;
 const REMOVE_ALL_TRIGGERS: u32 = 0x0016_cbe0;
 /// `CameraTriggerMan_UpdateTriggersMask2(man)`.
 const CTM_UPDATE_TRIGGERS_MASK2: u32 = 0x0016_d1b8;
-/// `CameraTriggerStack_Clear(stack)`, `CameraTriggerMan_Destroy(man)`,
-/// `ActiveCameraTriggerList_Clear(list)` and `cCamera_resetChaseControllerSwitches()`.
-const STACK_CLEAR: u32 = 0x0016_d200;
-const CTM_DESTROY: u32 = 0x0016_c098;
-const ACTIVE_LIST_CLEAR: u32 = 0x0016_c628;
-const RESET_CHASE_SWITCHES: u32 = 0x0015_dc18;
 /// The manager's two trigger stacks and two active lists.
 const CTM_STACK_A: u32 = 0x1c;
 const CTM_STACK_B: u32 = 0x3c;
@@ -239,7 +231,7 @@ fn rotate_axis(c: &mut Cpu, m: &mut [V4; 4], bound: u32, angle_off: u32, axis_ad
     let angle = rdf(c, bound.wrapping_add(angle_off));
     c.f[12] = angle.0;
     let (sin, cos) = lend(c, 0x10, |c, at| -> R<(FpuF32, FpuF32)> {
-        gcall(c, MATH_SIN_COS, [at, at.wrapping_add(4)])?;
+        ssx3_game_util::math_sincos::call_sin_cos(c, at, at.wrapping_add(4), c.f[12])?;
         Ok((rdf(c, at), rdf(c, at.wrapping_add(4))))
     })?;
     let axis = [
@@ -471,13 +463,19 @@ pub fn camera_trigger_man_remove_all_triggers(c: &mut Cpu, man: u32) -> R<()> {
         }
         i = i.wrapping_add(1);
     }
-    gcall(c, STACK_CLEAR, [man.wrapping_add(CTM_STACK_A)])?;
-    gcall(c, STACK_CLEAR, [man.wrapping_add(CTM_STACK_B)])?;
-    gcall(c, CTM_DESTROY, [man])?;
-    gcall(c, ACTIVE_LIST_CLEAR, [man.wrapping_add(CTM_ACTIVE_A)])?;
-    gcall(c, ACTIVE_LIST_CLEAR, [man.wrapping_add(CTM_ACTIVE_B)])?;
+    call_camera_trigger_stack_clear(c, man.wrapping_add(CTM_STACK_A))?;
+    call_camera_trigger_stack_clear(c, man.wrapping_add(CTM_STACK_B))?;
+    crate::cameratriggerlist::call_camera_trigger_man_destroy(c, man)?;
+    crate::triggeralgorithms::call_active_camera_trigger_list_clear(
+        c,
+        man.wrapping_add(CTM_ACTIVE_A),
+    )?;
+    crate::triggeralgorithms::call_active_camera_trigger_list_clear(
+        c,
+        man.wrapping_add(CTM_ACTIVE_B),
+    )?;
     // The old body leaves the second list's address in `a0` for this argument-less callee.
-    gcall(c, RESET_CHASE_SWITCHES, [man.wrapping_add(CTM_ACTIVE_B)])?;
+    crate::camera::call_game_camera_reset_all_chase_controllers(c)?;
     Ok(())
 }
 
@@ -588,6 +586,205 @@ fn a_camera_trigger_stack_clear(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// CameraTriggerMan_UpdateTriggers called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_camera_trigger_man_update_triggers(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0016cf48;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_camera_trigger_man_update_triggers)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, ssx3_ee_rt::cpu::sx(x1), 0, 0, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = camera_trigger_man_update_triggers(c, x0, ssx3_ee_rt::cpu::sx(x1));
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// CameraTriggerStack_Clear called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_camera_trigger_stack_clear(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0016d200;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_camera_trigger_stack_clear)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        camera_trigger_stack_clear(c, x0);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// CameraTriggerMan_RemoveAllTriggers called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_camera_trigger_man_remove_all_triggers(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0016cbe0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_camera_trigger_man_remove_all_triggers)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = camera_trigger_man_remove_all_triggers(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// CameraTriggerMan_UpdateTriggersMask2 called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_camera_trigger_man_update_triggers_mask2(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0016d1b8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_camera_trigger_man_update_triggers_mask2)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [ssx3_ee_rt::cpu::sx(x0), 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = camera_trigger_man_update_triggers_mask2(c, ssx3_ee_rt::cpu::sx(x0));
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// CameraBoundObj_GetWorldPoint called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_camera_bound_obj_get_world_point(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00170d20;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_camera_bound_obj_get_world_point)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [ssx3_ee_rt::cpu::sx(x0), x1 as u64, x2 as u64, 0, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = camera_bound_obj_get_world_point(c, ssx3_ee_rt::cpu::sx(x0), x1, x2);
+        done_u64(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// CameraTriggerMan_EmptyHook called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_camera_trigger_man_empty_hook(
+    c: &mut Cpu,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0016ca10;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_camera_trigger_man_empty_hook)
+    {
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        camera_trigger_man_empty_hook();
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0017_0d20,
@@ -644,7 +841,7 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[];
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, put_vec};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
 
@@ -701,7 +898,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
@@ -709,7 +906,7 @@ mod tests {
 
             /// Hook the fakes into the override slots (once per process) and open the gate.
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

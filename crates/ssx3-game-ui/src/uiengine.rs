@@ -913,6 +913,124 @@ fn a_c_ui_group_render(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// UIFontSet_AddFont called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_uifont_set_add_font(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003984b0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_uifont_set_add_font)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let bank = x0;
+        let index = x1;
+        let name = x2;
+        let key = x3;
+        uifont_set_add_font(c, bank, index, name, key);
+        crate::abi::ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// UIEngine_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ui_engine_ctor(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00397b08;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ui_engine_ctor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [ssx3_ee_rt::cpu::sx(x0), 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let this = ssx3_ee_rt::cpu::sx(x0);
+        let r = ui_engine_ctor(c, this);
+        if let Ok(v) = r {
+            c.g[V0][0] = v;
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// UIEngine_LoadPackage called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ui_engine_load_package(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00397c40;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ui_engine_load_package)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, ssx3_ee_rt::cpu::sx(x1), 0, 0, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let this = x0;
+        let name = ssx3_ee_rt::cpu::sx(x1);
+        let r = ui_engine_load_package(c, this, name);
+        if let Ok(v) = r {
+            crate::abi::set_ret(c, v);
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0039_7b08, a_ui_engine_ctor, "UIEngine_ctor"),
     (
@@ -964,7 +1082,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1038,7 +1156,7 @@ mod tests {
         ($name:ident, $shard:ident, $gen:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 c.pc = c.g[RA][0] as u32;
             }
@@ -1049,7 +1167,7 @@ mod tests {
         ($name:ident, $shard:ident, $gen:ident, $offset:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 c.g[V0][0] = c.bus.read64(CFG + $offset);
                 c.pc = c.g[RA][0] as u32;
@@ -1070,7 +1188,7 @@ mod tests {
 
     fn fake_accept_visitor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_accept_visitor));
+            return fall_back(c);
         }
         let p = c.g[A1][0] as u32;
         let vt = c.bus.read32(p);
@@ -1096,48 +1214,20 @@ mod tests {
     void_fake!(fake_set_item_wide_string, s13, f_00399d80__generated);
 
     fn arm(c: &mut Cpu) {
-        hook(
-            0x0039_fe00,
-            fake_ui_object_load,
-            prev_cell(fake_ui_object_load),
-        );
-        hook(
-            0x0039_8380,
-            fake_texture_set_find,
-            prev_cell(fake_texture_set_find),
-        );
-        hook(0x0031_7e98, fake_mem_free, prev_cell(fake_mem_free));
-        hook(
-            0x0031_7e50,
-            fake_operator_delete,
-            prev_cell(fake_operator_delete),
-        );
-        hook(0x0039_16c0, fake_font_dtor, prev_cell(fake_font_dtor));
-        hook(
-            0x0039_79f8,
-            fake_accept_visitor,
-            prev_cell(fake_accept_visitor),
-        );
-        hook(0x0041_7828, fake_sprintf, prev_cell(fake_sprintf));
-        hook(0x003e_18c8, fake_file_load, prev_cell(fake_file_load));
-        hook(
-            0x0039_8138,
-            fake_load_textures,
-            prev_cell(fake_load_textures),
-        );
-        hook(0x003d_bca0, fake_ustr_length, prev_cell(fake_ustr_length));
-        hook(
-            0x0031_7e30,
-            fake_operator_new_ui,
-            prev_cell(fake_operator_new_ui),
-        );
-        hook(0x003d_be20, fake_ustr_copy, prev_cell(fake_ustr_copy));
-        hook(0x0019_5eb8, fake_felocale_v04, prev_cell(fake_felocale_v04));
-        hook(
-            0x0039_9d80,
-            fake_set_item_wide_string,
-            prev_cell(fake_set_item_wide_string),
-        );
+        hook(0x0039_fe00, fake_ui_object_load);
+        hook(0x0039_8380, fake_texture_set_find);
+        hook(0x0031_7e98, fake_mem_free);
+        hook(0x0031_7e50, fake_operator_delete);
+        hook(0x0039_16c0, fake_font_dtor);
+        hook(0x0039_79f8, fake_accept_visitor);
+        hook(0x0041_7828, fake_sprintf);
+        hook(0x003e_18c8, fake_file_load);
+        hook(0x0039_8138, fake_load_textures);
+        hook(0x003d_bca0, fake_ustr_length);
+        hook(0x0031_7e30, fake_operator_new_ui);
+        hook(0x003d_be20, fake_ustr_copy);
+        hook(0x0019_5eb8, fake_felocale_v04);
+        hook(0x0039_9d80, fake_set_item_wide_string);
         c.bus.write32(GATE, MAGIC);
     }
 

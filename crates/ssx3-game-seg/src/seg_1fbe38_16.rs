@@ -745,7 +745,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::difftest::{adopt_stale, hold_live};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
@@ -905,7 +905,7 @@ mod tests {
 
     fn fake_mem_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mem_alloc));
+            return fall_back(c);
         }
         let size = c.g[A0][0] as u32;
         let ptr = if size == 0xe0 {
@@ -920,7 +920,7 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_delete));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -928,7 +928,7 @@ mod tests {
 
     fn fake_add_particle(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_add_particle));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -936,7 +936,7 @@ mod tests {
 
     fn fake_particle_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_particle_ctor));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -944,7 +944,7 @@ mod tests {
 
     fn fake_collect_item(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_collect_item));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -952,7 +952,7 @@ mod tests {
 
     fn fake_deactivate_all(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_deactivate_all));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -960,7 +960,7 @@ mod tests {
 
     fn fake_event_begin(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_event_begin));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -969,21 +969,13 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0031_7d70, fake_mem_alloc, prev_cell(fake_mem_alloc));
-            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
-            hook(0x0035_5cb0, fake_add_particle, prev_cell(fake_add_particle));
-            hook(
-                0x0035_78a8,
-                fake_particle_ctor,
-                prev_cell(fake_particle_ctor),
-            );
-            hook(0x0030_b9a0, fake_collect_item, prev_cell(fake_collect_item));
-            hook(
-                0x0030_b7f8,
-                fake_deactivate_all,
-                prev_cell(fake_deactivate_all),
-            );
-            hook(0x0022_d6c8, fake_event_begin, prev_cell(fake_event_begin));
+            hook(0x0031_7d70, fake_mem_alloc);
+            hook(0x0031_7e50, fake_delete);
+            hook(0x0035_5cb0, fake_add_particle);
+            hook(0x0035_78a8, fake_particle_ctor);
+            hook(0x0030_b9a0, fake_collect_item);
+            hook(0x0030_b7f8, fake_deactivate_all);
+            hook(0x0022_d6c8, fake_event_begin);
         });
     }
 

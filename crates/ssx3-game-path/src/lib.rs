@@ -11,11 +11,12 @@ pub use ssx3_game_base::{abi, call, events, guest, ps2f};
 
 use ssx3_ee_rt::funcs::GuestFn;
 
+pub mod path_data;
 pub mod pathsys;
 
 /// Every replacement of this crate: (address, function, name).
 pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
-    [pathsys::TYPED].concat()
+    [pathsys::TYPED, path_data::TYPED].concat()
 }
 
 ssx3_game_base::test_ports!();

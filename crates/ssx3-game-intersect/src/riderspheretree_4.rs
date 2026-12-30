@@ -40,7 +40,7 @@
 //! of the negated dot product, `t2`/`t3` of the box test), and `v0` of the void functions.
 
 use crate::abi::{arg, arg64, farg, ret, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -61,10 +61,6 @@ const TREE_COLLIDE_SPHERE_TREE: u32 = 0x0032_7f18;
 const SPHERE_TREE_COLLIDE_SPHERE: u32 = 0x0032_c898;
 /// `Collide_SphereVsBoxEdges(a, b, centre*, box, box + 0x10, box + 0x40; f12 = radius)`.
 const COLLIDE_SPHERE_VS_BOX_EDGES: u32 = 0x0032_9590;
-/// `ClosestPointOnSegment(out*, a*, b*, point*)`.
-const CLOSEST_POINT_ON_SEGMENT: u32 = 0x0033_0128;
-/// `Vec3_NegDot(a*, b*)`: the negated dot product in `f0`.
-const VEC3_NEG_DOT: u32 = 0x0033_00f8;
 
 // --- Guest layouts (`devvydont-ssx3/include/intersect/worldsphere.h`). -------------------------
 
@@ -333,7 +329,7 @@ pub fn coll_sphere_hits_triangle_edges(c: &mut Cpu, this: u32, a: u32, b: u32, v
         for i in 0..3u32 {
             let from = verts.wrapping_add(16 * i);
             let to = verts.wrapping_add(16 * ((i + 1) % 3));
-            gcall(c, CLOSEST_POINT_ON_SEGMENT, [out, from, to, centre_at])?;
+            crate::riderspheretree_10::call_closest_point_on_segment(c, out, from, to, centre_at)?;
             let closest = rdq(c, out);
             let centre = rdq(c, centre_at);
             let d = vsub(centre, closest);
@@ -359,7 +355,7 @@ pub fn coll_sphere_plane_distance(
     point: u32,
     out: u32,
 ) -> R<bool> {
-    gcall(c, VEC3_NEG_DOT, [plane, point])?;
+    crate::riderspheretree_10::call_vec3_neg_dot(c, plane, point)?;
     let neg = FpuF32(c.f[0]);
     let n = rdq(c, plane);
     let centre = rdq(c, this.wrapping_add(WS_CENTER));
@@ -433,6 +429,138 @@ fn a_coll_sphere_plane_distance(c: &mut Cpu) {
     done(c, ra, r.map(u32::from));
 }
 
+/// CollSphere_HitsTriangleEdges called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_coll_sphere_hits_triangle_edges(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00330250;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_coll_sphere_hits_triangle_edges)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = coll_sphere_hits_triangle_edges(c, x0, x1, x2, x3);
+        done(c, ra, r.map(u32::from));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// CollSphere_PlaneDistance called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_coll_sphere_plane_distance(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00330360;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_coll_sphere_plane_distance)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = coll_sphere_plane_distance(c, x0, x1, x2, x3);
+        done(c, ra, r.map(u32::from));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// CollSphere_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_coll_sphere_ctor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    f0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0032fb48;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_coll_sphere_ctor)
+    {
+        c.f[12] = f0;
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter_f(
+        AT,
+        [
+            ssx3_ee_rt::cpu::sx(x0),
+            x1 as u64,
+            ssx3_ee_rt::cpu::sx(x2),
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+        [f0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.f[12] = f0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = coll_sphere_ctor(
+            c,
+            ssx3_ee_rt::cpu::sx(x0),
+            x1,
+            ssx3_ee_rt::cpu::sx(x2),
+            ssx3_game_base::ps2f::FpuF32(f0),
+        );
+        c.g[V0][0] = v;
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0032_fa30,
@@ -478,7 +606,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, fall_back_from, hook};
     use crate::difftest::{DATA, Rng, fill, put_vec};
 
     const SEEDS: u32 = 300;
@@ -620,7 +748,7 @@ mod tests {
     /// previous occupant: both sides call the same one, and a replay has no generated body).
     fn fake_closest(c: &mut Cpu) {
         if enter(c, &[A0, A1, A2, A3]).is_some() {
-            fall_back(c, prev_cell(gate_closest));
+            fall_back_from(c, gate_closest);
         }
     }
 
@@ -628,7 +756,7 @@ mod tests {
     /// (its port, as above).
     fn fake_neg_dot(c: &mut Cpu) {
         if enter(c, &[A0, A1]).is_some() {
-            fall_back(c, prev_cell(gate_neg_dot));
+            fall_back_from(c, gate_neg_dot);
         }
     }
 
@@ -637,7 +765,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     let f: fn(&mut Cpu) = $body;
                     f(c)
@@ -647,7 +775,7 @@ mod tests {
             // Hook the fakes into the override slots (once per process) and open the gate for
             // this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

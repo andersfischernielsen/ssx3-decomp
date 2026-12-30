@@ -618,7 +618,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
     use crate::difftest::{maybe_stale, store32};
@@ -904,7 +904,7 @@ mod tests {
         ($name:ident $shard:ident $slot:ident $gen:ident |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name));
+                    return fall_back($c);
                 }
                 $body
             }
@@ -953,20 +953,12 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
-            hook(
-                0x0035_9f88,
-                fake_multispline_ctor,
-                prev_cell(fake_multispline_ctor),
-            );
-            hook(
-                0x0035_54b0,
-                fake_set_transform,
-                prev_cell(fake_set_transform),
-            );
-            hook(0x0035_81b8, fake_mp_add, prev_cell(fake_mp_add));
-            hook(0x0035_81f0, fake_mp_remove, prev_cell(fake_mp_remove));
-            hook(0x002d_1cf0, fake_ava_matrix, prev_cell(fake_ava_matrix));
+            hook(0x0031_7d70, fake_alloc);
+            hook(0x0035_9f88, fake_multispline_ctor);
+            hook(0x0035_54b0, fake_set_transform);
+            hook(0x0035_81b8, fake_mp_add);
+            hook(0x0035_81f0, fake_mp_remove);
+            hook(0x002d_1cf0, fake_ava_matrix);
         });
         c.bus.write32(GATE, MAGIC);
     }

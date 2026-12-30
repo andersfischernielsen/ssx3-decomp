@@ -779,7 +779,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::Cpu;
@@ -847,7 +847,7 @@ mod tests {
         ($name:ident, $module:ident, $generated:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 c.g[V0][0] = 0;
                 c.pc = c.g[RA][0] as u32;
@@ -867,7 +867,7 @@ mod tests {
     fn fake_group_reset(c: &mut Cpu) {
         use crate::debouncenode::crowd_man3d_group_reset;
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_group_reset));
+            return fall_back(c);
         }
         let this = c.g[A0][0] as u32;
         crowd_man3d_group_reset(c, this);
@@ -879,7 +879,7 @@ mod tests {
 
     fn fake_world_get_instance(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_world_get_instance));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG_WORLD_RET);
         c.pc = c.g[RA][0] as u32;
@@ -887,7 +887,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_alloc));
+            return fall_back(c);
         }
         let idx = c.bus.read32(CFG_ALLOC_IDX);
         c.bus.write32(CFG_ALLOC_IDX, idx.wrapping_add(1));
@@ -901,7 +901,7 @@ mod tests {
 
     fn fake_world_obj_ctor_2(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_world_obj_ctor_2));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG_CTOR_RET);
         c.pc = c.g[RA][0] as u32;
@@ -922,50 +922,18 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x002d_1bd8,
-                fake_world_get_instance,
-                prev_cell(fake_world_get_instance),
-            );
-            hook(0x0031_7e30, fake_alloc, prev_cell(fake_alloc));
-            hook(0x0031_7e98, fake_ea_mem_free, prev_cell(fake_ea_mem_free));
-            hook(0x0034_42e0, fake_group_reset, prev_cell(fake_group_reset));
-            hook(
-                0x0034_4730,
-                fake_set_mesh_frame,
-                prev_cell(fake_set_mesh_frame),
-            );
-            hook(
-                0x0034_4800,
-                fake_group_free_meshes,
-                prev_cell(fake_group_free_meshes),
-            );
-            hook(
-                0x0034_4aa0,
-                fake_build_matrices,
-                prev_cell(fake_build_matrices),
-            );
-            hook(
-                0x0034_fb90,
-                fake_world_obj_ctor_2,
-                prev_cell(fake_world_obj_ctor_2),
-            );
-            hook(
-                0x0035_1398,
-                fake_intersect_set_source,
-                prev_cell(fake_intersect_set_source),
-            );
-            hook(
-                0x0035_13d0,
-                fake_intersect_clear,
-                prev_cell(fake_intersect_clear),
-            );
-            hook(
-                0x0036_12c0,
-                fake_intersect_reset_matrix,
-                prev_cell(fake_intersect_reset_matrix),
-            );
-            hook(0x003e_6448, fake_mem_fill, prev_cell(fake_mem_fill));
+            hook(0x002d_1bd8, fake_world_get_instance);
+            hook(0x0031_7e30, fake_alloc);
+            hook(0x0031_7e98, fake_ea_mem_free);
+            hook(0x0034_42e0, fake_group_reset);
+            hook(0x0034_4730, fake_set_mesh_frame);
+            hook(0x0034_4800, fake_group_free_meshes);
+            hook(0x0034_4aa0, fake_build_matrices);
+            hook(0x0034_fb90, fake_world_obj_ctor_2);
+            hook(0x0035_1398, fake_intersect_set_source);
+            hook(0x0035_13d0, fake_intersect_clear);
+            hook(0x0036_12c0, fake_intersect_reset_matrix);
+            hook(0x003e_6448, fake_mem_fill);
         });
         c.bus.write32(GATE, MAGIC);
     }

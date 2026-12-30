@@ -29,6 +29,9 @@
 //! for callees that do not read them. `f12` is left as the old bodies leave it at each call
 //! (untouched unless they set it). Kernel services: none.
 
+/// `PadDevice_StopActuators(pad)`.
+/// `RiderSphereTree_UpdateFromBones(tree)`.
+const SPHERE_TREE_UPDATE: u32 = 0x0032_9ae0;
 use crate::abi::{arg, arg64, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
@@ -56,8 +59,6 @@ type R<T> = Result<T, Unwound>;
 
 /// `PadDevice_StopActuators(pad)`.
 const PAD_STOP_ACTUATORS: u32 = 0x0032_6cf0;
-/// `RiderSphereTree_UpdateFromBones(tree)`.
-const SPHERE_TREE_UPDATE: u32 = 0x0032_9ae0;
 /// `Rider_IsOnGround(rider)`.
 const RIDER_IS_ON_GROUND: u32 = 0x0012_31a8;
 /// `RiderBase_SaveState(player, stream)`.
@@ -72,23 +73,7 @@ const BE_GET_ATTRIB2_FACTOR: u32 = 0x0014_9690;
 const BE_GET_RIDER_CHAR_ID: u32 = 0x0014_7398;
 const BE_GET_ALT_CHARACTER: u32 = 0x0014_7410;
 const BE_GET_VIBRATION: u32 = 0x0014_74e8;
-/// `Rider_BuildWorldMatrix(rider)`, `Rider_ToggleStance(rider)`,
-/// `AirPredictor_Prime(predictor, position, ground)` (`f12` = time).
-const RIDER_BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
-const RIDER_TOGGLE_STANCE: u32 = 0x0011_5168;
-const AIR_PREDICTOR_PRIME: u32 = 0x0011_35b8;
-/// `AnimController_RotateRoots(ctrl)` (`f12` = angle), `Math_SinCos(&sin, &cos)` (`f12` = angle).
-const ANIM_ROTATE_ROOTS: u32 = 0x0031_1b48;
 const MATH_SIN_COS: u32 = 0x0031_be50;
-/// `Rider_GetHipsPosition(out, rider)`.
-const RIDER_GET_HIPS_POSITION: u32 = 0x0011_ff48;
-/// The irradiance library and the world painter (`Irradiance_Clear` 0x389260 and `Vec3_AddTo`
-/// 0x389558 are typed here: the clear and the ambient add).
-const WORLD_PAINTER_GET_VIEW_IRRADIANCE: u32 = 0x002e_dfb8;
-const WORLD_PAINTER_GET_LIGHTING30: u32 = 0x002e_efa8;
-const IRRADIANCE_ADD_CAMERA_RELATIVE_LIGHT: u32 = 0x0038_9cb8;
-const IRRADIANCE_ADD_DYNAMIC_LIGHT: u32 = 0x0038_a6a8;
-const IRRADIANCE_ADD_DIRECTIONAL: u32 = 0x0038_9520;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -227,7 +212,9 @@ fn ai_index(c: &mut Cpu, rider: u32) -> R<u32> {
 
 /// `BELibrary_GetInterface(BELibrary_GetInstance(), id)`.
 fn be_interface(c: &mut Cpu, id: u32) -> R<u32> {
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let lib = gcall(c, BE_GET_INSTANCE, [0u32; 0])?;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     gcall(c, BE_GET_INTERFACE, [lib, id])
 }
 
@@ -311,6 +298,7 @@ fn a_player_apply_rumble(c: &mut Cpu) {
 /// on unchanged, and so does the result.
 pub fn rider_update_sphere_tree(c: &mut Cpu, args: [u32; 4]) -> R<u32> {
     let tree = read_rider(c, args[0], |r| r.sphere_tree);
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     gcall(c, SPHERE_TREE_UPDATE, [tree, args[1], args[2], args[3]])
 }
 
@@ -448,28 +436,17 @@ pub fn rider_try_air_reverse(c: &mut Cpu, rider: u32) -> R<bool> {
 
     // The registers the old body leaves for its callees: `a1` the bone table, `a2` 0x12, `a3`
     // the low word of the up quadword.
-    let extra = [bones, SURFACE_OWN_PLANE, up[0].0];
-    gcall(
-        c,
-        RIDER_BUILD_WORLD_MATRIX,
-        [rider, extra[0], extra[1], extra[2]],
-    )?;
-    gcall(
-        c,
-        RIDER_TOGGLE_STANCE,
-        [rider, extra[0], extra[1], extra[2]],
-    )?;
+    let _extra = [bones, SURFACE_OWN_PLANE, up[0].0];
+    crate::rider_orientation::call_rider_build_world_matrix(c, rider)?;
+    call_rider_toggle_stance(c, rider)?;
     let pred = read_rider(c, rider, |r| r.air_predictor);
     c.f[12] = lit(c, LIT_PRIME_TIME).0;
-    gcall(
+    crate::airpredictor::call_air_predictor_prime(
         c,
-        AIR_PREDICTOR_PRIME,
-        [
-            pred,
-            rider.wrapping_add(R_POS),
-            rider.wrapping_add(R_GROUND),
-            extra[2],
-        ],
+        pred,
+        rider.wrapping_add(R_POS),
+        rider.wrapping_add(R_GROUND),
+        c.f[12],
     )?;
     Ok(true)
 }
@@ -491,6 +468,7 @@ fn a_rider_try_air_reverse(c: &mut Cpu) {
 pub fn rider_get_trick_skill_factor(c: &mut Cpu, rider: u32) -> R<FpuF32> {
     let iface = be_interface(c, 3)?;
     let (ai, stats) = read_rider(c, rider, |r| (r.ai_index as u32, r.stats_index as u32));
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     gcall(c, BE_GET_ATTRIB2_FACTOR, [iface, ai, stats])?;
     let attrib = FpuF32(c.f[0]);
     let scale = lit(c, 0x7960);
@@ -544,6 +522,7 @@ pub fn player_update_rumble(c: &mut Cpu, player: u32) -> R<()> {
     let delta = c.lh(vt.wrapping_add(AI_INDEX_SLOT * 8)) as u32;
     let method = rd32(c, vt.wrapping_add(AI_INDEX_SLOT * 8 + 4));
     let pad_id = gcall(c, method, [base.wrapping_add(delta), delta])?;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let vibration = gcall(c, BE_GET_VIBRATION, [iface, pad_id])? != 0;
     let world = gp_word(c, GP_WORLD);
     let mut flag = 0u32;
@@ -588,7 +567,7 @@ pub fn rider_toggle_stance(c: &mut Cpu, rider: u32) -> R<()> {
     c.f[12] = lit(c, LIT_PI).0;
     let (flag, ctrl) = read_rider(c, rider, |r| (r.is_riding_fakie as u32 ^ 1, r.rider_anim));
     with_rider(c, rider, |r| r.is_riding_fakie = flag as i32);
-    gcall(c, ANIM_ROTATE_ROOTS, [ctrl])?;
+    ssx3_game_animation::root_rotation::call_rotate_roots(c, ctrl, c.f[12])?;
 
     // The root transform.
     let (switch, ctrl) = read_rider(c, rider, |r| (r.is_riding_fakie != 0, r.rider_anim));
@@ -646,6 +625,7 @@ fn a_rider_toggle_stance(c: &mut Cpu) {
 pub fn rider_get_character(c: &mut Cpu, rider: u32) -> R<u32> {
     let iface = be_interface(c, 1)?;
     let ai = read_rider(c, rider, |r| r.ai_index as u32);
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     gcall(c, BE_GET_RIDER_CHAR_ID, [iface, ai])
 }
 
@@ -654,6 +634,7 @@ pub fn rider_get_character(c: &mut Cpu, rider: u32) -> R<u32> {
 pub fn rider_get_player_character_info(c: &mut Cpu, rider: u32) -> R<u32> {
     let iface = be_interface(c, 1)?;
     let ai = read_rider(c, rider, |r| r.ai_index as u32);
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     gcall(c, BE_GET_ALT_CHARACTER, [iface, ai])
 }
 
@@ -710,22 +691,25 @@ pub fn rider_build_light_set(c: &mut Cpu, rider: u32) -> R<()> {
     let set_at = rider.wrapping_add(PLAYER_IRRADIANCE);
     with_irradiance(c, set_at, |s| s.vectors = [[0.0; 4]; 10]);
     let index = ai_index(c, rider)?;
-    let view = gcall(c, WORLD_PAINTER_GET_VIEW_IRRADIANCE, [index])?;
+    let view = ssx3_game_visualfx::lensfx::call_world_painter_get_view_irradiance(c, index)?;
     // The view's set (typed once the view queries adopt it), copied quadword by quadword.
     let set = read_irradiance(c, view & !15, |s| s.qwords());
     with_irradiance(c, set_at, |s| s.set_qwords(&set));
 
     // The hips quadword, filled by the callee and handed to the two light adds.
     lend(c, 0x10, |c, hips| {
-        gcall(c, RIDER_GET_HIPS_POSITION, [hips, rider])?;
+        crate::rider_accessors::call_get_hips_position(c, hips, rider)?;
         let index = ai_index(c, rider)?;
-        gcall(c, WORLD_PAINTER_GET_LIGHTING30, [index])?;
-        c.f[12] = c.f[0];
-        gcall(c, IRRADIANCE_ADD_CAMERA_RELATIVE_LIGHT, [set_at, hips])?;
+        ssx3_game_visualfx::angerfx_2::call_get_lighting30(c, index)?;
+        ssx3_game_render::particle_7::call_irradiance_add_camera_relative_light(
+            c, set_at, hips, c.f[0],
+        )?;
         for i in 0..8u32 {
             let light = read_rider(c, rider, |r| r.active_lights[i as usize]);
             if light != 0 {
-                gcall(c, IRRADIANCE_ADD_DYNAMIC_LIGHT, [set_at, hips, light])?;
+                ssx3_game_render::particle_7::call_irradiance_add_dynamic_light(
+                    c, set_at, hips, light,
+                )?;
             }
         }
         Ok(())
@@ -757,7 +741,9 @@ pub fn rider_build_light_set(c: &mut Cpu, rider: u32) -> R<()> {
                 for (k, w) in (0u32..).zip(dir) {
                     wr32(c, dir_at.wrapping_add(4 * k), w);
                 }
-                gcall(c, IRRADIANCE_ADD_DIRECTIONAL, [set_at, dir_at, colour_at])
+                ssx3_game_render::irradiance_samples::call_add_directional(
+                    c, set_at, dir_at, colour_at,
+                )
             })?;
             i += 1;
             if (i as i32) >= count(c) {
@@ -795,6 +781,143 @@ fn a_player_save_state(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// Rider_GetCharacter called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_get_character(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00123128;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_get_character)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        if rider_get_character(c, x0).is_ok() {
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// Rider_GetTrickSkillFactor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_get_trick_skill_factor(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00120038;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_get_trick_skill_factor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        if let Ok(f) = rider_get_trick_skill_factor(c, x0) {
+            c.f[0] = f.0;
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// Rider_GetPlayerCharacterInfo called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_get_player_character_info(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00123168;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_get_player_character_info)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        if rider_get_player_character_info(c, x0).is_ok() {
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// Rider_ToggleStance called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_toggle_stance(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00115168;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_toggle_stance)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        if rider_toggle_stance(c, x0).is_ok() {
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0012_5b18, a_player_apply_rumble, "Player_ApplyRumble"),
     (
@@ -839,7 +962,7 @@ mod tests {
     const CH_SCALE_Y: u32 = 0x144;
     const CH_SCALE_Z: u32 = 0x148;
     const CH_SCALE_W: u32 = 0x14c;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, SP, adopt_stale, elf_image};
     use ssx3_game_base::lighting::{Irradiance, PlayerLights};
     use ssx3_game_base::replay::adopt_replay;
@@ -957,7 +1080,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     let v: u32 = $body;
                     $c.g[V0][0] = sx(v);
@@ -968,7 +1091,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

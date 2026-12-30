@@ -286,7 +286,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, T2, T3, T9, V0, V1};
     use ssx3_ee_rt::cpu::sx;
@@ -368,7 +368,7 @@ mod tests {
 
     fn fake_operator_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_operator_delete));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         // The callee overwrites the singleton slot after the body loaded it; the body must clear
@@ -385,11 +385,7 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x0031_7e50,
-                fake_operator_delete,
-                prev_cell(fake_operator_delete),
-            );
+            hook(0x0031_7e50, fake_operator_delete);
         });
         c.bus.write32(GATE, MAGIC);
     }

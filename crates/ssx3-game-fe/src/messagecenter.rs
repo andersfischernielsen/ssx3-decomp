@@ -847,6 +847,43 @@ flow_adapter!(created_adapter, |c: &mut Cpu| {
     on_widget_created(c, this, widget, globals)
 });
 
+/// FE_FormatMoney called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_format_adapter(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00198af0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(format_adapter)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [ssx3_ee_rt::cpu::sx(x0), 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        if let Ok(result) = (|c: &mut Cpu| {
+            let amount = ssx3_ee_rt::cpu::sx(x0);
+            format_money(c, amount)
+        })(c)
+        {
+            c.g[V0][0] = result;
+            c.g[RA][0] = ra;
+            abi::ret(c);
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0019_79d8,
@@ -927,7 +964,6 @@ mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
-    use std::sync::atomic::AtomicUsize;
 
     const GATE: u32 = DATA + 0x3f160;
     const MAGIC: u32 = 0x6e13_0007;
@@ -1107,7 +1143,7 @@ mod tests {
             // The real producer, not a configurable fake clobber policy,
             // determines which lanes reach the playlist/music continuation:
             // its port.
-            fakes::fall_back(c, &P_AUDIO);
+            fakes::fall_back(c);
             if index == c.bus.read32(UNWIND_AT) {
                 c.pc = 0xdead_0000 | index << 4;
             }
@@ -1326,16 +1362,15 @@ mod tests {
     macro_rules! fake_targets {
         ($(($name:ident, $previous:ident, $generated:path, $slot:path, $target:expr)),* $(,)?) => {
             $(
-                static $previous: AtomicUsize = AtomicUsize::new(0);
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, &$previous);
+                        return fakes::fall_back(c);
                     }
                     fake(c, $target);
                 }
             )*
             fn install_fakes() {
-                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $name, &$previous);)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $name);)*
             }
         };
     }

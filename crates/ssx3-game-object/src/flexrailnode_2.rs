@@ -577,7 +577,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
@@ -636,7 +636,7 @@ mod tests {
 
     fn fake_world_get_flag_manager(c: &mut Cpu) {
         if !gated_fake_generated(c) {
-            return fall_back(c, prev_cell(fake_world_get_flag_manager));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG_MGR);
         c.pc = c.g[RA][0] as u32;
@@ -644,7 +644,7 @@ mod tests {
 
     fn fake_flag_manager_remove_flag(c: &mut Cpu) {
         if !gated_fake_generated(c) {
-            return fall_back(c, prev_cell(fake_flag_manager_remove_flag));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -652,7 +652,7 @@ mod tests {
 
     fn fake_world_obj_dtor(c: &mut Cpu) {
         if !gated_fake_generated(c) {
-            return fall_back(c, prev_cell(fake_world_obj_dtor));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -660,7 +660,7 @@ mod tests {
 
     fn fake_world_obj_save(c: &mut Cpu) {
         if !gated_fake_generated(c) {
-            return fall_back(c, prev_cell(fake_world_obj_save));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -668,7 +668,7 @@ mod tests {
 
     fn fake_build_mesh(c: &mut Cpu) {
         if !gated_fake_generated(c) {
-            return fall_back(c, prev_cell(fake_build_mesh));
+            return fall_back(c);
         }
         if c.bus.read32(CFG_MUT_FLAG) != 0 {
             let this = c.g[A0][0] as u32;
@@ -685,7 +685,7 @@ mod tests {
 
     fn fake_world_instance(c: &mut Cpu) {
         if !gated_fake_generated(c) {
-            return fall_back(c, prev_cell(fake_world_instance));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG_WORLD);
         c.pc = c.g[RA][0] as u32;
@@ -693,7 +693,7 @@ mod tests {
 
     fn fake_seconds_per_tick(c: &mut Cpu) {
         if !gated_fake_generated(c) {
-            return fall_back(c, prev_cell(fake_seconds_per_tick));
+            return fall_back(c);
         }
         c.f[0] = c.bus.read32(CFG_DT);
         c.pc = c.g[RA][0] as u32;
@@ -701,7 +701,7 @@ mod tests {
 
     fn fake_reset_pos(c: &mut Cpu) {
         if !gated_fake_generated(c) {
-            return fall_back(c, prev_cell(fake_reset_pos));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -717,7 +717,7 @@ mod tests {
 
     fn fake_mem_alloc(c: &mut Cpu) {
         if !gated_fake_generated(c) {
-            return fall_back(c, prev_cell(fake_mem_alloc));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, MEM_ALLOC, ra);
@@ -726,7 +726,7 @@ mod tests {
 
     fn fake_world_get_nash(c: &mut Cpu) {
         if !gated_fake_generated(c) {
-            return fall_back(c, prev_cell(fake_world_get_nash));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, WORLD_GET_NASH, ra);
@@ -738,7 +738,7 @@ mod tests {
     /// typed side computes the key in Rust).
     fn fake_spatial_key(c: &mut Cpu) {
         if !gated_fake_generated(c) {
-            return fall_back(c, prev_cell(fake_spatial_key));
+            return fall_back(c);
         }
         fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
     }
@@ -746,7 +746,7 @@ mod tests {
     /// `SpatialHash_Insert`: journals the key record it was handed (a3) outside the stack window.
     fn fake_hash_insert(c: &mut Cpu) {
         if !gated_fake_generated(c) {
-            return fall_back(c, prev_cell(fake_hash_insert));
+            return fall_back(c);
         }
         let key = c.g[A3][0] as u32;
         for i in 0..4u32 {
@@ -760,46 +760,18 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x002d_1cb0,
-                fake_world_get_flag_manager,
-                prev_cell(fake_world_get_flag_manager),
-            );
-            hook(
-                0x0034_c600,
-                fake_flag_manager_remove_flag,
-                prev_cell(fake_flag_manager_remove_flag),
-            );
-            hook(
-                0x0034_fbf0,
-                fake_world_obj_dtor,
-                prev_cell(fake_world_obj_dtor),
-            );
-            hook(
-                0x0034_fe90,
-                fake_world_obj_save,
-                prev_cell(fake_world_obj_save),
-            );
-            hook(0x0034_b228, fake_build_mesh, prev_cell(fake_build_mesh));
-            hook(
-                0x002d_1bd8,
-                fake_world_instance,
-                prev_cell(fake_world_instance),
-            );
-            hook(
-                0x002d_1c70,
-                fake_seconds_per_tick,
-                prev_cell(fake_seconds_per_tick),
-            );
-            hook(0x0034_9220, fake_reset_pos, prev_cell(fake_reset_pos));
-            hook(0x0031_7d70, fake_mem_alloc, prev_cell(fake_mem_alloc));
-            hook(
-                0x002d_1be0,
-                fake_world_get_nash,
-                prev_cell(fake_world_get_nash),
-            );
-            hook(0x0032_8f28, fake_spatial_key, prev_cell(fake_spatial_key));
-            hook(0x0032_8c20, fake_hash_insert, prev_cell(fake_hash_insert));
+            hook(0x002d_1cb0, fake_world_get_flag_manager);
+            hook(0x0034_c600, fake_flag_manager_remove_flag);
+            hook(0x0034_fbf0, fake_world_obj_dtor);
+            hook(0x0034_fe90, fake_world_obj_save);
+            hook(0x0034_b228, fake_build_mesh);
+            hook(0x002d_1bd8, fake_world_instance);
+            hook(0x002d_1c70, fake_seconds_per_tick);
+            hook(0x0034_9220, fake_reset_pos);
+            hook(0x0031_7d70, fake_mem_alloc);
+            hook(0x002d_1be0, fake_world_get_nash);
+            hook(0x0032_8f28, fake_spatial_key);
+            hook(0x0032_8c20, fake_hash_insert);
         });
         c.bus.write32(GATE, MAGIC);
     }

@@ -69,6 +69,7 @@ const RIDER_PLAY_BUMP_ANIM: u32 = 0x0010_8388;
 /// `ComputerActorRider_RollSkipTricks` (`0x0010_c1d0`).
 const ROLL_SKIP_TRICKS: u32 = 0x0010_c1d0;
 /// `EA_MemCopy` (`0x003e_6574`).
+#[cfg(test)]
 const MEM_COPY: u32 = 0x003e_6574;
 /// `WorldObjFactory_AttachModifier` / `checkActiveNode` (`0x002f_ae38`).
 const ATTACH_MODIFIER: u32 = 0x002f_ae38;
@@ -761,7 +762,7 @@ pub fn world_obj_factory_anim_object(
     // The old EA_MemCopy call is kept, into a lent block; its destination is not read back (the
     // block words come from the defaults source in guest RAM).
     lend(c, WOFA_BLOCK_BYTES, |c, block| {
-        gcall(c, MEM_COPY, [block, WOFA_DEFAULTS, WOFA_BLOCK_BYTES])
+        ssx3_game_libc::mem::call_ea_mem_copy(c, block, WOFA_DEFAULTS, WOFA_BLOCK_BYTES)
     })?;
 
     let mut block = [0u32; WOFA_BLOCK_WORDS];
@@ -822,6 +823,113 @@ fn a_world_obj_factory_anim_object(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// ComputerActorRider_PlanAirTricks called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_computer_actor_rider_plan_air_tricks(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+    x4: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0010bfa8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_computer_actor_rider_plan_air_tricks)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3, x4]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            ssx3_ee_rt::cpu::sx(x2),
+            ssx3_ee_rt::cpu::sx(x3),
+            ssx3_ee_rt::cpu::sx(x4),
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::T0][0] = ssx3_ee_rt::cpu::sx(x4);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = computer_actor_rider_plan_air_tricks(
+            c,
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            ssx3_ee_rt::cpu::sx(x2),
+            ssx3_ee_rt::cpu::sx(x3),
+            ssx3_ee_rt::cpu::sx(x4),
+        );
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// Rider_HandleImpact called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_handle_impact(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00105d98;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_handle_impact)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            ssx3_ee_rt::cpu::sx(x2),
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = rider_handle_impact(
+            c,
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            ssx3_ee_rt::cpu::sx(x2),
+        );
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0010_5d98, a_rider_handle_impact, "Rider_HandleImpact"),
     (
@@ -845,7 +953,7 @@ mod tests {
     /// `GameModule.surf_prop_cache`.
     const GAME_SURFACES: u32 = 0x44;
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, fill, maybe_stale};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, V0};
@@ -969,7 +1077,7 @@ mod tests {
 
     fn fake_get_sub_state(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_get_sub_state));
+            return fall_back(c);
         }
         journal64(c, T1_JOURNAL + J_SUB_A0, c.g[A0][0]);
         let v = c.bus.read64(T1_CFG_SUB);
@@ -981,7 +1089,7 @@ mod tests {
 
     fn fake_get_main_state(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_get_main_state));
+            return fall_back(c);
         }
         journal64(c, T1_JOURNAL + J_MAIN_A0, c.g[A0][0]);
         let v = c.bus.read64(T1_CFG_MAIN);
@@ -993,7 +1101,7 @@ mod tests {
 
     fn fake_check_reset_path(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_check_reset_path));
+            return fall_back(c);
         }
         journal64(c, T1_JOURNAL + J_RESET_A0, c.g[A0][0]);
         journal64(c, T1_JOURNAL + J_RESET_A1, c.g[A1][0]);
@@ -1006,7 +1114,7 @@ mod tests {
 
     fn fake_pulse_rumble(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_pulse_rumble));
+            return fall_back(c);
         }
         journal64(c, T1_JOURNAL + J_PULSE_A0, c.g[A0][0]);
         journal32(c, T1_JOURNAL + J_PULSE_F12, c.f[12]);
@@ -1018,7 +1126,7 @@ mod tests {
 
     fn fake_get_position(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_get_position));
+            return fall_back(c);
         }
         journal64(c, T1_JOURNAL + J_POS_A0, c.g[A0][0]);
         let v = c.bus.read64(T1_CFG_POS);
@@ -1030,7 +1138,7 @@ mod tests {
 
     fn fake_get_velocity(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_get_velocity));
+            return fall_back(c);
         }
         journal64(c, T1_JOURNAL + J_VEL_A0, c.g[A0][0]);
         let v = c.bus.read64(T1_CFG_VEL);
@@ -1042,7 +1150,7 @@ mod tests {
 
     fn fake_air_predictor_prime(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_air_predictor_prime));
+            return fall_back(c);
         }
         journal64(c, T1_JOURNAL + J_AIR_A0, c.g[A0][0]);
         journal64(c, T1_JOURNAL + J_AIR_A1, c.g[A1][0]);
@@ -1056,7 +1164,7 @@ mod tests {
 
     fn fake_anim_layer(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_anim_layer));
+            return fall_back(c);
         }
         journal64(c, T1_JOURNAL + J_ANIM_A0, c.g[A0][0]);
         journal64(c, T1_JOURNAL + J_ANIM_A1, c.g[A1][0]);
@@ -1069,7 +1177,7 @@ mod tests {
 
     fn fake_start_wipeout(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_start_wipeout));
+            return fall_back(c);
         }
         journal64(c, T1_JOURNAL + J_WIPE_A0, c.g[A0][0]);
         journal64(c, T1_JOURNAL + J_WIPE_A1, c.g[A1][0]);
@@ -1085,7 +1193,7 @@ mod tests {
 
     fn fake_play_bump_anim(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_play_bump_anim));
+            return fall_back(c);
         }
         journal64(c, T1_JOURNAL + J_BUMP_A0, c.g[A0][0]);
         journal64(c, T1_JOURNAL + J_BUMP_A1, c.g[A1][0]);
@@ -1101,7 +1209,7 @@ mod tests {
     /// fixture's eight-word full-64 table.
     fn fake_rand_next_game(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_rand_next_game));
+            return fall_back(c);
         }
         let n = c.bus.read32(RAND_CTR);
         c.bus.write32(RAND_CTR, n.wrapping_add(1));
@@ -1122,7 +1230,7 @@ mod tests {
 
     fn fake_roll_skip_tricks(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_roll_skip_tricks));
+            return fall_back(c);
         }
         journal64(c, T2_JOURNAL, c.g[A0][0]);
         journal32(c, T2_JOURNAL + 8, c.f[12]);
@@ -1172,7 +1280,7 @@ mod tests {
 
     fn fake_mem_copy(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_mem_copy));
+            return fall_back(c);
         }
         let dst = c.g[A0][0] as u32;
         let src = c.g[A1][0] as u32;
@@ -1192,7 +1300,7 @@ mod tests {
 
     fn fake_attach_modifier(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_attach_modifier));
+            return fall_back(c);
         }
         journal64(c, T3_JOURNAL + J3_ATTACH, c.g[A0][0]);
         journal64(c, T3_JOURNAL + J3_ATTACH + 8, c.g[A1][0]);
@@ -1213,7 +1321,7 @@ mod tests {
 
     fn fake_alloc_named(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_alloc_named));
+            return fall_back(c);
         }
         journal64(c, T3_JOURNAL + J3_ALLOC, c.g[A0][0]);
         journal64(c, T3_JOURNAL + J3_ALLOC + 8, c.g[A1][0]);
@@ -1228,7 +1336,7 @@ mod tests {
 
     fn fake_anim_ctor(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_anim_ctor));
+            return fall_back(c);
         }
         journal64(c, T3_JOURNAL + J3_CTOR, c.g[A0][0]);
         journal64(c, T3_JOURNAL + J3_CTOR + 8, c.g[A1][0]);
@@ -1251,58 +1359,22 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x0011_fee8,
-                fake_get_sub_state,
-                prev_cell(fake_get_sub_state),
-            );
-            hook(
-                0x0011_fe98,
-                fake_get_main_state,
-                prev_cell(fake_get_main_state),
-            );
-            hook(
-                0x0011_6120,
-                fake_check_reset_path,
-                prev_cell(fake_check_reset_path),
-            );
-            hook(
-                0x0011_35b8,
-                fake_air_predictor_prime,
-                prev_cell(fake_air_predictor_prime),
-            );
-            hook(
-                0x0010_eb30,
-                fake_start_wipeout,
-                prev_cell(fake_start_wipeout),
-            );
-            hook(
-                0x0010_8388,
-                fake_play_bump_anim,
-                prev_cell(fake_play_bump_anim),
-            );
-            hook(
-                0x0010_c1d0,
-                fake_roll_skip_tricks,
-                prev_cell(fake_roll_skip_tricks),
-            );
-            hook(0x0014_0c70, fake_pulse_rumble, prev_cell(fake_pulse_rumble));
-            hook(0x0014_08f0, fake_get_position, prev_cell(fake_get_position));
-            hook(0x0014_0910, fake_get_velocity, prev_cell(fake_get_velocity));
-            hook(0x0031_1ae8, fake_anim_layer, prev_cell(fake_anim_layer));
-            hook(
-                0x0031_7810,
-                fake_rand_next_game,
-                prev_cell(fake_rand_next_game),
-            );
-            hook(
-                0x002f_ae38,
-                fake_attach_modifier,
-                prev_cell(fake_attach_modifier),
-            );
-            hook(0x0031_7d70, fake_alloc_named, prev_cell(fake_alloc_named));
-            hook(0x0034_1aa0, fake_anim_ctor, prev_cell(fake_anim_ctor));
-            hook(0x003e_6574, fake_mem_copy, prev_cell(fake_mem_copy));
+            hook(0x0011_fee8, fake_get_sub_state);
+            hook(0x0011_fe98, fake_get_main_state);
+            hook(0x0011_6120, fake_check_reset_path);
+            hook(0x0011_35b8, fake_air_predictor_prime);
+            hook(0x0010_eb30, fake_start_wipeout);
+            hook(0x0010_8388, fake_play_bump_anim);
+            hook(0x0010_c1d0, fake_roll_skip_tricks);
+            hook(0x0014_0c70, fake_pulse_rumble);
+            hook(0x0014_08f0, fake_get_position);
+            hook(0x0014_0910, fake_get_velocity);
+            hook(0x0031_1ae8, fake_anim_layer);
+            hook(0x0031_7810, fake_rand_next_game);
+            hook(0x002f_ae38, fake_attach_modifier);
+            hook(0x0031_7d70, fake_alloc_named);
+            hook(0x0034_1aa0, fake_anim_ctor);
+            hook(0x003e_6574, fake_mem_copy);
         });
         c.bus.write32(GATE, MAGIC);
     }

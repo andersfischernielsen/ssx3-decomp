@@ -485,7 +485,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, prev_cell};
+    use crate::difftest::fakes::{self, fall_back};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -570,7 +570,7 @@ mod tests {
 
     fn fake_ui_object_load(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ui_object_load));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -578,7 +578,7 @@ mod tests {
 
     fn fake_clear_lines(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_clear_lines));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -586,7 +586,7 @@ mod tests {
 
     fn fake_set_text_id(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_set_text_id));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -594,7 +594,7 @@ mod tests {
 
     fn fake_replace_wide(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_replace_wide));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -602,7 +602,7 @@ mod tests {
 
     fn fake_set_string(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_set_string));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_SETSTRING_RET);
         c.pc = c.g[RA][0] as u32;
@@ -610,7 +610,7 @@ mod tests {
 
     fn fake_operator_new(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_operator_new));
+            return fall_back(c);
         }
         let at = c.bus.read32(CFG + CFG_ALLOC_MUT_ADDR);
         if at != 0 {
@@ -623,7 +623,7 @@ mod tests {
 
     fn fake_memcpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_memcpy));
+            return fall_back(c);
         }
         let at = c.bus.read32(CFG + CFG_MEMCPY_MUT_ADDR);
         if at != 0 {
@@ -636,25 +636,21 @@ mod tests {
 
     fn fake_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_free));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_FREE_RET);
         c.pc = c.g[RA][0] as u32;
     }
 
     fn arm(c: &mut Cpu) {
-        fakes::hook(
-            0x0039_fe00,
-            fake_ui_object_load,
-            prev_cell(fake_ui_object_load),
-        );
-        fakes::hook(0x003a_18c0, fake_clear_lines, prev_cell(fake_clear_lines));
-        fakes::hook(0x003a_1f18, fake_set_text_id, prev_cell(fake_set_text_id));
-        fakes::hook(0x003a_1cf0, fake_replace_wide, prev_cell(fake_replace_wide));
-        fakes::hook(0x003a_19f8, fake_set_string, prev_cell(fake_set_string));
-        fakes::hook(0x0031_7e30, fake_operator_new, prev_cell(fake_operator_new));
-        fakes::hook(0x0041_605c, fake_memcpy, prev_cell(fake_memcpy));
-        fakes::hook(0x0031_7e98, fake_free, prev_cell(fake_free));
+        fakes::hook(0x0039_fe00, fake_ui_object_load);
+        fakes::hook(0x003a_18c0, fake_clear_lines);
+        fakes::hook(0x003a_1f18, fake_set_text_id);
+        fakes::hook(0x003a_1cf0, fake_replace_wide);
+        fakes::hook(0x003a_19f8, fake_set_string);
+        fakes::hook(0x0031_7e30, fake_operator_new);
+        fakes::hook(0x0041_605c, fake_memcpy);
+        fakes::hook(0x0031_7e98, fake_free);
         c.bus.write32(GATE, MAGIC);
     }
 
@@ -967,7 +963,7 @@ mod tests {
 
     fn fake_scroll_get_font(c: &mut Cpu) {
         if c.bus.read32(GATE_R) != MAGIC_R {
-            return fall_back(c, prev_cell(fake_scroll_get_font));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_FONT_RET);
         c.pc = c.g[RA][0] as u32;
@@ -975,7 +971,7 @@ mod tests {
 
     fn fake_set_range(c: &mut Cpu) {
         if c.bus.read32(GATE_R) != MAGIC_R {
-            return fall_back(c, prev_cell(fake_set_range));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -983,7 +979,7 @@ mod tests {
 
     fn fake_draw_text(c: &mut Cpu) {
         if c.bus.read32(GATE_R) != MAGIC_R {
-            return fall_back(c, prev_cell(fake_draw_text));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -991,28 +987,24 @@ mod tests {
 
     fn fold_measure(c: &mut Cpu) {
         if c.bus.read32(GATE_R) != MAGIC_R {
-            return fall_back(c, prev_cell(fold_measure));
+            return fall_back(c);
         }
         fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     fn fold_align(c: &mut Cpu) {
         if c.bus.read32(GATE_R) != MAGIC_R {
-            return fall_back(c, prev_cell(fold_align));
+            return fall_back(c);
         }
         fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     fn arm_render(c: &mut Cpu) {
-        fakes::hook(
-            0x003a_12d0,
-            fake_scroll_get_font,
-            prev_cell(fake_scroll_get_font),
-        );
-        fakes::hook(0x0039_da20, fake_set_range, prev_cell(fake_set_range));
-        fakes::hook(0x0039_1e30, fake_draw_text, prev_cell(fake_draw_text));
-        fakes::hook(0x0039_21f0, fold_measure, prev_cell(fold_measure));
-        fakes::hook(0x0039_feb8, fold_align, prev_cell(fold_align));
+        fakes::hook(0x003a_12d0, fake_scroll_get_font);
+        fakes::hook(0x0039_da20, fake_set_range);
+        fakes::hook(0x0039_1e30, fake_draw_text);
+        fakes::hook(0x0039_21f0, fold_measure);
+        fakes::hook(0x0039_feb8, fold_align);
         c.bus.write32(GATE_R, MAGIC_R);
     }
 

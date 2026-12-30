@@ -784,6 +784,56 @@ fn a_c_setup_man_update(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// cSetupMan_dtor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_c_setup_man_dtor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00264138;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_c_setup_man_dtor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        if c.pc != DTOR_ENTRY {
+            let pc = c.pc;
+            c.jump_out(pc, DTOR_ENTRY, DTOR_END);
+            return;
+        }
+        let ra = c.g[RA][0];
+        let r = c_setup_man_dtor(c, ssx3_ee_rt::cpu::sx(x0), ssx3_ee_rt::cpu::sx(x1));
+        finish_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0026_4138, a_c_setup_man_dtor, "cSetupMan_dtor"),
     (0x0026_42b8, a_c_setup_man_update, "cSetupMan_Update"),
@@ -814,7 +864,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -873,7 +923,7 @@ mod tests {
         ($name:ident $shard:ident $gen:ident |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name));
+                    return fall_back($c);
                 }
                 $body
             }
@@ -962,7 +1012,7 @@ mod tests {
         ($name:ident $gen:ident $val:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 c.g[V0][0] = $val as u64;
                 ret(c);
@@ -980,37 +1030,25 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0026_4990, fake_free_packet, prev_cell(fake_free_packet));
-            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
-            hook(0x0026_4960, fake_alloc_packet, prev_cell(fake_alloc_packet));
-            hook(0x0025_5dc0, fake_channel_recv, prev_cell(fake_channel_recv));
-            hook(0x0026_4cf0, fake_set_local, prev_cell(fake_set_local));
-            hook(
-                0x0026_4e50,
-                fake_send_character_msg,
-                prev_cell(fake_send_character_msg),
-            );
-            hook(0x0014_dc80, fake_get_instance, prev_cell(fake_get_instance));
-            hook(
-                0x0014_dd58,
-                fake_get_interface,
-                prev_cell(fake_get_interface),
-            );
-            hook(0x0014_8b78, fake_attr_1, prev_cell(fake_attr_1));
-            hook(0x0014_8bc8, fake_attr_2, prev_cell(fake_attr_2));
-            hook(0x0014_8c18, fake_attr_3, prev_cell(fake_attr_3));
-            hook(0x0014_8c68, fake_attr_4, prev_cell(fake_attr_4));
-            hook(0x0014_8cb8, fake_attr_5, prev_cell(fake_attr_5));
-            hook(0x0014_8d08, fake_attr_6, prev_cell(fake_attr_6));
-            hook(0x0014_8d58, fake_attr_7, prev_cell(fake_attr_7));
-            hook(0x0026_4be8, fake_send_packet, prev_cell(fake_send_packet));
-            hook(
-                0x0026_4b20,
-                fake_flush_send_queue,
-                prev_cell(fake_flush_send_queue),
-            );
-            hook(0x0025_5e00, fake_channel_send, prev_cell(fake_channel_send));
-            hook(0x003e_6574, fake_mem_copy, prev_cell(fake_mem_copy));
+            hook(0x0026_4990, fake_free_packet);
+            hook(0x0031_7e50, fake_delete);
+            hook(0x0026_4960, fake_alloc_packet);
+            hook(0x0025_5dc0, fake_channel_recv);
+            hook(0x0026_4cf0, fake_set_local);
+            hook(0x0026_4e50, fake_send_character_msg);
+            hook(0x0014_dc80, fake_get_instance);
+            hook(0x0014_dd58, fake_get_interface);
+            hook(0x0014_8b78, fake_attr_1);
+            hook(0x0014_8bc8, fake_attr_2);
+            hook(0x0014_8c18, fake_attr_3);
+            hook(0x0014_8c68, fake_attr_4);
+            hook(0x0014_8cb8, fake_attr_5);
+            hook(0x0014_8d08, fake_attr_6);
+            hook(0x0014_8d58, fake_attr_7);
+            hook(0x0026_4be8, fake_send_packet);
+            hook(0x0026_4b20, fake_flush_send_queue);
+            hook(0x0025_5e00, fake_channel_send);
+            hook(0x003e_6574, fake_mem_copy);
         });
         c.bus.write32(GATE, MAGIC);
     }
@@ -1299,7 +1337,7 @@ mod tests {
                 arm(c);
                 static ONCE: std::sync::Once = std::sync::Once::new();
                 ONCE.call_once(|| {
-                    $( hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$ovr)), $name, prev_cell($name)); )*
+                    $( hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$ovr)), $name); )*
                 });
             }
         };

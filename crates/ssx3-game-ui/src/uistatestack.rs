@@ -788,11 +788,10 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, AT, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
-    use std::sync::atomic::AtomicUsize;
 
     /// This module's gate word and magic (`target/gate/native/n28/gates.tsv` row `uistatestack`).
     const GATE: u32 = DATA + 0x40b0;
@@ -827,9 +826,9 @@ mod tests {
         r
     }
 
-    fn fake_common(c: &mut Cpu, prev: &'static AtomicUsize) {
+    fn fake_common(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev);
+            return fall_back(c);
         }
         let addr = c.bus.read32(CFG_MUT_ADDR);
         if addr != 0 {
@@ -850,62 +849,38 @@ mod tests {
     }
 
     fn fake_get_active_state(c: &mut Cpu) {
-        fake_common(c, prev_cell(fake_get_active_state));
+        fake_common(c);
     }
 
     fn fake_list_node_dtor_body(c: &mut Cpu) {
-        fake_common(c, prev_cell(fake_list_node_dtor_body));
+        fake_common(c);
     }
 
     fn fake_uiobject_dtor(c: &mut Cpu) {
-        fake_common(c, prev_cell(fake_uiobject_dtor));
+        fake_common(c);
     }
 
     fn fake_builtin_delete(c: &mut Cpu) {
-        fake_common(c, prev_cell(fake_builtin_delete));
+        fake_common(c);
     }
 
     fn fake_ui_anim_frame_count(c: &mut Cpu) {
-        fake_common(c, prev_cell(fake_ui_anim_frame_count));
+        fake_common(c);
     }
 
     fn fake_ui_anim_is_done(c: &mut Cpu) {
-        fake_common(c, prev_cell(fake_ui_anim_is_done));
+        fake_common(c);
     }
 
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x0039_fa88,
-                fake_get_active_state,
-                prev_cell(fake_get_active_state),
-            );
-            hook(
-                0x003a_4868,
-                fake_list_node_dtor_body,
-                prev_cell(fake_list_node_dtor_body),
-            );
-            hook(
-                0x0039_fc48,
-                fake_uiobject_dtor,
-                prev_cell(fake_uiobject_dtor),
-            );
-            hook(
-                0x0031_7e50,
-                fake_builtin_delete,
-                prev_cell(fake_builtin_delete),
-            );
-            hook(
-                0x0039_7458,
-                fake_ui_anim_frame_count,
-                prev_cell(fake_ui_anim_frame_count),
-            );
-            hook(
-                0x0039_7440,
-                fake_ui_anim_is_done,
-                prev_cell(fake_ui_anim_is_done),
-            );
+            hook(0x0039_fa88, fake_get_active_state);
+            hook(0x003a_4868, fake_list_node_dtor_body);
+            hook(0x0039_fc48, fake_uiobject_dtor);
+            hook(0x0031_7e50, fake_builtin_delete);
+            hook(0x0039_7458, fake_ui_anim_frame_count);
+            hook(0x0039_7440, fake_ui_anim_is_done);
         });
         c.bus.write32(GATE, MAGIC);
     }

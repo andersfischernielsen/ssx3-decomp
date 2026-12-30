@@ -36,18 +36,8 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `void Rider_BuildWorldMatrix(Rider*)`.
-const BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
-/// `void Rider_ToggleStance(Rider*)`.
-const TOGGLE_STANCE: u32 = 0x0011_5168;
-/// `void Rider_RotateAroundAxis(Rider*, Vec4* axis)`, the angle in `f12`.
-const ROTATE_AROUND_AXIS: u32 = 0x0011_dfe0;
-/// `AnimController_RotateRoots(anim)`, the angle in `f12`.
-const ANIM_ROTATE_ROOTS: u32 = 0x0031_1b48;
 /// `void Math_SinCos(float angle /*f12*/, float* sin, float* cos)`.
 const MATH_SIN_COS: u32 = 0x0031_be50;
-/// `void Rider_EmptyStanceHook(Rider*)`.
-const EMPTY_STANCE_HOOK: u32 = 0x0011_6930;
 /// `cBE::getInterface()` / `BELibrary_GetInterface(be, 2)` / the knee-offset getter.
 const BE_GET_INSTANCE: u32 = 0x0014_dc80;
 const BE_GET_INTERFACE: u32 = 0x0014_dd58;
@@ -153,8 +143,8 @@ fn rebuild(c: &mut Cpu, r: u32) -> R<()> {
         let a = [axis[0], axis[1], axis[2], VuF32::ZERO];
         x.rotation = floats(qmul(a, lanes(x.rotation)));
     });
-    gcall(c, BUILD_WORLD_MATRIX, [r])?;
-    gcall(c, TOGGLE_STANCE, [r])?;
+    crate::rider_orientation::call_rider_build_world_matrix(c, r)?;
+    crate::rider_16::call_rider_toggle_stance(c, r)?;
     Ok(())
 }
 
@@ -166,12 +156,10 @@ fn lean(c: &mut Cpu, r: u32, l: &Lean) -> R<()> {
     let angle = lit(c, l.axis_angle);
     lend(c, 0x10, |c, at| {
         wrq(c, at, axis);
-        c.f[12] = angle.0;
-        gcall(c, ROTATE_AROUND_AXIS, [r, at])
+        crate::rider_orientation::call_rider_rotate_around_axis(c, r, at, angle.0)
     })?;
     let anim = read_rider(c, r, |x| x.rider_anim);
-    c.f[12] = angle.0;
-    gcall(c, ANIM_ROTATE_ROOTS, [anim])?;
+    ssx3_game_animation::root_rotation::call_rotate_roots(c, anim, angle.0)?;
     let anim = read_rider(c, r, |x| x.rider_anim);
     let sin_angle = lit(c, l.sin_angle);
     c.f[12] = sin_angle.0;
@@ -225,7 +213,7 @@ pub fn rider_align_stance_to_rail(c: &mut Cpu, r: u32) -> R<()> {
             }
         }
     }
-    gcall(c, EMPTY_STANCE_HOOK, [r])?;
+    crate::rider_5::call_rider_empty_stance_hook(c, r)?;
     Ok(())
 }
 
@@ -242,9 +230,12 @@ fn a_rider_align_stance_to_rail(c: &mut Cpu) {
 /// `float Rider_GetGateChargeAngle(Rider* r)` (0x115ab0): the knee-offset value of the rider's
 /// gate index (`+0x86c`) through the BE interface 2, as `75 + (-90) * offset`.
 pub fn rider_get_gate_charge_angle(c: &mut Cpu, r: u32) -> R<FpuF32> {
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let be = gcall(c, BE_GET_INSTANCE, [r])?;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let iface = gcall(c, BE_GET_INTERFACE, [be, 2])?;
     let index = read_rider(c, r, |x| x.ai_index as u32);
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     gcall(c, BE_GET_KNEE_OFFSET, [iface, index])?;
     let offset = FpuF32(c.f[0]);
     Ok(offset * GATE_SCALE + GATE_BASE)
@@ -287,6 +278,75 @@ fn a_player_set_rumble_level(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// Rider_GetGateChargeAngle called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_get_gate_charge_angle(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00115ab0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_get_gate_charge_angle)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        if let Ok(v) = rider_get_gate_charge_angle(c, x0) {
+            set_fret(c, v);
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// Rider_AlignStanceToRail called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_align_stance_to_rail(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00115358;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_align_stance_to_rail)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        if rider_align_stance_to_rail(c, x0).is_ok() {
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0011_5358,
@@ -314,7 +374,7 @@ mod tests {
     /// The player record's rumble words.
     const P_RUMBLE_A: u32 = 0xdfc;
     const P_RUMBLE_LEVEL: u32 = 0xe00;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
 
     // The rider's fields the fixtures fill: the stance flag, the rail mode, the rotation (the up
     // vector), the board axis (a matrix row), the animation controller and the gate index.
@@ -384,7 +444,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     let v: u32 = $body;
                     $c.g[V0][0] = sx(v);
@@ -395,7 +455,7 @@ mod tests {
             // Hook the fakes into the override slots (once per process) and open the gate
             // for this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

@@ -31,11 +31,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `EA_MemAllocNamed(size, name, flags, 0)`.
-const MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
-/// `__builtin_delete(ptr)`.
-const BUILTIN_DELETE: u32 = 0x0031_7e50;
-
 // --- Guest data. -------------------------------------------------------------------------------
 
 // The list (`AlgorithmList`).
@@ -94,7 +89,8 @@ pub fn algorithm_list_push(c: &mut Cpu, list: u32, payload: u32, arg: u32, blend
     // The method is also handed the caller's `a1`/`a2` (the payload and the argument): the old
     // body leaves them set.
     gcall(c, prepare, [this, payload, arg])?;
-    let node = gcall(c, MEM_ALLOC_NAMED, [NODE_SIZE, NODE_TAG, ALLOC_FLAGS, 0])?;
+    let node =
+        ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, NODE_SIZE, NODE_TAG, ALLOC_FLAGS, 0)?;
     wr32(c, node + NODE_ARG, arg);
     wr32(c, node + NODE_PAYLOAD, payload);
     wr32(c, node + NODE_PREV, 0);
@@ -128,7 +124,7 @@ fn release_node(c: &mut Cpu, node: u32) -> R<()> {
     }
     wr32(c, node + NODE_PAYLOAD, 0);
     wr32(c, node + NODE_ARG, 0);
-    gcall(c, BUILTIN_DELETE, [node])?;
+    ssx3_game_mem::delete::call_builtin_delete_a(c, node)?;
     Ok(())
 }
 
@@ -216,6 +212,112 @@ fn a_algorithm_list_clear(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// AlgorithmList_Clear called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_algorithm_list_clear(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0015cb08;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_algorithm_list_clear)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = algorithm_list_clear(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// AlgorithmList_Remove called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_algorithm_list_remove(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0015ca50;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_algorithm_list_remove)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = algorithm_list_remove(c, x0, x1);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// AlgorithmList_Push called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_algorithm_list_push(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    f0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0015c988;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_algorithm_list_push)
+    {
+        c.f[12] = f0;
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter_f(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0],
+        [f0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.f[12] = f0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = algorithm_list_push(c, x0, x1, x2, ssx3_game_base::ps2f::FpuF32(f0));
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0015_c988, a_algorithm_list_push, "AlgorithmList_Push"),
     (0x0015_ca50, a_algorithm_list_remove, "AlgorithmList_Remove"),
@@ -225,7 +327,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng};
     use ssx3_ee_rt::cpu::sx;
 
@@ -292,7 +394,7 @@ mod tests {
     /// `EA_MemAllocNamed`: answers `NEWMEM`.
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_alloc));
+            return fall_back(c);
         }
         answer(c, NEWMEM);
     }
@@ -300,7 +402,7 @@ mod tests {
     /// `__builtin_delete`: does nothing.
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_delete));
+            return fall_back(c);
         }
         answer(c, 0);
     }
@@ -308,8 +410,8 @@ mod tests {
     /// Hook the fakes into the override slots (once per process) and gate them on for this
     /// machine.
     fn arm(c: &mut Cpu) {
-        hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
-        hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
+        hook(0x0031_7d70, fake_alloc);
+        hook(0x0031_7e50, fake_delete);
         c.bus.write32(GATE, MAGIC);
     }
 

@@ -1042,7 +1042,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, FAKE, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1202,7 +1202,7 @@ mod tests {
 
     fn fake_tint_virtual(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_tint_virtual));
+            return fall_back(c);
         }
         let n = c.bus.read32(CFG_CALLS);
         c.bus.write32(CFG_CALLS, n.wrapping_add(1));
@@ -1226,7 +1226,7 @@ mod tests {
 
     #[test]
     fn vfx_screen_tint_render_boundary() {
-        hook(0x0038_e0a8, fake_tint_virtual, prev_cell(fake_tint_virtual));
+        hook(0x0038_e0a8, fake_tint_virtual);
         fakes::boundary(new_vfx_screen_tint_render, 240, &|c, seed| {
             let mut r = prepare(c, seed, 0x0039_0f20);
             // The vertices' `st` and pad words are never written: zero the stack below `sp`
@@ -1433,7 +1433,7 @@ mod tests {
 
     fn fake_create_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_create_alloc));
+            return fall_back(c);
         }
         let n = c.bus.read32(CFG_CALLS);
         c.bus.write32(CFG_CALLS, n.wrapping_add(1));
@@ -1447,7 +1447,7 @@ mod tests {
 
     fn fake_create_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC || c.bus.read32(GATE + 4) != MAGIC {
-            return fall_back(c, prev_cell(fake_create_ctor));
+            return fall_back(c);
         }
         let n = c.bus.read32(CFG_CALLS);
         c.bus.write32(CFG_CALLS, n.wrapping_add(1));
@@ -1466,8 +1466,8 @@ mod tests {
 
     #[test]
     fn light_man_create_boundary() {
-        hook(0x0031_7d70, fake_create_alloc, prev_cell(fake_create_alloc));
-        hook(0x0038_ae10, fake_create_ctor, prev_cell(fake_create_ctor));
+        hook(0x0031_7d70, fake_create_alloc);
+        hook(0x0038_ae10, fake_create_ctor);
         fakes::boundary(new_light_man_create, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x0038_dbd0);
             c.bus.write32(GATE, MAGIC);
@@ -1611,7 +1611,7 @@ mod tests {
 
     fn fake_v05_get_instance(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_v05_get_instance));
+            return fall_back(c);
         }
         if let Some(_n) = v05_fake_begin(c) {
             let self_lo = c.g[A0][0] as u32;
@@ -1626,16 +1626,16 @@ mod tests {
 
     fn fake_v05_asin(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_v05_asin));
+            return fall_back(c);
         }
         if v05_fake_begin(c).is_some() {
-            fall_back(c, prev_cell(fake_v05_asin));
+            fall_back(c);
         }
     }
 
     fn fake_v05_hook_a(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_v05_hook_a));
+            return fall_back(c);
         }
         if let Some(n) = v05_fake_begin(c) {
             v05_record(c, n, 0);
@@ -1645,7 +1645,7 @@ mod tests {
 
     fn fake_v05_hook_b(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_v05_hook_b));
+            return fall_back(c);
         }
         if let Some(n) = v05_fake_begin(c) {
             v05_record(c, n, 1);
@@ -1655,7 +1655,7 @@ mod tests {
 
     fn fake_v05_hook_c(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_v05_hook_c));
+            return fall_back(c);
         }
         if let Some(n) = v05_fake_begin(c) {
             v05_record(c, n, 2);
@@ -1665,7 +1665,7 @@ mod tests {
 
     fn fake_v05_hook_d(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_v05_hook_d));
+            return fall_back(c);
         }
         if let Some(n) = v05_fake_begin(c) {
             v05_record(c, n, 3);
@@ -1713,16 +1713,12 @@ mod tests {
 
     #[test]
     fn light_man_v05_boundary() {
-        hook(
-            0x0039_4c88,
-            fake_v05_get_instance,
-            prev_cell(fake_v05_get_instance),
-        );
-        hook(0x0031_c128, fake_v05_asin, prev_cell(fake_v05_asin));
-        hook(0x0038_dc50, fake_v05_hook_a, prev_cell(fake_v05_hook_a));
-        hook(0x0038_dc58, fake_v05_hook_b, prev_cell(fake_v05_hook_b));
-        hook(0x0038_dc60, fake_v05_hook_c, prev_cell(fake_v05_hook_c));
-        hook(0x0038_dc68, fake_v05_hook_d, prev_cell(fake_v05_hook_d));
+        hook(0x0039_4c88, fake_v05_get_instance);
+        hook(0x0031_c128, fake_v05_asin);
+        hook(0x0038_dc50, fake_v05_hook_a);
+        hook(0x0038_dc58, fake_v05_hook_b);
+        hook(0x0038_dc60, fake_v05_hook_c);
+        hook(0x0038_dc68, fake_v05_hook_d);
         fakes::boundary(new_light_man_v05, 130, &|c, seed| {
             let mut r = prepare(c, seed, 0x0038_dc70);
             elf_image(c);

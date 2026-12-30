@@ -7,7 +7,6 @@
 //! are the way (`SSX3_SND=iop`, the recompiled IOP) the hooks decline and the register-level
 //! library runs.
 
-use crate::call::gcall;
 use ssx3_ee_rt::Cpu;
 
 /// The transfer queue's state block and fields.
@@ -16,7 +15,6 @@ const QUEUED: u32 = STATE + 0xcc0;
 const BUSY: u32 = STATE + 0xcc2;
 const ENTRIES: u32 = STATE + 0xcc8;
 const ENTRY_COUNT: u32 = 28;
-const SND_KICK: u32 = 0x003c_45e8;
 // The handler's globals.
 const TICK_OPT: u32 = 0x0050_c804;
 
@@ -24,7 +22,7 @@ const TICK_OPT: u32 = 0x0050_c804;
 /// busy flag, drop the queued count and start the next one.
 pub fn dma_complete(c: &mut Cpu, key: u32) {
     if free_entry(c, key) {
-        let _ = gcall(c, SND_KICK, [1]);
+        let _ = ssx3_game_sys::snd::call_sif_dma_kick(c, 1);
     }
 }
 

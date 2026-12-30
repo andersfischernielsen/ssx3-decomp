@@ -26,8 +26,15 @@
 //! checks on the destroy array bounds are simplified to the fixed 64-node range. Kernel
 //! services: none. Held out of `TYPED`: none.
 
+/// `mEmitter_ctor` (0x003714b8), called through the function table by the old body.
+#[cfg(test)]
+const EMITTER_CTOR: u32 = 0x0037_14b8;
+/// `VisualEffectsMan_EmitterHolderDtor` / `tActiveAvalancheNode::~tActiveAvalancheNode`
+/// (0x002d56b0).
+#[cfg(test)]
+const EMITTER_HOLDER_DTOR: u32 = 0x002d_56b0;
 use crate::abi::arg64;
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
@@ -36,12 +43,6 @@ use ssx3_ee_rt::funcs::GuestFn;
 type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
-
-/// `mEmitter_ctor` (0x003714b8), called through the function table by the old body.
-const EMITTER_CTOR: u32 = 0x0037_14b8;
-/// `VisualEffectsMan_EmitterHolderDtor` / `tActiveAvalancheNode::~tActiveAvalancheNode`
-/// (0x002d56b0).
-const EMITTER_HOLDER_DTOR: u32 = 0x002d_56b0;
 
 /// Loop back-edge heads kept for event checks.
 const EMITTER_CTOR_LOOP_HEAD: u32 = 0x002f_7580;
@@ -541,7 +542,7 @@ fn static_init(c: &mut Cpu) -> R<()> {
         let emitter = AVALANCHE_NODES
             .wrapping_add(AVALANCHE_NODE_EMITTER)
             .wrapping_add(AVALANCHE_NODE_STRIDE * i as u32);
-        let _ = gcall(c, EMITTER_CTOR, [emitter])?;
+        let _ = ssx3_game_render::particle::call_emitter_ctor(c, emitter)?;
         if i + 1 < AVALANCHE_NODE_COUNT && event_due(c) {
             deliver_event_here(c, EMITTER_CTOR_LOOP_HEAD);
         }
@@ -555,7 +556,7 @@ fn static_init(c: &mut Cpu) -> R<()> {
 fn static_destroy(c: &mut Cpu) -> R<u64> {
     for i in (0..AVALANCHE_NODE_COUNT).rev() {
         let node = AVALANCHE_NODES.wrapping_add(AVALANCHE_NODE_STRIDE * i as u32);
-        let _ = gcall(c, EMITTER_HOLDER_DTOR, [node, 0])?;
+        let _ = crate::angerfx::call_visual_effects_man_emitter_holder_dtor(c, node, 0)?;
         if i != 0 && event_due(c) {
             deliver_event_here(c, HOLDER_DTOR_LOOP_HEAD);
         }
@@ -604,6 +605,55 @@ fn a_visual_effects_man_static_init_destroy(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// VisualEffectsMan_StaticInitDestroy called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_visual_effects_man_static_init_destroy(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002f6b88;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_visual_effects_man_static_init_destroy)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = visual_effects_man_static_init_destroy(
+            c,
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+        );
+        done_u64(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[(
     0x002f_6b88,
     a_visual_effects_man_static_init_destroy,
@@ -615,7 +665,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -645,7 +695,7 @@ mod tests {
 
     fn fake_emitter_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_emitter_ctor));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, EMITTER_CTOR, ra);
@@ -653,7 +703,7 @@ mod tests {
 
     fn fake_holder_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_holder_dtor));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, EMITTER_HOLDER_DTOR, ra);
@@ -662,8 +712,8 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0037_14b8, fake_emitter_ctor, prev_cell(fake_emitter_ctor));
-            hook(0x002d_56b0, fake_holder_dtor, prev_cell(fake_holder_dtor));
+            hook(0x0037_14b8, fake_emitter_ctor);
+            hook(0x002d_56b0, fake_holder_dtor);
         });
         c.bus.write32(GATE, MAGIC);
     }

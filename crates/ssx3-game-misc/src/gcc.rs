@@ -94,7 +94,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng};
 
     /// This module's gate word and magic (`target/gate/native/n32/gates.tsv` row `gcc`).
@@ -125,7 +125,7 @@ mod tests {
     /// `v0` (the type-info store the tail made before the entry), and unwinds.
     fn fake_throw(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_throw));
+            return fall_back(c);
         }
         let v0 = c.g[V0][0];
         fakes::fake_call(c, THROW);
@@ -134,7 +134,7 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x0041_0f48, fake_throw, prev_cell(fake_throw));
+        hook(0x0041_0f48, fake_throw);
         c.bus.write32(GATE, MAGIC);
     }
 

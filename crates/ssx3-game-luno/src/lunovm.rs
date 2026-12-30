@@ -42,56 +42,16 @@ type R<T> = Result<T, Unwound>;
 
 /// `LunoVM_ReturnZero`.
 const RETURN_ZERO: u32 = 0x0022_24a0;
-/// `LunoVM_PassThrough` (the `cLunoVM` constructor).
-const PASS_THROUGH: u32 = 0x0022_24a8;
 /// `LunoVM_CallWithArg(vm, func, self, arg, result)`.
 const CALL_WITH_ARG: u32 = 0x0022_2648;
 /// `LunoVM_Execute`.
 const EXECUTE: u32 = 0x0022_27d0;
-/// `LunoVMRegister_WritePtr`.
-const REG_WRITE_PTR: u32 = 0x0022_4c00;
-/// `LunoVMRegister_ReadPtr`.
-const REG_READ_PTR: u32 = 0x0022_4c78;
-/// `LunoTable_dtor(table, flags)` (the table object).
-const LUNO_TABLE_DTOR: u32 = 0x0022_4d00;
-/// `cLunoTable_ctor(ref, n)`.
-const TABLE_CTOR: u32 = 0x0022_4da0;
-/// `cLunoTable_dtor(ref, flags)` (the counted reference).
-const TABLE_DTOR: u32 = 0x0022_4df0;
-/// `cLunoTable_Alloc(ref, n)`.
-const TABLE_ALLOC: u32 = 0x0022_4e50;
-/// `cLunoTable_FreeData(ref)`.
-const TABLE_FREE_DATA: u32 = 0x0022_4f30;
-/// `cLunoTable_Assign(ref, other)`.
-const TABLE_ASSIGN: u32 = 0x0022_5068;
-/// `cLunoTable_Find(ref, key)`.
-const TABLE_FIND: u32 = 0x0022_5248;
-/// `cLunoTable_Set(ref, key, value)`.
-const TABLE_SET: u32 = 0x0022_5338;
-/// `cLunoTable_Write(ref, stream, base)`.
-const TABLE_WRITE: u32 = 0x0022_57e0;
-/// `cLunoTable_Read(ref, stream, base)`.
-const TABLE_READ: u32 = 0x0022_59a8;
-/// `LunoVMRegister_dtor(value, flags)`.
-const REG_DTOR: u32 = 0x0022_5b90;
-/// `LunoVMRegister_Write(value, stream, base)`.
-const REG_WRITE: u32 = 0x0022_5be8;
-/// `LunoVMRegister_SetRaw(value, word0, word1)`.
-const SET_RAW: u32 = 0x0022_6600;
 /// `LunoVMRegister_AsInt(value)`.
 const AS_INT: u32 = 0x0022_6610;
 /// `LunoVMRegister_AsFloat(value)`.
 const AS_FLOAT: u32 = 0x0022_6618;
 /// `LunoVMRegister_AsId(value)`.
 const AS_ID: u32 = 0x0022_6620;
-/// `LunoVMRegister_Add(result, a, b)` (`cLunoVar::operator+`).
-const REG_ADD: u32 = 0x0022_6628;
-/// `EA_MemAllocNamed(size, name, flags, 0)` and `operator_new_named` (the array form).
-const MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
-const NEW_NAMED: u32 = 0x0031_7e30;
-/// `__builtin_delete(p)` and `EA_MemFree(p)`.
-const OP_DELETE: u32 = 0x0031_7e50;
-const MEM_FREE: u32 = 0x0031_7e98;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -258,7 +218,7 @@ fn reg(c: &mut Cpu, vm: u32, i: u32) -> u32 {
 /// A counted table reference in `d` is released (`cLunoTable_dtor(d, 2)`).
 fn release(c: &mut Cpu, d: u32) -> R<()> {
     if rd32(c, d.wrapping_add(V_TYPE)) == T_TABLE {
-        gcall(c, TABLE_DTOR, [d, 2])?;
+        call_table_dtor(c, d, 2)?;
     }
     Ok(())
 }
@@ -272,7 +232,7 @@ fn assign_value(c: &mut Cpu, d: u32, s: u32) -> R<()> {
     wr32(c, d, 0);
     match rd32(c, s.wrapping_add(V_TYPE)) {
         T_TABLE => {
-            gcall(c, TABLE_ASSIGN, [d, s])?;
+            call_table_assign(c, d, s)?;
         }
         T_FUNC => copy8(c, d, s),
         _ => {
@@ -337,7 +297,7 @@ pub fn register_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     release(c, this)?;
     wr32(c, this.wrapping_add(V_TYPE), 0);
     if flags & 1 != 0 {
-        gcall(c, OP_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -346,7 +306,7 @@ pub fn register_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
 /// object.
 pub fn table_ctor(c: &mut Cpu, this: u32, n: u32) -> R<u32> {
     wr32(c, this, 0);
-    gcall(c, TABLE_ALLOC, [this, n])?;
+    call_table_alloc(c, this, n)?;
     Ok(this)
 }
 
@@ -355,7 +315,7 @@ pub fn table_ctor(c: &mut Cpu, this: u32, n: u32) -> R<u32> {
 pub fn table_free_data(c: &mut Cpu, this: u32) -> R<()> {
     let table = rd32(c, this);
     if table != 0 {
-        gcall(c, LUNO_TABLE_DTOR, [table, 3])?;
+        call_luno_table_dtor(c, table, 3)?;
     }
     wr32(c, this, 0);
     Ok(())
@@ -370,10 +330,10 @@ pub fn table_entry_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     if child != 0 {
         gvcall(c, child, ND_VTABLE, SLOT_DTOR, &[3])?;
     }
-    gcall(c, REG_DTOR, [this.wrapping_add(ND_VALUE), 2])?;
-    gcall(c, REG_DTOR, [this, 2])?;
+    call_register_dtor(c, this.wrapping_add(ND_VALUE), 2)?;
+    call_register_dtor(c, this, 2)?;
     if flags & 1 != 0 {
-        gcall(c, OP_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -398,10 +358,10 @@ pub fn luno_table_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
             }
         }
         let block = table_at(c, this).nodes.wrapping_sub(0x10);
-        gcall(c, MEM_FREE, [block])?;
+        ssx3_game_mem::delete::call_ea_mem_free_a(c, block)?;
     }
     if flags & 1 != 0 {
-        gcall(c, OP_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -412,10 +372,10 @@ pub fn luno_table_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
 pub fn table_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     let table = rd32(c, this);
     if table_mut(c, table).release_ref() {
-        gcall(c, TABLE_FREE_DATA, [this])?;
+        call_table_free_data(c, this)?;
     }
     if flags & 1 != 0 {
-        gcall(c, OP_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -428,7 +388,7 @@ pub fn table_assign(c: &mut Cpu, this: u32, other: u32) -> R<u32> {
     let new = rd32(c, other);
     if old != new {
         if old != 0 && table_mut(c, old).release_ref() {
-            gcall(c, TABLE_FREE_DATA, [this])?;
+            call_table_free_data(c, this)?;
         }
         let new = rd32(c, other);
         wr32(c, this, new);
@@ -442,7 +402,8 @@ pub fn table_assign(c: &mut Cpu, this: u32, other: u32) -> R<u32> {
 /// behind a count word) whose nodes are cleared and given their vtable word; `modulus = n - 1`
 /// and `refcount = 1`.
 pub fn table_alloc(c: &mut Cpu, this: u32, n: u32) -> R<u32> {
-    let table = gcall(c, MEM_ALLOC_NAMED, [0x14, NAME_TABLE, FLAGS_A, 0])?;
+    let table =
+        ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, 0x14, NAME_TABLE, FLAGS_A, 0)?;
     wr32(c, this, table);
     {
         let t = table_mut(c, table);
@@ -451,7 +412,8 @@ pub fn table_alloc(c: &mut Cpu, this: u32, n: u32) -> R<u32> {
         t.modulus = 0;
     }
     let size = (n << 5) | 0x10;
-    let block = gcall(c, NEW_NAMED, [size, NAME_NODES, FLAGS_A, 0])?;
+    let block =
+        ssx3_game_mem::allocate::call_operator_new_named_a(c, size, NAME_NODES, FLAGS_A, 0)?;
     wr32(c, block, n);
     let nodes = block.wrapping_add(0x10);
     let mut node = nodes;
@@ -510,7 +472,8 @@ pub fn table_set(c: &mut Cpu, this: u32, key: u32, val: u32) -> R<()> {
         cur = rd32(c, cur.wrapping_add(ND_NEXT));
     }
     if rd32(c, val.wrapping_add(V_TYPE)) != T_NIL {
-        let node = gcall(c, MEM_ALLOC_NAMED, [0x20, NAME_NODE, FLAGS_2, 0])?;
+        let node =
+            ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, 0x20, NAME_NODE, FLAGS_2, 0)?;
         wr32(c, node.wrapping_add(ND_VALUE_TYPE), 0);
         wr32(c, node.wrapping_add(ND_VALUE), 0);
         wr32(c, node.wrapping_add(ND_VTABLE), NODE_VTABLE);
@@ -569,7 +532,7 @@ pub fn register_read(c: &mut Cpu, this: u32, stream: u32, base: u32) -> R<()> {
         lend(c, 0x10, |c, tmp| {
             wr32(c, tmp, 0);
             wr32(c, tmp.wrapping_add(4), 0);
-            gcall(c, REG_READ_PTR, [tmp, stream, base])?;
+            call_register_read_ptr(c, tmp, stream, base)?;
             release(c, this)?;
             wr32(c, this.wrapping_add(V_TYPE), 0);
             wr32(c, this, 0);
@@ -579,14 +542,14 @@ pub fn register_read(c: &mut Cpu, this: u32, stream: u32, base: u32) -> R<()> {
         })
     } else if ty == T_TABLE {
         lend(c, 0x10, |c, tmp| {
-            gcall(c, TABLE_CTOR, [tmp, 0x20])?;
-            gcall(c, TABLE_READ, [tmp, stream, base])?;
+            call_table_ctor(c, tmp, 0x20)?;
+            call_table_read(c, tmp, stream, base)?;
             release(c, this)?;
             wr32(c, this.wrapping_add(V_TYPE), 0);
             wr32(c, this, 0);
-            gcall(c, TABLE_ASSIGN, [this, tmp])?;
+            call_table_assign(c, this, tmp)?;
             wr32(c, this.wrapping_add(V_TYPE), ty);
-            gcall(c, TABLE_DTOR, [tmp, 2])?;
+            call_table_dtor(c, tmp, 2)?;
             Ok(())
         })
     } else {
@@ -603,10 +566,10 @@ pub fn register_write(c: &mut Cpu, this: u32, stream: u32, base: u32) -> R<()> {
     gvcall(c, stream, 0, SLOT_WRITE, &[this.wrapping_add(V_TYPE), 4])?;
     match rd32(c, this.wrapping_add(V_TYPE)) {
         T_FUNC => {
-            gcall(c, REG_WRITE_PTR, [this, stream, base])?;
+            call_register_write_ptr(c, this, stream, base)?;
         }
         T_TABLE => {
-            gcall(c, TABLE_WRITE, [this, stream, base])?;
+            call_table_write(c, this, stream, base)?;
         }
         _ => {
             gvcall(c, stream, 0, SLOT_WRITE, &[this, 4])?;
@@ -618,8 +581,8 @@ pub fn register_write(c: &mut Cpu, this: u32, stream: u32, base: u32) -> R<()> {
 /// One live entry of [`table_write`]: the key and the value through `LunoVMRegister_Write` (the
 /// old body also counted the entries down in a stack word nothing read).
 fn write_entry(c: &mut Cpu, key: u32, value: u32, stream: u32, base: u32) -> R<()> {
-    gcall(c, REG_WRITE, [key, stream, base])?;
-    gcall(c, REG_WRITE, [value, stream, base])?;
+    call_register_write(c, key, stream, base)?;
+    call_register_write(c, value, stream, base)?;
     Ok(())
 }
 
@@ -714,7 +677,7 @@ pub fn vm_call(c: &mut Cpu, out: u32, state: u32, table: u32, ctx: u32) -> R<()>
     let record = script.wrapping_add(code_off);
     let n = rd32(c, record.wrapping_add(8));
     let size = n.wrapping_mul(V_SIZE).wrapping_add(0x10);
-    let block = gcall(c, NEW_NAMED, [size, NAME_CALL, FLAGS_2, 0])?;
+    let block = ssx3_game_mem::allocate::call_operator_new_named_a(c, size, NAME_CALL, FLAGS_2, 0)?;
     let regs = block.wrapping_add(0x10);
     wr32(c, block, n);
     let mut v = regs;
@@ -727,23 +690,23 @@ pub fn vm_call(c: &mut Cpu, out: u32, state: u32, table: u32, ctx: u32) -> R<()>
     let t0 = rd32(c, regs.wrapping_add(V_TYPE));
     wr32(c, out, regs);
     if t0 == T_TABLE {
-        gcall(c, TABLE_DTOR, [regs, 2])?;
+        call_table_dtor(c, regs, 2)?;
     }
     wr32(c, regs.wrapping_add(V_TYPE), 0);
     wr32(c, regs, 0);
-    gcall(c, TABLE_ASSIGN, [regs, table])?;
+    call_table_assign(c, regs, table)?;
     let file = rd32(c, out);
     wr32(c, regs.wrapping_add(V_TYPE), T_TABLE);
     // Register 1: release an old table reference, then a copy of the default value.
     let reg1 = file.wrapping_add(V_SIZE);
     if rd32(c, reg1.wrapping_add(V_TYPE)) == T_TABLE {
-        gcall(c, TABLE_DTOR, [reg1, 2])?;
+        call_table_dtor(c, reg1, 2)?;
     }
     wr32(c, reg1.wrapping_add(V_TYPE), 0);
     wr32(c, reg1, 0);
     match rd32(c, NIL + V_TYPE) {
         T_TABLE => {
-            gcall(c, TABLE_ASSIGN, [reg1, NIL])?;
+            call_table_assign(c, reg1, NIL)?;
         }
         T_FUNC => copy8(c, reg1, NIL),
         _ => {
@@ -753,7 +716,7 @@ pub fn vm_call(c: &mut Cpu, out: u32, state: u32, table: u32, ctx: u32) -> R<()>
     }
     let t = rd32(c, NIL + V_TYPE);
     wr32(c, reg1.wrapping_add(V_TYPE), t);
-    gcall(c, EXECUTE, [out, state, ctx])?;
+    call_vm_execute(c, out, state, ctx)?;
     Ok(())
 }
 
@@ -957,24 +920,24 @@ fn arith(c: &mut Cpu, st: &Exec, k: Arith, a: u32, b: u32, cc: u32) -> R<()> {
     match out {
         Out::Float(w) => {
             wr32(c, tmp.wrapping_add(V_TYPE), T_FLOAT);
-            let p = gcall(c, AS_FLOAT, [tmp])?;
+            let p = call_pass_through_226618(c, tmp)?;
             wr32(c, p, w);
         }
         Out::Int(w) => {
             wr32(c, tmp.wrapping_add(V_TYPE), T_INT);
-            let p = gcall(c, AS_INT, [tmp])?;
+            let p = call_pass_through_226610(c, tmp)?;
             wr32(c, p, w);
         }
         Out::Id(w) => {
             wr32(c, tmp.wrapping_add(V_TYPE), T_ID);
-            let p = gcall(c, AS_ID, [tmp])?;
+            let p = call_pass_through_226620(c, tmp)?;
             wr32(c, p, w);
         }
         Out::Nil => temp_nil(c, tmp),
     }
     let d = reg(c, st.vm, a);
     assign_value(c, d, tmp)?;
-    gcall(c, REG_DTOR, [tmp, 2])?;
+    call_register_dtor(c, tmp, 2)?;
     Ok(())
 }
 
@@ -1034,12 +997,12 @@ fn exec_op(c: &mut Cpu, st: &Exec, depth: &mut u32, pc: &mut i32, word: u32) -> 
             temp_nil(c, tmp);
             let d = reg(c, st.vm, a);
             assign_value(c, d, tmp)?;
-            gcall(c, REG_DTOR, [tmp, 2])?;
+            call_register_dtor(c, tmp, 2)?;
         }
         17 => arith(c, st, Arith::Mod, a, b, cc)?,
         18 => {
             let (t, k, v) = (reg(c, st.vm, a), reg(c, st.vm, b), reg(c, st.vm, cc));
-            gcall(c, TABLE_SET, [t, k, v])?;
+            call_table_set(c, t, k, v)?;
         }
         20..=23 => {
             let k = imm(c, st, pc);
@@ -1053,18 +1016,24 @@ fn exec_op(c: &mut Cpu, st: &Exec, depth: &mut u32, pc: &mut i32, word: u32) -> 
         }
         24 => {
             let (t, k) = (reg(c, st.vm, b), reg(c, st.vm, cc));
-            let found = gcall(c, TABLE_FIND, [t, k])?;
+            let found = call_table_find(c, t, k)?;
             let d = reg(c, st.vm, a);
             assign_value(c, d, found)?;
         }
         25 => {
-            let p = gcall(c, MEM_ALLOC_NAMED, [4, NAME_NEW_TABLE, FLAGS_2, 0])?;
-            let t = gcall(c, TABLE_CTOR, [p, 0x20])?;
+            let p = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
+                c,
+                4,
+                NAME_NEW_TABLE,
+                FLAGS_2,
+                0,
+            )?;
+            let t = call_table_ctor(c, p, 0x20)?;
             let d = reg(c, st.vm, a);
             release(c, d)?;
             wr32(c, d.wrapping_add(V_TYPE), 0);
             wr32(c, d, 0);
-            gcall(c, TABLE_ASSIGN, [d, t])?;
+            call_table_assign(c, d, t)?;
             wr32(c, d.wrapping_add(V_TYPE), T_TABLE);
         }
         27 => {
@@ -1073,7 +1042,7 @@ fn exec_op(c: &mut Cpu, st: &Exec, depth: &mut u32, pc: &mut i32, word: u32) -> 
                 gcall(c, RETURN_ZERO, NO_ARGS)?;
             } else {
                 let vmobj = tmp.wrapping_add(0x10);
-                gcall(c, PASS_THROUGH, [vmobj])?;
+                call_pass_through_2224a8(c, vmobj)?;
                 let regs = rd32(c, st.vm);
                 let bp = reg(c, st.vm, b);
                 let cp = reg(c, st.vm, cc);
@@ -1084,14 +1053,14 @@ fn exec_op(c: &mut Cpu, st: &Exec, depth: &mut u32, pc: &mut i32, word: u32) -> 
         }
         28 => {
             let (t, k, v) = (reg(c, st.vm, a), reg(c, st.vm, b), reg(c, st.vm, cc));
-            gcall(c, TABLE_SET, [t, k, v])?;
+            call_table_set(c, t, k, v)?;
             let kp = reg(c, st.vm, b);
             let w = rd32(c, kp).wrapping_add(1);
             wr32(c, kp, w);
         }
         29 => {
             let k = imm(c, st, pc);
-            gcall(c, SET_RAW, [tmp, st.code, k])?;
+            call_register_set_raw(c, tmp, st.code, k)?;
             let d = reg(c, st.vm, a);
             release(c, d)?;
             wr32(c, d.wrapping_add(V_TYPE), 0);
@@ -1122,7 +1091,7 @@ fn exec_op(c: &mut Cpu, st: &Exec, depth: &mut u32, pc: &mut i32, word: u32) -> 
             let d = reg(c, st.vm, a);
             assign_value(c, d, tmp)?;
             *depth = depth.wrapping_sub(cc);
-            gcall(c, REG_DTOR, [tmp, 2])?;
+            call_register_dtor(c, tmp, 2)?;
         }
         34 => {
             let bp = reg(c, st.vm, b);
@@ -1130,20 +1099,20 @@ fn exec_op(c: &mut Cpu, st: &Exec, depth: &mut u32, pc: &mut i32, word: u32) -> 
             match rd32(c, bp.wrapping_add(V_TYPE)) {
                 T_INT => {
                     wr32(c, tmp.wrapping_add(V_TYPE), T_INT);
-                    let p = gcall(c, AS_INT, [tmp])?;
+                    let p = call_pass_through_226610(c, tmp)?;
                     wr32(c, p, (w == 0) as u32);
                 }
                 T_FLOAT => {
                     let zero = FpuF32(w).eq_s(FpuF32::ZERO);
                     wr32(c, tmp.wrapping_add(V_TYPE), T_INT);
-                    let p = gcall(c, AS_INT, [tmp])?;
+                    let p = call_pass_through_226610(c, tmp)?;
                     wr32(c, p, zero as u32);
                 }
                 _ => temp_nil(c, tmp),
             }
             let d = reg(c, st.vm, a);
             assign_value(c, d, tmp)?;
-            gcall(c, REG_DTOR, [tmp, 2])?;
+            call_register_dtor(c, tmp, 2)?;
         }
         35 => {
             let bp = reg(c, st.vm, b);
@@ -1151,25 +1120,25 @@ fn exec_op(c: &mut Cpu, st: &Exec, depth: &mut u32, pc: &mut i32, word: u32) -> 
             match rd32(c, bp.wrapping_add(V_TYPE)) {
                 T_INT => {
                     wr32(c, tmp.wrapping_add(V_TYPE), T_INT);
-                    let p = gcall(c, AS_INT, [tmp])?;
+                    let p = call_pass_through_226610(c, tmp)?;
                     wr32(c, p, w.wrapping_neg());
                 }
                 T_FLOAT => {
                     wr32(c, tmp.wrapping_add(V_TYPE), T_FLOAT);
-                    let p = gcall(c, AS_FLOAT, [tmp])?;
+                    let p = call_pass_through_226618(c, tmp)?;
                     wr32(c, p, (-FpuF32(w)).0);
                 }
                 _ => temp_nil(c, tmp),
             }
             let d = reg(c, st.vm, a);
             assign_value(c, d, tmp)?;
-            gcall(c, REG_DTOR, [tmp, 2])?;
+            call_register_dtor(c, tmp, 2)?;
         }
         36 => {
             let target = imm(c, st, pc) as i32;
             // The step is negative when `step < cLunoVar(0.0f)`: raw words, by the types.
             wr32(c, tmp.wrapping_add(V_TYPE), T_FLOAT);
-            let p = gcall(c, AS_FLOAT, [tmp])?;
+            let p = call_pass_through_226618(c, tmp)?;
             wr32(c, p, 0);
             let sp_ = reg(c, st.vm, cc);
             let neg = match rd32(c, sp_.wrapping_add(V_TYPE)) {
@@ -1177,15 +1146,15 @@ fn exec_op(c: &mut Cpu, st: &Exec, depth: &mut u32, pc: &mut i32, word: u32) -> 
                 T_INT => (rd32(c, sp_) as i32) < FpuF32(rd32(c, tmp)).to_i32(),
                 _ => false,
             };
-            gcall(c, REG_DTOR, [tmp, 2])?;
+            call_register_dtor(c, tmp, 2)?;
             let ap = reg(c, st.vm, a);
             let bp = reg(c, st.vm, b);
             if for_continues(c, ap, bp, !neg) {
                 let sum = tmp.wrapping_add(0x20);
                 let step = reg(c, st.vm, cc);
-                gcall(c, REG_ADD, [sum, ap, step])?;
+                call_register_add(c, sum, ap, step)?;
                 assign_value(c, ap, sum)?;
-                gcall(c, REG_DTOR, [sum, 2])?;
+                call_register_dtor(c, sum, 2)?;
                 *pc = target;
             }
         }
@@ -1230,7 +1199,8 @@ pub fn vm_execute(c: &mut Cpu, vm: u32, func: u32, result: u32) -> R<()> {
     if n_args > 0 {
         let n = n_args as u32;
         let size = (n << 4).wrapping_add(0x10);
-        let block = gcall(c, NEW_NAMED, [size, NAME_ARGS, FLAGS_A, 0])?;
+        let block =
+            ssx3_game_mem::allocate::call_operator_new_named_a(c, size, NAME_ARGS, FLAGS_A, 0)?;
         wr32(c, block, n);
         args = block.wrapping_add(0x10);
         let mut a = args;
@@ -1279,7 +1249,7 @@ pub fn vm_execute(c: &mut Cpu, vm: u32, func: u32, result: u32) -> R<()> {
         if args != end {
             let mut e = end.wrapping_sub(0x10);
             loop {
-                gcall(c, REG_DTOR, [e.wrapping_add(4), 2])?;
+                call_register_dtor(c, e.wrapping_add(4), 2)?;
                 let more = args != e;
                 e = e.wrapping_sub(0x10);
                 if !more {
@@ -1287,7 +1257,7 @@ pub fn vm_execute(c: &mut Cpu, vm: u32, func: u32, result: u32) -> R<()> {
                 }
             }
         }
-        gcall(c, MEM_FREE, [args.wrapping_sub(0x10)])?;
+        ssx3_game_mem::delete::call_ea_mem_free_a(c, args.wrapping_sub(0x10))?;
     }
     // delete[] m_Regs
     let regs = rd32(c, vm);
@@ -1297,7 +1267,7 @@ pub fn vm_execute(c: &mut Cpu, vm: u32, func: u32, result: u32) -> R<()> {
         if regs != end {
             let mut e = end.wrapping_sub(V_SIZE);
             loop {
-                gcall(c, REG_DTOR, [e, 0])?;
+                call_register_dtor(c, e, 0)?;
                 let more = rd32(c, vm) != e;
                 e = e.wrapping_sub(V_SIZE);
                 if !more {
@@ -1306,17 +1276,12 @@ pub fn vm_execute(c: &mut Cpu, vm: u32, func: u32, result: u32) -> R<()> {
             }
         }
         let block = rd32(c, vm).wrapping_sub(0x10);
-        gcall(c, MEM_FREE, [block])?;
+        ssx3_game_mem::delete::call_ea_mem_free_a(c, block)?;
     }
     Ok(())
 }
 
 // --- List n6-luno-2: lookups, clear/read, add, the call entry, the static tables. -----------
-
-/// `LunoVMRegister_Read(value, stream, base)`.
-const REG_READ_VALUE: u32 = 0x0022_5ca0;
-/// `LunoVM_StaticInitDestroy(initialize, priority)`.
-const STATIC_INIT_DESTROY: u32 = 0x0022_5de8;
 
 /// The words `LunoVM_StaticInitDestroy(1, 0xffff)` stores, in the old body's order: the 56
 /// built-in `sV4` constants (three float words and a zero) at `0x4c8d18..0x4c9088`, then the
@@ -1563,20 +1528,20 @@ pub fn static_init_destroy(c: &mut Cpu, initialize: u32, priority: u32) -> R<()>
             wr32(c, addr, word);
         }
     } else {
-        gcall(c, REG_DTOR, [NIL, 2])?;
+        call_register_dtor(c, NIL, 2)?;
     }
     Ok(())
 }
 
 /// `void LunoVM_GlobalCtors(void)` (0x2267f0): `LunoVM_StaticInitDestroy(1, 0xffff)`.
 pub fn global_ctors(c: &mut Cpu) -> R<()> {
-    gcall(c, STATIC_INIT_DESTROY, [1, 0xffff])?;
+    call_static_init_destroy(c, 1, 0xffff)?;
     Ok(())
 }
 
 /// `void LunoVM_GlobalDtors(void)` (0x226810): `LunoVM_StaticInitDestroy(0, 0xffff)`.
 pub fn global_dtors(c: &mut Cpu) -> R<()> {
-    gcall(c, STATIC_INIT_DESTROY, [0, 0xffff])?;
+    call_static_init_destroy(c, 0, 0xffff)?;
     Ok(())
 }
 
@@ -1620,12 +1585,12 @@ pub fn table_find_int(c: &mut Cpu, this: u32, key: u32) -> R<u32> {
     lend(c, 0x10, |c, tmp| {
         loop {
             wr32(c, tmp.wrapping_add(V_TYPE), T_ID);
-            let slot = gcall(c, AS_ID, [tmp])?;
+            let slot = call_pass_through_226620(c, tmp)?;
             wr32(c, slot, key);
             let tmp_type = rd32(c, tmp.wrapping_add(V_TYPE));
             let node_type = rd32(c, node.wrapping_add(V_TYPE));
             let hit = tmp_type == node_type && rd32(c, node) == rd32(c, tmp);
-            gcall(c, REG_DTOR, [tmp, 2])?;
+            call_register_dtor(c, tmp, 2)?;
             if hit {
                 return Ok(node.wrapping_add(ND_VALUE));
             }
@@ -1662,7 +1627,7 @@ fn free_nodes(c: &mut Cpu, this: u32) -> R<()> {
     }
     let table = rd32(c, this);
     let block = table_at(c, table).nodes.wrapping_sub(0x10);
-    gcall(c, MEM_FREE, [block])?;
+    ssx3_game_mem::delete::call_ea_mem_free_a(c, block)?;
     Ok(())
 }
 
@@ -1672,7 +1637,8 @@ fn alloc_nodes(c: &mut Cpu, table: u32) -> R<()> {
     let modulus = table_at(c, table).modulus;
     let count = modulus.wrapping_add(1);
     let size = (count << 5) | 0x10;
-    let block = gcall(c, NEW_NAMED, [size, NAME_NODES, FLAGS_A, 0])?;
+    let block =
+        ssx3_game_mem::allocate::call_operator_new_named_a(c, size, NAME_NODES, FLAGS_A, 0)?;
     wr32(c, block, count);
     let nodes = block.wrapping_add(0x10);
     let mut node = nodes;
@@ -1729,13 +1695,13 @@ pub fn table_read(c: &mut Cpu, this: u32, stream: u32, base: u32) -> R<()> {
             wr32(c, key.wrapping_add(V_TYPE), 0);
             wr32(c, key, 0);
             i = i.wrapping_add(1);
-            gcall(c, REG_READ_VALUE, [key, stream, base])?;
+            call_register_read(c, key, stream, base)?;
             wr32(c, val.wrapping_add(V_TYPE), 0);
             wr32(c, val, 0);
-            gcall(c, REG_READ_VALUE, [val, stream, base])?;
-            gcall(c, TABLE_SET, [this, key, val])?;
-            gcall(c, REG_DTOR, [val, 2])?;
-            gcall(c, REG_DTOR, [key, 2])?;
+            call_register_read(c, val, stream, base)?;
+            call_table_set(c, this, key, val)?;
+            call_register_dtor(c, val, 2)?;
+            call_register_dtor(c, key, 2)?;
             if i >= count {
                 return Ok(());
             }
@@ -1797,7 +1763,7 @@ pub fn vm_call_with_arg(
     let record = script.wrapping_add(code_off);
     let n = rd32(c, record.wrapping_add(8));
     let size = n.wrapping_mul(V_SIZE).wrapping_add(0x10);
-    let block = gcall(c, NEW_NAMED, [size, NAME_CALL, FLAGS_2, 0])?;
+    let block = ssx3_game_mem::allocate::call_operator_new_named_a(c, size, NAME_CALL, FLAGS_2, 0)?;
     let regs = block.wrapping_add(0x10);
     wr32(c, block, n);
     let mut v = regs;
@@ -1810,16 +1776,16 @@ pub fn vm_call_with_arg(
     let t0 = rd32(c, regs.wrapping_add(V_TYPE));
     wr32(c, out, regs);
     if t0 == T_TABLE {
-        gcall(c, TABLE_DTOR, [regs, 2])?;
+        call_table_dtor(c, regs, 2)?;
     }
     wr32(c, regs.wrapping_add(V_TYPE), 0);
     wr32(c, regs, 0);
-    gcall(c, TABLE_ASSIGN, [regs, table])?;
+    call_table_assign(c, regs, table)?;
     let file = rd32(c, out);
     wr32(c, regs.wrapping_add(V_TYPE), T_TABLE);
     // Register 1: a copy of `value`.
     assign_value(c, file.wrapping_add(V_SIZE), value)?;
-    gcall(c, EXECUTE, [out, state, result])?;
+    call_vm_execute(c, out, state, result)?;
     Ok(())
 }
 
@@ -2009,6 +1975,885 @@ fn a_vm_call_with_arg(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// LunoVM_PassThrough called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_pass_through_2224a8(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002224a8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_pass_through)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = pass_through(x0);
+        set_ret(c, v);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// LunoVM_Execute called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_vm_execute(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002227d0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_vm_execute)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = vm_execute(c, x0, x1, x2);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// LunoVMRegister_WritePtr called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_register_write_ptr(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00224c00;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_register_write_ptr)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = register_write_ptr(c, x0, x1, x2);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// LunoVMRegister_ReadPtr called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_register_read_ptr(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00224c78;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_register_read_ptr)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = register_read_ptr(c, x0, x1, x2);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// LunoTable_dtor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_luno_table_dtor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00224d00;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_luno_table_dtor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = luno_table_dtor(c, x0, x1);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// cLunoTable_FreeData called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_table_free_data(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00224f30;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_table_free_data)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = table_free_data(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// cLunoTable_Find called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_table_find(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00225248;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_table_find)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = table_find(c, x0, x1);
+        set_ret(c, v);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// cLunoTable_Set called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_table_set(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00225338;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_table_set)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = table_set(c, x0, x1, x2);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// cLunoTable_Write called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_table_write(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002257e0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_table_write)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = table_write(c, x0, x1, x2);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// cLunoTable_Read called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_table_read(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002259a8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_table_read)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = table_read(c, x0, x1, x2);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// LunoVMRegister_dtor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_register_dtor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00225b90;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_register_dtor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = register_dtor(c, x0, x1);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// LunoVMRegister_Write called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_register_write(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00225be8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_register_write)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = register_write(c, x0, x1, x2);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// LunoVMRegister_Read called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_register_read(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00225ca0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_register_read)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = register_read(c, x0, x1, x2);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// LunoVM_StaticInitDestroy called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_static_init_destroy(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00225de8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_static_init_destroy)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = static_init_destroy(c, x0, x1);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// LunoVMRegister_SetRaw called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_register_set_raw(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00226600;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_register_set_raw)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        register_set_raw(c, x0, x1, x2);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// LunoVMRegister_AsInt called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_pass_through_226610(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00226610;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_pass_through)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = pass_through(x0);
+        set_ret(c, v);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// LunoVMRegister_AsFloat called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_pass_through_226618(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00226618;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_pass_through)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = pass_through(x0);
+        set_ret(c, v);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// LunoVMRegister_AsId called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_pass_through_226620(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00226620;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_pass_through)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = pass_through(x0);
+        set_ret(c, v);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// LunoVMRegister_Add called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_register_add(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00226628;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_register_add)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = register_add(c, x0, x1, x2);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// LunoVM_Call called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_vm_call(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002224b8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_vm_call)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = vm_call(c, x0, x1, x2, x3);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// cLunoTable_Clear called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_table_clear(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00224f68;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_table_clear)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = table_clear(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// LunoVM_CallWithArg called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_vm_call_with_arg(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+    x4: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00222648;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_vm_call_with_arg)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3, x4]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            x0 as u64, x1 as u64, x2 as u64, x3 as u64, x4 as u64, 0, 0, 0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::T0][0] = ssx3_ee_rt::cpu::sx(x4);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = vm_call_with_arg(c, x0, x1, x2, x3, x4);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// cLunoTable_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_table_ctor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00224da0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_table_ctor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = table_ctor(c, x0, x1);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// cLunoTable_dtor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_table_dtor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00224df0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_table_dtor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = table_dtor(c, x0, x1);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// cLunoTable_Alloc called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_table_alloc(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00224e50;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_table_alloc)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = table_alloc(c, x0, x1);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// cLunoTable_Assign called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_table_assign(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00225068;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_table_assign)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = table_assign(c, x0, x1);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0022_24a8, a_pass_through, "LunoVM_PassThrough"),
     (0x0022_4c78, a_register_read_ptr, "LunoVMRegister_ReadPtr"),
@@ -2050,7 +2895,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, FAKE, fall_back, hook};
     use crate::difftest::{DATA, Rng, elf_image};
 
     const SEEDS: u32 = 200;
@@ -2112,7 +2957,7 @@ mod tests {
         ($name:ident, $gen:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let size = c.g[A0][0] as u32;
                 let p = c.bus.read32(NEXT);
@@ -2127,7 +2972,7 @@ mod tests {
         ($name:ident, $gen:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 c.g[V0][0] = 0;
                 c.pc = c.g[RA][0] as u32;
@@ -2149,22 +2994,22 @@ mod tests {
     /// `cLunoTable_Read`, answered 0 and logged while `GATE_READ` is on.
     fn fake_table_read(c: &mut Cpu) {
         if c.bus.read32(GATE_READ) != MAGIC {
-            return fall_back(c, prev_cell(fake_table_read));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
     }
 
     fn arm(c: &mut Cpu) {
-        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 5] = [
-            (0x0031_7d70, fake_alloc_named, prev_cell(fake_alloc_named)),
-            (0x0031_7e30, fake_new_named, prev_cell(fake_new_named)),
-            (0x0031_7e50, fake_delete, prev_cell(fake_delete)),
-            (0x0031_7e98, fake_mem_free, prev_cell(fake_mem_free)),
-            (0x0022_59a8, fake_table_read, prev_cell(fake_table_read)),
+        let slots: [(u32, fn(&mut Cpu)); 5] = [
+            (0x0031_7d70, fake_alloc_named),
+            (0x0031_7e30, fake_new_named),
+            (0x0031_7e50, fake_delete),
+            (0x0031_7e98, fake_mem_free),
+            (0x0022_59a8, fake_table_read),
         ];
-        for (slot, f, prev) in slots {
-            hook(slot, f, prev);
+        for (slot, f) in slots {
+            hook(slot, f);
         }
         c.bus.write32(GATE, MAGIC);
         c.bus.write32(NEXT, HEAP);
@@ -3096,7 +3941,7 @@ mod tests {
     /// `LunoVMRegister_Read`, answered 0 (the value is left cleared) while `GATE_REG_READ` is on.
     fn fake_reg_read(c: &mut Cpu) {
         if c.bus.read32(GATE_REG_READ) != MAGIC {
-            return fall_back(c, prev_cell(fake_reg_read));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -3131,7 +3976,7 @@ mod tests {
             // The real `LunoVMRegister_Read` of a second entry reads stale words of the
             // earlier callees' frames (return addresses, which differ between the two
             // sides): up to one entry runs the real reader, more entries a fake one.
-            hook(0x0022_5ca0, fake_reg_read, prev_cell(fake_reg_read));
+            hook(0x0022_5ca0, fake_reg_read);
             put32(c, GATE_REG_READ, if fill > 1 { MAGIC } else { 0 });
             stack(c, fill);
         });

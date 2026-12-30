@@ -995,7 +995,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill, maybe_stale, put_vec};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1087,7 +1087,7 @@ mod tests {
 
     fn fake_spr_begin_block(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_spr_begin_block));
+            return fall_back(c);
         }
         c.g[V0][0] = DEFER_HIST as u64;
         c.pc = c.g[RA][0] as u32;
@@ -1095,7 +1095,7 @@ mod tests {
 
     fn fake_spr_next_index(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_spr_next_index));
+            return fall_back(c);
         }
         c.g[V0][0] = 0xdead_beef_1234_5678;
         c.pc = c.g[RA][0] as u32;
@@ -1103,7 +1103,7 @@ mod tests {
 
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_memset));
+            return fall_back(c);
         }
         let dst = c.g[A0][0] as u32;
         for i in 0..(0x1010u32 / 4) {
@@ -1114,7 +1114,7 @@ mod tests {
 
     fn fake_invalid_dcache(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_invalid_dcache));
+            return fall_back(c);
         }
         c.g[V0][0] = 0x5555;
         c.pc = c.g[RA][0] as u32;
@@ -1122,7 +1122,7 @@ mod tests {
 
     fn fake_sync_dcache(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_sync_dcache));
+            return fall_back(c);
         }
         c.g[V0][0] = 0x6666;
         c.pc = c.g[RA][0] as u32;
@@ -1130,7 +1130,7 @@ mod tests {
 
     fn fake_spr_download(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_spr_download));
+            return fall_back(c);
         }
         let bytes = c.g[A1][0] as u32;
         let base = c.bus.read32(GAME_GP.wrapping_add(GP_SPR_FREE));
@@ -1146,7 +1146,7 @@ mod tests {
 
     fn fake_spr_upload(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_spr_upload));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_UPLOAD_RET);
         c.pc = c.g[RA][0] as u32;
@@ -1154,7 +1154,7 @@ mod tests {
 
     fn fake_update_bounds(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_update_bounds));
+            return fall_back(c);
         }
         let this = c.g[A0][0] as u32;
         for i in 0..8u32 {
@@ -1167,7 +1167,7 @@ mod tests {
 
     fn fake_world_get_nash(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_world_get_nash));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_NASH);
         c.pc = c.g[RA][0] as u32;
@@ -1175,7 +1175,7 @@ mod tests {
 
     fn fake_spatial_hash_update(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_spatial_hash_update));
+            return fall_back(c);
         }
         let old = c.g[T0][0] as u32;
         let mut sum = 0u32;
@@ -1191,7 +1191,7 @@ mod tests {
 
     fn fake_operator_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_operator_delete));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_DELETE_RET);
         c.pc = if c.bus.read32(CFG + CFG_DELETE_UNWINDS) != 0 {
@@ -1203,7 +1203,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_alloc));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_ALLOC_RET);
         c.pc = c.g[RA][0] as u32;
@@ -1211,7 +1211,7 @@ mod tests {
 
     fn fake_mod_obj_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mod_obj_dtor));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_DTOR_RET);
         c.pc = c.g[RA][0] as u32;
@@ -1219,7 +1219,7 @@ mod tests {
 
     fn fake_world_obj_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_world_obj_dtor));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_DTOR_RET);
         c.pc = c.g[RA][0] as u32;
@@ -1228,52 +1228,20 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x0038_f460,
-                fake_spr_begin_block,
-                prev_cell(fake_spr_begin_block),
-            );
-            hook(
-                0x0038_f6a8,
-                fake_spr_next_index,
-                prev_cell(fake_spr_next_index),
-            );
-            hook(0x003e_6448, fake_memset, prev_cell(fake_memset));
-            hook(
-                0x0042_47d8,
-                fake_invalid_dcache,
-                prev_cell(fake_invalid_dcache),
-            );
-            hook(0x0042_4698, fake_sync_dcache, prev_cell(fake_sync_dcache));
-            hook(0x0038_f738, fake_spr_download, prev_cell(fake_spr_download));
-            hook(0x0038_f708, fake_spr_upload, prev_cell(fake_spr_upload));
-            hook(
-                0x0035_c040,
-                fake_update_bounds,
-                prev_cell(fake_update_bounds),
-            );
-            hook(
-                0x002d_1be0,
-                fake_world_get_nash,
-                prev_cell(fake_world_get_nash),
-            );
-            hook(
-                0x0032_91e0,
-                fake_spatial_hash_update,
-                prev_cell(fake_spatial_hash_update),
-            );
-            hook(
-                0x0031_7e50,
-                fake_operator_delete,
-                prev_cell(fake_operator_delete),
-            );
-            hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
-            hook(0x0035_53c0, fake_mod_obj_dtor, prev_cell(fake_mod_obj_dtor));
-            hook(
-                0x0034_fbf0,
-                fake_world_obj_dtor,
-                prev_cell(fake_world_obj_dtor),
-            );
+            hook(0x0038_f460, fake_spr_begin_block);
+            hook(0x0038_f6a8, fake_spr_next_index);
+            hook(0x003e_6448, fake_memset);
+            hook(0x0042_47d8, fake_invalid_dcache);
+            hook(0x0042_4698, fake_sync_dcache);
+            hook(0x0038_f738, fake_spr_download);
+            hook(0x0038_f708, fake_spr_upload);
+            hook(0x0035_c040, fake_update_bounds);
+            hook(0x002d_1be0, fake_world_get_nash);
+            hook(0x0032_91e0, fake_spatial_hash_update);
+            hook(0x0031_7e50, fake_operator_delete);
+            hook(0x0031_7d70, fake_alloc);
+            hook(0x0035_53c0, fake_mod_obj_dtor);
+            hook(0x0034_fbf0, fake_world_obj_dtor);
         });
         c.bus.write32(GATE, MAGIC);
     }

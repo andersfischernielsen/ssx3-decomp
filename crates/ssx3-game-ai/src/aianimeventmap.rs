@@ -28,12 +28,6 @@ const NO_ARGS: [u32; 0] = [];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `EA_MemAllocNamed(size, name, flags, 0)`.
-const MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
-/// `__builtin_delete(ptr)`.
-const BUILTIN_DELETE: u32 = 0x0031_7e50;
-/// `AIAnimEventMap_ctor(self)` (called through the table: the constructor has its own entry).
-const AI_ANIM_EVENT_MAP_CTOR: u32 = 0x0031_15e0;
 /// The game's random generator (`AIrand`): no arguments, the number in `v0`.
 const RAND_NEXT_GAME: u32 = 0x0031_7810;
 
@@ -91,10 +85,10 @@ pub fn ai_anim_event_map_ctor(c: &mut Cpu, this: u32) {
 /// `AIAnimEventMap *AIAnimEventMap_Create(void)` (0x311870): allocate the map, store it in the
 /// global (`gp + 0xd0c`) and construct it.
 pub fn ai_anim_event_map_create(c: &mut Cpu) -> R<()> {
-    let map = gcall(c, MEM_ALLOC_NAMED, [MAP_SIZE, MAP_TAG, 0, 0])?;
+    let map = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, MAP_SIZE, MAP_TAG, 0, 0)?;
     let gp = c.g[GP][0] as u32;
     c.sw(gp.wrapping_add(GP_MAP), map as u64);
-    gcall(c, AI_ANIM_EVENT_MAP_CTOR, [map])?;
+    call_ai_anim_event_map_ctor(c, map)?;
     Ok(())
 }
 
@@ -102,7 +96,7 @@ pub fn ai_anim_event_map_create(c: &mut Cpu) -> R<()> {
 pub fn ai_anim_event_map_destroy(c: &mut Cpu) -> R<()> {
     let gp = c.g[GP][0] as u32;
     let map = c.lw(gp.wrapping_add(GP_MAP)) as u32;
-    gcall(c, BUILTIN_DELETE, [map])?;
+    ssx3_game_mem::delete::call_builtin_delete_a(c, map)?;
     c.sw(gp.wrapping_add(GP_MAP), 0);
     Ok(())
 }
@@ -195,6 +189,66 @@ fn a_ai_anim_event_map_pick_anim(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// AIAnimEventMap_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ai_anim_event_map_ctor(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003115e0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ai_anim_event_map_ctor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        ai_anim_event_map_ctor(c, x0);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// AIAnimEventMap_Create called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ai_anim_event_map_create(c: &mut Cpu) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00311870;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ai_anim_event_map_create)
+    {
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = ai_anim_event_map_create(c);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0031_15e0, a_ai_anim_event_map_ctor, "AIAnimEventMap_ctor"),
     (
@@ -217,7 +271,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::sx;
 
@@ -238,29 +292,29 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_alloc));
+            return fall_back(c);
         }
         answer(c, NEWMEM);
     }
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_delete));
+            return fall_back(c);
         }
         answer(c, 0);
     }
 
     fn fake_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ctor));
+            return fall_back(c);
         }
         answer(c, 0);
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
-        hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
-        hook(0x0031_15e0, fake_ctor, prev_cell(fake_ctor));
+        hook(0x0031_7d70, fake_alloc);
+        hook(0x0031_7e50, fake_delete);
+        hook(0x0031_15e0, fake_ctor);
         c.bus.write32(GATE, MAGIC);
     }
 

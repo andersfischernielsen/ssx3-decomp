@@ -881,7 +881,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, FAKE, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
@@ -1035,7 +1035,7 @@ mod tests {
 
     fn fake_gs_valid(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_gs_valid));
+            return fall_back(c);
         }
         let v = if c.bus.read32(CFG_VALID) != 0 { 1 } else { 0 };
         finish_override(c, v);
@@ -1043,14 +1043,14 @@ mod tests {
 
     fn fake_tex_reset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_tex_reset));
+            return fall_back(c);
         }
         finish_override(c, 0);
     }
 
     fn fake_tex_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_tex_alloc));
+            return fall_back(c);
         }
         let n = c.bus.read32(CFG_ALLOC_N);
         c.bus.write32(CFG_ALLOC_N, n.wrapping_add(1));
@@ -1061,42 +1061,42 @@ mod tests {
 
     fn fake_tex_tempheap(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_tex_tempheap));
+            return fall_back(c);
         }
         finish_override(c, 0);
     }
 
     fn fake_sce_reset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_sce_reset));
+            return fall_back(c);
         }
         finish_override(c, 0);
     }
 
     fn fake_timer_mode(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_timer_mode));
+            return fall_back(c);
         }
         finish_override(c, 0);
     }
 
     fn fake_display_regs(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_display_regs));
+            return fall_back(c);
         }
         finish_override(c, 0);
     }
 
     fn fake_flush_cache(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_flush_cache));
+            return fall_back(c);
         }
         c.pc = c.g[RA][0] as u32;
     }
 
     fn fake_operator_new(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_operator_new));
+            return fall_back(c);
         }
         let v = c.bus.read64(CFG_TMP_RET);
         finish_override(c, v);
@@ -1104,28 +1104,28 @@ mod tests {
 
     fn fake_ea_mem_move(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ea_mem_move));
+            return fall_back(c);
         }
         finish_override(c, 0);
     }
 
     fn fake_eac_unpack(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_eac_unpack));
+            return fall_back(c);
         }
         finish_override(c, 0);
     }
 
     fn fake_mem_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mem_free));
+            return fall_back(c);
         }
         finish_override(c, 0);
     }
 
     fn fake_tex_update(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_tex_update));
+            return fall_back(c);
         }
         let sp = c.g[SP][0] as u32;
         for (i, reg) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().enumerate() {
@@ -1189,19 +1189,19 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0037_bd38, fake_gs_valid, prev_cell(fake_gs_valid));
-            hook(0x0036_7078, fake_tex_reset, prev_cell(fake_tex_reset));
-            hook(0x0036_73d8, fake_tex_alloc, prev_cell(fake_tex_alloc));
-            hook(0x0036_7340, fake_tex_tempheap, prev_cell(fake_tex_tempheap));
-            hook(0x003f_d910, fake_sce_reset, prev_cell(fake_sce_reset));
-            hook(0x003e_6690, fake_timer_mode, prev_cell(fake_timer_mode));
-            hook(0x0038_2af0, fake_display_regs, prev_cell(fake_display_regs));
-            hook(0x0042_4020, fake_flush_cache, prev_cell(fake_flush_cache));
-            hook(0x0031_7e30, fake_operator_new, prev_cell(fake_operator_new));
-            hook(0x003e_6188, fake_ea_mem_move, prev_cell(fake_ea_mem_move));
-            hook(0x003b_47f8, fake_eac_unpack, prev_cell(fake_eac_unpack));
-            hook(0x0025_23a8, fake_mem_free, prev_cell(fake_mem_free));
-            hook(0x0036_7d20, fake_tex_update, prev_cell(fake_tex_update));
+            hook(0x0037_bd38, fake_gs_valid);
+            hook(0x0036_7078, fake_tex_reset);
+            hook(0x0036_73d8, fake_tex_alloc);
+            hook(0x0036_7340, fake_tex_tempheap);
+            hook(0x003f_d910, fake_sce_reset);
+            hook(0x003e_6690, fake_timer_mode);
+            hook(0x0038_2af0, fake_display_regs);
+            hook(0x0042_4020, fake_flush_cache);
+            hook(0x0031_7e30, fake_operator_new);
+            hook(0x003e_6188, fake_ea_mem_move);
+            hook(0x003b_47f8, fake_eac_unpack);
+            hook(0x0025_23a8, fake_mem_free);
+            hook(0x0036_7d20, fake_tex_update);
         });
     }
 

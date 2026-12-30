@@ -203,7 +203,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 mod tests {
     use super::*;
     const STATE_HIDDEN: u32 = 0x30;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, store32};
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, V0};
@@ -323,7 +323,7 @@ mod tests {
 
     fn fake_rider_main_state(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_rider_main_state));
+            return fall_back(c);
         }
         let idx = c.bus.read32(CFG_STATE_IDX);
         c.bus.write32(CFG_STATE_IDX, idx.wrapping_add(1));
@@ -349,7 +349,7 @@ mod tests {
 
     fn fake_anim_id(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_anim_id));
+            return fall_back(c);
         }
         let at = c.bus.read32(CFG_MUT_ANIM_ADDR);
         if at != 0 {
@@ -366,7 +366,7 @@ mod tests {
 
     fn fake_anim_sequence(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_anim_sequence));
+            return fall_back(c);
         }
         let idx = c.bus.read32(CFG_SEQ_IDX);
         c.bus.write32(CFG_SEQ_IDX, idx.wrapping_add(1));
@@ -392,7 +392,7 @@ mod tests {
 
     fn fake_event_flags(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_event_flags));
+            return fall_back(c);
         }
         let first = c.g[A1][0] == 0;
         let (answer, bit) = if first {
@@ -411,18 +411,10 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x0011_fe98,
-                fake_rider_main_state,
-                prev_cell(fake_rider_main_state),
-            );
-            hook(0x0031_2aa0, fake_anim_id, prev_cell(fake_anim_id));
-            hook(
-                0x0031_1b20,
-                fake_anim_sequence,
-                prev_cell(fake_anim_sequence),
-            );
-            hook(0x0014_46a0, fake_event_flags, prev_cell(fake_event_flags));
+            hook(0x0011_fe98, fake_rider_main_state);
+            hook(0x0031_2aa0, fake_anim_id);
+            hook(0x0031_1b20, fake_anim_sequence);
+            hook(0x0014_46a0, fake_event_flags);
         });
     }
 

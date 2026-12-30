@@ -11,7 +11,10 @@ more.
 files.
 
 A digest covers what the harness compares, taken from the typed machine alone:
-- the guest calls and their arguments (pointers into the stack window as one token);
+- the guest calls and their arguments (pointers into the stack window as one token): the lanes
+  the callee declares at their width (`difftest/signatures.tsv`, written by
+  `tools/signatures.py`), every argument register for a callee with no signature. A change of
+  an adapter's argument reads changes the signature: run `tools/signatures.py --check`;
 - how a boundary run ended. A run that came back adds the function's result (`v0` or `f0`, all 32
   or 64 bits, zero included), looked up by the fixture's `pc` in `difftest/results.tsv`. That list
   is inferred from the executable (`tools/resultreads.py`): a function outside it may still return
@@ -61,6 +64,50 @@ A recorded outcome cannot be recorded again. So:
   against the events, the scenarios and the replay gate. Such a test checks its values with
   assertions, not with `vectors.bin`;
 - a deleted test leaves orphaned outcomes: `vectors.py replay` lists them, `--prune` deletes them.
+- a test moved to another module or crate keeps its digests under its new name:
+  `vectors.py rename MAP` (one tab-separated line per test: old crate, old name, new crate, new
+  name), then `vectors.py replay` of both crates.
+
+### Changing signatures
+
+A call's digest takes the lanes its callee declares in `difftest/signatures.tsv`, so a changed
+signature changes the digests of every test that calls that port. They are re-keyed by one replay
+that checks each recorded digest by the old signatures and writes the new one beside it:
+
+```sh
+git show HEAD:crates/ssx3-game-base/src/difftest/signatures.tsv > /tmp/sig-old.tsv
+python3 tools/signatures.py                                   # the new table
+rm -rf target/vectors-rekey
+SSX3_VECTORS_REKEY=/tmp/sig-old.tsv python3 tools/vectors.py replay
+python3 tools/vectors.py rekey                                # into every vectors.bin
+python3 tools/vectors.py replay                               # the new digests check
+```
+
+The re-key replay fails where a recorded digest does not match by the old signatures: then the
+typed behaviour changed too, and that change has to go first. Change signatures and call sites in
+separate steps:
+
+1. Sign the callees (adapters, `signatures.py`) with every call site still on `gcall`, and re-key
+   against the committed table. Commit.
+2. Convert the call sites (`direct_calls.py --write`), and re-key against the table of step 1.
+
+A call that drops an argument its callee does not read only checks against a table in which that
+callee already leaves the lane out: in one step, a callee that was unsigned before takes all its
+lanes in the old digest, and every drop fails. The same holds along a chain (a caller that no
+longer forwards a register because its callee stopped reading it): another step per link.
+
+A digest misses what no fixture observes, so a passing re-key does not show that a dropped
+argument was unread. An adapter that hands a0..a3 on unwritten to a register-level call
+(`call_ptr`: `Replay_FindSnapshot` passes the frame on in a1) has that lane as `p` in the table:
+digested whole, never a parameter of its wrapper, and `direct_calls.py` drops only a 0 there. The
+game gates catch the rest (a call into address 0, a race that ends early).
+
+A test fake that writes an argument register into guest RAM (a journal of its calls) records that
+argument whether the real callee reads it or not, and so does a fixture's stand-in virtual target
+whose port takes every lane. Dropping such an argument changes the recorded outcome without
+changing the game. There is no oracle to record it again, so such a call site stays on `gcall`,
+under a `// Stays on `gcall`: reason` line that `direct_calls.py` skips (to find which sites a failing test runs: `#[track_caller]` on the wrappers and a log of
+`Location::caller()`, then compare with `SSX3_VECTORS_TRACE`).
 
 ## Failures
 
@@ -117,14 +164,16 @@ SSX3_VECTORS_TRACE=/tmp/after.txt cargo test --profile game -p <crate> --lib -- 
   code reads one; game data stays out.
 - **The game's slot table.** Every test process puts every port in its override slot before any
   test starts (`difftest::install_ports`, `ssx3_game::install`, from a constructor), as the game
-  does at boot. A test's own slot setup (stubs, gated fakes) lands on top of it. Each game crate registers the table
+  does at boot. A test's fakes intercept calls beside the slots (`fakes::hook`, a stack per
+  function), so the slots keep their ports. Each game crate registers the table
   with `ssx3_game_base::test_ports!()` in its crate root, with `ssx3-game` and `ctor` as
   dev-dependencies (a new game crate needs the same three lines).
-- **A fake's cell is the fake's own.** `fakes::prev_cell(fake)` and `object_calls::testing::real`
-  take the fake itself, not a `fn` pointer to it (a pointer fails to build): the cell is keyed by
-  the fake's type, which also keeps fakes with the same code apart. rustc merges identical
-  functions, and [`hook`](../../crates/ssx3-game-base/src/difftest/fakes.rs) skips a fake it has
-  seen, so a merged fake would leave its second slot unhooked. A table of slots carries each
-  fake's cell beside it: `(slot, fake, prev_cell(fake))`.
+- **Fakes hand calls on without cells.** `fakes::hook(addr, fake)` puts a fake on top of the
+  function's interceptions; with its gate off it calls `fakes::fall_back(c)`, which runs the
+  fake below it or the port. Code that is not the fake itself (another fake, an arming function)
+  runs what is below a fake with `fakes::fall_back_from(c, fake)`. rustc merges fakes with the
+  same code into one function, so [`hook`](../../crates/ssx3-game-base/src/difftest/fakes.rs)
+  skips only a fake it has seen at the same address, and `fall_back` follows the address it is
+  intercepting.
 - Tests are keyed by name (the test thread's name) and by the order of harness calls within the
   test. Renaming a test, or reordering its harness calls, loses its outcomes.

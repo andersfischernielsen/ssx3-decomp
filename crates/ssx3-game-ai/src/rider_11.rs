@@ -51,8 +51,6 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `void Rider_UpdateSpeedAnims(Rider*)`.
-const UPDATE_SPEED_ANIMS: u32 = 0x0012_0378;
 /// `SSXAudioSystem* SSXAudioSystem_GetInstance(void)`.
 const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
 /// `void SSXAudioSystem_UpdateRiderWorldPaint(SSXAudioSystem*, Rider*)`.
@@ -63,22 +61,12 @@ const IS_ON_GROUND: u32 = 0x0012_31a8;
 const MATH_ATAN: u32 = 0x0031_c228;
 /// `void Math_SinCos(float angle, float* sin, float* cos)` (angle in `f12`).
 const MATH_SINCOS: u32 = 0x0031_be50;
-/// `void Rider_UpdateDangerState(Rider*)`.
-const UPDATE_DANGER_STATE: u32 = 0x0012_2cf0;
-/// `void Rider_ComputeLOD(Rider*)`.
-const COMPUTE_LOD: u32 = 0x0012_1f30;
-/// `void RiderModel_Render(Model*, int lod, int a, int b)`.
-const RIDER_MODEL_RENDER: u32 = 0x0031_0640;
-/// `PathData_FindMarker(table, type, id)` (`cPathSys_getStartpoint`).
-const FIND_MARKER: u32 = 0x0026_b5e0;
 /// `int DangerMan_GetRiderDanger(DangerMan*, int rider id)`.
 const GET_RIDER_DANGER: u32 = 0x0010_1a10;
 /// `int Rider_IsOnGround_Wrapper(Rider*)`.
 const IS_ON_GROUND_WRAPPER: u32 = 0x0012_2cd0;
 /// `int Rider_IsSpinningFast(Rider*)`.
 const IS_SPINNING_FAST: u32 = 0x0012_2c98;
-/// `RiderMetrix_ReturnZero(obj)`: told when the danger level changed.
-const RETURN_ZERO: u32 = 0x0011_a0c0;
 
 // --- Guest data and struct offsets. ------------------------------------------------------------
 
@@ -262,7 +250,7 @@ fn slew(x: FpuF32, rate: FpuF32, target: FpuF32) -> FpuF32 {
 /// moves each of the 19 slewed values (`+0x1f0 + 12 * i`: value, rate at `+4`, target at `+8`)
 /// toward its target by at most its rate.
 pub fn rider_update_slewed_params(c: &mut Cpu, r: u32) -> R<()> {
-    gcall(c, UPDATE_SPEED_ANIMS, [r])?;
+    crate::rider_10::call_rider_update_speed_anims(c, r)?;
     with_rider(c, r, |x| {
         for ch in x.slewed.iter_mut() {
             let (cur, rate, target) = (
@@ -336,7 +324,7 @@ pub fn rider_update_heading_and_audio(c: &mut Cpu, r: u32) -> R<()> {
         with_rider(c, r, |x| x.smoothed_heading = heading);
         c.f[12] = d.0;
     }
-    gcall(c, UPDATE_DANGER_STATE, [r])?;
+    call_rider_update_danger_state(c, r)?;
     Ok(())
 }
 
@@ -541,7 +529,7 @@ pub fn rider_render_model(c: &mut Cpu, r: u32) -> R<()> {
         let switch_a = (flag_a != 0 || in_trick) as u32;
         let switch_b = (flag_b != 0 || in_trick) as u32;
 
-        gcall(c, COMPUTE_LOD, [r])?;
+        call_rider_compute_lod(c, r)?;
         let d = drawer(c);
         gvcall(
             c,
@@ -567,7 +555,7 @@ pub fn rider_render_model(c: &mut Cpu, r: u32) -> R<()> {
             &[r.wrapping_add(R_POS), d],
         )?;
         let (model, lod) = read_rider(c, r, |x| (x.anim_model, x.lod as u32));
-        gcall(c, RIDER_MODEL_RENDER, [model, lod, switch_b, switch_a])?;
+        ssx3_game_animation::animmodel::call_render(c, model, lod, switch_b, switch_a)?;
         let d = drawer(c);
         gvcall_f12(
             c,
@@ -605,7 +593,7 @@ fn a_rider_render_model(c: &mut Cpu) {
 /// behaves the same).
 pub fn rider_get_start_marker_pos(c: &mut Cpu, out: u32, r: u32) -> R<u32> {
     let id = read_rider(c, r, |x| x.ai_index) as u32;
-    let m = gcall(c, FIND_MARKER, [MARKER_TABLE, MARKER_TYPE, id])?;
+    let m = ssx3_game_path::pathsys::call_find_marker(c, MARKER_TABLE, MARKER_TYPE, id)?;
     let x = rd32(c, m.wrapping_add(MARKER_POS));
     wr32(c, out, x);
     let y = rd32(c, m.wrapping_add(MARKER_POS + 4));
@@ -659,9 +647,9 @@ pub fn rider_update_danger_state(c: &mut Cpu, r: u32) -> R<()> {
     {
         with_rider(c, r, |x| x.danger_level = 1);
     }
-    let (now, listener) = read_rider(c, r, |x| (x.danger_level, x.metrix));
+    let (now, _listener) = read_rider(c, r, |x| (x.danger_level, x.metrix));
     if before != now {
-        gcall(c, RETURN_ZERO, [listener])?;
+        crate::ridermetrix_5::call_return_zero(c)?;
     }
     Ok(())
 }
@@ -673,6 +661,99 @@ fn a_rider_update_danger_state(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// Rider_ComputeLOD called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_compute_lod(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00121f30;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_compute_lod)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = rider_compute_lod(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// Rider_UpdateDangerState called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_update_danger_state(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00122cf0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_update_danger_state)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = rider_update_danger_state(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// Rider_UpdateVisibility called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_update_visibility(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00122278;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_update_visibility)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = rider_update_visibility(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0012_11f8,
@@ -711,7 +792,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, hold_live};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::difftest::Portable as _;
@@ -825,7 +906,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     let v: u32 = $body;
                     $c.g[V0][0] = sx(v);
@@ -834,7 +915,7 @@ mod tests {
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

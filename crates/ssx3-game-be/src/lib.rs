@@ -52,6 +52,7 @@ pub mod belibrary_6;
 pub mod beprepoststate;
 pub mod bestate;
 mod guest_calls;
+pub mod library;
 pub mod player_queries;
 pub mod player_slots;
 pub mod rider_attributes;
@@ -105,6 +106,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         player_slots::TYPED,
         rider_attributes::TYPED,
         singletons::TYPED,
+        library::TYPED,
     ]
     .concat()
 }

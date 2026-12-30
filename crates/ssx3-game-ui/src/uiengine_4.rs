@@ -329,7 +329,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, FAKE, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, FAKE, Map, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -454,7 +454,7 @@ mod tests {
 
     fn fake_get_state_data(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_state_data));
+            return fall_back(c);
         }
         if maybe_unwind(c) {
             return;
@@ -465,7 +465,7 @@ mod tests {
 
     fn fake_get_event_thread(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_event_thread));
+            return fall_back(c);
         }
         if maybe_unwind(c) {
             return;
@@ -476,7 +476,7 @@ mod tests {
 
     fn fake_start_thread(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_start_thread));
+            return fall_back(c);
         }
         if maybe_unwind(c) {
             return;
@@ -486,7 +486,7 @@ mod tests {
 
     fn fake_get_user_data(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_user_data));
+            return fall_back(c);
         }
         if maybe_unwind(c) {
             return;
@@ -499,22 +499,10 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x0039_ff50,
-                fake_get_state_data,
-                prev_cell(fake_get_state_data),
-            );
-            hook(
-                0x0039_ff78,
-                fake_get_event_thread,
-                prev_cell(fake_get_event_thread),
-            );
-            hook(0x0039_c870, fake_start_thread, prev_cell(fake_start_thread));
-            hook(
-                0x003a_0318,
-                fake_get_user_data,
-                prev_cell(fake_get_user_data),
-            );
+            hook(0x0039_ff50, fake_get_state_data);
+            hook(0x0039_ff78, fake_get_event_thread);
+            hook(0x0039_c870, fake_start_thread);
+            hook(0x003a_0318, fake_get_user_data);
         });
     }
 

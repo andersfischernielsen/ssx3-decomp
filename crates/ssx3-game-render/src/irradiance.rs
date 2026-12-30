@@ -27,12 +27,6 @@ type R<T> = Result<T, Unwound>;
 
 /// `FILE_load(name, 0x100)` (0x003e_18c8).
 const FILE_LOAD: u32 = 0x003e_18c8;
-/// `operator_new__FUi(size, tag, flags, 0)` (0x0031_7e30).
-const OPERATOR_NEW: u32 = 0x0031_7e30;
-/// `func_0041605C(dst, src, n)` (0x0041_605c), the image copy helper.
-const MEMCPY: u32 = 0x0041_605c;
-/// `cMemMan_free(ptr)` (0x0031_7e98).
-const EA_MEM_FREE: u32 = 0x0031_7e98;
 
 // --- Guest data, layouts and constants. --------------------------------------------------------
 
@@ -72,26 +66,34 @@ pub fn irradiance_load(c: &mut Cpu, db: u32) -> R<()> {
     let sample_size = n.wrapping_mul(SAMPLE_ENTRY_SIZE);
     c.sw(db.wrapping_add(DB_COUNT), n as u64);
 
-    let index = gcall(c, OPERATOR_NEW, [index_size, IRRADIANCE_NAMES_TAG, 0, 0])?;
+    let index = ssx3_game_mem::allocate::call_operator_new_named_a(
+        c,
+        index_size,
+        IRRADIANCE_NAMES_TAG,
+        0,
+        0,
+    )?;
     let src2 = src.wrapping_add(index_size);
     c.sw(db.wrapping_add(DB_INDEX), index as u64);
 
-    let samples = gcall(
+    let samples = ssx3_game_mem::allocate::call_operator_new_named_a(
         c,
-        OPERATOR_NEW,
-        [sample_size, IRRADIANCE_ARRAY_TAG, SAMPLE_ALLOC_FLAGS, 0],
+        sample_size,
+        IRRADIANCE_ARRAY_TAG,
+        SAMPLE_ALLOC_FLAGS,
+        0,
     )?;
     // The old delay slot reloads the index pointer before storing the samples pointer.
     let index_ptr = c.lw(db.wrapping_add(DB_INDEX)) as u32;
     c.sw(db.wrapping_add(DB_SAMPLES), samples as u64);
-    gcall(c, MEMCPY, [index_ptr, src, index_size])?;
+    ssx3_game_lib::memory::call_memcpy_a(c, index_ptr, src, index_size)?;
 
     let samples_ptr = c.lw(db.wrapping_add(DB_SAMPLES)) as u32;
-    gcall(c, MEMCPY, [samples_ptr, src2, sample_size])?;
+    ssx3_game_lib::memory::call_memcpy_a(c, samples_ptr, src2, sample_size)?;
 
     let file_ptr = c.lw(db.wrapping_add(DB_FILE)) as u32;
     if file_ptr != 0 {
-        gcall(c, EA_MEM_FREE, [file_ptr])?;
+        ssx3_game_mem::delete::call_ea_mem_free_a(c, file_ptr)?;
     }
     Ok(())
 }
@@ -108,6 +110,38 @@ fn a_irradiance_load(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// Irradiance_Load called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_irradiance_load(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0038acd0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_irradiance_load)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[ssx3_ee_rt::cpu::reg::RA][0];
+        let r = irradiance_load(c, x0);
+        if r.is_ok() {
+            c.g[ssx3_ee_rt::cpu::reg::RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0038_acd0, a_irradiance_load, "Irradiance_Load")];
 
 // --- Tests. ------------------------------------------------------------------------------------
@@ -115,7 +149,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0038_acd0, a_irradiance_load, "I
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -160,7 +194,7 @@ mod tests {
     /// `FILE_load(path, flags)`: answers the configured file pointer (zero for the no-file path).
     fn fake_file_load(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_file_load));
+            return fall_back(c);
         }
         let idx = next_call(c);
         let file = c.bus.read32(FILE_RESULT);
@@ -170,7 +204,7 @@ mod tests {
     /// `operator_new__FUi(size, tag, flags, d)`: answers the configured index/sample buffers.
     fn fake_operator_new(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_operator_new));
+            return fall_back(c);
         }
         let idx = next_call(c);
         let which = c.bus.read32(ALLOC_COUNT);
@@ -186,7 +220,7 @@ mod tests {
     /// `func_0041605C(dst, src, n)`: copies `min(n, COPY_LIMIT)` bytes and answers `dst`.
     fn fake_memcpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_memcpy));
+            return fall_back(c);
         }
         let idx = next_call(c);
         let dst = c.g[A0][0] as u32;
@@ -202,7 +236,7 @@ mod tests {
     /// `cMemMan_free(ptr)`: answers `ptr` (the old body leaves the last callee's `v0`).
     fn fake_ea_mem_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ea_mem_free));
+            return fall_back(c);
         }
         let idx = next_call(c);
         let ptr = c.g[A0][0] as u32;
@@ -212,10 +246,10 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x003e_18c8, fake_file_load, prev_cell(fake_file_load));
-            hook(0x0031_7e30, fake_operator_new, prev_cell(fake_operator_new));
-            hook(0x0041_605c, fake_memcpy, prev_cell(fake_memcpy));
-            hook(0x0031_7e98, fake_ea_mem_free, prev_cell(fake_ea_mem_free));
+            hook(0x003e_18c8, fake_file_load);
+            hook(0x0031_7e30, fake_operator_new);
+            hook(0x0041_605c, fake_memcpy);
+            hook(0x0031_7e98, fake_ea_mem_free);
         });
     }
 

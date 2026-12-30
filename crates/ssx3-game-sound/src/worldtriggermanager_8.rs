@@ -13,7 +13,7 @@
 //! argument lanes for callees that do not read them. Kernel services: none.
 
 use crate::abi::arg;
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -22,9 +22,6 @@ use ssx3_ee_rt::funcs::GuestFn;
 type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
-
-const COLLECT_SUBTREE: u32 = 0x002b_add0;
-const C_WORLD_SOUND_STATIC_INIT: u32 = 0x002b_8818;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
 
@@ -101,7 +98,7 @@ pub fn world_sound_collect_subtree(c: &mut Cpu, node: u32, out: u32) -> R<()> {
     let mut k: u32 = 0;
     loop {
         if child != 0 {
-            gcall(c, COLLECT_SUBTREE, [child, out])?;
+            call_world_sound_collect_subtree(c, child, out)?;
         }
         k = k.wrapping_add(1);
         if k >= NODE_CHILDREN_COUNT {
@@ -119,7 +116,7 @@ pub fn world_sound_collect_subtree(c: &mut Cpu, node: u32, out: u32) -> R<()> {
 /// `void cWorldSound_GlobalCtors()` (0x002baee8): the world-sound static constructor, which calls
 /// `cWorldSound_StaticInit(1, 0xffff)`.
 pub fn cworld_sound_global_ctors(c: &mut Cpu) -> R<()> {
-    gcall(c, C_WORLD_SOUND_STATIC_INIT, [1, 0xffff])?;
+    crate::worldtriggermanager_7::call_cworldsound_static_init(c, 1, 0xffff)?;
     Ok(())
 }
 
@@ -138,6 +135,39 @@ fn a_cworld_sound_global_ctors(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// cWorldSound_CollectSubtree called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_world_sound_collect_subtree(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002badd0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_world_sound_collect_subtree)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = world_sound_collect_subtree(c, x0, x1);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x002b_add0,
@@ -156,7 +186,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng};
     use ssx3_ee_rt::cpu::sx;
 
@@ -179,7 +209,7 @@ mod tests {
     /// and falls back to the generated body while the gate is off.
     fn fake_static_init(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_static_init));
+            return fall_back(c);
         }
         c.g[V0][0] = sx(0);
         c.pc = c.g[RA][0] as u32;
@@ -188,7 +218,7 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x002b_8818, fake_static_init, prev_cell(fake_static_init));
+            hook(0x002b_8818, fake_static_init);
         });
         c.bus.write32(GATE, MAGIC);
     }

@@ -17,7 +17,7 @@
 //! never make an event due). Kernel services: none. No function is held out of `TYPED`.
 
 use crate::abi::arg;
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{RA, V0};
 use ssx3_ee_rt::cpu::sx;
@@ -28,12 +28,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-/// `MD5_Update` (`0x0031d3a8`).
-const MD5_UPDATE: u32 = 0x0031_d3a8;
-/// `MD5_Transform` (`0x0031c350`).
-const MD5_TRANSFORM: u32 = 0x0031_c350;
-/// `memcpy` (`0x0041_605c`).
-const MEMCPY: u32 = 0x0041_605c;
 /// `md5_finish_pad` (`0x0048daf8`), the 64-byte padding block.
 const MD5_FINISH_PAD: u32 = 0x0048_daf8;
 
@@ -87,27 +81,24 @@ pub fn md5_update(c: &mut Cpu, ctx: u32, data: u32, nbytes: i32) -> R<()> {
         } else {
             (MD5_BLOCK as u32).wrapping_sub(offset)
         };
-        gcall(
+        ssx3_game_lib::memory::call_memcpy_a(
             c,
-            MEMCPY,
-            [
-                ctx.wrapping_add(offset).wrapping_add(MD5_CTX_BUF),
-                data,
-                copy,
-            ],
+            ctx.wrapping_add(offset).wrapping_add(MD5_CTX_BUF),
+            data,
+            copy,
         )?;
         if (offset.wrapping_add(copy) as i32) < MD5_BLOCK {
             return Ok(());
         }
         left = nbytes.wrapping_sub(copy as i32);
         ptr = data.wrapping_add(copy);
-        gcall(c, MD5_TRANSFORM, [ctx, buf])?;
+        crate::md5_2::call_md5_transform(c, ctx, buf)?;
         c.g[V0][0] = (left < MD5_BLOCK) as u64;
         if left < MD5_BLOCK {
             if left == 0 {
                 return Ok(());
             }
-            gcall(c, MEMCPY, [buf, ptr, left as u32])?;
+            ssx3_game_lib::memory::call_memcpy_a(c, buf, ptr, left as u32)?;
             return Ok(());
         }
     } else {
@@ -115,19 +106,19 @@ pub fn md5_update(c: &mut Cpu, ctx: u32, data: u32, nbytes: i32) -> R<()> {
         ptr = data;
         c.g[V0][0] = (left < MD5_BLOCK) as u64;
         if left < MD5_BLOCK {
-            gcall(c, MEMCPY, [buf, ptr, left as u32])?;
+            ssx3_game_lib::memory::call_memcpy_a(c, buf, ptr, left as u32)?;
             return Ok(());
         }
     }
 
     while left >= MD5_BLOCK {
-        gcall(c, MD5_TRANSFORM, [ctx, ptr])?;
+        crate::md5_2::call_md5_transform(c, ctx, ptr)?;
         left = left.wrapping_sub(MD5_BLOCK);
         ptr = ptr.wrapping_add(MD5_BLOCK as u32);
         c.g[V0][0] = (left < MD5_BLOCK) as u64;
     }
     if left != 0 {
-        gcall(c, MEMCPY, [buf, ptr, left as u32])?;
+        ssx3_game_lib::memory::call_memcpy_a(c, buf, ptr, left as u32)?;
     }
     Ok(())
 }
@@ -158,13 +149,13 @@ pub fn md5_final(c: &mut Cpu, ctx: u32, digest: u32) -> R<()> {
 
     let count0 = c.lw(ctx.wrapping_add(MD5_CTX_LO)) as u32;
     let len = ((0x37u32.wrapping_sub(count0 >> 3)) & 0x3f).wrapping_add(1);
-    gcall(c, MD5_UPDATE, [ctx, MD5_FINISH_PAD, len])?;
+    call_md5_update(c, ctx, MD5_FINISH_PAD, len)?;
     // The second update reads the count bytes through its data pointer.
     lend(c, MD5_COUNT_BYTES, |c, count| {
         for (i, &b) in data.iter().enumerate() {
             c.sb(count.wrapping_add(i as u32), u64::from(b));
         }
-        gcall(c, MD5_UPDATE, [ctx, count, MD5_COUNT_BYTES])
+        call_md5_update(c, ctx, count, MD5_COUNT_BYTES)
     })?;
 
     for i in 0..16u32 {
@@ -188,6 +179,47 @@ fn a_md5_final(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// MD5_Update called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_md5_update(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0031d3a8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_md5_update)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let ctx = x0;
+        let data = x1;
+        let nbytes = x2 as i32;
+        let r = md5_update(c, ctx, data, nbytes);
+        if r.is_ok() {
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0031_d3a8, a_md5_update, "MD5_Update"),
     (0x0031_d4d0, a_md5_final, "MD5_Final"),
@@ -198,7 +230,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, elf_image, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use std::sync::Once;
@@ -258,29 +290,29 @@ mod tests {
         if try_unwind(c, 1) {
             return;
         }
-        fall_back(c, prev_cell(fake_memcpy));
+        fall_back(c);
     }
 
     fn fake_transform(c: &mut Cpu) {
         if try_unwind(c, 1) {
             return;
         }
-        fall_back(c, prev_cell(fake_transform));
+        fall_back(c);
     }
 
     fn fake_update(c: &mut Cpu) {
         if try_unwind(c, 2) {
             return;
         }
-        fall_back(c, prev_cell(fake_update));
+        fall_back(c);
     }
 
     fn arm(c: &mut Cpu) {
         static ONCE: Once = Once::new();
         ONCE.call_once(|| {
-            hook(0x0041_605c, fake_memcpy, prev_cell(fake_memcpy));
-            hook(0x0031_c350, fake_transform, prev_cell(fake_transform));
-            hook(0x0031_d3a8, fake_update, prev_cell(fake_update));
+            hook(0x0041_605c, fake_memcpy);
+            hook(0x0031_c350, fake_transform);
+            hook(0x0031_d3a8, fake_update);
         });
         c.bus.write32(GATE, MAGIC);
     }

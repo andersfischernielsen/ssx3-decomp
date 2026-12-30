@@ -1928,6 +1928,40 @@ value_adapter!(
 
 /// Nothing is installed yet: the orchestrator registers the proven entries of `CANDIDATES` after
 /// qualification.
+/// RaceProgress_ResetRider called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_race_progress_reset_rider_a(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002105b0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(race_progress_reset_rider_a)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [ssx3_ee_rt::cpu::sx(x0), 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let index = ssx3_ee_rt::cpu::sx(x0);
+        let value = race_progress_reset_rider(c, index);
+        c.g[V0][0] = value;
+        abi::ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0018_1148, charselect_init_a, "cFEStateCharSelect_Init"),
     (
@@ -2211,7 +2245,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name));
+                        return fakes::fall_back(c);
                     }
                     fake(c, $target);
                 }
@@ -2219,8 +2253,7 @@ mod tests {
 
             fn install_fakes() {
                 $(fakes::hook(
-                    ssx3_game_base::ports::named(stringify!(ee::$module::$slot)), $name, fakes::prev_cell($name),
-                );)*
+                    ssx3_game_base::ports::named(stringify!(ee::$module::$slot)), $name);)*
             }
         };
     }
@@ -3317,34 +3350,14 @@ mod meter_tests {
                 return;
             }
             installed.set(true);
-            fakes::hook(0x0014_06c0, fake_get_ai, fakes::prev_cell(fake_get_ai));
-            fakes::hook(0x0014_06c8, fake_is_human, fakes::prev_cell(fake_is_human));
-            fakes::hook(
-                0x0037_9860,
-                fake_draw_tri_strip,
-                fakes::prev_cell(fake_draw_tri_strip),
-            );
-            fakes::hook(
-                0x0039_2908,
-                fake_draw_text,
-                fakes::prev_cell(fake_draw_text),
-            );
-            fakes::hook(0x0041_7828, fake_sprintf, fakes::prev_cell(fake_sprintf));
-            fakes::hook(
-                0x0039_56e8,
-                fake_push_matrix,
-                fakes::prev_cell(fake_push_matrix),
-            );
-            fakes::hook(
-                0x0039_5730,
-                fake_pop_matrix,
-                fakes::prev_cell(fake_pop_matrix),
-            );
-            fakes::hook(
-                0x0039_5c38,
-                fake_load_matrix,
-                fakes::prev_cell(fake_load_matrix),
-            );
+            fakes::hook(0x0014_06c0, fake_get_ai);
+            fakes::hook(0x0014_06c8, fake_is_human);
+            fakes::hook(0x0037_9860, fake_draw_tri_strip);
+            fakes::hook(0x0039_2908, fake_draw_text);
+            fakes::hook(0x0041_7828, fake_sprintf);
+            fakes::hook(0x0039_56e8, fake_push_matrix);
+            fakes::hook(0x0039_5730, fake_pop_matrix);
+            fakes::hook(0x0039_5c38, fake_load_matrix);
         });
     }
 
@@ -3353,7 +3366,7 @@ mod meter_tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name));
+                        return fakes::fall_back(c);
                     }
                     log_call(c, $address);
                 }
@@ -3381,7 +3394,7 @@ mod meter_tests {
 
     fn fake_get_ai(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(fake_get_ai));
+            return fakes::fall_back(c);
         }
         log_call(c, GET_AI_INDEX);
         let me = c.bus.read32(ME_WORD);
@@ -3390,7 +3403,7 @@ mod meter_tests {
 
     fn fake_is_human(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(fake_is_human));
+            return fakes::fall_back(c);
         }
         let n = c.bus.read32(HUMAN_COUNT);
         c.bus.write32(HUMAN_COUNT, n.wrapping_add(1));
@@ -3402,7 +3415,7 @@ mod meter_tests {
     /// Journals the 44 words of the four vertices of every strip (u, v, 1.0, colour, position).
     fn fake_draw_tri_strip(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(fake_draw_tri_strip));
+            return fakes::fall_back(c);
         }
         let ptr = c.g[A2][0] as u32;
         log_call(c, DRAW_TRI_STRIP);
@@ -3424,7 +3437,7 @@ mod meter_tests {
     /// nor its inner calls are recorded and its RAM effects stay in the diff.
     fn fake_sprintf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(fake_sprintf));
+            return fakes::fall_back(c);
         }
         fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
@@ -3432,7 +3445,7 @@ mod meter_tests {
     /// Journals the text (up to 31 bytes) the draw reads at `a1`.
     fn fake_draw_text(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(fake_draw_text));
+            return fakes::fall_back(c);
         }
         let text = c.g[A1][0] as u32;
         log_call(c, 0x0039_2908);

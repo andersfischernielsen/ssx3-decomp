@@ -32,6 +32,9 @@
 //! and saved registers, resume entries of the dispatcher-shaped old bodies, the scratch values
 //! the old bodies left in registers (and `v0` of the void functions).
 
+/// `ScriptEngine_DestroyScriptDatabase(engine, flags)` / `ScriptEngine_ObjTableDtor(engine, flags)`.
+#[cfg(test)]
+const DESTROY_SCRIPT_DATABASE: u32 = 0x0028_2020;
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32};
@@ -57,45 +60,59 @@ const NO_ARGS: [u32; 0] = [];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `ScriptEngine_DestroyScriptDatabase(engine, flags)` / `ScriptEngine_ObjTableDtor(engine, flags)`.
-const DESTROY_SCRIPT_DATABASE: u32 = 0x0028_2020;
+#[cfg(test)]
 const OBJ_TABLE_DTOR: u32 = 0x0027_ce58;
 /// `SSXAudioSystem_GetInstance()`.
 const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
 /// `BankMonitor_StopHandle(bm, id, kind, fade /* f12 */)` / `BankMonitor_FindInstance(bm, id, kind)`.
+#[cfg(test)]
 const BANK_MONITOR_STOP_HANDLE: u32 = 0x002a_d5f0;
+#[cfg(test)]
 const BANK_MONITOR_FIND_INSTANCE: u32 = 0x002a_d550;
 /// `SpeechSystem_IsInstanceReady(speech, index)`.
+#[cfg(test)]
 const SPEECH_IS_INSTANCE_READY: u32 = 0x002b_0e28;
 /// `ScriptEngine_ListSkip(engine, list, a2, a3)`.
+#[cfg(test)]
 const LIST_SKIP: u32 = 0x0027_9070;
 /// `AsyncFile_IsDone(handle)` (through the function table).
+#[cfg(test)]
 const ASYNC_FILE_IS_DONE: u32 = 0x003d_f980;
 /// `ScriptEngine_OnFilterLoaded(engine, handle)` / `ScriptEngine_OnBankLoaded(engine, handle)`.
+#[cfg(test)]
 const ON_FILTER_LOADED: u32 = 0x0027_b6b0;
+#[cfg(test)]
 const ON_BANK_LOADED: u32 = 0x0027_b5d8;
 /// `ScriptMovie_TogglePause(movie)`.
+#[cfg(test)]
 const MOVIE_TOGGLE_PAUSE: u32 = 0x0028_3af8;
 /// `ScriptList_CanSkip(list)` / `ScriptList_GetPlayStatus(list)`.
+#[cfg(test)]
 const LIST_CAN_SKIP: u32 = 0x0027_7060;
+#[cfg(test)]
 const LIST_GET_PLAY_STATUS: u32 = 0x0027_6bd8;
 /// The target lookups of this file, called by address from each other.
+#[cfg(test)]
 const GET_TARGET_OBJECT: u32 = 0x0027_9f18;
 const GET_RIDER_POSE: u32 = 0x0027_b948;
 const GET_RIDER_PATH_POSE: u32 = 0x0027_b750;
 const GET_LOCATOR_POSE: u32 = 0x0027_bb08;
 const GET_TARGET_POSE: u32 = 0x0027_a0d8;
 /// `ScriptData_GetInfo(obj)`: the script header (its first byte picks the locator category).
+#[cfg(test)]
 const SCRIPT_DATA_GET_INFO: u32 = 0x0027_c070;
 /// `BXNash_GetGroundHeight(nash, pos, &hit, &normal)`.
 const GROUND_HEIGHT: u32 = 0x0033_69d8;
 /// `InSeq_ChannelGetTrack(channel, index)` / `InSeq_ChannelGetId(channel)`.
+#[cfg(test)]
 const CHANNEL_GET_TRACK: u32 = 0x0027_42c8;
+#[cfg(test)]
 const CHANNEL_GET_ID: u32 = 0x0027_43c8;
 /// `ScriptCam_Get{Manual,Target,Subject,Algorithmic}Params(owner)`.
 const GET_MANUAL_PARAMS: u32 = 0x0027_c098;
 const GET_TARGET_PARAMS: u32 = 0x0027_c2a8;
 const GET_SUBJECT_PARAMS: u32 = 0x0027_c4b8;
+#[cfg(test)]
 const GET_ALGORITHMIC_PARAMS: u32 = 0x0027_c6a0;
 /// `Math_SinCos(&sin, &cos, angle /* f12 */)`, `Math_Atan(x /* f12 */)` and the pitch function
 /// (`f12` in, `f0` out).
@@ -103,53 +120,80 @@ const MATH_SIN_COS: u32 = 0x0031_be50;
 const MATH_ATAN: u32 = 0x0031_c228;
 const MATH_PITCH: u32 = 0x0031_c128;
 /// `ScriptObj_Activate(obj)` and `ScriptRider_GetParams(obj)`.
+#[cfg(test)]
 const SCRIPT_OBJ_ACTIVATE: u32 = 0x0028_3430;
+#[cfg(test)]
 const SCRIPT_RIDER_GET_PARAMS: u32 = 0x0027_c958;
 /// `ScriptEngine_FindAnimBank(engine, bank)` / `ScriptEngine_FindSoundBank(engine, bank)`.
+#[cfg(test)]
 const FIND_ANIM_BANK: u32 = 0x0027_9ed8;
+#[cfg(test)]
 const FIND_SOUND_BANK: u32 = 0x0027_9ef8;
 /// `strncmp(a, b, n)`.
+#[cfg(test)]
 const STRNCMP: u32 = 0x0041_6b18;
 /// `ScriptData_GetBankList(data)`, `ScriptEngine_RegisterScript(engine, data, list)`,
 /// `ScriptAnimBankMan_AddBank(manager, bank, data)`, `ScriptSoundBankMan_AddBank(manager, bank,
 /// data, size)`.
+#[cfg(test)]
 const GET_BANK_LIST: u32 = 0x0027_c078;
+#[cfg(test)]
 const REGISTER_SCRIPT: u32 = 0x0028_2150;
+#[cfg(test)]
 const ANIM_BANK_ADD: u32 = 0x0027_5500;
+#[cfg(test)]
 const SOUND_BANK_ADD: u32 = 0x0028_3580;
 /// `ScriptEngine_EvalChoiceParams(engine, flags, p0, p1, p2)`, `InSeq_InstanceGetChannel(script,
 /// i)`, `InSeq_ChannelGetHeaderField4(channel)`, `ScriptRider_GetKeyBlock(channel, k)`,
 /// `BXrand()`, `InSeq_ChannelSelectBlock(channel, k)`.
 const EVAL_CHOICE_PARAMS: u32 = 0x0027_bdb8;
+#[cfg(test)]
 const INSEQ_INSTANCE_GET_CHANNEL: u32 = 0x0027_4c20;
+#[cfg(test)]
 const INSEQ_CHANNEL_HEADER_FIELD4: u32 = 0x0027_4388;
+#[cfg(test)]
 const SCRIPT_RIDER_GET_KEY_BLOCK: u32 = 0x0027_c960;
 const BXRAND: u32 = 0x0031_77f0;
+#[cfg(test)]
 const INSEQ_CHANNEL_SELECT_BLOCK: u32 = 0x0027_3a60;
 /// `ScriptEngine_AddScriptObj(engine, obj)`, `ScriptViewObj_AddCam(view, obj)`,
 /// `ScriptViewObj_SetTransition(view, obj)`.
+#[cfg(test)]
 const ADD_SCRIPT_OBJ: u32 = 0x0027_cea8;
+#[cfg(test)]
 const VIEW_ADD_CAM: u32 = 0x0028_1190;
+#[cfg(test)]
 const VIEW_SET_TRANSITION: u32 = 0x0028_12e0;
 /// `ScriptEngine_GetScriptObj(engine, index)`, `ScriptObjCam_IsBoundToProcess(obj, process)`,
 /// `ScriptObjCam_HasBinding(obj, process)`, `ScriptEngine_IsObjBoundToProcess(engine, index,
 /// process)`.
+#[cfg(test)]
 const GET_SCRIPT_OBJ: u32 = 0x0027_d320;
+#[cfg(test)]
 const CAM_IS_BOUND_TO_PROCESS: u32 = 0x0027_d790;
+#[cfg(test)]
 const CAM_HAS_BINDING: u32 = 0x0028_2ef0;
+#[cfg(test)]
 const IS_OBJ_BOUND_TO_PROCESS: u32 = 0x0027_d210;
 /// `ScriptEngine_GetInstanceScript(engine, player)`.
+#[cfg(test)]
 const GET_INSTANCE_SCRIPT: u32 = 0x0027_a668;
 /// `PathData_FindMarker(paths, id, path)`.
+#[cfg(test)]
 const PATH_DATA_FIND_MARKER: u32 = 0x0026_b5e0;
 /// `cBE_getBE()`, `cBE_getInterface(be, 0)`, `cBENewRaceInterface_getLocation(interface)`.
 const BE_GET_BE: u32 = 0x0014_dc80;
+#[cfg(test)]
 const BE_GET_INTERFACE: u32 = 0x0014_dd58;
+#[cfg(test)]
 const BE_GET_LOCATION: u32 = 0x0014_4bc0;
 /// `ScriptEngine_BindingHasProcess(engine, index, process)`.
+#[cfg(test)]
 const BINDING_HAS_PROCESS: u32 = 0x0027_d2c8;
 /// `ScriptObjCam_SetBinding(rig, anim)` / `ScriptBinding_IsBound(entry)`.
+#[cfg(test)]
 const CAM_SET_BINDING: u32 = 0x0027_d688;
+#[cfg(test)]
 const BINDING_IS_BOUND: u32 = 0x0028_2f80;
 
 // --- Guest data. -------------------------------------------------------------------------------
@@ -428,10 +472,10 @@ fn lend32(c: &mut Cpu, at: u32, v: u32) {
 pub fn script_engine_script_db_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     wr32(c, this.wrapping_add(E_VTABLE_B), DB_VTABLE_B);
     wr32(c, this.wrapping_add(E_VTABLE_A), DB_VTABLE_A);
-    gcall(c, DESTROY_SCRIPT_DATABASE, [this, flags])?;
+    crate::bxscriptengine::call_destroy_script_database(c, this)?;
     let at = gp(c).wrapping_add(GP_DATABASE_LIVE);
     wr32(c, at, 0);
-    gcall(c, OBJ_TABLE_DTOR, [this, flags])?;
+    crate::ssxscriptengine_4::call_obj_table_dtor(c, this, flags)?;
     Ok(())
 }
 
@@ -463,10 +507,14 @@ pub fn script_audio_obj_update_sounds(c: &mut Cpu, this: u32) -> R<()> {
         let handle = s.sound_handle as u32;
         let bm = bank_monitor(c, audio);
         if s.end_sound != 0 {
-            c.f[12] = 0;
-            gcall(c, BANK_MONITOR_STOP_HANDLE, [bm, handle, KIND_SND])?;
+            ssx3_game_sound::bank_lookup::call_bank_monitor_stop_handle(
+                c, bm, handle, KIND_SND, 0,
+            )?;
             cleared[k] = true;
-        } else if gcall(c, BANK_MONITOR_FIND_INSTANCE, [bm, handle, KIND_SND])? == 0 {
+        } else if ssx3_game_sound::bank_lookup::call_bank_monitor_find_instance(
+            c, bm, handle, KIND_SND,
+        )? == 0
+        {
             cleared[k] = true;
         }
     }
@@ -483,15 +531,15 @@ pub fn script_audio_obj_update_sounds(c: &mut Cpu, this: u32) -> R<()> {
         });
     }
     if pending != 0 {
-        let ready = gcall(
+        let ready = ssx3_game_sound::bankmonitor_5::call_speech_system_is_instance_ready(
             c,
-            SPEECH_IS_INSTANCE_READY,
-            [audio.wrapping_add(AUDIO_SPEECH), 0],
+            audio.wrapping_add(AUDIO_SPEECH),
+            0,
         )?;
         if ready != 0 {
             let engine = script_engine(c);
             let list = read_script_engine(c, engine, |e| e.playing_nis_list as u32);
-            gcall(c, LIST_SKIP, [engine, list, 1, 1])?;
+            crate::ssxscriptengine::call_list_skip(c, engine, list, 1, 1)?;
         }
     }
     Ok(())
@@ -508,18 +556,18 @@ pub fn script_engine_poll_async_loads(c: &mut Cpu, this: u32) -> R<()> {
         return Ok(());
     }
     if filter != 0 {
-        let done = gcall(c, ASYNC_FILE_IS_DONE, [filter])?;
+        let done = ssx3_game_sys::ea_stream_file::call_is_done(c, filter)?;
         if done != 0 {
             let handle = read_script_engine(c, this, |e| e.filter_table_async_handle);
-            gcall(c, ON_FILTER_LOADED, [this, handle])?;
+            crate::ssxscriptengine_3::call_on_filter_loaded(c, this, handle)?;
         }
     }
     for i in 0..BANK_SLOT_COUNT {
         let handle = read_bank_slot(c, bank_slot_at(this, i), |b| b.async_handle);
         if handle != 0 {
-            let done = gcall(c, ASYNC_FILE_IS_DONE, [handle])?;
+            let done = ssx3_game_sys::ea_stream_file::call_is_done(c, handle)?;
             if done != 0 {
-                gcall(c, ON_BANK_LOADED, [this, handle])?;
+                crate::ssxscriptengine_3::call_on_bank_loaded(c, this, handle)?;
             }
         }
     }
@@ -529,7 +577,7 @@ pub fn script_engine_poll_async_loads(c: &mut Cpu, this: u32) -> R<()> {
 /// `void ScriptEngine_ToggleMoviePause(ScriptEngine* self)` (0x2789c0): pause or resume the
 /// engine's movie (`ScriptMovie_TogglePause` on the movie embedded at `+0x500`).
 pub fn script_engine_toggle_movie_pause(c: &mut Cpu, this: u32) -> R<()> {
-    gcall(c, MOVIE_TOGGLE_PAUSE, [this.wrapping_add(E_MOVIE)])?;
+    crate::videngine::call_toggle_pause(c, this.wrapping_add(E_MOVIE))?;
     Ok(())
 }
 
@@ -552,11 +600,12 @@ pub fn script_engine_is_hud_allowed(c: &mut Cpu, this: u32) -> R<u32> {
     if no_skip != 0 {
         return Ok(0);
     }
-    if gcall(c, LIST_CAN_SKIP, [nis_list(lists, index)])? == 0 {
+    if crate::datamanager::call_script_list_can_skip(c, nis_list(lists, index))? == 0 {
         return Ok(0);
     }
     let (index, lists) = read_script_engine(c, this, |e| (e.playing_nis_list as u32, e.nis_lists));
-    let status = gcall(c, LIST_GET_PLAY_STATUS, [nis_list(lists, index)])?;
+    let status =
+        crate::datamanager::call_script_list_get_play_status(c, nis_list(lists, index), 0, 0)?;
     Ok((status != 3) as u32)
 }
 
@@ -635,7 +684,7 @@ pub fn script_engine_get_target_object(c: &mut Cpu, this: u32, slot: u32, player
     }
     match slot {
         0..=2 => {
-            let script = gcall(c, GET_INSTANCE_SCRIPT, [this, player])?;
+            let script = crate::ssxscriptengine_7::call_get_instance_script(c, this, player)?;
             let index = rd32(c, script.wrapping_add(4 * slot));
             if (index as i32) < 0 {
                 return Ok(0);
@@ -744,13 +793,13 @@ pub fn script_engine_get_target_pose(
     };
     match id {
         40..=60 => {
-            let rider = gcall(c, GET_TARGET_OBJECT, [this, id - 40, obj])?;
+            let rider = call_get_target_object(c, this, id - 40, obj)?;
             if rider != 0 {
                 call(c, GET_RIDER_POSE, &[this, rider, pos, flag, pitch, yaw])?;
             }
         }
         1..=18 => {
-            let rider = gcall(c, GET_TARGET_OBJECT, [this, id + 2, obj])?;
+            let rider = call_get_target_object(c, this, id + 2, obj)?;
             if rider != 0 {
                 call(
                     c,
@@ -813,7 +862,7 @@ pub fn script_engine_get_target_pose(
             drop_to_ground(c, pos)?;
         }
         29 | 30 => {
-            let header = gcall(c, SCRIPT_DATA_GET_INFO, [obj])?;
+            let header = crate::ssxscriptengine_7::call_data_get_info(c, obj)?;
             let cat = if (c.lb(header) as i8) == 0 {
                 0x32
             } else {
@@ -852,7 +901,7 @@ pub fn script_engine_get_rider_path_pose(
     yaw: u32,
 ) -> R<()> {
     let path = gvcall(c, rider.wrapping_add(0x6c0), 0, 7, &[])?;
-    let marker = gcall(c, PATH_DATA_FIND_MARKER, [PATHS, 1, path])?;
+    let marker = ssx3_game_path::pathsys::call_find_marker(c, PATHS, 1, path)?;
     let at = |k: u32| marker.wrapping_add(k);
     let v = [rd32(c, at(0x8)), rd32(c, at(0xc)), rd32(c, at(0x10)), ONE];
     wr_vec(c, pos, v);
@@ -892,9 +941,9 @@ pub fn script_engine_get_locator_pose(
 ) -> R<()> {
     let mut cat = cat;
     if cat == 0x32 {
-        let be = gcall(c, BE_GET_BE, NO_ARGS)?;
-        let interface = gcall(c, BE_GET_INTERFACE, [be, 0])?;
-        let location = gcall(c, BE_GET_LOCATION, [interface])?;
+        let _be = gcall(c, BE_GET_BE, NO_ARGS)?;
+        let _interface = ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
+        let location = ssx3_game_fe::profile_support::call_get_track_info_adapter(c)?;
         let id = rd32(c, location);
         cat = rd32(c, LOCATION_SECTIONS.wrapping_add(id << 2));
     }
@@ -995,7 +1044,8 @@ pub fn script_rider_read_fields(c: &mut Cpu, this: u32, out: u32) -> R<()> {
         (8, T_SLOT_VALUE, Store::Deref, 0x2c),
     ];
     for (track_index, slot, store, dst) in STEPS {
-        let track = gcall(c, CHANNEL_GET_TRACK, [this, track_index])?;
+        let track =
+            ssx3_game_replay::replaycache::call_in_seq_channel_get_track(c, this, track_index)?;
         let v = track_call(c, track, slot)?;
         let w = match store {
             Store::Deref => c.peek_at(&[v], |c| rd32(c, v)),
@@ -1133,23 +1183,23 @@ fn base_transform(
 /// (`self + 0x8`, `cScriptEntity::mpEntity`) is a typed `cScriptPlayerEntity`; the object itself
 /// (the rider's `cScriptObjRider` base) stays in guest RAM.
 pub fn rider_script_obj_activate(c: &mut Cpu, this: u32) -> R<()> {
-    gcall(c, SCRIPT_OBJ_ACTIVATE, [this.wrapping_add(O_BASE)])?;
+    crate::bxscriptengine::call_script_obj_activate(c, this.wrapping_add(O_BASE))?;
     let obj = rd32(c, this.wrapping_add(O_ENTITY));
     let mut base = BaseTransform::reset(c);
-    let info = gcall(c, SCRIPT_RIDER_GET_PARAMS, [obj])?;
+    let info = crate::ssxscriptengine_7::call_rider_get_params(c, obj)?;
     set_rotations(c, &mut base, info, GP_RIDER_DEG2RAD);
     let anchor = c.lb(info.wrapping_add(H_RIDER_ANCHOR)) as u32;
     let owner = read_script_player_entity(c, obj, |e| e.owner);
     base_transform(c, &mut base, info, anchor, owner)?;
     base.store_raw(c, this);
-    let script = gcall(c, SCRIPT_DATA_GET_INFO, [owner])?;
+    let script = crate::ssxscriptengine_7::call_data_get_info(c, owner)?;
     let engine = script_engine(c);
     let bank = rd32(c, script.wrapping_add(0x1c));
-    let anim = gcall(c, FIND_ANIM_BANK, [engine, bank])?;
+    let anim = crate::ssxscriptengine_7::call_find_anim_bank(c, engine, bank)?;
     wr32(c, this.wrapping_add(O_ANIM_BANK), anim);
     let engine = script_engine(c);
     let bank = rd32(c, script.wrapping_add(0x1c));
-    let sound = gcall(c, FIND_SOUND_BANK, [engine, bank])?;
+    let sound = crate::ssxscriptengine_7::call_find_sound_bank(c, engine, bank)?;
     wr32(c, this.wrapping_add(O_SOUND_BANK), sound);
     Ok(())
 }
@@ -1174,7 +1224,7 @@ fn camera_mode(
 /// The algorithmic camera mode: the header's angles (`+0x10` x, `+0xc` y, `+0x8` z, degrees) as
 /// the transform's rotations about Z (negated), Y and X.
 fn camera_algorithmic(c: &mut Cpu, base: &mut BaseTransform, entity: u32) -> R<()> {
-    let header = gcall(c, GET_ALGORITHMIC_PARAMS, [entity])?;
+    let header = crate::ssxscriptengine_9::call_cam_get_params_27c6a0(c, entity)?;
     let d2r = FpuF32(rd_gp_minus(c, GP_ALGORITHMIC_DEG2RAD));
     for (field, dst) in [0x10, 0xc, 0x8].into_iter().zip(base.rot.iter_mut()) {
         *dst = (fl(c, header.wrapping_add(field)) * d2r).0;
@@ -1193,7 +1243,7 @@ fn camera_algorithmic(c: &mut Cpu, base: &mut BaseTransform, entity: u32) -> R<(
 pub fn script_obj_cam_build_matrix_from_script(c: &mut Cpu, this: u32, arg: u32) -> R<()> {
     let entity = rd32(c, arg.wrapping_add(8));
     let mut base = BaseTransform::reset(c);
-    match gcall(c, CHANNEL_GET_ID, [entity])? as i32 {
+    match ssx3_game_replay::replaycache::call_in_seq_channel_get_id(c, entity)? as i32 {
         0 => camera_mode(c, &mut base, entity, GET_MANUAL_PARAMS, GP_MANUAL_DEG2RAD)?,
         1 => camera_mode(c, &mut base, entity, GET_TARGET_PARAMS, GP_TARGET_DEG2RAD)?,
         2 => camera_mode(c, &mut base, entity, GET_SUBJECT_PARAMS, GP_SUBJECT_DEG2RAD)?,
@@ -1225,29 +1275,29 @@ pub fn script_engine_on_data_added(
     kind: u32,
     bank: u32,
 ) -> R<()> {
-    if gcall(c, STRNCMP, [EXT_SCRIPT, ext, 3])? == 0 {
-        let list = gcall(c, GET_BANK_LIST, [data])?;
+    if ssx3_game_seg::seg_316fb8::call_strncmp(c, EXT_SCRIPT, ext, 3)? == 0 {
+        let list = crate::ssxscriptengine_7::call_data_get_bank_list(c, data)?;
         let current = attaching_bank(c, this);
         wr32(c, list.wrapping_add(0x1c), current);
         wr32(c, kind, 0);
         let registered = rd32(c, list.wrapping_add(0x18));
-        gcall(c, REGISTER_SCRIPT, [this, data, registered])?;
+        crate::bxscriptengine::call_register_script(c, this, data, registered)?;
         return Ok(());
     }
-    if gcall(c, STRNCMP, [EXT_ANIM, ext, 3])? == 0 {
+    if ssx3_game_seg::seg_316fb8::call_strncmp(c, EXT_ANIM, ext, 3)? == 0 {
         let current = attaching_bank(c, this);
         wr32(c, kind, 1);
         wr32(c, bank, current);
         let banks = this.wrapping_add(ScriptEngine::ANIM_BANKS);
-        gcall(c, ANIM_BANK_ADD, [banks, current, data])?;
+        crate::scanimmgr::call_add_bank(c, banks, current, data)?;
         return Ok(());
     }
-    if gcall(c, STRNCMP, [EXT_SOUND, ext, 3])? == 0 {
+    if ssx3_game_seg::seg_316fb8::call_strncmp(c, EXT_SOUND, ext, 3)? == 0 {
         let current = attaching_bank(c, this);
         wr32(c, kind, 2);
         wr32(c, bank, current);
         let banks = this.wrapping_add(ScriptEngine::SOUND_BANKS);
-        gcall(c, SOUND_BANK_ADD, [banks, current, data, size])?;
+        crate::scsndmgr::call_add_bank(c, banks, current, data, size)?;
     }
     Ok(())
 }
@@ -1291,14 +1341,15 @@ pub fn script_engine_v10(c: &mut Cpu, this: u32, script: u32, idx: u32, players:
         if (event as i32) >= (events as i32) {
             break;
         }
-        let ev = gcall(c, INSEQ_INSTANCE_GET_CHANNEL, [script, event])?;
-        let id = gcall(c, CHANNEL_GET_ID, [ev])?;
-        let count = gcall(c, INSEQ_CHANNEL_HEADER_FIELD4, [ev])? as i32;
+        let ev = ssx3_game_replay::replaycache::call_a5_instance_get_channel(c, script, event)?;
+        let id = ssx3_game_replay::replaycache::call_in_seq_channel_get_id(c, ev)?;
+        let count = ssx3_game_replay::replaycache_6::call_channel_get_header_field4(c, ev)? as i32;
         if id == 5 {
             if count >= 2 {
                 let mut m = 0usize;
                 for k in 0..count as u32 {
-                    let block = gcall(c, SCRIPT_RIDER_GET_KEY_BLOCK, [ev, k])?;
+                    let block =
+                        crate::ssxscriptengine_9::call_get_key_block_27c960(c, ev, k, 0, 0)?;
                     let slot = c.lb(block) as u32;
                     let mask = c.lh(block.wrapping_add(2)) as u32;
                     let mapped = choice_slot(c, slot);
@@ -1318,8 +1369,8 @@ pub fn script_engine_v10(c: &mut Cpu, this: u32, script: u32, idx: u32, players:
                 if m > 0 {
                     let r = gcall(c, BXRAND, NO_ARGS)?;
                     let cand = cands[(r % m as u32) as usize % cands.len()];
-                    gcall(c, INSEQ_CHANNEL_SELECT_BLOCK, [ev, cand])?;
-                    let params = gcall(c, SCRIPT_RIDER_GET_PARAMS, [ev])?;
+                    ssx3_game_replay::replaycache::call_channel_select_block(c, ev, cand)?;
+                    let params = crate::ssxscriptengine_7::call_rider_get_params(c, ev)?;
                     let slot = c.lb(params) as u32;
                     if let Some(i) = flag_index(choice_slot(c, slot)) {
                         let used = flag_word(&flags, i);
@@ -1332,7 +1383,7 @@ pub fn script_engine_v10(c: &mut Cpu, this: u32, script: u32, idx: u32, players:
             }
         } else if count >= 2 {
             let r = gcall(c, BXRAND, NO_ARGS)?;
-            gcall(c, INSEQ_CHANNEL_SELECT_BLOCK, [ev, r % count as u32])?;
+            ssx3_game_replay::replaycache::call_channel_select_block(c, ev, r % count as u32)?;
         }
         event += 1;
     }
@@ -1360,7 +1411,7 @@ fn flag_word(flags: &[u32; 21], i: usize) -> u32 {
 /// (vtable slot 9) for a view and has its transition set
 /// (`ScriptViewObj_SetTransition(engine + 0x6d0 + view * 0x120, obj)`). Gives the new object's index.
 pub fn script_engine_v02(c: &mut Cpu, this: u32, obj: u32) -> R<u32> {
-    let index = gcall(c, ADD_SCRIPT_OBJ, [this, obj])?;
+    let index = crate::ssxscriptengine_4::call_add_script_obj(c, this, obj)?;
     let kind = rd32(c, obj);
     if kind == 1 {
         let view = read_script_obj_camera(c, obj, |o| o.view_index as u32);
@@ -1368,14 +1419,14 @@ pub fn script_engine_v02(c: &mut Cpu, this: u32, obj: u32) -> R<u32> {
             .wrapping_mul(VIEW_SIZE)
             .wrapping_add(E_VIEWS)
             .wrapping_add(this);
-        gcall(c, VIEW_ADD_CAM, [at, obj])?;
+        crate::ssxscriptengine_5::call_view_add_cam(c, at, obj)?;
     } else if kind == 2 {
         let view = gvcall(c, obj, 0xc, 9, &[])?;
         let at = view
             .wrapping_mul(VIEW_SIZE)
             .wrapping_add(E_VIEWS)
             .wrapping_add(this);
-        gcall(c, VIEW_SET_TRANSITION, [at, obj])?;
+        crate::ssxscriptengine_5::call_view_set_transition(c, at, obj)?;
     }
     Ok(index)
 }
@@ -1385,14 +1436,14 @@ pub fn script_engine_v02(c: &mut Cpu, this: u32, obj: u32) -> R<u32> {
 /// `ScriptObjCam_IsBoundToProcess(obj, process)`, type 2 to `ScriptObjCam_HasBinding(obj,
 /// process)`, anything else to `ScriptEngine_IsObjBoundToProcess(engine, index, process)`.
 pub fn script_engine_v04(c: &mut Cpu, this: u32, index: u32, process: u32) -> R<u32> {
-    let obj = gcall(c, GET_SCRIPT_OBJ, [this, index])?;
+    let obj = crate::ssxscriptengine_4::call_get_script_obj(c, this, index)?;
     let kind = rd32(c, obj);
     if kind == 1 {
-        gcall(c, CAM_IS_BOUND_TO_PROCESS, [obj, process])
+        crate::ssxscriptengine_5::call_cam_is_bound(c, obj, process)
     } else if kind == 2 {
-        gcall(c, CAM_HAS_BINDING, [obj, process])
+        crate::bxscriptengine::call_cam_has_binding(c, obj, process)
     } else {
-        gcall(c, IS_OBJ_BOUND_TO_PROCESS, [this, index, process])
+        call_is_obj_bound_to_process(c, this, index, process)
     }
 }
 
@@ -1419,7 +1470,7 @@ pub fn script_engine_is_obj_bound_to_process(
         for i in 0..count as u32 {
             let binding = gvcall(c, obj, 0xc, 7, &[i])?;
             let key = rd32(c, binding.wrapping_add(4));
-            if gcall(c, BINDING_HAS_PROCESS, [this, key, process])? != 0 {
+            if crate::ssxscriptengine_4::call_binding_has_process(c, this, key, process)? != 0 {
                 return Ok(1);
             }
         }
@@ -1533,7 +1584,7 @@ pub fn script_view_obj_bind_cam_slot(c: &mut Cpu, this: u32, ch: u32, anim: u32)
     }
     if anim == ANIM_UNBIND {
         let camera = camera_object(c, this, slot);
-        gcall(c, CAM_SET_BINDING, [camera, 0])?;
+        crate::ssxscriptengine_4::call_cam_set_binding(c, camera, 0)?;
         set_attached_camera(c, this, ch, u32::MAX);
         return Ok(());
     }
@@ -1545,14 +1596,14 @@ pub fn script_view_obj_bind_cam_slot(c: &mut Cpu, this: u32, ch: u32, anim: u32)
     }
     for i in 0..V_ENTRY_COUNT {
         let entry = this.wrapping_add(V_ENTRIES + V_ENTRY_SIZE * i);
-        if gcall(c, BINDING_IS_BOUND, [entry])? == 0 {
+        if crate::bxscriptengine::call_binding_is_bound(c, entry)? == 0 {
             continue;
         }
         if rd32(c, entry.wrapping_add(V_ENTRY_ID)) != anim {
             continue;
         }
         let camera = camera_object(c, this, slot);
-        gcall(c, CAM_SET_BINDING, [camera, entry])?;
+        crate::ssxscriptengine_4::call_cam_set_binding(c, camera, entry)?;
         set_attached_camera(c, this, ch, slot);
         return Ok(());
     }
@@ -1717,6 +1768,270 @@ fn a_bind_cam_slot(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// ScriptEngine_PollAsyncLoads called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_poll_async_loads(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00278918;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_poll_async_loads)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = script_engine_poll_async_loads(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ScriptEngine_GetTargetObject called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_get_target_object(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00279f18;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_get_target_object)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = script_engine_get_target_object(c, x0, x1, x2);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ScriptEngine_IsObjBoundToProcess called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_is_obj_bound_to_process(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0027d210;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_is_obj_bound_to_process)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = script_engine_is_obj_bound_to_process(c, x0, x1, x2);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ScriptEngine_AddBinding called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_add_binding(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0027d330;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_add_binding)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = script_engine_add_binding(c, x0, x1, x2);
+        set_ret(c, v);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ScriptObjCam_BuildMatrixFromScript called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_build_matrix(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0027d970;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_build_matrix)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = script_obj_cam_build_matrix_from_script(c, x0, x1);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ScriptViewObj_BindCamSlot called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_bind_cam_slot(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00281ac8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_bind_cam_slot)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = script_view_obj_bind_cam_slot(c, x0, x1, x2);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ScriptAudioObj_UpdateSounds called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_update_sounds(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00280640;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_update_sounds)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = script_audio_obj_update_sounds(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ScriptEngine_ScriptDbDtor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_script_db_dtor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00281ed8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_script_db_dtor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = script_engine_script_db_dtor(c, x0, x1);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0028_1ed8, a_script_db_dtor, "ScriptEngine_ScriptDbDtor"),
     (0x0028_0640, a_update_sounds, "ScriptAudioObj_UpdateSounds"),
@@ -1785,7 +2100,6 @@ mod tests {
     };
     use ssx3_game_base::vbase::VbPtr;
     use ssx3_game_base::world::World;
-    use std::sync::atomic::AtomicUsize;
 
     const GP_WORLD: u32 = 0x16c8;
     const GP_ENGINE: u32 = GP_SCRIPT_ENGINE;
@@ -2016,10 +2330,9 @@ mod tests {
     macro_rules! gate_fakes {
         ($(($fake:ident, $prev:ident, $addr:expr, $slot:path, $generated:path)),* $(,)?) => {
             $(
-                static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$prev);
+                        return fall_back(c);
                     }
                     fake_answer(c, $addr);
                 }
@@ -2027,7 +2340,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and gate them on for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, &$prev); )*
+                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $fake); )*
                 c.bus.write32(GATE, MAGIC);
                 c.bus.write32(COUNTER, 0);
                 c.bus.write32(ANS_VCALL, 0);

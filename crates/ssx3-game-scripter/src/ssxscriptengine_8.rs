@@ -31,6 +31,33 @@
 //! and saved registers, the scratch values the old bodies left in registers (and `v0` of the
 //! void functions beyond what the last callee answered), the `HI`/`LO` the `mult`s left.
 
+/// `ScriptEngine_GetInstance()`: the live script database.
+#[cfg(test)]
+const GET_INSTANCE: u32 = 0x0027_d2e8;
+/// `ScriptEngine_SetObjBindingFilter(engine, index, filter)`.
+#[cfg(test)]
+const SET_OBJ_BINDING_FILTER: u32 = 0x0027_d0c0;
+/// `ScriptViewObj_Reset(view)`.
+#[cfg(test)]
+const VIEW_RESET: u32 = 0x0028_1a50;
+/// `ScriptEngine_GetSeqInstance(engine, key)`.
+#[cfg(test)]
+const GET_SEQ_INSTANCE: u32 = 0x0028_2c18;
+/// `ScriptEngine_IsPlayingScript(engine, seq)`.
+#[cfg(test)]
+const IS_PLAYING_SCRIPT: u32 = 0x0027_9370;
+/// `FocusMan_AddFocusBox(manager, box)`.
+#[cfg(test)]
+const FOCUS_ADD_BOX: u32 = 0x0010_33b0;
+/// `ScriptObj_Activate(obj, flag)`.
+#[cfg(test)]
+const SCRIPT_OBJ_ACTIVATE: u32 = 0x0028_3430;
+/// `ScriptEngine_FindBankSlotById(engine, id, 2)`.
+#[cfg(test)]
+const FIND_BANK_SLOT_BY_ID: u32 = 0x0027_b578;
+/// `ScriptEngine_UnloadBank(engine, slot)`.
+#[cfg(test)]
+const UNLOAD_BANK: u32 = 0x0027_b410;
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use ssx3_ee_rt::Cpu;
@@ -52,87 +79,96 @@ const NO_ARGS: [u32; 0] = [];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `ScriptEngine_GetInstance()`: the live script database.
-const GET_INSTANCE: u32 = 0x0027_d2e8;
-/// `ScriptEngine_SetObjBindingFilter(engine, index, filter)`.
-const SET_OBJ_BINDING_FILTER: u32 = 0x0027_d0c0;
-/// `ScriptViewObj_Reset(view)`.
-const VIEW_RESET: u32 = 0x0028_1a50;
-/// `ScriptEngine_GetSeqInstance(engine, key)`.
-const GET_SEQ_INSTANCE: u32 = 0x0028_2c18;
-/// `ScriptEngine_IsPlayingScript(engine, seq)`.
-const IS_PLAYING_SCRIPT: u32 = 0x0027_9370;
-/// `FocusMan_AddFocusBox(manager, box)`.
-const FOCUS_ADD_BOX: u32 = 0x0010_33b0;
-/// `ScriptObj_Activate(obj, flag)`.
-const SCRIPT_OBJ_ACTIVATE: u32 = 0x0028_3430;
-/// `ScriptEngine_FindBankSlotById(engine, id, 2)`.
-const FIND_BANK_SLOT_BY_ID: u32 = 0x0027_b578;
-/// `ScriptEngine_UnloadBank(engine, slot)`.
-const UNLOAD_BANK: u32 = 0x0027_b410;
 /// `ScriptEngine_ListAddChoice(engine, index, category, bits, now, main, support0, support1)`.
 const ENGINE_LIST_ADD_CHOICE: u32 = 0x0027_8e50;
 /// `ScriptEngine_StopAll(engine)`.
+#[cfg(test)]
 const STOP_ALL: u32 = 0x0027_8a98;
 /// `ScriptEngine_KillAllProcesses(engine)`.
+#[cfg(test)]
 const KILL_ALL_PROCESSES: u32 = 0x0028_23f0;
 /// `ScriptObj_Unregister(obj)`: the view objects and the two objects at `+0x91c`, `+0x938`.
+#[cfg(test)]
 const OBJ_UNREGISTER: u32 = 0x0028_32d8;
 /// `ScriptEngine_UnloadWorldScripts(engine)`.
+#[cfg(test)]
 const UNLOAD_WORLD_SCRIPTS: u32 = 0x0027_8cd8;
 /// `DataInstanceMan_RemoveAll(manager)`.
+#[cfg(test)]
 const DATA_INSTANCES_REMOVE_ALL: u32 = 0x0027_5b08;
 /// `ScriptMovie_Stop(movie)`.
+#[cfg(test)]
 const MOVIE_STOP: u32 = 0x0028_3818;
 /// `ScriptList_dtor(list, 0)`.
+#[cfg(test)]
 const LIST_DTOR: u32 = 0x0027_5d90;
 /// `EA_MemFree(ptr)`.
+#[cfg(test)]
 const MEM_FREE: u32 = 0x0031_7e98;
 /// `WorldPainter_SetScriptSurfaceMode(mode)`.
+#[cfg(test)]
 const SET_SCRIPT_SURFACE_MODE: u32 = 0x002e_f368;
 /// `ScriptEngine_ExitScriptMode(engine)`.
+#[cfg(test)]
 const EXIT_SCRIPT_MODE: u32 = 0x0027_bf90;
 /// `ScriptList_TakeFrom(dst, src)`.
+#[cfg(test)]
 const LIST_TAKE_FROM: u32 = 0x0027_6198;
 /// `ScriptList_GetEntryExtType(list, entry)` / `ScriptList_GetEntryScriptIndex(list, entry)`.
 const LIST_GET_ENTRY_EXT_TYPE: u32 = 0x0027_6a08;
 const LIST_GET_ENTRY_SCRIPT_INDEX: u32 = 0x0027_6a78;
 /// `ScriptList_IsNextReady(list)`.
+#[cfg(test)]
 const LIST_IS_NEXT_READY: u32 = 0x0027_7100;
 /// `ScriptList_AddChoice(list, category, bits, now, main, support0, support1)`.
 const LIST_ADD_CHOICE: u32 = 0x0027_5ed0;
 /// `ScriptList_Prepare(list, mode)`.
+#[cfg(test)]
 const LIST_PREPARE: u32 = 0x0027_6270;
 /// `ScriptList_Start(list, a, b)`.
+#[cfg(test)]
 const LIST_START: u32 = 0x0027_6388;
 /// `ScriptList_Stop(list, 1)`.
+#[cfg(test)]
 const LIST_STOP: u32 = 0x0027_6868;
 /// `ScriptEngine_PollAsyncLoads(engine)`.
+#[cfg(test)]
 const POLL_ASYNC_LOADS: u32 = 0x0027_8918;
 /// `ScriptList_GetState(list)`.
+#[cfg(test)]
 const LIST_GET_STATE: u32 = 0x0027_6b98;
 /// `ScriptEngine_SpawnScript(engine, index)`.
 const SPAWN_SCRIPT: u32 = 0x0027_95d0;
 /// `ScriptEngine_GetScriptObj(engine, index)`.
+#[cfg(test)]
 const GET_SCRIPT_OBJ: u32 = 0x0027_d320;
 /// `ScriptViewObj_RemoveCam(view, obj)`.
+#[cfg(test)]
 const VIEW_REMOVE_CAM: u32 = 0x0028_11e8;
 /// `ScriptViewObj_SetTransition(view, 0)`.
+#[cfg(test)]
 const VIEW_SET_TRANSITION: u32 = 0x0028_12e0;
 /// `ScriptEngine_RemoveScriptObj(engine, index)`.
+#[cfg(test)]
 const REMOVE_SCRIPT_OBJ: u32 = 0x0027_cf88;
 /// `BELibrary_GetInstance()` / `BELibrary_GetInterface(instance, id)`.
 const BE_GET_INSTANCE: u32 = 0x0014_dc80;
+#[cfg(test)]
 const BE_GET_INTERFACE: u32 = 0x0014_dd58;
 /// `BE_GetRiderAltCharacter(index)` (`cBELibrary::getCheatCharacterID`).
+#[cfg(test)]
 const BE_GET_CHEAT_CHARACTER: u32 = 0x0014_a0b0;
 /// `BENewRaceInt_GetTrackInfo(race)` (`cBENewRaceInterface::getLocation`): the location record.
+#[cfg(test)]
 const BE_GET_LOCATION: u32 = 0x0014_4bc0;
 /// `BENewPlayerInt_GetHumanRider(players, 0)`.
+#[cfg(test)]
 const BE_GET_HUMAN_RIDER: u32 = 0x0014_6e98;
 /// `BENewPlayerInt_GetPeakFlag(players, index, segment, first)` (`isRivalChallengePlayed`).
+#[cfg(test)]
 const BE_IS_RIVAL_PLAYED: u32 = 0x0014_6150;
 /// `BENewPlayerInt_GetCharacter(players, index)` (`getRiderCharID`).
+#[cfg(test)]
 const BE_GET_RIDER_CHAR: u32 = 0x0014_7398;
 /// `BENewPlayerInt_GetPeakFlagB(players, index, char, segment, first)` (`isRivalEventLocked`).
 const BE_IS_RIVAL_LOCKED: u32 = 0x0014_64d0;
@@ -358,7 +394,7 @@ pub fn script_engine_list_transfer(c: &mut Cpu, this: u32, from: u32, to: u32) -
     let base = read_script_engine(c, this, nis_lists);
     let dst = to.wrapping_mul(LIST_SIZE).wrapping_add(base);
     let src = from.wrapping_mul(LIST_SIZE).wrapping_add(base);
-    gcall(c, LIST_TAKE_FROM, [src, dst, to, base])
+    crate::datamanager::call_script_list_take_from(c, src, dst, to, base)
 }
 
 /// The entry of list array A at `index` handed to `f` with `a1 = a2` (`a2`, `a3` stay).
@@ -401,11 +437,7 @@ pub fn script_engine_list_is_next_ready(
     a3: u32,
 ) -> R<u32> {
     let entry = list_entry(c, this, nis_lists, index);
-    gcall(
-        c,
-        LIST_IS_NEXT_READY,
-        [entry, index.wrapping_mul(LIST_SIZE), a2, a3],
-    )
+    crate::datamanager::call_script_list_is_next_ready(c, entry, a2, a3)
 }
 
 // --- The aux lists. ----------------------------------------------------------------------------
@@ -443,19 +475,19 @@ pub fn script_engine_aux_list_prepare(
 ) -> R<u32> {
     let entry = list_entry(c, this, idle_lists, index);
     let mode = if flag == 0 { 0 } else { 2 };
-    gcall(c, LIST_PREPARE, [entry, mode, flag, a3])
+    crate::datamanager::call_script_list_prepare(c, entry, mode, flag, a3)
 }
 
 /// `void ScriptEngine_AuxListStart(engine, index)` (0x279428): `ScriptList_Start(entry, 0, 0)`.
 pub fn script_engine_aux_list_start(c: &mut Cpu, this: u32, index: u32, a3: u32) -> R<u32> {
     let entry = list_entry(c, this, idle_lists, index);
-    gcall(c, LIST_START, [entry, 0, 0, a3])
+    crate::datamanager::call_script_list_start(c, entry, 0, 0, a3)
 }
 
 /// `void ScriptEngine_AuxListStop(engine, index)` (0x279458): `ScriptList_Stop(entry, 1)`.
 pub fn script_engine_aux_list_stop(c: &mut Cpu, this: u32, index: u32, a2: u32, a3: u32) -> R<u32> {
     let entry = list_entry(c, this, idle_lists, index);
-    gcall(c, LIST_STOP, [entry, 1, a2, a3])
+    crate::datamanager::call_script_list_stop(c, entry, 1, a2, a3)
 }
 
 /// `int ScriptEngine_AuxListGetState(engine, index)` (0x2794e0): pump the async loaders, then
@@ -464,12 +496,12 @@ pub fn script_engine_aux_list_get_state(
     c: &mut Cpu,
     this: u32,
     index: u32,
-    a2: u32,
-    a3: u32,
+    _a2: u32,
+    _a3: u32,
 ) -> R<u32> {
-    gcall(c, POLL_ASYNC_LOADS, [this, index, a2, a3])?;
+    crate::ssxscriptengine_6::call_poll_async_loads(c, this)?;
     let entry = list_entry(c, this, idle_lists, index);
-    gcall(c, LIST_GET_STATE, [entry, index, a2, a3])
+    crate::datamanager::call_script_list_get_state(c, entry)
 }
 
 // --- Spawn by id, view-object removal, bank unload. ---------------------------------------------
@@ -506,7 +538,7 @@ pub fn script_engine_spawn_script_by_id(
 /// runs its class callback (it gives the view slot) and clears that view's transition; then the
 /// object itself is removed.
 pub fn script_engine_v03(c: &mut Cpu, this: u32, index: u32, a2: u32, a3: u32) -> R<()> {
-    let obj = gcall(c, GET_SCRIPT_OBJ, [this, index, a2, a3])?;
+    let obj = crate::ssxscriptengine_4::call_get_script_obj(c, this, index)?;
     let view_of = |slot: u32| {
         slot.wrapping_mul(ScriptObjCamMgr::SIZE)
             .wrapping_add(ScriptEngine::CAM_MGR[0])
@@ -515,24 +547,24 @@ pub fn script_engine_v03(c: &mut Cpu, this: u32, index: u32, a2: u32, a3: u32) -
     let kind = rd32(c, obj.wrapping_add(OBJ_KIND));
     if kind == KIND_CAMERA {
         let slot = read_script_obj_camera(c, obj, |m| m.view_index as u32);
-        gcall(c, VIEW_REMOVE_CAM, [view_of(slot), obj, a2, a3])?;
+        crate::ssxscriptengine_10::call_remove_cam(c, view_of(slot), obj)?;
     } else if kind == KIND_VIEW {
         let class = rd32(c, obj.wrapping_add(OBJ_CLASS));
         let delta = c.lh(class.wrapping_add(CLASS_DELTA)) as u32;
         let callback = rd32(c, class.wrapping_add(CLASS_CALLBACK));
         let slot = gcall(c, callback, [obj.wrapping_add(delta), obj, a2, a3])?;
-        gcall(c, VIEW_SET_TRANSITION, [view_of(slot), 0, a2, a3])?;
+        crate::ssxscriptengine_5::call_view_set_transition(c, view_of(slot), 0)?;
     }
-    gcall(c, REMOVE_SCRIPT_OBJ, [this, index, a2, a3])?;
+    crate::ssxscriptengine_4::call_remove_script_obj(c, this, index)?;
     Ok(())
 }
 
 /// `void ScriptEngine_UnloadScriptBank(engine, id)` (0x279888): the bank slot of `id`
 /// (`FindBankSlotById(engine, id, 2)`); when found (not negative), `UnloadBank(engine, slot)`.
-pub fn script_engine_unload_script_bank(c: &mut Cpu, this: u32, id: u32, a3: u32) -> R<()> {
-    let slot = gcall(c, FIND_BANK_SLOT_BY_ID, [this, id, BANK_MODE, a3])?;
+pub fn script_engine_unload_script_bank(c: &mut Cpu, this: u32, id: u32, _a3: u32) -> R<()> {
+    let slot = crate::ssxscriptengine_3::call_find_bank_slot_by_id(c, this, id, BANK_MODE)?;
     if (slot as i32) >= 0 {
-        gcall(c, UNLOAD_BANK, [this, slot, BANK_MODE, a3])?;
+        crate::ssxscriptengine_3::call_unload_bank(c, this, slot)?;
     }
     Ok(())
 }
@@ -541,33 +573,28 @@ pub fn script_engine_unload_script_bank(c: &mut Cpu, this: u32, id: u32, a3: u32
 /// engine, reset the view and, when the global engine's sequence is playing, add the focus box
 /// (`+0x100`, guest: FocusMan keeps its address) to the focus manager and set `use_focus_box`;
 /// then activate the base `ScriptObj`.
-pub fn script_view_obj_activate(c: &mut Cpu, this: u32, flag: u32, a2: u32, a3: u32) -> R<()> {
-    let engine = gcall(c, GET_INSTANCE, [this, flag, a2, a3])?;
+pub fn script_view_obj_activate(c: &mut Cpu, this: u32, flag: u32, _a2: u32, a3: u32) -> R<()> {
+    let engine = crate::ssxscriptengine_4::call_get_instance(c)?;
     let index = rd32(c, this.wrapping_add(VIEW_OBJ_INDEX));
-    gcall(c, SET_OBJ_BINDING_FILTER, [engine, index, flag, a3])?;
-    gcall(c, VIEW_RESET, [this, index, flag, a3])?;
+    crate::ssxscriptengine_4::call_set_obj_binding_filter(c, engine, index, flag)?;
+    crate::ssxscriptengine_5::call_view_reset(c, this)?;
     let global = script_engine(c);
-    let seq = gcall(c, GET_SEQ_INSTANCE, [global, flag, flag, a3])?;
+    let seq = crate::bxscriptengine::call_get_seq_instance(c, global, flag)?;
     let global = script_engine(c);
-    let playing = gcall(c, IS_PLAYING_SCRIPT, [global, seq, flag, a3])?;
+    let playing = crate::ssxscriptengine::call_is_playing_script(c, global, seq, a3)?;
     let w = world(c);
     if playing != 0 {
         let game = rd32(c, w.wrapping_add(W_GAME));
         let ai = c.read_object::<GameModule, _>(game, |g| g.ai);
         let focus = c.read_object::<Ai, _>(ai, |a| a.focus_man);
-        gcall(
+        ssx3_game_ui::focusman::call_focus_man_add_focus_box(
             c,
-            FOCUS_ADD_BOX,
-            [
-                focus,
-                this.wrapping_add(ScriptObjCamMgr::FOCUS_BOX),
-                flag,
-                a3,
-            ],
+            focus,
+            this.wrapping_add(ScriptObjCamMgr::FOCUS_BOX),
         )?;
         with_cam_mgr(c, this, |m| m.use_focus_box = 1);
     }
-    gcall(c, SCRIPT_OBJ_ACTIVATE, [this, flag, flag, a3])?;
+    crate::bxscriptengine::call_script_obj_activate(c, this)?;
     Ok(())
 }
 
@@ -581,8 +608,8 @@ fn purge_table(
     c: &mut Cpu,
     engine: u32,
     field: fn(&ScriptEngine) -> u32,
-    a2: u32,
-    a3: u32,
+    _a2: u32,
+    _a3: u32,
 ) -> R<()> {
     let table = read_script_engine(c, engine, field);
     if table == 0 {
@@ -593,7 +620,7 @@ fn purge_table(
     if table != end {
         let mut at = end.wrapping_sub(LIST_SIZE);
         loop {
-            gcall(c, LIST_DTOR, [at, 0, a2, a3])?;
+            crate::datamanager::call_script_list_dtor(c, at, 0)?;
             let head = read_script_engine(c, engine, field);
             let more = head != at;
             at = at.wrapping_sub(LIST_SIZE);
@@ -603,7 +630,7 @@ fn purge_table(
         }
     }
     let head = read_script_engine(c, engine, field);
-    gcall(c, MEM_FREE, [head.wrapping_sub(ARRAY_HEADER)])?;
+    ssx3_game_mem::delete::call_ea_mem_free_a(c, head.wrapping_sub(ARRAY_HEADER))?;
     Ok(())
 }
 
@@ -615,58 +642,41 @@ fn purge_table(
 /// as they were; the bank unloads take the bank index in `a1`, the two calls after them its end
 /// (10).
 pub fn script_engine_shutdown(c: &mut Cpu, this: u32, a1: u32, a2: u32, a3: u32) -> R<()> {
-    gcall(c, STOP_ALL, [this, a1, a2, a3])?;
-    gcall(c, KILL_ALL_PROCESSES, [this, a1, a2, a3])?;
+    crate::ssxscriptengine::call_stop_all(c, this, a1, a2, a3)?;
+    crate::bxscriptengine::call_kill_all_processes(c, this)?;
     for view in ScriptEngine::CAM_MGR {
-        gcall(c, OBJ_UNREGISTER, [this.wrapping_add(view), a1, a2, a3])?;
+        ssx3_game_visualfx::boardwakefx::call_script_obj_unregister(c, this.wrapping_add(view))?;
     }
-    gcall(
+    ssx3_game_visualfx::boardwakefx::call_script_obj_unregister(
         c,
-        OBJ_UNREGISTER,
-        [this.wrapping_add(ScriptEngine::OBJ_GS_OBJECT), a1, a2, a3],
+        this.wrapping_add(ScriptEngine::OBJ_GS_OBJECT),
     )?;
-    gcall(
+    ssx3_game_visualfx::boardwakefx::call_script_obj_unregister(
         c,
-        OBJ_UNREGISTER,
-        [
-            this.wrapping_add(ScriptEngine::OBJ_EVENT_OBJECT),
-            a1,
-            a2,
-            a3,
-        ],
+        this.wrapping_add(ScriptEngine::OBJ_EVENT_OBJECT),
     )?;
-    gcall(c, UNLOAD_WORLD_SCRIPTS, [this, a1, a2, a3])?;
+    crate::ssxscriptengine::call_unload_world_scripts(c, this, a1, a2, a3)?;
     for slot in 0..BANK_SLOTS {
-        gcall(c, UNLOAD_BANK, [this, slot, a2, a3])?;
+        crate::ssxscriptengine_3::call_unload_bank(c, this, slot)?;
     }
-    gcall(
+    crate::datamanager::call_data_instance_man_remove_all(
         c,
-        DATA_INSTANCES_REMOVE_ALL,
-        [
-            this.wrapping_add(ScriptEngine::DATA_MANAGER),
-            BANK_SLOTS,
-            a2,
-            a3,
-        ],
+        this.wrapping_add(ScriptEngine::DATA_MANAGER),
     )?;
-    gcall(
+    crate::datamanager::call_script_movie_stop(
         c,
-        MOVIE_STOP,
-        [
-            this.wrapping_add(ScriptEngine::VID_ENGINE),
-            BANK_SLOTS,
-            a2,
-            a3,
-        ],
+        this.wrapping_add(ScriptEngine::VID_ENGINE),
+        a2,
+        a3,
     )?;
     purge_table(c, this, nis_lists, a2, a3)?;
     let free = read_script_engine(c, this, |e| e.setup_info_heap);
     if free != 0 {
-        gcall(c, MEM_FREE, [free])?;
+        ssx3_game_mem::delete::call_ea_mem_free_a(c, free)?;
     }
     purge_table(c, this, idle_lists, a2, a3)?;
-    gcall(c, SET_SCRIPT_SURFACE_MODE, [0])?;
-    gcall(c, EXIT_SCRIPT_MODE, [this])?;
+    ssx3_game_visualfx::renderstateman::call_world_painter_set_script_surface_mode(c, 0)?;
+    crate::ssxscriptengine_3::call_exit_script_mode(c, this)?;
     with_script_engine(c, this, |e| {
         e.idle_lists = 0;
         e.nis_lists = 0;
@@ -696,8 +706,8 @@ fn is_cheat_range(v: u32) -> bool {
 /// queue the rival scenes (categories 0x18 and 0x19, cast: the first AI index) unless the rival
 /// challenge was played or is locked or the human is a cheat character, and mark it played.
 pub fn script_engine_queue_race_cutscene(c: &mut Cpu) -> R<()> {
-    let be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
-    let econ = gcall(c, BE_GET_INTERFACE, [be, BE_RACE])?;
+    let _be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
+    let _econ = ssx3_game_be::library::call_be_library_get_interface(c, BE_RACE)?;
     let mode = c.lb(NEW_RACE + RACE_MODE) as i8 as i64;
     if mode == MODE_FREE_RIDE {
         return Ok(());
@@ -757,7 +767,7 @@ pub fn script_engine_queue_race_cutscene(c: &mut Cpu) -> R<()> {
         } else {
             let champion = ai_run_word(c, ai, ids[0])?;
             let index = rider_call(c, champion, SUB_SLOT_AI_INDEX)?;
-            let cheat = gcall(c, BE_GET_CHEAT_CHARACTER, [index])?;
+            let cheat = ssx3_game_be::belibrary_2::call_be_get_rider_alt_character(c, index)?;
             if is_cheat_range(cheat) || cheat == 0x1c {
                 CATEGORY_PODIUM_CHAMPION_CHEAT
             } else {
@@ -777,18 +787,19 @@ pub fn script_engine_queue_race_cutscene(c: &mut Cpu) -> R<()> {
     if c.lb(NEW_RACE + RACE_PATH) != 0 || (mode as u64) >= 4 {
         return Ok(());
     }
-    let be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
-    let players = gcall(c, BE_GET_INTERFACE, [be, BE_PLAYERS])?;
-    let location = gcall(c, BE_GET_LOCATION, [econ])?;
+    let _be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
+    let players = ssx3_game_be::library::call_be_library_get_interface(c, BE_PLAYERS)?;
+    let location = ssx3_game_fe::profile_support::call_get_track_info_adapter(c)?;
     let segment = rd32_any(c, location.wrapping_add(LOCATION_SEGMENT));
     let first = (mode == 0) as u32;
-    let human = gcall(c, BE_GET_HUMAN_RIDER, [players, 0])?;
-    let played = gcall(c, BE_IS_RIVAL_PLAYED, [players, human, segment, first])?;
-    let cheat = gcall(c, BE_GET_CHEAT_CHARACTER, [human])?;
+    let human = ssx3_game_be::player_queries::call_human_rider(c, 0)?;
+    let played =
+        ssx3_game_be::beintplayer_4::call_bne_player_int_get_peak_flag(c, human, segment, first)?;
+    let cheat = ssx3_game_be::belibrary_2::call_be_get_rider_alt_character(c, human)?;
     if is_cheat_range(cheat) {
         return Ok(());
     }
-    let character = gcall(c, BE_GET_RIDER_CHAR, [players, human])?;
+    let character = ssx3_game_be::player_queries::call_character(c, human)?;
     let locked = gcall_t(
         c,
         BE_IS_RIVAL_LOCKED,
@@ -969,6 +980,70 @@ fn a_queue_race_cutscene(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// ScriptObjCam_SetOwner called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_cam_set_owner(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0027d680;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_cam_set_owner)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        script_obj_cam_set_owner(c, x0, x1);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ScriptViewObj_SetViewIndex called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_view_set_view_index(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00281160;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_view_set_view_index)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        script_view_obj_set_view_index(c, x0, x1);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0028_1370, a_view_activate, "ScriptViewObj_Activate"),
     (
@@ -1042,7 +1117,6 @@ mod tests {
     use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, maybe_stale};
     use ssx3_game_base::script_engine::{GP_SCRIPT_ENGINE, ScriptObjCamera};
-    use std::sync::atomic::AtomicUsize;
 
     const SEEDS: u32 = 300;
     /// Where the wrappers store `v0`.
@@ -1235,10 +1309,9 @@ mod tests {
     macro_rules! gate_fakes {
         ($(($fake:ident, $prev:ident, $addr:expr, $slot:path, $generated:path)),* $(,)?) => {
             $(
-                static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$prev);
+                        return fall_back(c);
                     }
                     fake_answer(c, $addr);
                 }
@@ -1246,7 +1319,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and gate them on for
             /// this machine, every answer unscripted, the virtual calls answering 0.
             fn arm(c: &mut Cpu) {
-                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, &$prev); )*
+                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $fake); )*
                 c.bus.write32(GATE, MAGIC);
                 c.bus.write32(COUNTER, 0);
                 c.bus.write32(VCOUNT, 0);

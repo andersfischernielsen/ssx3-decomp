@@ -29,6 +29,10 @@
 //! ignore them, and the old dead decrement loops after the local-pos/local-rot allocations (no
 //! observable effect). Kernel services: none.
 
+#[cfg(test)]
+const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
+#[cfg(test)]
+const QSORT: u32 = 0x0041_8ef8;
 use crate::abi::{arg, arg64};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::VuF32;
@@ -88,15 +92,10 @@ macro_rules! lref_mut {
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
-const MEM_FREE: u32 = 0x0031_7e98;
-const QSORT: u32 = 0x0041_8ef8;
+#[cfg(test)]
 const MEM_SET: u32 = 0x003e_6448;
+#[cfg(test)]
 const MEM_COPY: u32 = 0x003e_6574;
-const SET_SHAPE_BANKS: u32 = 0x0036_9890;
-const GET_TEXTURE_BY_NAME: u32 = 0x0036_96c8;
-const FREE_BLENDED_MATRIX_HISTORY: u32 = 0x0036_98a0;
-const SHPS_GET_ENTRY_NAME: u32 = 0x003b_3d00;
 const RIDER_MODEL_COMPARE_INT: u32 = 0x0030_db90;
 
 // --- Guest data, templates and named offsets. --------------------------------------------------
@@ -331,7 +330,13 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
                 read_model(c, this, |m| (m.num_parts, m.max_parts, m.parts));
             if count < cap {
                 let size = count.wrapping_mul(PART_STRIDE as i32) as u32;
-                let new_parts = gcall(c, OPERATOR_NEW_NAMED, [size, TAG_MODEL_REFS, 0, 0])?;
+                let new_parts = ssx3_game_mem::allocate::call_operator_new_named_a(
+                    c,
+                    size,
+                    TAG_MODEL_REFS,
+                    0,
+                    0,
+                )?;
                 let cnt = read_model(c, this, |m| m.num_parts);
                 with_model(c, this, |m| m.parts = new_parts);
                 if cnt > 0 {
@@ -378,7 +383,7 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
                 }
                 with_model(c, this, |m| m.max_parts = m.num_parts);
                 if old_parts != 0 {
-                    gcall(c, MEM_FREE, [old_parts])?;
+                    ssx3_game_mem::delete::call_ea_mem_free_a(c, old_parts)?;
                 }
             }
         }
@@ -389,47 +394,43 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
         let (qsort_parts, qsort_count) = read_model(c, this, |m| (m.parts, m.num_parts));
         // The sort moves whole records through the pointer.
         c.release_object(qsort_parts);
-        gcall(
+        crate::misc_14::call_libc_qsort(
             c,
-            QSORT,
-            [
-                qsort_parts,
-                qsort_count as u32,
-                PART_STRIDE,
-                RIDER_MODEL_COMPARE_INT,
-            ],
+            qsort_parts,
+            qsort_count as u32,
+            PART_STRIDE,
+            RIDER_MODEL_COMPARE_INT,
         )?;
         let (count_after_sort, parts_after_sort) = read_model(c, this, |m| (m.num_parts, m.parts));
         let last = (count_after_sort as u32).wrapping_sub(1);
         let max_part_index = part!(c, parts_after_sort, last, |p| p.id);
         with_model(c, this, |m| m.max_part_index = max_part_index);
         let first_size = (max_part_index as u32).wrapping_add(1).wrapping_shl(2);
-        let tbl = gcall(
+        let tbl = ssx3_game_mem::allocate::call_operator_new_named_a(
             c,
-            OPERATOR_NEW_NAMED,
-            [
-                first_size,
-                TAG_PART_BONE_OFFSET,
-                ALLOC_FLAGS_PART_BONE_OFFSET,
-                0,
-            ],
+            first_size,
+            TAG_PART_BONE_OFFSET,
+            ALLOC_FLAGS_PART_BONE_OFFSET,
+            0,
         )?;
         let first_set_size = (read_model(c, this, |m| m.max_part_index) as u32)
             .wrapping_add(1)
             .wrapping_shl(2);
-        gcall(c, MEM_SET, [tbl, u32::MAX, first_set_size, 0])?;
+        ssx3_game_libc::mem::call_ea_mem_set(c, tbl, u32::MAX, first_set_size)?;
         let second_max = read_model(c, this, |m| m.max_part_index) as u32;
         let second_size = second_max.wrapping_add(1).wrapping_shl(2);
-        let part_index = gcall(
+        let part_index = ssx3_game_mem::allocate::call_operator_new_named_a(
             c,
-            OPERATOR_NEW_NAMED,
-            [second_size, TAG_PART_MODEL_OFFSET, 0, 0],
+            second_size,
+            TAG_PART_MODEL_OFFSET,
+            0,
+            0,
         )?;
         with_model(c, this, |m| m.part_index = part_index);
         let third_size = (read_model(c, this, |m| m.max_part_index) as u32)
             .wrapping_add(1)
             .wrapping_shl(2);
-        gcall(c, MEM_SET, [part_index, u32::MAX, third_size, 0])?;
+        ssx3_game_libc::mem::call_ea_mem_set(c, part_index, u32::MAX, third_size)?;
 
         let part_count = read_model(c, this, |m| m.num_parts);
         if part_count > 0 {
@@ -519,19 +520,24 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
             m.anim_min_parts_mask = 0;
             m.num_bones = total_bits as i32;
         });
-        let skel = gcall(
+        let skel = ssx3_game_mem::allocate::call_operator_new_named_a(
             c,
-            OPERATOR_NEW_NAMED,
-            [size_matrices, TAG_SKEL_MATRICES, 0, 0],
+            size_matrices,
+            TAG_SKEL_MATRICES,
+            0,
+            0,
         )?;
         with_model(c, this, |m| m.skel_matrices = skel);
-        let skel_scaled = gcall(
+        let skel_scaled = ssx3_game_mem::allocate::call_operator_new_named_a(
             c,
-            OPERATOR_NEW_NAMED,
-            [size_matrices, TAG_SKEL_MATRICES, 0, 0],
+            size_matrices,
+            TAG_SKEL_MATRICES,
+            0,
+            0,
         )?;
         with_model(c, this, |m| m.skel_matrices_scaled = skel_scaled);
-        let bones = gcall(c, OPERATOR_NEW_NAMED, [s2, TAG_SKEL_POSES, 0, 0])?;
+        let bones =
+            ssx3_game_mem::allocate::call_operator_new_named_a(c, s2, TAG_SKEL_POSES, 0, 0)?;
         with_model(c, this, |m| m.bones = bones);
         let total_bits_loop = total_bits as i32 as i64;
         if total_bits_loop > 0 {
@@ -564,11 +570,19 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
             }
         }
 
-        let local_pos = gcall(c, OPERATOR_NEW_NAMED, [s3, TAG_BONE_OFFSET, 0, 0])?;
+        let local_pos =
+            ssx3_game_mem::allocate::call_operator_new_named_a(c, s3, TAG_BONE_OFFSET, 0, 0)?;
         with_model(c, this, |m| m.local_pos = local_pos);
-        let local_rot = gcall(c, OPERATOR_NEW_NAMED, [s3, TAG_BONE_QUATERNION, 0, 0])?;
+        let local_rot =
+            ssx3_game_mem::allocate::call_operator_new_named_a(c, s3, TAG_BONE_QUATERNION, 0, 0)?;
         with_model(c, this, |m| m.local_rot = local_rot);
-        let bone_channel = gcall(c, OPERATOR_NEW_NAMED, [s4, TAG_BONE_CHANNEL_OFFSET, 0, 0])?;
+        let bone_channel = ssx3_game_mem::allocate::call_operator_new_named_a(
+            c,
+            s4,
+            TAG_BONE_CHANNEL_OFFSET,
+            0,
+            0,
+        )?;
         with_model(c, this, |m| m.bone_channel_index = bone_channel);
 
         // --- Per-bone channel offsets from the bone records' flag bits. ----------------------
@@ -626,7 +640,13 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
 
         if morph_sum != 0 {
             let size = (morph_sum as u32).wrapping_shl(2);
-            let morph = gcall(c, OPERATOR_NEW_NAMED, [size, TAG_MORPH_CHANNELS, 0, 0])?;
+            let morph = ssx3_game_mem::allocate::call_operator_new_named_a(
+                c,
+                size,
+                TAG_MORPH_CHANNELS,
+                0,
+                0,
+            )?;
             with_model(c, this, |m| m.morph_channels = morph);
         }
 
@@ -643,7 +663,12 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
             let files_ptr = this.wrapping_add(MODEL_TEXTURE_FILES);
             // The callee reads the model's texture file words through the pointer.
             c.lend_span(files_ptr, 4 * 50, |c| {
-                gcall(c, SET_SHAPE_BANKS, [gfx, num_tex_files as u32, files_ptr])
+                ssx3_game_render::ps2graphicsman::call_ps2_graphics_man_set_shape_banks(
+                    c,
+                    gfx,
+                    num_tex_files as u32,
+                    files_ptr,
+                )
             })?;
             let allow_now = read_model(c, this, |m| m.allow_variance);
             if allow_now != 0 {
@@ -667,8 +692,10 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
                                         "RiderModel_Setup: texture file past the model's list",
                                     );
                                 };
-                                gcall(c, SHPS_GET_ENTRY_NAME, [bank, idx, frame])?;
-                                gcall(c, GET_TEXTURE_BY_NAME, [gfx, frame])?;
+                                ssx3_game_fe::module_boundaries::call_shps_get_entry_name_a(
+                                    c, bank, idx, frame,
+                                )?;
+                                ssx3_game_render::ps2graphicsman_2::call_ps2_graphics_man_get_texture_by_name(c, gfx, frame)?;
                                 if (sx(j) as i64) < entry_count {
                                     continue;
                                 } else {
@@ -692,7 +719,9 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
         // --- Compile every part mesh for the four LOD channels. ------------------------------
         let mut lod: u32 = 0;
         loop {
-            gcall(c, FREE_BLENDED_MATRIX_HISTORY, [gfx])?;
+            ssx3_game_render::ps2graphicsman::call_ps2_graphics_man_free_blended_matrix_history(
+                c, gfx,
+            )?;
             let channel = lod.wrapping_add(1);
             let li = lod as usize;
             let pcount = read_model(c, this, |m| m.num_parts);
@@ -757,19 +786,19 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
                                     lref_mut!(c, refs, variant, |r| r.blend_entries = n as i32);
                                     if n != 0 {
                                         let size = n.wrapping_mul(0xc);
-                                        let table = gcall(
-                                            c,
-                                            OPERATOR_NEW_NAMED,
-                                            [
+                                        let table =
+                                            ssx3_game_mem::allocate::call_operator_new_named_a(
+                                                c,
                                                 size,
                                                 TAG_BLENDED_MATRIX_TABLE,
                                                 ALLOC_FLAGS_BLENDED,
                                                 0,
-                                            ],
-                                        )?;
+                                            )?;
                                         lref_mut!(c, refs, variant, |r| r.blend_table = table);
                                         let size2 = n.wrapping_mul(0xc);
-                                        gcall(c, MEM_COPY, [table, slots, size2, 0])?;
+                                        ssx3_game_libc::mem::call_ea_mem_copy(
+                                            c, table, slots, size2,
+                                        )?;
                                         c.sw(out_count, 0);
                                     }
                                 }
@@ -799,18 +828,22 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
                 with_model(c, this, |m| m.lod_info[li][0] = n);
                 if n != 0 {
                     let size = n.wrapping_mul(0xc);
-                    let table = gcall(
+                    let table = ssx3_game_mem::allocate::call_operator_new_named_a(
                         c,
-                        OPERATOR_NEW_NAMED,
-                        [size, TAG_BLENDED_MATRIX_TABLE, ALLOC_FLAGS_BLENDED, 0],
+                        size,
+                        TAG_BLENDED_MATRIX_TABLE,
+                        ALLOC_FLAGS_BLENDED,
+                        0,
                     )?;
                     with_model(c, this, |m| m.lod_info[li][1] = table);
                     let size2 = n.wrapping_mul(0xc);
-                    gcall(c, MEM_COPY, [table, slots, size2, 0])?;
+                    ssx3_game_libc::mem::call_ea_mem_copy(c, table, slots, size2)?;
                     c.sw(out_count, 0);
                 }
             }
-            gcall(c, FREE_BLENDED_MATRIX_HISTORY, [gfx])?;
+            ssx3_game_render::ps2graphicsman::call_ps2_graphics_man_free_blended_matrix_history(
+                c, gfx,
+            )?;
             lod = channel;
             if lod < 4 {
                 continue;
@@ -821,13 +854,15 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
 
         // --- Free the temporary bone-offset table and allocate the inverse defaults. ---------
         if tbl != 0 {
-            gcall(c, MEM_FREE, [tbl])?;
+            ssx3_game_mem::delete::call_ea_mem_free_a(c, tbl)?;
         }
         let inv_size = size_matrices;
-        let inv_default = gcall(
+        let inv_default = ssx3_game_mem::allocate::call_operator_new_named_a(
             c,
-            OPERATOR_NEW_NAMED,
-            [inv_size, TAG_INV_DEFAULT_MATS, 0, 0],
+            inv_size,
+            TAG_INV_DEFAULT_MATS,
+            0,
+            0,
         )?;
         with_model(c, this, |m| m.inv_default_matrices = inv_default);
 
@@ -995,7 +1030,13 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
             let count_lw = c.lw(gfx.wrapping_add(GFX_NUM_TEXTURE_REFS));
             with_model(c, this, |m| m.num_texture_refs = count_lw as u32 as i32);
             let size = (count_lw as i32).wrapping_mul(0xc) as u32;
-            let refs = gcall(c, OPERATOR_NEW_NAMED, [size, TAG_TEXTURE_REFS, 0, 0])?;
+            let refs = ssx3_game_mem::allocate::call_operator_new_named_a(
+                c,
+                size,
+                TAG_TEXTURE_REFS,
+                0,
+                0,
+            )?;
             let n = with_model(c, this, |m| {
                 m.texture_refs = refs;
                 m.num_texture_refs
@@ -1045,7 +1086,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, FAKE, boundary_mapped, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, FAKE, boundary_mapped, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, SP, put_vec};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, T0, T1, T2, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1228,14 +1269,14 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     fake_body(c, $addr);
                 }
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

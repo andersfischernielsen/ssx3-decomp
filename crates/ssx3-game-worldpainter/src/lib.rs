@@ -20,6 +20,7 @@ pub mod quadtree_6;
 pub mod quadtree_7;
 pub mod quadtree_8;
 pub mod quadtree_9;
+pub mod query_reset;
 pub mod view_blend;
 pub mod worldpainterman;
 pub mod worldpainterman_2;
@@ -60,6 +61,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         wpigd::TYPED,
         wpigd_2::TYPED,
         wpigd_3::TYPED,
+        query_reset::TYPED,
     ]
     .concat()
 }

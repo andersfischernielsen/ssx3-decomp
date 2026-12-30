@@ -39,15 +39,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `DangerMan_Reset(man)`.
-const DANGER_MAN_RESET: u32 = 0x0010_1688;
-/// `DangerMan_RemoveDanger(man, handle*)`.
-const DANGER_MAN_REMOVE_DANGER: u32 = 0x0010_1888;
-/// `DangerMan_ReleaseDanger(man, source)`.
-const RELEASE_DANGER: u32 = 0x0014_41a0;
-/// `int DangerMan_GetRiderDangerLevel(man, rider)`.
-const GET_RIDER_DANGER_LEVEL: u32 = 0x0014_41b8;
-
 // --- Guest data. -------------------------------------------------------------------------------
 
 /// `DangerMan` fields.
@@ -177,7 +168,7 @@ pub fn danger_man_ctor(c: &mut Cpu, man: u32, ai: u32) -> R<u32> {
         );
     }
     wr32(c, man.wrapping_add(MAN_WORLD), ai);
-    gcall(c, DANGER_MAN_RESET, [man])?;
+    call_danger_man_reset(c, man)?;
     Ok(man)
 }
 
@@ -239,7 +230,7 @@ pub fn danger_man_add_danger(
     if gcall(c, gone, [this])? != 0 {
         return Ok(());
     }
-    gcall(c, DANGER_MAN_REMOVE_DANGER, [man, handle_ptr])?;
+    call_danger_man_remove_danger(c, man, handle_ptr)?;
     for i in 0..SOURCE_COUNT {
         let src = source(man, i);
         if rd32(c, src.wrapping_add(SRC_STATE)) != STATE_FREE {
@@ -275,7 +266,7 @@ pub fn danger_man_remove_danger(c: &mut Cpu, man: u32, handle_ptr: u32) -> R<()>
             let want = rd32(c, handle_ptr);
             left = left.wrapping_sub(1);
             if h == want {
-                gcall(c, RELEASE_DANGER, [man, src])?;
+                crate::handplantcontrol_13::call_release_danger(c, man, src)?;
                 return Ok(());
             }
         }
@@ -424,7 +415,7 @@ pub fn danger_man_update(c: &mut Cpu, man: u32) -> R<()> {
             wr32(c, slot_at.wrapping_add(SLOT_SEEN), danger);
             wr32(c, slot_at.wrapping_add(SLOT_HOLD), hold);
         }
-        let level = gcall(c, GET_RIDER_DANGER_LEVEL, [man, rider_idx])?;
+        let level = crate::handplantcontrol_15::call_danger_level(c, man, rider_idx)?;
         wr32(c, slot_at.wrapping_add(SLOT_LEVEL), level);
     }
 
@@ -457,7 +448,7 @@ pub fn danger_man_update(c: &mut Cpu, man: u32) -> R<()> {
                     let expired = timer.le(FpuF32::ZERO);
                     wr32(c, src.wrapping_add(SRC_TIMER), timer.0);
                     if expired {
-                        gcall(c, RELEASE_DANGER, [man, src])?;
+                        crate::handplantcontrol_13::call_release_danger(c, man, src)?;
                         released = true;
                     }
                 }
@@ -533,6 +524,129 @@ fn a_danger_man_update(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// DangerMan_Reset called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_danger_man_reset(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00101688;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_danger_man_reset)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        danger_man_reset(c, x0);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// DangerMan_RemoveDanger called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_danger_man_remove_danger(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00101888;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_danger_man_remove_danger)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = danger_man_remove_danger(c, x0, x1);
+        done(c, ra, r.map(|_| None));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// DangerMan_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_danger_man_ctor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00101310;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_danger_man_ctor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = danger_man_ctor(c, x0, x1);
+        done(c, ra, r.map(Some));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// DangerMan_Update called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_danger_man_update(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x001013a8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_danger_man_update)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = danger_man_update(c, x0);
+        done(c, ra, r.map(|_| None));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0010_13a8, a_danger_man_update, "DangerMan_Update"),
     (
@@ -563,7 +677,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::sx;
@@ -606,7 +720,7 @@ mod tests {
     /// `DangerMan_ReleaseDanger(man, source)`: does nothing.
     fn fake_release(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_release));
+            return fall_back(c);
         }
         answer(c, 0);
     }
@@ -614,7 +728,7 @@ mod tests {
     /// `DangerMan_GetRiderDangerLevel(man, rider)`: a small number from the rider.
     fn fake_level(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_level));
+            return fall_back(c);
         }
         let rider = c.g[A1][0] as u32;
         answer(c, rider.wrapping_mul(7) & 3);
@@ -623,7 +737,7 @@ mod tests {
     /// `DangerMan_Reset(man)`: does nothing (it has its own test).
     fn fake_reset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_reset));
+            return fall_back(c);
         }
         answer(c, 0);
     }
@@ -631,16 +745,16 @@ mod tests {
     /// `DangerMan_RemoveDanger(man, handle*)`: does nothing.
     fn fake_remove(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_remove));
+            return fall_back(c);
         }
         answer(c, 0);
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x0014_41a0, fake_release, prev_cell(fake_release));
-        hook(0x0014_41b8, fake_level, prev_cell(fake_level));
-        hook(0x0010_1688, fake_reset, prev_cell(fake_reset));
-        hook(0x0010_1888, fake_remove, prev_cell(fake_remove));
+        hook(0x0014_41a0, fake_release);
+        hook(0x0014_41b8, fake_level);
+        hook(0x0010_1688, fake_reset);
+        hook(0x0010_1888, fake_remove);
         c.bus.write32(GATE, MAGIC);
     }
 

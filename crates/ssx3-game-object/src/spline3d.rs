@@ -253,7 +253,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, FAKE, fall_back, hook};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
@@ -325,8 +325,7 @@ mod tests {
     /// `LoadPath`'s callee, the typed one as in the game.
     fn typed_get_path_length(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            let prev = prev_cell(typed_get_path_length);
-            return fall_back(c, prev);
+            return fall_back(c);
         }
         a_spline_modifier_get_path_length(c);
         // It answers in f0; the tests store v0, where each caller has its own leftover.
@@ -334,11 +333,7 @@ mod tests {
     }
 
     fn prepare(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
-        hook(
-            0x0034_54e8,
-            typed_get_path_length,
-            prev_cell(typed_get_path_length),
-        );
+        hook(0x0034_54e8, typed_get_path_length);
         let r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
         c.pc = entry;
         c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));

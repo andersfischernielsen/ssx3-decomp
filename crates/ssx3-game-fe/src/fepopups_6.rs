@@ -3143,7 +3143,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name));
+                        return fakes::fall_back(c);
                     }
                     fake(c, $target);
                 }
@@ -3151,8 +3151,7 @@ mod tests {
 
             fn install_fakes() {
                 $(fakes::hook(
-                    ssx3_game_base::ports::named(stringify!(ee::$module::$slot)), $name, fakes::prev_cell($name),
-                );)*
+                    ssx3_game_base::ports::named(stringify!(ee::$module::$slot)), $name);)*
             }
         };
     }
@@ -3912,14 +3911,14 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(VARIANT_GATE) != VARIANT_MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name));
+                        return fakes::fall_back(c);
                     }
                     variant_fake(c, $target);
                 }
             )*
 
             fn install_variant_fakes() {
-                $(fakes::hook(ssx3_game_base::ports::named(stringify!(ee::$module::$slot)), $name, fakes::prev_cell($name));)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!(ee::$module::$slot)), $name);)*
             }
         };
     }
@@ -4083,14 +4082,14 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(NEXT_GATE) != NEXT_MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name));
+                        return fakes::fall_back(c);
                     }
                     next_fake(c, $target);
                 }
             )*
 
             fn install_next_fakes() {
-                $(fakes::hook(ssx3_game_base::ports::named(stringify!(ee::$module::$slot)), $name, fakes::prev_cell($name));)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!(ee::$module::$slot)), $name);)*
             }
         };
     }
@@ -4150,7 +4149,7 @@ mod tests {
     /// The old body's `GetFirstUnread` call: the real generated twin (see the comment above).
     fn next_first_unread(c: &mut Cpu) {
         if c.bus.read32(NEXT_GATE) != NEXT_MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(next_first_unread));
+            return fakes::fall_back(c);
         }
         ssx3_game_base::difftest::fakes::deleted_body(c);
     }
@@ -4167,11 +4166,7 @@ mod tests {
         let mut rng = fakes::machine(c, seed, 0x4e31_3608_0000_0000, 0);
         difftest::elf_image(c);
         install_next_fakes();
-        fakes::hook(
-            0x001e_3460,
-            next_first_unread,
-            fakes::prev_cell(next_first_unread),
-        );
+        fakes::hook(0x001e_3460, next_first_unread);
         c.bus.write32(GATE, 0);
         c.bus.write32(NEXT_GATE, NEXT_MAGIC);
         c.pc = 0x001e_58e0;
@@ -4878,14 +4873,14 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(TI_GATE) != TI_MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name));
+                        return fakes::fall_back(c);
                     }
                     ti_fake(c, $target);
                 }
             )*
 
             fn install_ti_fakes() {
-                $(fakes::hook(ssx3_game_base::ports::named(stringify!(ee::$module::$slot)), $name, fakes::prev_cell($name));)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!(ee::$module::$slot)), $name);)*
             }
         };
     }

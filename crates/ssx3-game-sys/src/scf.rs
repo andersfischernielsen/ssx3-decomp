@@ -48,9 +48,6 @@ const CLOCK_ADD_MINUTES: u32 = 0x0040_bf48;
 const GET_OSD_PARAM: u32 = 0x0042_3e50;
 /// `GetOsdConfigParam2(void *out, u32 size, u32 offset)`.
 const GET_OSD_PARAM2: u32 = 0x0042_40b0;
-const SCE_OPEN: u32 = 0x0042_7d60;
-const SCE_CLOSE: u32 = 0x0042_7fe8;
-const SCE_READ: u32 = 0x0042_83a0;
 
 const NO_ARGS: [u32; 0] = [];
 
@@ -146,10 +143,10 @@ fn bin_to_bcd_value(bin: u8) -> u8 {
 /// from disc the first time.
 pub fn read_rom_ver(c: &mut Cpu) -> R<u32> {
     if c.lbu(ROMVER_CACHED) == 0 {
-        let fd = gcall(c, SCE_OPEN, [ROMVER_PATH, 1])? as i32;
+        let fd = crate::fs::call_sce_open(c, ROMVER_PATH, 1, 0)? as i32;
         if fd >= 0 {
-            gcall(c, SCE_READ, [fd as u32, ROMVER_CACHED, ROMVER_LEN])?;
-            gcall(c, SCE_CLOSE, [fd as u32])?;
+            crate::fs::call_sce_read(c, fd as u32, ROMVER_CACHED, ROMVER_LEN)?;
+            crate::fs::call_sce_close(c, fd as u32)?;
         }
     }
     Ok(ROMVER_CACHED)
@@ -278,7 +275,7 @@ const CLOCK_FIELDS: [u32; 6] = [
 pub fn clock_bcd_to_bin(c: &mut Cpu, clock: u32) -> R<()> {
     for off in CLOCK_FIELDS {
         let v = c.lbu(clock + off) as u32;
-        let r = gcall(c, BCD_TO_BIN, [v])?;
+        let r = call_bcd_to_bin(c, v)?;
         c.sb(clock + off, r as u64);
     }
     Ok(())
@@ -288,7 +285,7 @@ pub fn clock_bcd_to_bin(c: &mut Cpu, clock: u32) -> R<()> {
 pub fn clock_bin_to_bcd(c: &mut Cpu, clock: u32) -> R<()> {
     for off in CLOCK_FIELDS {
         let v = c.lbu(clock + off) as u32;
-        let r = gcall(c, BIN_TO_BCD, [v])?;
+        let r = call_bin_to_bcd(c, v)?;
         c.sb(clock + off, r as u64);
     }
     Ok(())
@@ -362,7 +359,7 @@ pub fn clock_inc_hour(c: &mut Cpu, clock: u32) -> R<()> {
     let hour = (c.lbu(clock + CLOCK_HOUR) as u8).wrapping_add(1);
     if hour == 24 {
         c.sb(clock + CLOCK_HOUR, 0);
-        gcall(c, CLOCK_INC_DAY, [clock])?;
+        call_clock_inc_day(c, clock)?;
     } else {
         c.sb(clock + CLOCK_HOUR, hour as u64);
     }
@@ -375,7 +372,7 @@ pub fn clock_dec_hour(c: &mut Cpu, clock: u32) -> R<()> {
     let hour = c.lbu(clock + CLOCK_HOUR) as u8;
     if hour == 0 {
         c.sb(clock + CLOCK_HOUR, 23);
-        gcall(c, CLOCK_DEC_DAY, [clock])?;
+        call_clock_dec_day(c, clock)?;
     } else {
         c.sb(clock + CLOCK_HOUR, (hour - 1) as u64);
     }
@@ -387,12 +384,12 @@ pub fn clock_dec_hour(c: &mut Cpu, clock: u32) -> R<()> {
 /// `libscf_ClockIncHour` / `libscf_ClockDecHour` (which carry days), re-encode to BCD. A minute
 /// value up to 60 inclusive is stored as it is (the guest's `< 61` test).
 pub fn clock_add_minutes(c: &mut Cpu, clock: u32, minutes: i32) -> R<()> {
-    gcall(c, CLOCK_BCD_TO_BIN, [clock])?;
+    call_clock_bcd_to_bin(c, clock)?;
     let mut m = (c.lbu(clock + CLOCK_MIN) as i32).wrapping_add(minutes);
     if m < 0 {
         m = m.wrapping_add(60);
         loop {
-            gcall(c, CLOCK_DEC_HOUR, [clock])?;
+            call_clock_dec_hour(c, clock)?;
             if m < 0 {
                 m = m.wrapping_add(60);
             } else {
@@ -405,20 +402,20 @@ pub fn clock_add_minutes(c: &mut Cpu, clock: u32, minutes: i32) -> R<()> {
     } else {
         loop {
             m = m.wrapping_sub(60);
-            gcall(c, CLOCK_INC_HOUR, [clock])?;
+            call_clock_inc_hour(c, clock)?;
             if m < 61 {
                 c.sb(clock + CLOCK_MIN, m as u64);
                 break;
             }
         }
     }
-    gcall(c, CLOCK_BIN_TO_BCD, [clock])?;
+    call_clock_bin_to_bcd(c, clock)?;
     Ok(())
 }
 
 /// `void sceScfGetGMTfromRTC(clock)` (0x40bfd8): the clock minus 540 minutes.
 pub fn get_gmt_from_rtc(c: &mut Cpu, clock: u32) -> R<()> {
-    gcall(c, CLOCK_ADD_MINUTES, [clock, (-540i32) as u32])?;
+    call_clock_add_minutes(c, clock, (-540i32) as u32)?;
     Ok(())
 }
 
@@ -428,7 +425,7 @@ pub fn get_local_time_from_rtc(c: &mut Cpu, clock: u32) -> R<()> {
     let tz = gcall(c, GET_TIME_ZONE, NO_ARGS)? as i32;
     let dst = gcall(c, GET_SUMMER_TIME, NO_ARGS)? as i32;
     let minutes = tz.wrapping_add(dst.wrapping_mul(60).wrapping_sub(540));
-    gcall(c, CLOCK_ADD_MINUTES, [clock, minutes as u32])?;
+    call_clock_add_minutes(c, clock, minutes as u32)?;
     Ok(())
 }
 
@@ -532,6 +529,267 @@ fn a_get_local_time_from_rtc(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, register adapter, name).
+/// libscf_BinToBcd called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_bin_to_bcd(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0040bc70;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_bin_to_bcd)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        set_ret(c, bin_to_bcd(x0));
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// libscf_BcdToBin called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_bcd_to_bin(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0040bca0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_bcd_to_bin)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        set_ret(c, bcd_to_bin(x0));
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// libscf_ClockBcdToBin called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_clock_bcd_to_bin(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0040bcc0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_clock_bcd_to_bin)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = clock_bcd_to_bin(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// libscf_ClockBinToBcd called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_clock_bin_to_bcd(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0040bd28;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_clock_bin_to_bcd)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = clock_bin_to_bcd(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// libscf_ClockIncDay called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_clock_inc_day(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0040bd90;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_clock_inc_day)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        clock_inc_day(c, x0);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// libscf_ClockDecDay called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_clock_dec_day(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0040be48;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_clock_dec_day)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        clock_dec_day(c, x0);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// libscf_ClockIncHour called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_clock_inc_hour(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0040bef0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_clock_inc_hour)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = clock_inc_hour(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// libscf_ClockDecHour called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_clock_dec_hour(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0040bf20;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_clock_dec_hour)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = clock_dec_hour(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// libscf_ClockAddMinutes called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_clock_add_minutes(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0040bf48;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_clock_add_minutes)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = clock_add_minutes(c, x0, x1 as i32);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (READ_ROM_VER, a_read_rom_ver, "libscf_ReadRomVer"),
     (IS_T10K, a_is_t10k, "libscf_IsT10K"),
@@ -572,7 +830,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, SP, put_words};
     use ssx3_ee_rt::cpu::sx;
 
@@ -600,7 +858,7 @@ mod tests {
         ($name:ident, $gen:ident, $v0:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let v0: u32 = $v0(c);
                 c.g[V0][0] = sx(v0);
@@ -616,13 +874,13 @@ mod tests {
     fake_file!(fake_close, f_00427fe8__generated, |_c: &mut Cpu| 0);
 
     fn install_file_fakes() {
-        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 3] = [
-            (0x0042_7d60, fake_open, prev_cell(fake_open)),
-            (0x0042_83a0, fake_read, prev_cell(fake_read)),
-            (0x0042_7fe8, fake_close, prev_cell(fake_close)),
+        let slots: [(u32, fn(&mut Cpu)); 3] = [
+            (0x0042_7d60, fake_open),
+            (0x0042_83a0, fake_read),
+            (0x0042_7fe8, fake_close),
         ];
-        for (slot, f, prev) in slots {
-            hook(slot, f, prev);
+        for (slot, f) in slots {
+            hook(slot, f);
         }
     }
 

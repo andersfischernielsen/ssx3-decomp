@@ -39,26 +39,10 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `int Rider_GetMainState(Rider*)`.
-const GET_MAIN_STATE: u32 = 0x0011_fe98;
-/// `int Rider_GetSubState(Rider*)`.
-const GET_SUB_STATE: u32 = 0x0011_fee8;
-/// `int Rider_IsOnGround(Rider*)`.
-const IS_ON_GROUND: u32 = 0x0012_31a8;
-/// `bool Rider_HandleWallRailContact(Rider*)`.
-const HANDLE_WALL_RAIL_CONTACT: u32 = 0x0010_6f78;
-/// `float Rider_FindWallContact(Rider*, CollHull*, Contact* out)` (`f0`).
-const FIND_WALL_CONTACT: u32 = 0x0010_4e70;
 /// `void Rider_BounceOffWall(Rider*, Surface*, ImpactRecord*, Contact*)`, the depth in `f12`.
 const BOUNCE_OFF_WALL: u32 = 0x0010_57b8;
 /// `int OverlapList_CollideObjects(list, CollHull*, Contact* out, int max, int flags)`.
 const OVERLAP_LIST_COLLIDE_OBJECTS: u32 = 0x0033_4458;
-/// `void CollHull_ctor(CollHull*, SphereTree*, int)`.
-const COLL_HULL_CTOR: u32 = 0x0032_f650;
-/// `void CollHull_dtor(CollHull*, int)`.
-const COLL_HULL_DTOR: u32 = 0x0032_f708;
-/// `void CameraTriggerMan_UpdateForRider(CameraTriggerMan*, Rider*)`.
-const CAMERA_TRIGGER_UPDATE_FOR_RIDER: u32 = 0x0016_d320;
 /// `void SSXAudioSystem_PlayWallHitSound(audio, Rider*, Surface*, int material)`.
 const PLAY_WALL_HIT_SOUND: u32 = 0x0029_6088;
 
@@ -488,7 +472,7 @@ fn a_rider_find_wall_contact(c: &mut Cpu) {
 /// bounces the rider off; a surface not flagged 0x2000 plays the hit sound. Always updates the
 /// camera triggers for the rider and destroys the hull (when the sub-state was not 9).
 pub fn rider_handle_wall_collision(c: &mut Cpu, r: u32, ground: u32) -> R<()> {
-    let sub = gcall(c, GET_SUB_STATE, [r])?;
+    let sub = crate::rider_accessors::call_get_sub_state(c, r)?;
     if sub == SUB_STATE_SKIP {
         return Ok(());
     }
@@ -498,16 +482,20 @@ pub fn rider_handle_wall_collision(c: &mut Cpu, r: u32, ground: u32) -> R<()> {
 fn wall_collision(c: &mut Cpu, r: u32, ground: u32, buf: u32) -> R<()> {
     let contact = buf + FR_CONTACT;
     let hull = buf + FR_HULL;
-    gcall(c, HANDLE_WALL_RAIL_CONTACT, [r])?;
+    crate::rider::call_rider_handle_wall_rail_contact(c, r)?;
     let tree = read_rider(c, r, |x| x.sphere_tree);
-    gcall(c, COLL_HULL_CTOR, [hull, tree, 1])?;
-    gcall(c, FIND_WALL_CONTACT, [r, hull, contact])?;
+    ssx3_game_intersect::riderspheretree_3::call_coll_hull_ctor(c, hull, tree, 1)?;
+    call_rider_find_wall_contact(c, r, hull, contact)?;
     let depth = FpuF32(c.f[0]);
     if FpuF32::ZERO.le(depth) {
         wall_response(c, r, ground, buf, depth)?;
     }
-    gcall(c, CAMERA_TRIGGER_UPDATE_FOR_RIDER, [CAMERA_TRIGGER_MAN, r])?;
-    gcall(c, COLL_HULL_DTOR, [hull, 2])?;
+    ssx3_game_camera::cameratriggerman_2::call_camera_trigger_man_update_for_rider(
+        c,
+        CAMERA_TRIGGER_MAN,
+        r,
+    )?;
+    ssx3_game_intersect::riderspheretree_3::call_coll_hull_dtor(c, hull, 2)?;
     Ok(())
 }
 
@@ -520,7 +508,7 @@ fn wall_response(c: &mut Cpu, r: u32, ground: u32, buf: u32, depth: FpuF32) -> R
     // The push-out normal: flattened onto the ground plane when there is a ground normal (the
     // rider's up vector when on the ground), or the board's normal facing the contact when
     // grinding.
-    let on_ground = gcall(c, IS_ON_GROUND, [r])?;
+    let on_ground = crate::rider_transitions::call_rider_is_on_ground(c, r)?;
     let normal = rdq(c, contact + CONTACT_NORMAL);
     // A ground-normal argument that is the rider's own `ground_normal` is read typed.
     let g = if on_ground != 0 || ground == r.wrapping_add(R_GROUND_NORMAL) {
@@ -542,7 +530,7 @@ fn wall_response(c: &mut Cpu, r: u32, ground: u32, buf: u32, depth: FpuF32) -> R
             vscale(rest, VuF32::div(VuF32::ONE, length))
         };
         wrq(c, contact + CONTACT_NORMAL, flat);
-    } else if gcall(c, GET_MAIN_STATE, [r])? == STATE_GRINDING {
+    } else if crate::rider_accessors::call_get_main_state(c, r)? == STATE_GRINDING {
         let board = read_rider(c, r, |x| x.rider_handler);
         let b = lanes(read_railslide_motion(
             c,
@@ -615,6 +603,74 @@ fn a_rider_handle_wall_collision(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// Rider_FindWallContact called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_find_wall_contact(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00104e70;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_find_wall_contact)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = rider_find_wall_contact(c, x0, x1, x2);
+        done_f(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// Rider_HandleWallCollision called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_handle_wall_collision(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00105398;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_handle_wall_collision)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = rider_handle_wall_collision(c, x0, x1);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0010_4e70,
@@ -636,7 +692,7 @@ mod tests {
     use ssx3_ee_rt::cpu::sx;
     /// The old body's frame of `Rider_HandleWallCollision` (its impact record at `+0x80`).
     const WALL_FRAME: u32 = 0x4a0;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, SP as TEST_SP, elf_image};
 
     // The rider's fields the fixtures fill.
@@ -757,7 +813,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     let v: u32 = $body;
                     $c.g[V0][0] = sx(v);
@@ -768,7 +824,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate
             /// for this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

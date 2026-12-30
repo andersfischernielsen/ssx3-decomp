@@ -38,13 +38,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `cRider::~cRider(cRider*, int)` (`Rider_dtor`).
-const RIDER_DTOR: u32 = 0x0011_b978;
-/// `__builtin_delete(void*)`.
-const BUILTIN_DELETE: u32 = 0x0031_7e50;
-/// `RiderWipeoutState_dtor(void* this, int)`.
-const WIPEOUT_STATE_DTOR: u32 = 0x0013_6ad0;
-
 /// The member destructors called right after stage 1, in order: (function, offset of the member
 /// from `this`); each is called as `dtor(this + offset, 0)`.
 const MEMBER_DTORS: [(u32, u32); 11] = [
@@ -254,10 +247,10 @@ pub fn computer_actor_rider_dtor(c: &mut Cpu, this: u32, in_chrg: u64) -> R<()> 
             let member = this.wrapping_add(s.base);
             build_copies(c, member, at_of(s), s.k, s.va, s.vb, da, db);
             if i == WIPEOUT_AFTER {
-                gcall(
+                crate::ai_16::call_rider_wipeout_state_dtor(
                     c,
-                    WIPEOUT_STATE_DTOR,
-                    [this.wrapping_add(WIPEOUT_MEMBER), 0],
+                    this.wrapping_add(WIPEOUT_MEMBER),
+                    0,
                 )?;
             }
             if let Some(n) = STAGES.get(i + 1) {
@@ -267,10 +260,10 @@ pub fn computer_actor_rider_dtor(c: &mut Cpu, this: u32, in_chrg: u64) -> R<()> 
 
         if in_chrg & 2 != 0 {
             let vb = vbase(c, vb_at);
-            gcall(c, RIDER_DTOR, [vb, 0])?;
+            crate::rider_25::call_rider_dtor(c, vb, 0)?;
         }
         if in_chrg & 1 != 0 {
-            gcall(c, BUILTIN_DELETE, [this])?;
+            ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
         }
         Ok(())
     })
@@ -295,7 +288,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, SP as TEST_SP, elf_image};
 
     /// The gate word of this module's fakes and its magic.
@@ -352,7 +345,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     let v: u32 = $body;
                     $c.g[V0][0] = sx(v);
@@ -361,7 +354,7 @@ mod tests {
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

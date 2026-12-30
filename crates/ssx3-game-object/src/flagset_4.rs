@@ -832,7 +832,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::flagset_3::group_compute_verts;
     use crate::flagstate::{FlagGroup, FlagManager, FlagVerts};
@@ -904,7 +904,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     let ra = c.g[RA][0] as u32;
                     fakes::fake(c, $addr, ra);
@@ -915,9 +915,7 @@ mod tests {
                 $(
                     hook(
                         ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
-                        $name,
-                        prev_cell($name),
-                    );
+                        $name);
                 )*
                 c.bus.write32(GATE, MAGIC);
             }
@@ -1293,7 +1291,7 @@ mod tests {
         ($name:ident $shard:ident $gen:ident |$c:ident| $body:expr) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE2) != MAGIC2 {
-                    return fall_back($c, prev_cell($name));
+                    return fall_back($c);
                 }
                 $body;
             }
@@ -1381,16 +1379,12 @@ mod tests {
     fn arm2(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0031_77f0, fake_rand, prev_cell(fake_rand));
-            hook(0x002d_1cb0, fake_world_wind, prev_cell(fake_world_wind));
-            hook(0x0031_7e30, fake_new_named, prev_cell(fake_new_named));
-            hook(
-                0x0034_bca0,
-                fake_compute_verts,
-                prev_cell(fake_compute_verts),
-            );
-            hook(0x0034_e348, fake_create_mesh, prev_cell(fake_create_mesh));
-            hook(0x0034_c2e0, fake_fill, prev_cell(fake_fill));
+            hook(0x0031_77f0, fake_rand);
+            hook(0x002d_1cb0, fake_world_wind);
+            hook(0x0031_7e30, fake_new_named);
+            hook(0x0034_bca0, fake_compute_verts);
+            hook(0x0034_e348, fake_create_mesh);
+            hook(0x0034_c2e0, fake_fill);
         });
         c.bus.write32(GATE2, MAGIC2);
     }

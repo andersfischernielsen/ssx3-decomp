@@ -15,8 +15,11 @@
 //! Not reproduced on purpose: cycle charges, event delivery, stack frames, VU0 register and accumulator leftovers, FCC leftovers and the scratch
 //! values the old bodies left in `f13` at the `fSinCos` calls (the callee reads only `f12`).
 
+/// `fSinCos(float* sin, float* cos, float x)` (`x` in `f12`).
+#[cfg(test)]
+const SIN_COS: u32 = 0x0031_be50;
 use crate::abi::{arg, arg64};
-use crate::call::{Unwound, call_ptr, gcall};
+use crate::call::{Unwound, call_ptr};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -30,8 +33,6 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-/// `fSinCos(float* sin, float* cos, float x)` (`x` in `f12`).
-const SIN_COS: u32 = 0x0031_be50;
 /// `CameraTriggerMan_LoadFile(self, file)`.
 const CAMERA_TRIGGER_MAN_LOAD_FILE: u32 = 0x0016_c170;
 /// The return address the old `CameraTriggerMan_Load` leaves for `CameraTriggerMan_LoadFile`.
@@ -189,7 +190,7 @@ fn rotate_matrix(m: &[V4; 4], rot: &[V4; 4]) -> [V4; 4] {
 fn rotation(c: &mut Cpu, axis: u32, angle: FpuF32) -> R<[V4; 4]> {
     c.f[12] = angle.0;
     let (sin, cos) = lend(c, 0x10, |c, at| -> R<(FpuF32, FpuF32)> {
-        gcall(c, SIN_COS, [at, at + 4])?;
+        ssx3_game_util::math_sincos::call_sin_cos(c, at, at + 4, c.f[12])?;
         Ok((rdf(c, at), rdf(c, at + 4)))
     })?;
     let ax = rdf(c, axis);
@@ -379,7 +380,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
     use ssx3_ee_rt::cpu::sx;
 
@@ -405,14 +406,14 @@ mod tests {
     const LOAD_TRIGGERS: u32 = 8;
 
     fn arm(c: &mut Cpu) {
-        hook(0x0031_be50, fake_sincos, prev_cell(fake_sincos));
-        hook(0x0016_c170, fake_load_file, prev_cell(fake_load_file));
+        hook(0x0031_be50, fake_sincos);
+        hook(0x0016_c170, fake_load_file);
         c.bus.write32(GATE, MAGIC);
     }
 
     fn fake_sincos(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_sincos));
+            return fall_back(c);
         }
         let x = FpuF32(c.f[12]);
         let sp = c.g[A0][0] as u32;
@@ -425,7 +426,7 @@ mod tests {
 
     fn fake_load_file(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_load_file));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(LOAD_ERR);
         c.pc = c.g[RA][0] as u32;

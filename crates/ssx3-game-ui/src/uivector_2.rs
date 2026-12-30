@@ -684,7 +684,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
@@ -747,7 +747,7 @@ mod tests {
 
     fn fake_ui_object_load(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ui_object_load));
+            return fall_back(c);
         }
         let this = c.g[A0][0] as u32;
         let record = c.g[A1][0];
@@ -759,7 +759,7 @@ mod tests {
 
     fn fake_operator_new(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_operator_new));
+            return fall_back(c);
         }
         let idx = c.bus.read32(CFG_ALLOC);
         c.bus.write32(CFG_ALLOC, idx.wrapping_add(1));
@@ -770,7 +770,7 @@ mod tests {
 
     fn fake_ui_object_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ui_object_dtor));
+            return fall_back(c);
         }
         let this = c.g[A0][0] as u32;
         let flags = c.g[A1][0];
@@ -783,7 +783,7 @@ mod tests {
 
     fn fake_ui_object_flags_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ui_object_flags_ctor));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         let v = fakes::mix(a0 ^ 0x3333);
@@ -794,7 +794,7 @@ mod tests {
 
     fn fake_ui_object_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ui_object_ctor));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -811,7 +811,7 @@ mod tests {
 
     fn fake_ui_subobject_init(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ui_subobject_init));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         let p = a0 as u32;
@@ -823,7 +823,7 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_delete));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -836,33 +836,13 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x0039_fe00,
-                fake_ui_object_load,
-                prev_cell(fake_ui_object_load),
-            );
-            hook(0x0031_7e30, fake_operator_new, prev_cell(fake_operator_new));
-            hook(
-                0x0039_fc48,
-                fake_ui_object_dtor,
-                prev_cell(fake_ui_object_dtor),
-            );
-            hook(
-                0x003a_6548,
-                fake_ui_object_flags_ctor,
-                prev_cell(fake_ui_object_flags_ctor),
-            );
-            hook(
-                0x0039_fb30,
-                fake_ui_object_ctor,
-                prev_cell(fake_ui_object_ctor),
-            );
-            hook(
-                0x0021_ccc8,
-                fake_ui_subobject_init,
-                prev_cell(fake_ui_subobject_init),
-            );
-            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
+            hook(0x0039_fe00, fake_ui_object_load);
+            hook(0x0031_7e30, fake_operator_new);
+            hook(0x0039_fc48, fake_ui_object_dtor);
+            hook(0x003a_6548, fake_ui_object_flags_ctor);
+            hook(0x0039_fb30, fake_ui_object_ctor);
+            hook(0x0021_ccc8, fake_ui_subobject_init);
+            hook(0x0031_7e50, fake_delete);
         });
         c.bus.write32(GATE, MAGIC);
     }

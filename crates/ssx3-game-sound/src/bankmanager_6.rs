@@ -30,52 +30,9 @@ type R<T> = Result<T, Unwound>;
 // --- Guest functions still called by address. --------------------------------------------------
 
 const MUSIC_SYS_SET_MUSIC_STATE: u32 = 0x002b_3bc0;
-const MUSIC_SYS_GET_SONG_TAG: u32 = 0x002b_49e0;
-const MUSIC_SYS_STOP_SONG: u32 = 0x002b_3ac0;
-const MUSIC_SYS_FADE_OUT: u32 = 0x002b_3d48;
-const MUSIC_SYS_SET_VOLUME: u32 = 0x002b_3c28;
-const MUSIC_SYS_PAUSE_SONG: u32 = 0x002b_3a70;
-const MUSIC_SYS_SET_SONG_TAG: u32 = 0x002b_49c0;
-const MUSIC_SYS_GET_CURRENT_SONG_SED: u32 = 0x002b_4908;
-
-const SPEECH_SYS_PURGE_INSTANCE: u32 = 0x002b_11b0;
-const SPEECH_SYS_START_NEXT_SPEECH: u32 = 0x002b_1758;
-const SPEAK_DJ_CHOICE_LINE: u32 = 0x002a_26f0;
-
-const IS_PEAK_CHALLENGE_EVENT: u32 = 0x002a_42c8;
-const IS_TRACK_ID_GROUP0: u32 = 0x002a_40e0;
-const IS_TRACK_ID_GROUP1: u32 = 0x002a_4158;
-const IS_IN_BACKCOUNTRY: u32 = 0x002a_3fe8;
-const IS_AT_HUB: u32 = 0x002a_3f90;
-const IS_FREERIDE: u32 = 0x002a_4040;
-const IS_RACE_EVENT: u32 = 0x002a_4078;
-const IS_SLOPESTYLE_EVENT: u32 = 0x002a_40e8;
-const IS_BACKCOUNTRY_LOCATION: u32 = 0x002a_4030;
-const HAS_TRANSPORT_TRACK_CHANGED: u32 = 0x002a_4718;
-const IS_SCRIPTED_DJ_LINE_PLAYING: u32 = 0x002a_4a38;
-const CLEAR_PENDING_LINES: u32 = 0x002a_4550;
-
-const IS_GAME_MUSIC_ENABLED: u32 = 0x0028_d960;
-const SET_MUSIC_STATE: u32 = 0x0028_def0;
-const RESET_MUSIC_STATE: u32 = 0x0028_df08;
-const SELECT_RANDOM_SONG: u32 = 0x0028_d488;
-const UPDATE_MUSIC_TIER: u32 = 0x0028_d5a0;
-const GET_BE_LIBRARY: u32 = 0x0028_b1e8;
-const GET_RACE_MAN: u32 = 0x0028_b1d8;
-const GET_CHANNEL_GAIN_PTR: u32 = 0x0028_7968;
-
-const BE_GET_INSTANCE: u32 = 0x0014_dc80;
-const BE_GET_INTERFACE: u32 = 0x0014_dd58;
-const BE_GET_TRACK_INFO: u32 = 0x0014_4bc0;
-const BE_IS_PEAK_LOCKED: u32 = 0x0014_6008;
-const TRACK_TO_CATEGORY: u32 = 0x002a_1e20;
 
 const MONITOR_CREATE: u32 = 0x002a_dca0;
 const MONITOR_DESTROY_ALL: u32 = 0x002a_dde0;
-const STOP_TONE: u32 = 0x0029_d678;
-const WIPEOUT_SLIDE_END: u32 = 0x0029_6e20;
-const WIPEOUT_TUMBLE_END: u32 = 0x0029_7438;
-const END_UBER_SPIN: u32 = 0x0029_b3c0;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -265,7 +222,10 @@ pub fn ssxaudio_music_event_timer_callback(c: &mut Cpu, self_: u32, event: u32) 
 
 /// `void SSXAudioSystem_StopMusic(SSXAudioSystem* self)` (0x28fc38): stop the music player.
 pub fn ssxaudio_stop_music(c: &mut Cpu, self_: u32) -> R<()> {
-    gcall(c, MUSIC_SYS_STOP_SONG, [self_.wrapping_add(AUDIO_PLAYER)])?;
+    ssx3_game_fe::menu_audio_control_support::call_stop_song_adapter(
+        c,
+        self_.wrapping_add(AUDIO_PLAYER),
+    )?;
     Ok(())
 }
 
@@ -282,7 +242,7 @@ pub fn ssx_audio_on_music_set_event_state(c: &mut Cpu, self_: u32, code: u64) ->
         MUSIC_SYS_SET_MUSIC_STATE,
         [sx(player), code, 0, 0, 0, 0, 0, 0],
     )?;
-    let tag = gcall(c, MUSIC_SYS_GET_SONG_TAG, [player])?;
+    let tag = crate::bankmonitor_3::call_music_player_get_song_tag(c, player)?;
     if tag != 0xffff_ffff {
         return Ok(changed);
     }
@@ -315,18 +275,18 @@ pub fn ssx_audio_system_on_music_cue(c: &mut Cpu, self_: u32, event: u32) -> R<u
     let mut v1 = event_word(c, s3, EVENT_FIELD1C);
     if v1 == 0 {
         let s0 = s1.wrapping_add(AUDIO_SPEECH);
-        gcall(c, SPEECH_SYS_PURGE_INSTANCE, [s0, 0])?;
-        gcall(c, SPEAK_DJ_CHOICE_LINE, [s1, 1, 0])?;
-        gcall(c, SPEECH_SYS_START_NEXT_SPEECH, [s0, 0])?;
-        if gcall(c, IS_PEAK_CHALLENGE_EVENT, [s1])? != 0 {
+        ssx3_game_fe::menu_audio_support::call_stop_speech_adapter(c, s0, 0)?;
+        crate::soundsys_3::call_ssx_audio_system_dj_say20e5(c, s1, 1, 0)?;
+        crate::bankmonitor_9::call_speech_system_cancel_pending_instance(c, s0, 0)?;
+        if crate::bankmanager_2::call_ssx_audio_system_is_race_type6_to11(c)? != 0 {
             return Ok(1);
         }
         put(c, s1, |a| &mut a.pending_peak_line_8378, 1);
-        let lib = gcall(c, GET_BE_LIBRARY, [])?;
-        let iface = gcall(c, BE_GET_INTERFACE, [lib, 0])?;
-        let track = gcall(c, BE_GET_TRACK_INFO, [iface])?;
+        let _lib = crate::asyncsys::call_ssx_audio_system_get_be_library(c)?;
+        let _iface = ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
+        let track = ssx3_game_fe::profile_support::call_get_track_info_adapter(c)?;
         let id = rd(c, track);
-        let category = gcall(c, TRACK_TO_CATEGORY, [s1, id])?;
+        let category = crate::soundsys_25::call_ssx_audio_system_track_to_category(c, id)?;
         if category != 1 {
             return Ok(1);
         }
@@ -337,12 +297,12 @@ pub fn ssx_audio_system_on_music_cue(c: &mut Cpu, self_: u32, event: u32) -> R<u
     }
     if v1.wrapping_sub(1) < 2 {
         let s0 = s1.wrapping_add(AUDIO_SPEECH);
-        gcall(c, SPEECH_SYS_PURGE_INSTANCE, [s0, 0])?;
+        ssx3_game_fe::menu_audio_support::call_stop_speech_adapter(c, s0, 0)?;
         v1 = event_word(c, s3, EVENT_FIELD1C);
         let a1 = if v1 != 2 { 1 } else { 0 };
-        gcall(c, SPEAK_DJ_CHOICE_LINE, [s1, a1, 1])?;
-        gcall(c, SPEECH_SYS_START_NEXT_SPEECH, [s0, 0])?;
-        if gcall(c, IS_PEAK_CHALLENGE_EVENT, [s1])? != 0 {
+        crate::soundsys_3::call_ssx_audio_system_dj_say20e5(c, s1, a1, 1)?;
+        crate::bankmonitor_9::call_speech_system_cancel_pending_instance(c, s0, 0)?;
+        if crate::bankmanager_2::call_ssx_audio_system_is_race_type6_to11(c)? != 0 {
             return Ok(1);
         }
         put(c, s1, |a| &mut a.pending_between_events_line, 1);
@@ -355,19 +315,19 @@ pub fn ssx_audio_system_on_music_cue(c: &mut Cpu, self_: u32, event: u32) -> R<u
         // State 7: purge/restart speech, store the current sed value, then clear one of the
         // two track-announcement locks by category.
         let s0 = s1.wrapping_add(AUDIO_SPEECH);
-        gcall(c, SPEECH_SYS_PURGE_INSTANCE, [s0, 0])?;
-        gcall(c, SPEAK_DJ_CHOICE_LINE, [s1, 1, 0])?;
-        gcall(c, SPEECH_SYS_START_NEXT_SPEECH, [s0, 0])?;
+        ssx3_game_fe::menu_audio_support::call_stop_speech_adapter(c, s0, 0)?;
+        crate::soundsys_3::call_ssx_audio_system_dj_say20e5(c, s1, 1, 0)?;
+        crate::bankmonitor_9::call_speech_system_cancel_pending_instance(c, s0, 0)?;
         let player = s1.wrapping_add(AUDIO_PLAYER);
         put(c, s1, |a| &mut a.song_announce_pending, 1);
         put(c, s1, |a| &mut a.pending_peak_line_8491, 1);
-        let sed = gcall(c, MUSIC_SYS_GET_CURRENT_SONG_SED, [player])?;
+        let sed = crate::bankmonitor_3::call_music_player_get_selected_song_sed_value(c, player)?;
         put(c, s1, |a| &mut a.song_announce_num, sed);
-        let lib = gcall(c, GET_BE_LIBRARY, [])?;
-        let iface = gcall(c, BE_GET_INTERFACE, [lib, 0])?;
-        let track = gcall(c, BE_GET_TRACK_INFO, [iface])?;
+        let _lib = crate::asyncsys::call_ssx_audio_system_get_be_library(c)?;
+        let _iface = ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
+        let track = ssx3_game_fe::profile_support::call_get_track_info_adapter(c)?;
         let id = rd(c, track);
-        let category = gcall(c, TRACK_TO_CATEGORY, [s1, id])?;
+        let category = crate::soundsys_25::call_ssx_audio_system_track_to_category(c, id)?;
         if category != 2 {
             set_track(c, s1, 16, 0);
         } else {
@@ -383,26 +343,27 @@ pub fn ssx_audio_system_on_music_cue(c: &mut Cpu, self_: u32, event: u32) -> R<u
     let st = event_word(c, s3, EVENT_FIELD1C);
     if st != 5 {
         let s0 = s1.wrapping_add(AUDIO_SPEECH);
-        gcall(c, SPEECH_SYS_PURGE_INSTANCE, [s0, 0])?;
+        ssx3_game_fe::menu_audio_support::call_stop_speech_adapter(c, s0, 0)?;
         let st2 = event_word(c, s3, EVENT_FIELD1C);
         let a1 = if st2 != 4 { 1 } else { 0 };
-        gcall(c, SPEAK_DJ_CHOICE_LINE, [s1, a1, 0])?;
-        gcall(c, SPEECH_SYS_START_NEXT_SPEECH, [s0, 0])?;
+        crate::soundsys_3::call_ssx_audio_system_dj_say20e5(c, s1, a1, 0)?;
+        crate::bankmonitor_9::call_speech_system_cancel_pending_instance(c, s0, 0)?;
     }
-    if gcall(c, IS_PEAK_CHALLENGE_EVENT, [s1])? != 0 {
+    if crate::bankmanager_2::call_ssx_audio_system_is_race_type6_to11(c)? != 0 {
         put(c, s1, |a| &mut a.song_announce_pending, 1);
     } else {
-        let be = gcall(c, BE_GET_INSTANCE, [])?;
-        let iface = gcall(c, BE_GET_INTERFACE, [be, 1])?;
-        let locked = gcall(c, BE_IS_PEAK_LOCKED, [iface, 0, 1])?;
+        let _be = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+        let iface = ssx3_game_be::library::call_be_library_get_interface(c, 1)?;
+        let locked =
+            ssx3_game_be::beintplayer::call_be_new_player_int_get_rider_state_flag(c, iface, 0, 1)?;
         if locked == 0 {
             put(c, s1, |a| &mut a.song_announce_pending, 1);
         } else {
-            let lib = gcall(c, GET_BE_LIBRARY, [])?;
-            let iface = gcall(c, BE_GET_INTERFACE, [lib, 0])?;
-            let track = gcall(c, BE_GET_TRACK_INFO, [iface])?;
+            let _lib = crate::asyncsys::call_ssx_audio_system_get_be_library(c)?;
+            let _iface = ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
+            let track = ssx3_game_fe::profile_support::call_get_track_info_adapter(c)?;
             let id = rd(c, track);
-            let category = gcall(c, TRACK_TO_CATEGORY, [s1, id])?;
+            let category = crate::soundsys_25::call_ssx_audio_system_track_to_category(c, id)?;
             if category != 1 {
                 put(c, s1, |a| &mut a.song_announce_pending, 1);
             } else {
@@ -410,11 +371,12 @@ pub fn ssx_audio_system_on_music_cue(c: &mut Cpu, self_: u32, event: u32) -> R<u
                 if s2 != category {
                     put(c, s1, |a| &mut a.song_announce_pending, 1);
                 } else {
-                    let g0 = gcall(c, IS_TRACK_ID_GROUP0, [s1, id])?;
+                    let g0 = crate::bankmanager_2::call_ssx_audio_system_is_track_id_group0(c, id)?;
                     if g0 != 0 {
                         put(c, s1, |a| &mut a.pending_location_line, s2);
                     } else {
-                        let g1 = gcall(c, IS_TRACK_ID_GROUP1, [s1, id])?;
+                        let g1 =
+                            crate::bankmanager_2::call_ssx_audio_system_is_track_id_group1(c, id)?;
                         if g1 != 0 {
                             put(c, s1, |a| &mut a.pending_location_line, s2);
                         }
@@ -447,7 +409,7 @@ pub fn ssx_audio_system_handle_music_event(c: &mut Cpu, self_: u32, id: u64, fla
         return handle_other_music_event(c, s3, id, flag);
     }
     // Event 19 (race start).
-    let in_backcountry = gcall(c, IS_IN_BACKCOUNTRY, [s3])? != 0;
+    let in_backcountry = crate::bankmanager_2::call_ssx_audio_system_is_track_group4(c, s3)? != 0;
     let flag578c = get(c, s3, |a| a.first_time_on_peak);
     if !in_backcountry {
         if flag578c == 0 {
@@ -471,13 +433,16 @@ fn handle_other_music_event(c: &mut Cpu, s3: u32, id: u64, flag: u64) -> R<u32> 
     let rel = sx((id as u32).wrapping_sub(0x15));
     if rel < 5 {
         // Events 21..25: update the music tier.
-        if gcall(c, IS_GAME_MUSIC_ENABLED, [s3])? == 0 {
+        if crate::bankmanager::call_ssx_audio_system_is_game_music_enabled(c, s3)? == 0 {
             // The old body returns the disabled answer without touching +0x6258.
             return Ok(0);
         }
-        gcall(c, SELECT_RANDOM_SONG, [s3])?;
-        c.f[12] = 0x3f80_0000;
-        gcall(c, MUSIC_SYS_FADE_OUT, [s3.wrapping_add(AUDIO_PLAYER)])?;
+        crate::bankmanager_4::call_ssx_audio_system_select_random_song(c, s3)?;
+        ssx3_game_fe::menu_audio_control_support::call_fade_out_adapter(
+            c,
+            s3.wrapping_add(AUDIO_PLAYER),
+            0x3f80_0000,
+        )?;
         let monitor = monitor_of(c, s3);
         let timer = c.ld(TIMER_A);
         return gcall_w(
@@ -493,7 +458,7 @@ fn handle_other_music_event(c: &mut Cpu, s3: u32, id: u64, flag: u64) -> R<u32> 
 
 /// Event 19, no backcountry and `self + 0x578c == 0`: hub speech path.
 fn race_start_hub(c: &mut Cpu, s3: u32) -> R<u32> {
-    if gcall(c, IS_AT_HUB, [s3])? == 0 {
+    if crate::bankmanager_2::call_ssx_audio_system_is_track_group5(c, s3)? == 0 {
         put(c, s3, |a| &mut a.bonus_line_queued, 0);
         return Ok(0);
     }
@@ -502,11 +467,11 @@ fn race_start_hub(c: &mut Cpu, s3: u32) -> R<u32> {
         put(c, s3, |a| &mut a.bonus_line_queued, 0);
         return Ok(v);
     }
-    gcall(c, SPEAK_DJ_CHOICE_LINE, [s3, 0, 1])?;
-    gcall(
+    crate::soundsys_3::call_ssx_audio_system_dj_say20e5(c, s3, 0, 1)?;
+    crate::bankmonitor_9::call_speech_system_cancel_pending_instance(
         c,
-        SPEECH_SYS_START_NEXT_SPEECH,
-        [s3.wrapping_add(AUDIO_SPEECH), 0],
+        s3.wrapping_add(AUDIO_SPEECH),
+        0,
     )?;
     put(c, s3, |a| &mut a.pending_between_events_line, 1);
     put(c, s3, |a| &mut a.bonus_line_queued, 0);
@@ -516,12 +481,12 @@ fn race_start_hub(c: &mut Cpu, s3: u32) -> R<u32> {
 /// Event 19, `self + 0x578c == 0` and in backcountry: byte 5/6 starts speech, else arm timers
 /// and call the monitor start slot.
 fn race_start_speech(c: &mut Cpu, s3: u32) -> R<u32> {
-    if gcall(c, IS_GAME_MUSIC_ENABLED, [s3])? == 0 {
+    if crate::bankmanager::call_ssx_audio_system_is_game_music_enabled(c, s3)? == 0 {
         put(c, s3, |a| &mut a.bonus_line_queued, 0);
         return Ok(0);
     }
-    let be = gcall(c, BE_GET_INSTANCE, [])?;
-    let _ = gcall(c, BE_GET_INTERFACE, [be, 0])?;
+    let _be = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+    let _ = ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
     let mode = c.lb(GAME_MODE_BYTE) as u32;
     let rel = mode.wrapping_sub(5);
     if sx(rel) < 2 {
@@ -530,10 +495,9 @@ fn race_start_speech(c: &mut Cpu, s3: u32) -> R<u32> {
     }
     let started = get(c, s3, |a| a.bonus_line_queued);
     let monitor = monitor_of(c, s3);
-    let sed = gcall(
+    let sed = crate::bankmonitor_3::call_music_player_get_selected_song_sed_value(
         c,
-        MUSIC_SYS_GET_CURRENT_SONG_SED,
-        [s3.wrapping_add(AUDIO_PLAYER)],
+        s3.wrapping_add(AUDIO_PLAYER),
     )?;
     let timer = c.ld(TIMER_B);
     let t0 = if started != 0 { 5 } else { 4 };
@@ -550,22 +514,25 @@ fn race_start_speech(c: &mut Cpu, s3: u32) -> R<u32> {
 
 /// Event 19, `self + 0x578c != 0`: music enabled path (fade, category timers, SetMusicState).
 fn race_start_music(c: &mut Cpu, s3: u32) -> R<u32> {
-    if gcall(c, IS_GAME_MUSIC_ENABLED, [s3])? == 0 {
+    if crate::bankmanager::call_ssx_audio_system_is_game_music_enabled(c, s3)? == 0 {
         put(c, s3, |a| &mut a.bonus_line_queued, 0);
         return Ok(0);
     }
-    let lib = gcall(c, GET_BE_LIBRARY, [])?;
-    let iface = gcall(c, BE_GET_INTERFACE, [lib, 0])?;
-    let track = gcall(c, BE_GET_TRACK_INFO, [iface])?;
+    let _lib = crate::asyncsys::call_ssx_audio_system_get_be_library(c)?;
+    let _iface = ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
+    let track = ssx3_game_fe::profile_support::call_get_track_info_adapter(c)?;
     let id = rd(c, track);
-    let category = gcall(c, TRACK_TO_CATEGORY, [s3, id])?;
+    let category = crate::soundsys_25::call_ssx_audio_system_track_to_category(c, id)?;
     if get(c, s3, |a| a.dj_speech) == 0 {
-        c.f[12] = 0x4000_0000;
-        gcall(c, MUSIC_SYS_FADE_OUT, [s3.wrapping_add(AUDIO_PLAYER)])?;
+        ssx3_game_fe::menu_audio_control_support::call_fade_out_adapter(
+            c,
+            s3.wrapping_add(AUDIO_PLAYER),
+            0x4000_0000,
+        )?;
     }
     if category != 1 {
-        gcall(c, RESET_MUSIC_STATE, [s3])?;
-        gcall(c, SELECT_RANDOM_SONG, [s3])?;
+        crate::bankmanager_5::call_ssx_audio_system_reset_music_state(c, s3)?;
+        crate::bankmanager_4::call_ssx_audio_system_select_random_song(c, s3)?;
         let monitor = monitor_of(c, s3);
         let timer = c.ld(TIMER_A);
         gcall_w(
@@ -583,7 +550,7 @@ fn race_start_music(c: &mut Cpu, s3: u32) -> R<u32> {
         put(c, s3, |a| &mut a.bonus_line_queued, 0);
         return Ok(r);
     }
-    let changed = gcall(c, SET_MUSIC_STATE, [s3, 0xb])?;
+    let changed = crate::bankmanager::call_ssx_audio_system_set_music_state(c, s3, 0xb)?;
     if changed == 0 {
         put(c, s3, |a| &mut a.bonus_line_queued, 0);
         return Ok(0x004a_0000);
@@ -615,9 +582,9 @@ fn music_event_race_end(c: &mut Cpu, s3: u32) -> R<u32> {
     put(c, s3, |a| &mut a.last_transport_track, pending);
     put(c, s3, |a| &mut a.in_transport, 1);
     let player = s3.wrapping_add(AUDIO_PLAYER);
-    gcall(c, RESET_MUSIC_STATE, [s3])?;
+    crate::bankmanager_5::call_ssx_audio_system_reset_music_state(c, s3)?;
     put(c, s3, |a| &mut a.first_time_on_peak, 0);
-    gcall(c, CLEAR_PENDING_LINES, [s3])?;
+    crate::soundsys_4::call_ssx_audio_system_clear_pending_speech(c, s3)?;
     let timer_a = c.ld(TIMER_A);
     let monitor = monitor_of(c, s3);
     gcall_w(
@@ -641,31 +608,32 @@ fn music_event_race_end(c: &mut Cpu, s3: u32) -> R<u32> {
     )?;
     let f12 = gp_word(c, GP_STOP_TONE_F12);
     c.f[12] = f12;
-    gcall(c, STOP_TONE, [s3])?;
-    let race = gcall(c, GET_RACE_MAN, [])?;
+    crate::soundsys_2::call_stop_loop_sfx(c, s3, c.f[12])?;
+    let race = crate::audio_update::call_get_race_man(c)?;
     let a1 = c.read_object::<Ai, _>(race, |a| a.riders[0]);
-    gcall(c, WIPEOUT_SLIDE_END, [s3, a1])?;
-    let race = gcall(c, GET_RACE_MAN, [])?;
+    crate::soundsys_14::call_ssx_audio_system_stop_wipeout_loop(c, a1)?;
+    let race = crate::audio_update::call_get_race_man(c)?;
     let a1 = c.read_object::<Ai, _>(race, |a| a.riders[0]);
-    gcall(c, WIPEOUT_TUMBLE_END, [s3, a1])?;
-    gcall(c, END_UBER_SPIN, [s3, 0])?;
-    if gcall(c, IS_GAME_MUSIC_ENABLED, [s3])? == 0 {
+    crate::soundsys_14::call_ssx_audio_system_stop_wipeout_loop_2(c, a1)?;
+    crate::rider_events::call_stop_trick_meter_sound(c, s3, 0)?;
+    if crate::bankmanager::call_ssx_audio_system_is_game_music_enabled(c, s3)? == 0 {
         let pending = get(c, s3, |a| a.transport_track);
-        gcall(c, UPDATE_MUSIC_TIER, [s3, pending])?;
+        crate::bankmanager::call_ssx_audio_system_update_music_tier(c, s3, pending)?;
         let vt = rd(c, s3.wrapping_add(AUDIO_MIXER_VT));
         mixer_slot0x20(c, vt, player, 0x1e)?;
         put(c, s3, |a| &mut a.race_music_on, 1);
         return Ok(1);
     }
     let mut skip_select = false;
-    if gcall(c, IS_FREERIDE, [s3])? == 0
-        && (gcall(c, IS_RACE_EVENT, [s3])? != 0 || gcall(c, IS_SLOPESTYLE_EVENT, [s3])? != 0)
+    if crate::soundsys_4::call_ssx_audio_system_is_event_mode4(c)? == 0
+        && (crate::soundsys_4::call_ssx_audio_system_is_track_group0_event(c, s3)? != 0
+            || crate::soundsys_4::call_ssx_audio_system_is_track_group1_event(c, s3)? != 0)
     {
         let app = gp_word(c, GP_GAME_PTR);
         let manager = rd(c, app.wrapping_add(0xc0));
         if read_game_mode_man(c, manager, |m| m.heat_num) >= 2 {
             skip_select = true;
-            gcall(c, SELECT_RANDOM_SONG, [s3])?;
+            crate::bankmanager_4::call_ssx_audio_system_select_random_song(c, s3)?;
             let monitor = monitor_of(c, s3);
             gcall_w(
                 c,
@@ -677,7 +645,9 @@ fn music_event_race_end(c: &mut Cpu, s3: u32) -> R<u32> {
     // Line 539: the transport-track logic.
     let pending = get(c, s3, |a| a.transport_track);
     let mut did_peak_path = false;
-    if pending != 0x17 && gcall(c, IS_BACKCOUNTRY_LOCATION, [s3, pending])? != 0 {
+    if pending != 0x17
+        && crate::bankmanager_2::call_ssx_audio_system_is_track_id_group4(c, pending)? != 0
+    {
         let p = get(c, s3, |a| a.transport_track);
         if get_track(c, s3, p) == 1 {
             did_peak_path = true;
@@ -685,24 +655,24 @@ fn music_event_race_end(c: &mut Cpu, s3: u32) -> R<u32> {
     }
     if !did_peak_path {
         if !skip_select && get(c, s3, |a| a.transport_track) != 0x17 {
-            gcall(c, SELECT_RANDOM_SONG, [s3])?;
+            crate::bankmanager_4::call_ssx_audio_system_select_random_song(c, s3)?;
             let monitor = monitor_of(c, s3);
             let timer = c.ld(TIMER_A);
             gcall_w(c, MONITOR_CREATE, [sx(monitor), 0xa, timer, 0, 2, 1, 0, 0])?;
         }
-        if gcall(c, HAS_TRANSPORT_TRACK_CHANGED, [s3])? == 0 {
+        if crate::soundsys_4::call_ssx_audio_system_has_track_changed(c, s3)? == 0 {
             put(c, s3, |a| &mut a.race_music_on, 1);
             return Ok(1);
         }
-        if gcall(c, IS_SCRIPTED_DJ_LINE_PLAYING, [s3])? != 0 {
+        if crate::soundsys_34::call_ssx_audio_system_is_section_speech_pending(c, s3)? != 0 {
             put(c, s3, |a| &mut a.race_music_on, 1);
             return Ok(1);
         }
-        gcall(c, SPEAK_DJ_CHOICE_LINE, [s3, 0, 1])?;
-        gcall(
+        crate::soundsys_3::call_ssx_audio_system_dj_say20e5(c, s3, 0, 1)?;
+        crate::bankmonitor_9::call_speech_system_cancel_pending_instance(
             c,
-            SPEECH_SYS_START_NEXT_SPEECH,
-            [s3.wrapping_add(AUDIO_SPEECH), 0],
+            s3.wrapping_add(AUDIO_SPEECH),
+            0,
         )?;
         put(c, s3, |a| &mut a.bonus_line_queued, 1);
         put(c, s3, |a| &mut a.pending_bonus_between_events_line, 1);
@@ -710,32 +680,32 @@ fn music_event_race_end(c: &mut Cpu, s3: u32) -> R<u32> {
         return Ok(1);
     }
     // Line 654: scripted-DJ line or purge, then the music gain/song-tag/slot/category chain.
-    if gcall(c, IS_SCRIPTED_DJ_LINE_PLAYING, [s3])? == 0 {
-        gcall(
+    if crate::soundsys_34::call_ssx_audio_system_is_section_speech_pending(c, s3)? == 0 {
+        ssx3_game_fe::menu_audio_support::call_stop_speech_adapter(
             c,
-            SPEECH_SYS_PURGE_INSTANCE,
-            [s3.wrapping_add(AUDIO_SPEECH), 0],
+            s3.wrapping_add(AUDIO_SPEECH),
+            0,
         )?;
     }
     let vt2 = rd(c, s3.wrapping_add(AUDIO_MIXER_VT));
     let target_player = player; // S4 = self + 0x118
     let delta = lh32(c, vt2.wrapping_add(0x10));
     let target = sx(target_player.wrapping_add(delta));
-    let gain = gcall(c, GET_CHANNEL_GAIN_PTR, [s3, 1, 0])?;
+    let gain = crate::audio_update::call_get_channel_gain_ptr(c, s3, 1, 0)?;
     let func = rd(c, vt2.wrapping_add(0x14));
     gcall_w(
         c,
         func,
         [target, GAIN_TABLE as u64, 0xc, sx(gain), 1, 0, 0, 0],
     )?;
-    gcall(c, MUSIC_SYS_SET_SONG_TAG, [target_player, 0x191])?;
+    crate::bankmonitor_3::call_music_player_set_song_tag(c, target_player, 0x191)?;
     let pending = get(c, s3, |a| a.transport_track);
-    let category = gcall(c, TRACK_TO_CATEGORY, [s3, pending])?;
+    let category = crate::soundsys_25::call_ssx_audio_system_track_to_category(c, pending)?;
     let vt = rd(c, s3.wrapping_add(AUDIO_MIXER_VT));
     let a1 = if category != 2 { 3u64 } else { 2u64 };
     let _ = mixer_slot0x20(c, vt, target_player, a1)?;
-    gcall(c, MUSIC_SYS_SET_VOLUME, [target_player, 0x7f])?;
-    gcall(c, MUSIC_SYS_PAUSE_SONG, [target_player])?;
+    crate::bankmonitor_4::call_music_player_path_cmd_a(c, target_player, 0x7f)?;
+    ssx3_game_fe::menu_audio_support::call_pause_music_adapter(c, target_player)?;
     put(c, s3, |a| &mut a.race_music_on, 1);
     Ok(1)
 }
@@ -788,6 +758,57 @@ fn a_ssx_audio_system_handle_music_event(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// SSXAudioSystem_HandleMusicEvent called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ssx_audio_system_handle_music_event(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0028e8c0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ssx_audio_system_handle_music_event)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            x0 as u64,
+            ssx3_ee_rt::cpu::sx(x1),
+            ssx3_ee_rt::cpu::sx(x2),
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = ssx_audio_system_handle_music_event(
+            c,
+            x0,
+            ssx3_ee_rt::cpu::sx(x1),
+            ssx3_ee_rt::cpu::sx(x2),
+        );
+        done_value(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0028_e510,
@@ -821,7 +842,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng};
 
     use ssx3_ee_rt::Cpu;
@@ -959,7 +980,7 @@ mod tests {
         ($name:ident, $shard:ident, $slot:ident, $gen:ident, $id:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    fall_back(c, prev_cell($name));
+                    fall_back(c);
                     return;
                 }
                 let v = c.bus.read32(ANS + 4 * $id);
@@ -1258,7 +1279,7 @@ mod tests {
 
     fn fake_bmon_create(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            fall_back(c, prev_cell(fake_bmon_create));
+            fall_back(c);
             return;
         }
         journal(c, J_CREATE, &[A0, A1, A2, A3, T0, T1, T2, T3]);
@@ -1268,7 +1289,7 @@ mod tests {
 
     fn fake_bmon_destroy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            fall_back(c, prev_cell(fake_bmon_destroy));
+            fall_back(c);
             return;
         }
         journal(c, J_DESTROY, &[A0, A1]);
@@ -1278,7 +1299,7 @@ mod tests {
 
     fn fake_slot10(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            fall_back(c, prev_cell(fake_slot10));
+            fall_back(c);
             return;
         }
         journal(c, J_SLOT10, &[A0, A1, A2, A3, T0]);
@@ -1288,7 +1309,7 @@ mod tests {
 
     fn fake_slot20(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            fall_back(c, prev_cell(fake_slot20));
+            fall_back(c);
             return;
         }
         journal(c, J_SLOT20, &[A0, A1]);
@@ -1302,7 +1323,6 @@ mod tests {
                 hook(
                     ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                     $fake,
-                    prev_cell($fake),
                 );
             };
         }

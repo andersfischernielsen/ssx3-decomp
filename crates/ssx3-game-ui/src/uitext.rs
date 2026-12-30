@@ -1156,7 +1156,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, prev_cell};
+    use crate::difftest::fakes::{self};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1261,7 +1261,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, prev_cell(fake_alloc));
+            return fakes::fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_ALLOC_RET);
         c.pc = c.g[RA][0] as u32;
@@ -1269,7 +1269,7 @@ mod tests {
 
     fn fake_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, prev_cell(fake_free));
+            return fakes::fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_FREE_RET);
         c.pc = c.g[RA][0] as u32;
@@ -1277,7 +1277,7 @@ mod tests {
 
     fn fake_memcpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, prev_cell(fake_memcpy));
+            return fakes::fall_back(c);
         }
         let at = c.bus.read32(CFG + CFG_MEMCPY_MUT_ADDR);
         if at != 0 {
@@ -1290,7 +1290,7 @@ mod tests {
 
     fn fake_ustr_len(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, prev_cell(fake_ustr_len));
+            return fakes::fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_LEN_RET);
         c.pc = c.g[RA][0] as u32;
@@ -1298,7 +1298,7 @@ mod tests {
 
     fn fake_ustr_cpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, prev_cell(fake_ustr_cpy));
+            return fakes::fall_back(c);
         }
         let at = c.bus.read32(CFG + CFG_CPY_MUT_ADDR);
         if at != 0 {
@@ -1311,7 +1311,7 @@ mod tests {
 
     fn fake_grow_lines(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, prev_cell(fake_grow_lines));
+            return fakes::fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_GROW_RET);
         c.pc = c.g[RA][0] as u32;
@@ -1319,7 +1319,7 @@ mod tests {
 
     fn fake_clear_lines(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, prev_cell(fake_clear_lines));
+            return fakes::fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_CLEAR_RET);
         c.pc = c.g[RA][0] as u32;
@@ -1327,7 +1327,7 @@ mod tests {
 
     fn fake_set_wide(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, prev_cell(fake_set_wide));
+            return fakes::fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_SETWIDE_RET);
         c.pc = c.g[RA][0] as u32;
@@ -1335,7 +1335,7 @@ mod tests {
 
     fn fake_get_font_input(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, prev_cell(fake_get_font_input));
+            return fakes::fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_GETFONT_RET);
         c.pc = c.g[RA][0] as u32;
@@ -1343,31 +1343,23 @@ mod tests {
 
     fn fake_uiobject_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, prev_cell(fake_uiobject_dtor));
+            return fakes::fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_DTOR_RET);
         c.pc = c.g[RA][0] as u32;
     }
 
     fn arm(c: &mut Cpu) {
-        fakes::hook(0x0031_7e30, fake_alloc, prev_cell(fake_alloc));
-        fakes::hook(0x0031_7e98, fake_free, prev_cell(fake_free));
-        fakes::hook(0x0041_605c, fake_memcpy, prev_cell(fake_memcpy));
-        fakes::hook(0x003d_bca0, fake_ustr_len, prev_cell(fake_ustr_len));
-        fakes::hook(0x003d_be20, fake_ustr_cpy, prev_cell(fake_ustr_cpy));
-        fakes::hook(0x003a_1958, fake_grow_lines, prev_cell(fake_grow_lines));
-        fakes::hook(0x003a_18c0, fake_clear_lines, prev_cell(fake_clear_lines));
-        fakes::hook(0x003a_1d30, fake_set_wide, prev_cell(fake_set_wide));
-        fakes::hook(
-            0x003a_12d0,
-            fake_get_font_input,
-            prev_cell(fake_get_font_input),
-        );
-        fakes::hook(
-            0x0039_fc48,
-            fake_uiobject_dtor,
-            prev_cell(fake_uiobject_dtor),
-        );
+        fakes::hook(0x0031_7e30, fake_alloc);
+        fakes::hook(0x0031_7e98, fake_free);
+        fakes::hook(0x0041_605c, fake_memcpy);
+        fakes::hook(0x003d_bca0, fake_ustr_len);
+        fakes::hook(0x003d_be20, fake_ustr_cpy);
+        fakes::hook(0x003a_1958, fake_grow_lines);
+        fakes::hook(0x003a_18c0, fake_clear_lines);
+        fakes::hook(0x003a_1d30, fake_set_wide);
+        fakes::hook(0x003a_12d0, fake_get_font_input);
+        fakes::hook(0x0039_fc48, fake_uiobject_dtor);
         c.bus.write32(GATE, MAGIC);
     }
 
@@ -2012,7 +2004,7 @@ mod tests {
 
     fn fake_ui_get_font(c: &mut Cpu) {
         if c.bus.read32(GATE_R) != MAGIC_R {
-            return fakes::fall_back(c, prev_cell(fake_ui_get_font));
+            return fakes::fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_FONT_RET);
         c.pc = c.g[RA][0] as u32;
@@ -2020,7 +2012,7 @@ mod tests {
 
     fn fake_char_width(c: &mut Cpu) {
         if c.bus.read32(GATE_R) != MAGIC_R {
-            return fakes::fall_back(c, prev_cell(fake_char_width));
+            return fakes::fall_back(c);
         }
         c.f[0] = c.bus.read32(CFG + CFG_CHARW);
         c.g[V0][0] = 0;
@@ -2029,7 +2021,7 @@ mod tests {
 
     fn fake_sprintf(c: &mut Cpu) {
         if c.bus.read32(GATE_R) != MAGIC_R {
-            return fakes::fall_back(c, prev_cell(fake_sprintf));
+            return fakes::fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -2037,7 +2029,7 @@ mod tests {
 
     fn fake_draw_text(c: &mut Cpu) {
         if c.bus.read32(GATE_R) != MAGIC_R {
-            return fakes::fall_back(c, prev_cell(fake_draw_text));
+            return fakes::fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -2045,25 +2037,25 @@ mod tests {
 
     fn fold_measure(c: &mut Cpu) {
         if c.bus.read32(GATE_R) != MAGIC_R {
-            return fakes::fall_back(c, prev_cell(fold_measure));
+            return fakes::fall_back(c);
         }
         fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     fn fold_align(c: &mut Cpu) {
         if c.bus.read32(GATE_R) != MAGIC_R {
-            return fakes::fall_back(c, prev_cell(fold_align));
+            return fakes::fall_back(c);
         }
         fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     fn arm_render(c: &mut Cpu) {
-        fakes::hook(0x003a_04f0, fake_ui_get_font, prev_cell(fake_ui_get_font));
-        fakes::hook(0x0039_2ba8, fake_char_width, prev_cell(fake_char_width));
-        fakes::hook(0x002c_2718, fake_sprintf, prev_cell(fake_sprintf));
-        fakes::hook(0x0039_1e30, fake_draw_text, prev_cell(fake_draw_text));
-        fakes::hook(0x0039_21f0, fold_measure, prev_cell(fold_measure));
-        fakes::hook(0x0039_feb8, fold_align, prev_cell(fold_align));
+        fakes::hook(0x003a_04f0, fake_ui_get_font);
+        fakes::hook(0x0039_2ba8, fake_char_width);
+        fakes::hook(0x002c_2718, fake_sprintf);
+        fakes::hook(0x0039_1e30, fake_draw_text);
+        fakes::hook(0x0039_21f0, fold_measure);
+        fakes::hook(0x0039_feb8, fold_align);
         c.bus.write32(GATE_R, MAGIC_R);
     }
 

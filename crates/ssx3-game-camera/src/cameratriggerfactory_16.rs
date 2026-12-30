@@ -114,7 +114,7 @@ fn quad_query(c: &mut Cpu, f: u32, this: u32) -> R<V4> {
 fn sin_cos(c: &mut Cpu, x: FpuF32) -> R<(FpuF32, FpuF32)> {
     c.f[12] = x.0;
     lend(c, 0x10, |c, at| -> R<(FpuF32, FpuF32)> {
-        gcall(c, MATH_SIN_COS, [at, at.wrapping_add(4)])?;
+        ssx3_game_util::math_sincos::call_sin_cos(c, at, at.wrapping_add(4), c.f[12])?;
         Ok((rdf(c, at), rdf(c, at.wrapping_add(4))))
     })
 }
@@ -146,9 +146,6 @@ fn call_full3(c: &mut Cpu, f: u32, a0: u32, a1: u32, a2: u32) -> R<u64> {
 
 // --- CameraTrigger_ReadSpline (0x171d58). ------------------------------------------------------
 
-/// `cCTSpline*` allocation (`operator new`, `0x00317d70`), the zero/scale constants and the
-/// `get_t3Vector` / `get_float` stream readers.
-const SPLINE_ALLOC: u32 = 0x0031_7d70;
 const SPLINE_TAG: u32 = 0x0045_c170; // 0x460000 - 0x3e90
 const SPLINE_VTABLE: u32 = 0x0045_c3f0; // 0x460000 - 0x3c10
 const ZERO_VECTOR: u32 = 0x004f_f0d8; // 0x500000 - 0xf28
@@ -184,7 +181,7 @@ fn spline_accessor_full(c: &mut Cpu, obj: u32, slot_off: u32) -> R<u64> {
 /// 0x45c3f0, four zero points), store it in `*out`, then read position, scale, heading, pitch,
 /// roll and the four points through the object's accessors and return the bytes read sum.
 pub fn camera_trigger_read_spline(c: &mut Cpu, reader: u32, out: u32) -> R<u32> {
-    let obj = gcall(c, SPLINE_ALLOC, [0x58, SPLINE_TAG, 0, 0])?;
+    let obj = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, 0x58, SPLINE_TAG, 0, 0)?;
 
     // Constructor: vtable first, zero position, zero angles, scale 1 (stored through the old
     // stack words), vtable again, then the four zero points.
@@ -225,12 +222,6 @@ pub fn camera_trigger_read_spline(c: &mut Cpu, reader: u32, out: u32) -> R<u32> 
 // --- DebugMenu_AddWorldIfMissing (0x17a830). ---------------------------------------------------
 
 const STRCASECMP: u32 = 0x0041_aa88;
-const BXSTRING_COPY: u32 = 0x0031_82d8;
-const BXSTRING_PREFIX: u32 = 0x0031_86d0;
-const BXSTRING_DTOR: u32 = 0x0031_8260;
-const BXSTRING_ADD_BIG: u32 = 0x0031_8630;
-const BIGFILE_CTOR: u32 = 0x0031_68b0;
-const BIGFILE_DTOR: u32 = 0x0031_68e8;
 const VALID_MAP: u32 = 0x003a_6948;
 const WORLD_PREFIX: u32 = 0x0045_ce20; // 0x460000 - 0x31e0
 const BIG_SUFFIX: u32 = 0x004a_1298;
@@ -275,21 +266,21 @@ pub fn debug_menu_add_world_if_missing(c: &mut Cpu, this: u32, name: u32, tag: u
             }
         }
 
-        gcall(c, BXSTRING_COPY, [s, tag])?;
-        gcall(c, BXSTRING_PREFIX, [base, WORLD_PREFIX, s])?;
-        gcall(c, BXSTRING_DTOR, [s, 2])?;
-        gcall(c, BXSTRING_ADD_BIG, [s, base, BIG_SUFFIX])?;
+        ssx3_game_bx::bxstring::call_bx_string_ctor_cstr(c, s, tag)?;
+        ssx3_game_bx::bxstring::call_bx_string_op_plus_cstr_str(c, base, WORLD_PREFIX, s)?;
+        ssx3_game_bx::bxstring::call_bx_string_dtor(c, s, 2)?;
+        ssx3_game_bx::bxstring::call_bx_string_op_plus_str_cstr(c, s, base, BIG_SUFFIX)?;
         let work_str = rd32(c, s);
-        gcall(c, BIGFILE_CTOR, [bf, work_str, 0x100])?;
-        gcall(c, BXSTRING_DTOR, [s, 2])?;
+        ssx3_game_bx::bigfile::call_big_file_ctor_2(c, bf, work_str, 0x100)?;
+        ssx3_game_bx::bxstring::call_bx_string_dtor(c, s, 2)?;
 
         let base_ptr = rd32(c, base);
         wr32(c, nm, name);
         let any = call_full3(c, VALID_MAP, base_ptr, 1, nm)?;
         let found = rd32(c, nm.wrapping_add(4));
         let result = if any == 0 { 0 } else { found };
-        gcall(c, BIGFILE_DTOR, [bf, 2])?;
-        gcall(c, BXSTRING_DTOR, [base, 2])?;
+        ssx3_game_bx::bigfile::call_big_file_dtor(c, bf, 2)?;
+        ssx3_game_bx::bxstring::call_bx_string_dtor(c, base, 2)?;
         Ok(result)
     })
 }
@@ -378,7 +369,6 @@ fn volume_contains(c: &mut Cpu, vol: u32, p: V4) -> R<u64> {
 // --- BoundedCameraAlgorithmBase_ResetForRider (0x1732e8). --------------------------------------
 
 const MATH_ATAN: u32 = 0x0031_c228;
-const MATH_SIN_COS: u32 = 0x0031_be50;
 const WORLD_UP: u32 = 0x004f_f160;
 
 const SELF_TARGET: u32 = 0x30;
@@ -646,6 +636,57 @@ fn a_debug_menu_dispatch_item_op(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// DebugMenu_DispatchItemOp called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_debug_menu_dispatch_item_op(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0017a158;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_debug_menu_dispatch_item_op)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            x0 as u64,
+            ssx3_ee_rt::cpu::sx(x1),
+            ssx3_ee_rt::cpu::sx(x2),
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = debug_menu_dispatch_item_op(
+            c,
+            x0,
+            ssx3_ee_rt::cpu::sx(x1) as i64,
+            ssx3_ee_rt::cpu::sx(x2),
+        );
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0017_1d58,
@@ -693,7 +734,7 @@ mod tests {
         ($name:ident, $target:expr, $shard:ident, $slot:ident, $gen:ident, $after:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back(c, fakes::prev_cell($name));
+                    return fakes::fall_back(c);
                 }
                 let ra = c.g[RA][0] as u32;
                 $after(c, ra);
@@ -985,39 +1026,23 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            fakes::hook(0x0031_7d70, fake_alloc, fakes::prev_cell(fake_alloc));
-            fakes::hook(0x002d_25a0, fake_t3vec, fakes::prev_cell(fake_t3vec));
-            fakes::hook(0x002d_2510, fake_float, fakes::prev_cell(fake_float));
-            fakes::hook(
-                0x0041_aa88,
-                fake_strcasecmp,
-                fakes::prev_cell(fake_strcasecmp),
-            );
-            fakes::hook(0x0031_82d8, fake_bx_copy, fakes::prev_cell(fake_bx_copy));
-            fakes::hook(
-                0x0031_86d0,
-                fake_bx_prefix,
-                fakes::prev_cell(fake_bx_prefix),
-            );
-            fakes::hook(0x0031_8260, fake_bx_dtor, fakes::prev_cell(fake_bx_dtor));
-            fakes::hook(
-                0x0031_8630,
-                fake_bx_add_big,
-                fakes::prev_cell(fake_bx_add_big),
-            );
-            fakes::hook(0x0031_68b0, fake_big_ctor, fakes::prev_cell(fake_big_ctor));
-            fakes::hook(0x0031_68e8, fake_big_dtor, fakes::prev_cell(fake_big_dtor));
-            fakes::hook(
-                0x003a_6948,
-                fake_valid_map,
-                fakes::prev_cell(fake_valid_map),
-            );
-            fakes::hook(0x0040_da10, fake_logf, fakes::prev_cell(fake_logf));
-            fakes::hook(0x0031_c228, fake_atan, fakes::prev_cell(fake_atan));
-            fakes::hook(0x0031_be50, fake_sincos, fakes::prev_cell(fake_sincos));
-            fakes::hook(0x0014_dc80, fake_getbe, fakes::prev_cell(fake_getbe));
-            fakes::hook(0x0014_dd58, fake_getiface, fakes::prev_cell(fake_getiface));
-            fakes::hook(0x0014_4cc0, fake_station, fakes::prev_cell(fake_station));
+            fakes::hook(0x0031_7d70, fake_alloc);
+            fakes::hook(0x002d_25a0, fake_t3vec);
+            fakes::hook(0x002d_2510, fake_float);
+            fakes::hook(0x0041_aa88, fake_strcasecmp);
+            fakes::hook(0x0031_82d8, fake_bx_copy);
+            fakes::hook(0x0031_86d0, fake_bx_prefix);
+            fakes::hook(0x0031_8260, fake_bx_dtor);
+            fakes::hook(0x0031_8630, fake_bx_add_big);
+            fakes::hook(0x0031_68b0, fake_big_ctor);
+            fakes::hook(0x0031_68e8, fake_big_dtor);
+            fakes::hook(0x003a_6948, fake_valid_map);
+            fakes::hook(0x0040_da10, fake_logf);
+            fakes::hook(0x0031_c228, fake_atan);
+            fakes::hook(0x0031_be50, fake_sincos);
+            fakes::hook(0x0014_dc80, fake_getbe);
+            fakes::hook(0x0014_dd58, fake_getiface);
+            fakes::hook(0x0014_4cc0, fake_station);
         });
         c.bus.write32(GATE, MAGIC);
     }

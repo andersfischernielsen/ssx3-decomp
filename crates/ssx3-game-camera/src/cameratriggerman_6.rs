@@ -17,7 +17,7 @@
 //! Kernel services: none.
 
 use crate::abi::{arg, ret};
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -29,13 +29,6 @@ type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
-
-/// `CameraTriggerMan_RemoveTriggerRegions(man)`.
-const REMOVE_TRIGGER_REGIONS: u32 = 0x0016_ca18;
-/// `CameraTriggerMan_UpdateTriggers(man, mask)`.
-const UPDATE_TRIGGERS: u32 = 0x0016_cf48;
-/// `Math_SinCos(float* sin, float* cos, float angle in f12)`.
-const SIN_COS: u32 = 0x0031_be50;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -172,7 +165,7 @@ fn sincos_call(c: &mut Cpu, angle: FpuF32, f13: Option<FpuF32>) -> R<(FpuF32, Fp
     }
     lend(c, 0x10, |c, sin_at| -> R<(FpuF32, FpuF32)> {
         let cos_at = sin_at.wrapping_add(4);
-        gcall(c, SIN_COS, [sin_at, cos_at])?;
+        ssx3_game_util::math_sincos::call_sin_cos(c, sin_at, cos_at, c.f[12])?;
         Ok((rdf(c, sin_at), rdf(c, cos_at)))
     })
 }
@@ -202,7 +195,7 @@ fn rotate_step(
 /// `void CameraTriggerMan_RemoveTriggerRegions_Wrapper(CameraTriggerMan* man)` (0x16cea8):
 /// call `CameraTriggerMan_RemoveTriggerRegions(man)`.
 pub fn camera_trigger_man_remove_trigger_regions_wrapper(c: &mut Cpu, man: u32) -> R<()> {
-    gcall(c, REMOVE_TRIGGER_REGIONS, [man])?;
+    crate::cameratriggerman_7::call_camera_trigger_man_remove_trigger_regions(c, man)?;
     Ok(())
 }
 
@@ -212,7 +205,7 @@ pub fn camera_trigger_man_empty_stub() {}
 /// `void CameraTriggerMan_UpdateTriggersMask1(CameraTriggerMan* man)` (0x16d1d8):
 /// `CameraTriggerMan_UpdateTriggers(man, 1)`.
 pub fn camera_trigger_man_update_triggers_mask1(c: &mut Cpu, man: u32) -> R<()> {
-    gcall(c, UPDATE_TRIGGERS, [man, 1])?;
+    crate::cameratriggerman_4::call_camera_trigger_man_update_triggers(c, man, 1)?;
     Ok(())
 }
 
@@ -375,7 +368,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill, put_vec};
     use ssx3_ee_rt::cpu::sx;
 
@@ -407,7 +400,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
@@ -416,7 +409,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open this machine's
             /// gate.
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

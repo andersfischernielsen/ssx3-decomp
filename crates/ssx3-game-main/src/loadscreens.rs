@@ -28,71 +28,10 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-/// `int InputBinding_EvalBool(input, 0x65)`.
-const INPUT_BINDING_EVAL_BOOL: u32 = 0x0032_0c48;
-/// `void DebugMenu_StartMultiplayer(self)`.
-const DEBUG_MENU_START_MULTIPLAYER: u32 = 0x0017_d0a8;
-/// `void* EA_MemAllocNamed(size, name, flags, a3)`.
-const MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
-/// `void* cPreFELoadScreen_ctor(buffer)` / `void* cPreGameLoadScreen_ctor(buffer)`.
-const PREFE_LOADSCREEN_CTOR: u32 = 0x0023_2738;
-const PREGAME_LOADSCREEN_CTOR: u32 = 0x0023_2720;
-/// `void App_SetNextState(app, module)`.
-const APP_SET_NEXT_STATE: u32 = 0x0031_6ef8;
-/// `float InputBinding_EvalFloat(input, 0x3d)`.
-const INPUT_BINDING_EVAL_FLOAT: u32 = 0x0032_0bf0;
-/// `void* BELibrary_GetInterface(be, kind)`.
-const BE_GET_INTERFACE: u32 = 0x0014_dd58;
-/// `void* BELibrary_GetInstance()`.
-const BE_GET_INSTANCE: u32 = 0x0014_dc80;
-/// `int cBENewRaceInterface_setGameMode(race, mode)` (generated alias `BENewRaceInt_SetEventType`).
-const BENEW_RACE_SET_GAME_MODE: u32 = 0x0014_4df0;
-/// `int cBENewRaceInterface_setNumberAI(race, count)`.
-const BENEW_RACE_SET_NUM_AI: u32 = 0x0014_4d98;
-/// `int cBENewRaceInterface_setGameEvent(race, event)`.
-const BENEW_RACE_SET_EVENT: u32 = 0x0014_51e8;
-/// `void cBENewRaceInterface_setTrackStrings(race, name)`.
-const BENEW_RACE_SET_TRACK_STRINGS: u32 = 0x0014_4b20;
-/// `int cBENewPlayerInterface_getPlayerCharID(player, index)` (`GetCharacterBySlot`).
-const BENEW_PLAYER_GET_CHARACTER: u32 = 0x0014_7488;
-/// `int cBENewPlayerInterface_getFirstTimeWCFlag(player, 0)`.
-const BENEW_PLAYER_GET_FIRST_TIME_WC: u32 = 0x0014_5c38;
-/// `void cBENewPlayerInterface_setFirstTimeWCFlag(player, 0, value)`.
-const BENEW_PLAYER_SET_FIRST_TIME_WC: u32 = 0x0014_5cb0;
-/// `void cBENewPlayerInterface_setCharProfileFlag(player, value, 0, 14)`.
-const BENEW_PLAYER_SET_CHAR_PROFILE_FLAG: u32 = 0x0014_5dd0;
-/// `void cBENewPlayerInterface_setCharacterBySlot(player, 0, slot)`.
-const BENEW_PLAYER_SET_CHARACTER_BY_SLOT: u32 = 0x0014_7448;
-/// `void cBENewPlayerInterface_setControlMap(player, 0, map)`.
-const BENEW_PLAYER_SET_CONTROL_MAP: u32 = 0x0014_7658;
-/// `int DebugMenu_NextEnabledItem(sub, index)` / `PrevEnabledItem`.
-const DEBUG_MENU_NEXT_ENABLED_ITEM: u32 = 0x0017_a028;
-const DEBUG_MENU_PREV_ENABLED_ITEM: u32 = 0x0017_a0b8;
-/// `int DebugMenu_DispatchItemOp(sub, index, mode)`.
-const DEBUG_MENU_DISPATCH_ITEM_OP: u32 = 0x0017_a158;
-/// `int DebugMenu_FindNextItem(sub, index, mode)` / `FindPrevItem`.
-const DEBUG_MENU_FIND_NEXT_ITEM: u32 = 0x0017_a220;
-const DEBUG_MENU_FIND_PREV_ITEM: u32 = 0x0017_a2c8;
-/// `void DebugMenu_SelectBackground(bg, index)`.
-const DEBUG_MENU_SELECT_BACKGROUND: u32 = 0x0017_ac98;
-/// `void DebugMenu_SetGameMode(self, quick)`.
-const DEBUG_MENU_SET_GAME_MODE: u32 = 0x0017_d008;
-/// `int DebugMenu_DispatchItemAction(self, quick, mode, event)`.
-const DEBUG_MENU_DISPATCH_ITEM_ACTION: u32 = 0x0017_d1b8;
-/// `void* SSXAudioSystem_GetInstance()` and `void SSXAudioSystem_LoadPlaylist(snd, entry)`.
-const SSX_AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
-const SSX_AUDIO_LOAD_PLAYLIST: u32 = 0x0028_9520;
-/// `void ssx_LoadNetGuiElf()` and `void DNASAuth_RunBlocking()`.
-const SSX_LOAD_NET_GUI_ELF: u32 = 0x0025_6088;
-const DNASAUTH_RUN_BLOCKING: u32 = 0x0025_60b0;
 /// `void cCommSystem_Connect(comm, 0)`, `void cCommSystem_Update(comm)` and
 /// `void cCommSystem_Disconnect(comm)`.
 const COMM_CONNECT: u32 = 0x0025_5f50;
-const COMM_UPDATE: u32 = 0x0025_5a20;
 const COMM_DISCONNECT: u32 = 0x0025_5fa0;
-/// `int EATimer_ServiceCallbacks(0)` and `void THREAD_yieldticks(1)`.
-const TIMER_SERVICE_CALLBACKS: u32 = 0x003e_5928;
-const THREAD_YIELD_TICKS: u32 = 0x003e_52b0;
 
 // --- Guest data, constants and field offsets. -------------------------------------------------
 
@@ -207,7 +146,7 @@ fn update_interface(c: &mut Cpu, obj: u32) -> R<()> {
 }
 
 /// Publish the selected item (`D_004A11B8`, race kind, track strings).
-fn apply_selection(c: &mut Cpu, this: u32, gp: u32, race: u32) -> R<()> {
+fn apply_selection(c: &mut Cpu, this: u32, gp: u32, _race: u32) -> R<()> {
     let idx = rd32(c, this.wrapping_add(LS_F8C20));
     let kind = rd32(c, this.wrapping_add(entry_field(idx, ENTRY_KIND)));
     wr32(c, gp.wrapping_sub(GP_SUB_MENU_FLAG), 1);
@@ -216,28 +155,27 @@ fn apply_selection(c: &mut Cpu, this: u32, gp: u32, race: u32) -> R<()> {
         wr32(c, gp.wrapping_sub(GP_SUB_MENU_FLAG), 0);
     }
     if kind == 0x16 {
-        gcall(
+        ssx3_game_be::beintnewrace::call_be_new_race_int_set_track_strings(
             c,
-            BENEW_RACE_SET_TRACK_STRINGS,
-            [race, this.wrapping_add(entry_field(idx, ENTRY_NAME))],
+            this.wrapping_add(entry_field(idx, ENTRY_NAME)),
         )?;
     }
     Ok(())
 }
 
 /// `DebugMenu_DispatchItemAction` and the AI-count clamp that follows it in cases 0/1/2.
-fn dispatch_item_action_and_clamp_ai(c: &mut Cpu, this: u32, _gp: u32, race: u32) -> R<()> {
+fn dispatch_item_action_and_clamp_ai(c: &mut Cpu, _this: u32, _gp: u32, race: u32) -> R<()> {
     let num_ai = rd32(c, NEW_RACE.wrapping_add(RACE_NUM_AI)) as i32;
     let quick = rd_i8(c, NEW_RACE.wrapping_add(RACE_QUICK));
     let mode = rd_i8(c, NEW_RACE.wrapping_add(RACE_MODE));
-    let event = rd_i8(c, NEW_RACE.wrapping_add(RACE_EVENT));
-    let max_ai = gcall(
+    let _event = rd_i8(c, NEW_RACE.wrapping_add(RACE_EVENT));
+    let max_ai = ssx3_game_fe::fepopups_8::call_debug_menu_dispatch_item_action_a(
         c,
-        DEBUG_MENU_DISPATCH_ITEM_ACTION,
-        [this, quick as u32, mode as u32, event as u32],
+        quick as u32,
+        mode as u32,
     )? as i32;
     if max_ai < num_ai {
-        gcall(c, BENEW_RACE_SET_NUM_AI, [race, max_ai as u32])?;
+        ssx3_game_be::beintnewrace::call_be_new_race_int_set_num_ai_riders(c, max_ai as u32)?;
         update_interface(c, race)?;
     }
     Ok(())
@@ -246,10 +184,11 @@ fn dispatch_item_action_and_clamp_ai(c: &mut Cpu, this: u32, _gp: u32, race: u32
 /// The event setter with its retry loop (`ev = (ev + 1) % 14` until accepted), then the update
 /// the old body makes only after a retry.
 fn set_event_retrying(c: &mut Cpu, race: u32, mut ev: i32) -> R<()> {
-    if gcall(c, BENEW_RACE_SET_EVENT, [race, ev as u32])? == 0 {
+    if ssx3_game_be::beintnewrace::call_be_new_race_int_set_event(c, race, ev as u32)? == 0 {
         loop {
             ev = srem(ev.wrapping_add(1), 14);
-            if gcall(c, BENEW_RACE_SET_EVENT, [race, ev as u32])? != 0 {
+            if ssx3_game_be::beintnewrace::call_be_new_race_int_set_event(c, race, ev as u32)? != 0
+            {
                 break;
             }
         }
@@ -260,13 +199,13 @@ fn set_event_retrying(c: &mut Cpu, race: u32, mut ev: i32) -> R<()> {
 
 /// The common tail: refresh the player character id and the menu values from `*app->be`.
 fn common_tail(c: &mut Cpu, this: u32, gp: u32) -> R<()> {
-    let be = gcall(c, BE_GET_INSTANCE, [])?;
-    let player = gcall(c, BE_GET_INTERFACE, [be, 1])?;
+    let _be = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+    let _player = ssx3_game_be::library::call_be_library_get_interface(c, 1)?;
     let app = app_ptr(c, gp);
     let be_ptr = rd32(c, app.wrapping_add(APP_BE));
     let value = rd32(c, be_ptr);
     wr32(c, this.wrapping_add(LS_F8C24), value);
-    let char_id = gcall(c, BENEW_PLAYER_GET_CHARACTER, [player, 0])?;
+    let char_id = ssx3_game_fe::profile_support::call_get_character_adapter(c, 0)?;
     wr32(c, this.wrapping_add(LS_F8C28), char_id);
     Ok(())
 }
@@ -280,26 +219,38 @@ pub fn debug_menu_update(c: &mut Cpu, this: u32) -> R<()> {
 
     let app = app_ptr(c, gp);
     let input = rd32(c, app.wrapping_add(APP_INPUT));
-    if gcall(c, INPUT_BINDING_EVAL_BOOL, [input, 0x65])? != 0 {
-        gcall(c, DEBUG_MENU_START_MULTIPLAYER, [this])?;
+    if ssx3_game_fe::menu_input_async_support::call_binding_bool_adapter(c, input, 0x65)? != 0 {
+        ssx3_game_fe::fepopups_8::call_debug_menu_start_multiplayer_a(c)?;
         if rd32(c, this.wrapping_add(LS_F8C1C)) == 14 {
             let app = app_ptr(c, gp);
             wr32(c, app.wrapping_add(APP_F60), 1);
-            let alloc = gcall(c, MEM_ALLOC_NAMED, [8, TAG_PREFE_LOADSCREEN, 0x100, 0])?;
-            let module = gcall(c, PREFE_LOADSCREEN_CTOR, [alloc])?;
+            let alloc = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
+                c,
+                8,
+                TAG_PREFE_LOADSCREEN,
+                0x100,
+                0,
+            )?;
+            let module = crate::loadscreens_prestart::call_c_pre_fe_load_screen_ctor(c, alloc)?;
             let app = app_ptr(c, gp);
-            gcall(c, APP_SET_NEXT_STATE, [app, module])?;
+            ssx3_game_bx::appman::call_app_set_next_state(c, app, module)?;
         } else {
-            let alloc = gcall(c, MEM_ALLOC_NAMED, [8, TAG_PREGAME_LOADSCREEN, 0x100, 0])?;
-            let module = gcall(c, PREGAME_LOADSCREEN_CTOR, [alloc])?;
+            let alloc = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
+                c,
+                8,
+                TAG_PREGAME_LOADSCREEN,
+                0x100,
+                0,
+            )?;
+            let module = crate::loadscreens_prestart::call_c_pre_game_load_screen_ctor(c, alloc)?;
             let app = app_ptr(c, gp);
-            gcall(c, APP_SET_NEXT_STATE, [app, module])?;
+            ssx3_game_bx::appman::call_app_set_next_state(c, app, module)?;
         }
     }
 
     let app = app_ptr(c, gp);
     let input = rd32(c, app.wrapping_add(APP_INPUT));
-    gcall(c, INPUT_BINDING_EVAL_FLOAT, [input, 0x3d])?;
+    ssx3_game_camera::camera::call_input_binding_eval_float(c, input, 0x3d)?;
     let dir = FpuF32(c.f[0]).to_i32();
 
     if dir == 0 && rd32(c, this.wrapping_add(LS_F8C30)) == u32::MAX {
@@ -342,8 +293,8 @@ pub fn debug_menu_update(c: &mut Cpu, this: u32) -> R<()> {
         match page {
             0 => {
                 let app = app_ptr(c, gp);
-                let be = rd32(c, app.wrapping_add(APP_BE));
-                let race = gcall(c, BE_GET_INTERFACE, [be, 0])?;
+                let _be = rd32(c, app.wrapping_add(APP_BE));
+                let race = ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
                 let mut quick = rd_i8(c, NEW_RACE.wrapping_add(RACE_QUICK));
                 let next_quick = if dir == 3 {
                     srem(quick.wrapping_add(1), 3)
@@ -358,11 +309,7 @@ pub fn debug_menu_update(c: &mut Cpu, this: u32) -> R<()> {
                         if rd32(c, this.wrapping_add(LS_SUB_LOADED)) != 0 {
                             let mut idx = rd32(c, this.wrapping_add(LS_F8C20));
                             if rd32(c, this.wrapping_add(entry_field(idx, ENTRY_ACTIVE))) == 0 {
-                                idx = gcall(
-                                    c,
-                                    DEBUG_MENU_NEXT_ENABLED_ITEM,
-                                    [this.wrapping_add(LS_SUB), idx],
-                                )?;
+                                idx = ssx3_game_camera::cameratriggerfactory_5::call_debug_menu_next_enabled_item(c, this.wrapping_add(LS_SUB), idx)?;
                                 wr32(c, this.wrapping_add(LS_F8C20), idx);
                             }
                             let kind = rd32(c, this.wrapping_add(entry_field(idx, ENTRY_KIND)));
@@ -372,29 +319,35 @@ pub fn debug_menu_update(c: &mut Cpu, this: u32) -> R<()> {
                             quick = if dir == 3 { 1 } else { 2 };
                         }
                     }
-                    gcall(c, DEBUG_MENU_SET_GAME_MODE, [this, quick as u32])?;
+                    ssx3_game_fe::fepopups_8::call_debug_menu_set_game_mode_a(
+                        c,
+                        this,
+                        quick as u32,
+                    )?;
                 }
 
                 let mut changed = false;
                 let mut mode = rd_i8(c, NEW_RACE.wrapping_add(RACE_MODE));
                 loop {
-                    while gcall(c, BENEW_RACE_SET_GAME_MODE, [race, mode as u32])? == 0 {
+                    while ssx3_game_be::beintnewrace::call_be_new_race_int_set_event_type(
+                        c,
+                        race,
+                        mode as u32,
+                    )? == 0
+                    {
                         mode = srem(mode.wrapping_add(1), 7);
                     }
                     let idx = rd32(c, this.wrapping_add(LS_F8C20));
-                    if gcall(
+                    if ssx3_game_camera::cameratriggerfactory_16::call_debug_menu_dispatch_item_op(
                         c,
-                        DEBUG_MENU_DISPATCH_ITEM_OP,
-                        [this.wrapping_add(LS_SUB), idx, mode as u32],
+                        this.wrapping_add(LS_SUB),
+                        idx,
+                        mode as u32,
                     )? == 0
                     {
                         changed = true;
                         let idx = rd32(c, this.wrapping_add(LS_F8C20));
-                        let new_idx = gcall(
-                            c,
-                            DEBUG_MENU_FIND_NEXT_ITEM,
-                            [this.wrapping_add(LS_SUB), idx, mode as u32],
-                        )?;
+                        let new_idx = ssx3_game_camera::cameratriggerfactory_5::call_debug_menu_find_next_item(c, this.wrapping_add(LS_SUB), idx, mode as u32)?;
                         wr32(c, this.wrapping_add(LS_F8C20), new_idx);
                     }
                     if (rd32(c, this.wrapping_add(LS_F8C20)) as i32) >= 0 {
@@ -411,12 +364,12 @@ pub fn debug_menu_update(c: &mut Cpu, this: u32) -> R<()> {
             }
             1 => {
                 let app = app_ptr(c, gp);
-                let be = rd32(c, app.wrapping_add(APP_BE));
-                let race = gcall(c, BE_GET_INTERFACE, [be, 0])?;
+                let _be = rd32(c, app.wrapping_add(APP_BE));
+                let race = ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
                 let quick = rd_i8(c, NEW_RACE.wrapping_add(RACE_QUICK));
                 if quick == 0 {
-                    gcall(c, BENEW_RACE_SET_GAME_MODE, [race, 4])?;
-                    gcall(c, BENEW_RACE_SET_NUM_AI, [race, 0])?;
+                    ssx3_game_be::beintnewrace::call_be_new_race_int_set_event_type(c, race, 4)?;
+                    ssx3_game_be::beintnewrace::call_be_new_race_int_set_num_ai_riders(c, 0)?;
                     update_interface(c, race)?;
                 } else {
                     let mut mode = rd_i8(c, NEW_RACE.wrapping_add(RACE_MODE));
@@ -431,24 +384,21 @@ pub fn debug_menu_update(c: &mut Cpu, this: u32) -> R<()> {
                             } else if dir == 2 {
                                 mode = srem(mode.wrapping_add(6), 7);
                             }
-                            if gcall(c, BENEW_RACE_SET_GAME_MODE, [race, mode as u32])? != 0 {
+                            if ssx3_game_be::beintnewrace::call_be_new_race_int_set_event_type(
+                                c,
+                                race,
+                                mode as u32,
+                            )? != 0
+                            {
                                 break;
                             }
                         }
                         let idx = rd32(c, this.wrapping_add(LS_F8C20));
-                        if gcall(
-                            c,
-                            DEBUG_MENU_DISPATCH_ITEM_OP,
-                            [this.wrapping_add(LS_SUB), idx, mode as u32],
-                        )? == 0
+                        if ssx3_game_camera::cameratriggerfactory_16::call_debug_menu_dispatch_item_op(c, this.wrapping_add(LS_SUB), idx, mode as u32)? == 0
                         {
                             changed = true;
                             let idx = rd32(c, this.wrapping_add(LS_F8C20));
-                            let new_idx = gcall(
-                                c,
-                                DEBUG_MENU_FIND_NEXT_ITEM,
-                                [this.wrapping_add(LS_SUB), idx, mode as u32],
-                            )?;
+                            let new_idx = ssx3_game_camera::cameratriggerfactory_5::call_debug_menu_find_next_item(c, this.wrapping_add(LS_SUB), idx, mode as u32)?;
                             wr32(c, this.wrapping_add(LS_F8C20), new_idx);
                         }
                         if (rd32(c, this.wrapping_add(LS_F8C20)) as i32) >= 0 {
@@ -466,13 +416,13 @@ pub fn debug_menu_update(c: &mut Cpu, this: u32) -> R<()> {
             }
             2 => {
                 let app = app_ptr(c, gp);
-                let be = rd32(c, app.wrapping_add(APP_BE));
-                let race = gcall(c, BE_GET_INTERFACE, [be, 0])?;
+                let _be = rd32(c, app.wrapping_add(APP_BE));
+                let race = ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
                 let mut ev = rd_i8(c, NEW_RACE.wrapping_add(RACE_EVENT));
                 let quick = rd_i8(c, NEW_RACE.wrapping_add(RACE_QUICK));
                 if quick == 0 {
-                    gcall(c, BENEW_RACE_SET_GAME_MODE, [race, 4])?;
-                    gcall(c, BENEW_RACE_SET_NUM_AI, [race, 0])?;
+                    ssx3_game_be::beintnewrace::call_be_new_race_int_set_event_type(c, race, 4)?;
+                    ssx3_game_be::beintnewrace::call_be_new_race_int_set_num_ai_riders(c, 0)?;
                 } else if dir == 2 || dir == 3 {
                     loop {
                         if dir == 3 {
@@ -480,7 +430,10 @@ pub fn debug_menu_update(c: &mut Cpu, this: u32) -> R<()> {
                         } else if dir == 2 {
                             ev = srem(ev.wrapping_add(13), 14);
                         }
-                        if gcall(c, BENEW_RACE_SET_EVENT, [race, ev as u32])? != 0 {
+                        if ssx3_game_be::beintnewrace::call_be_new_race_int_set_event(
+                            c, race, ev as u32,
+                        )? != 0
+                        {
                             break;
                         }
                     }
@@ -490,12 +443,13 @@ pub fn debug_menu_update(c: &mut Cpu, this: u32) -> R<()> {
             }
             3 => {
                 let app = app_ptr(c, gp);
-                let be = rd32(c, app.wrapping_add(APP_BE));
-                gcall(c, BE_GET_INTERFACE, [be, 0])?;
+                let _be = rd32(c, app.wrapping_add(APP_BE));
+                ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
                 let app = app_ptr(c, gp);
-                let be = rd32(c, app.wrapping_add(APP_BE));
-                let player = gcall(c, BE_GET_INTERFACE, [be, 1])?;
-                let v = gcall(c, BENEW_PLAYER_GET_FIRST_TIME_WC, [player, 0])?;
+                let _be = rd32(c, app.wrapping_add(APP_BE));
+                let player = ssx3_game_be::library::call_be_library_get_interface(c, 1)?;
+                let v =
+                    ssx3_game_be::beintplayer::call_be_new_player_int_get_first_time_wc_flag(c, 0)?;
                 if rd_i8(c, SUB_MENU_BYTE) == 0 {
                     if dir != 2 && dir != 3 {
                         return Ok(());
@@ -507,15 +461,19 @@ pub fn debug_menu_update(c: &mut Cpu, this: u32) -> R<()> {
                     } else {
                         v
                     };
-                    gcall(c, BENEW_PLAYER_SET_FIRST_TIME_WC, [player, 0, v])?;
-                    gcall(c, BENEW_PLAYER_SET_CHAR_PROFILE_FLAG, [player, v, 0, 14])?;
+                    ssx3_game_be::beintplayer::call_be_new_player_int_set_first_time_wc_flag(
+                        c, 0, v,
+                    )?;
+                    ssx3_game_be::beintplayer::call_be_new_player_int_set_char_profile_flag(
+                        c, v, 0, 14,
+                    )?;
                     update_interface(c, player)?;
                 }
             }
             4 => {
                 let app = app_ptr(c, gp);
-                let be = rd32(c, app.wrapping_add(APP_BE));
-                let race = gcall(c, BE_GET_INTERFACE, [be, 0])?;
+                let _be = rd32(c, app.wrapping_add(APP_BE));
+                let race = ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
                 if dir != 2 && dir != 3 {
                     return Ok(());
                 }
@@ -523,19 +481,11 @@ pub fn debug_menu_update(c: &mut Cpu, this: u32) -> R<()> {
                 if quick == 0 {
                     if dir == 3 {
                         let idx = rd32(c, this.wrapping_add(LS_F8C20));
-                        let new_idx = gcall(
-                            c,
-                            DEBUG_MENU_NEXT_ENABLED_ITEM,
-                            [this.wrapping_add(LS_SUB), idx],
-                        )?;
+                        let new_idx = ssx3_game_camera::cameratriggerfactory_5::call_debug_menu_next_enabled_item(c, this.wrapping_add(LS_SUB), idx)?;
                         wr32(c, this.wrapping_add(LS_F8C20), new_idx);
                     } else if dir == 2 {
                         let idx = rd32(c, this.wrapping_add(LS_F8C20));
-                        let new_idx = gcall(
-                            c,
-                            DEBUG_MENU_PREV_ENABLED_ITEM,
-                            [this.wrapping_add(LS_SUB), idx],
-                        )?;
+                        let new_idx = ssx3_game_camera::cameratriggerfactory_5::call_debug_menu_prev_enabled_item(c, this.wrapping_add(LS_SUB), idx)?;
                         wr32(c, this.wrapping_add(LS_F8C20), new_idx);
                     }
                 } else {
@@ -544,23 +494,20 @@ pub fn debug_menu_update(c: &mut Cpu, this: u32) -> R<()> {
                         let idx = rd32(c, this.wrapping_add(LS_F8C20));
                         let page_mode = rd_i8(c, NEW_RACE.wrapping_add(RACE_MODE));
                         let new_idx = if dir == 3 {
-                            gcall(
-                                c,
-                                DEBUG_MENU_FIND_NEXT_ITEM,
-                                [this.wrapping_add(LS_SUB), idx, page_mode as u32],
-                            )?
+                            ssx3_game_camera::cameratriggerfactory_5::call_debug_menu_find_next_item(c, this.wrapping_add(LS_SUB), idx, page_mode as u32)?
                         } else {
-                            gcall(
-                                c,
-                                DEBUG_MENU_FIND_PREV_ITEM,
-                                [this.wrapping_add(LS_SUB), idx, page_mode as u32],
-                            )?
+                            ssx3_game_camera::cameratriggerfactory_5::call_debug_menu_find_prev_item(c, this.wrapping_add(LS_SUB), idx, page_mode as u32)?
                         };
                         wr32(c, this.wrapping_add(LS_F8C20), new_idx);
                         if (rd32(c, this.wrapping_add(LS_F8C20)) as i32) < 0 {
                             loop {
                                 mode = srem(mode.wrapping_add(1), 7);
-                                if gcall(c, BENEW_RACE_SET_GAME_MODE, [race, mode as u32])? != 0 {
+                                if ssx3_game_be::beintnewrace::call_be_new_race_int_set_event_type(
+                                    c,
+                                    race,
+                                    mode as u32,
+                                )? != 0
+                                {
                                     break;
                                 }
                             }
@@ -575,8 +522,8 @@ pub fn debug_menu_update(c: &mut Cpu, this: u32) -> R<()> {
                 update_interface(c, race)?;
             }
             5 => {
-                let be = gcall(c, BE_GET_INSTANCE, [])?;
-                let player = gcall(c, BE_GET_INTERFACE, [be, 1])?;
+                let _be = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+                let player = ssx3_game_be::library::call_be_library_get_interface(c, 1)?;
                 if dir == 3 {
                     let value = srem(
                         (rd32(c, this.wrapping_add(LS_F8C28)) as i32).wrapping_add(1),
@@ -591,7 +538,9 @@ pub fn debug_menu_update(c: &mut Cpu, this: u32) -> R<()> {
                     wr32(c, this.wrapping_add(LS_F8C28), value as u32);
                 }
                 let slot = rd32(c, this.wrapping_add(LS_F8C28));
-                gcall(c, BENEW_PLAYER_SET_CHARACTER_BY_SLOT, [player, 0, slot])?;
+                ssx3_game_be::beintplayer::call_be_new_player_int_set_character_by_slot(
+                    c, 0, slot,
+                )?;
                 update_interface(c, player)?;
             }
             6 => {
@@ -603,10 +552,10 @@ pub fn debug_menu_update(c: &mut Cpu, this: u32) -> R<()> {
                     };
                     wr32(c, this.wrapping_add(LS_F8C2C), value);
                 }
-                let be = gcall(c, BE_GET_INSTANCE, [])?;
-                let player = gcall(c, BE_GET_INTERFACE, [be, 1])?;
+                let _be = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+                let player = ssx3_game_be::library::call_be_library_get_interface(c, 1)?;
                 let map = rd32(c, this.wrapping_add(LS_F8C2C));
-                gcall(c, BENEW_PLAYER_SET_CONTROL_MAP, [player, 0, map])?;
+                ssx3_game_be::beintplayer::call_be_new_player_int_set_control_map(c, 0, map)?;
                 update_interface(c, player)?;
             }
             7 => {
@@ -620,16 +569,16 @@ pub fn debug_menu_update(c: &mut Cpu, this: u32) -> R<()> {
             }
             8 => {
                 let app = app_ptr(c, gp);
-                let be = rd32(c, app.wrapping_add(APP_BE));
-                let race = gcall(c, BE_GET_INTERFACE, [be, 0])?;
+                let _be = rd32(c, app.wrapping_add(APP_BE));
+                let race = ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
                 let num_ai_initial = rd32(c, NEW_RACE.wrapping_add(RACE_NUM_AI)) as i32;
                 let quick = rd_i8(c, NEW_RACE.wrapping_add(RACE_QUICK));
                 let mode = rd_i8(c, NEW_RACE.wrapping_add(RACE_MODE));
-                let event = rd_i8(c, NEW_RACE.wrapping_add(RACE_EVENT));
-                let max_ai = gcall(
+                let _event = rd_i8(c, NEW_RACE.wrapping_add(RACE_EVENT));
+                let max_ai = ssx3_game_fe::fepopups_8::call_debug_menu_dispatch_item_action_a(
                     c,
-                    DEBUG_MENU_DISPATCH_ITEM_ACTION,
-                    [this, quick as u32, mode as u32, event as u32],
+                    quick as u32,
+                    mode as u32,
                 )? as i32;
                 let mut num_ai = if max_ai < num_ai_initial {
                     max_ai
@@ -644,7 +593,11 @@ pub fn debug_menu_update(c: &mut Cpu, this: u32) -> R<()> {
                         let cur = rd32(c, NEW_RACE.wrapping_add(RACE_NUM_AI)) as i32;
                         num_ai = srem(cur.wrapping_add(max_ai), max_ai.wrapping_add(1));
                     }
-                    if gcall(c, BENEW_RACE_SET_NUM_AI, [race, num_ai as u32])? != 0 {
+                    if ssx3_game_be::beintnewrace::call_be_new_race_int_set_num_ai_riders(
+                        c,
+                        num_ai as u32,
+                    )? != 0
+                    {
                         break;
                     }
                     if dir != 2 && dir != 3 {
@@ -671,7 +624,9 @@ pub fn debug_menu_update(c: &mut Cpu, this: u32) -> R<()> {
                 }
                 let bg = this.wrapping_add(LS_BG);
                 let index = rd32(c, this.wrapping_add(LS_F8C30));
-                gcall(c, DEBUG_MENU_SELECT_BACKGROUND, [bg, index])?;
+                ssx3_game_camera::cameratriggerfactory_5::call_debug_menu_select_background(
+                    c, bg, index,
+                )?;
             }
             10 => {
                 if dir != 2 && dir != 3 {
@@ -690,43 +645,45 @@ pub fn debug_menu_update(c: &mut Cpu, this: u32) -> R<()> {
             }
             11 => {
                 if dir == 3 {
-                    let snd = gcall(c, SSX_AUDIO_GET_INSTANCE, [])?;
+                    let snd = ssx3_game_sound::asyncsys::call_ssx_audio_system_get_instance(c)?;
                     let songs =
                         ssx3_game_base::audio::read_audio(c, snd as u32, |a| a.num_play_lists);
                     let cur = rd32(c, this.wrapping_add(LS_F8C34)) as i32;
                     let value = srem(cur.wrapping_add(1), songs);
                     wr32(c, this.wrapping_add(LS_F8C34), value as u32);
-                    let snd = gcall(c, SSX_AUDIO_GET_INSTANCE, [])?;
-                    let base = gcall(c, SSX_AUDIO_GET_INSTANCE, [])?;
+                    let snd = ssx3_game_sound::asyncsys::call_ssx_audio_system_get_instance(c)?;
+                    let base = ssx3_game_sound::asyncsys::call_ssx_audio_system_get_instance(c)?;
                     let index = rd32(c, this.wrapping_add(LS_F8C34));
                     let playlist = base.wrapping_add(index.wrapping_mul(0x14).wrapping_add(0x60a4));
-                    gcall(c, SSX_AUDIO_LOAD_PLAYLIST, [snd, playlist])?;
+                    ssx3_game_sound::audio_config::call_load_playlist(c, snd, playlist)?;
                 } else if dir == 2 {
-                    let songs_base = gcall(c, SSX_AUDIO_GET_INSTANCE, [])?;
+                    let songs_base =
+                        ssx3_game_sound::asyncsys::call_ssx_audio_system_get_instance(c)?;
                     let songs_a = ssx3_game_base::audio::read_audio(c, songs_base as u32, |a| {
                         a.num_play_lists
                     });
-                    let songs_base2 = gcall(c, SSX_AUDIO_GET_INSTANCE, [])?;
+                    let songs_base2 =
+                        ssx3_game_sound::asyncsys::call_ssx_audio_system_get_instance(c)?;
                     let songs_b = ssx3_game_base::audio::read_audio(c, songs_base2 as u32, |a| {
                         a.num_play_lists
                     });
                     let cur = rd32(c, this.wrapping_add(LS_F8C34)) as i32;
                     let value = srem(cur.wrapping_add(songs_a).wrapping_sub(1), songs_b);
                     wr32(c, this.wrapping_add(LS_F8C34), value as u32);
-                    let snd = gcall(c, SSX_AUDIO_GET_INSTANCE, [])?;
-                    let base = gcall(c, SSX_AUDIO_GET_INSTANCE, [])?;
+                    let snd = ssx3_game_sound::asyncsys::call_ssx_audio_system_get_instance(c)?;
+                    let base = ssx3_game_sound::asyncsys::call_ssx_audio_system_get_instance(c)?;
                     let index = rd32(c, this.wrapping_add(LS_F8C34));
                     let playlist = base.wrapping_add(index.wrapping_mul(0x14).wrapping_add(0x60a4));
-                    gcall(c, SSX_AUDIO_LOAD_PLAYLIST, [snd, playlist])?;
+                    ssx3_game_sound::audio_config::call_load_playlist(c, snd, playlist)?;
                 }
             }
             12 => {
                 if dir == 6 {
                     if rd32(c, this.wrapping_add(LS_F8C44)) == 3 {
-                        gcall(c, SSX_LOAD_NET_GUI_ELF, [])?;
+                        ssx3_game_bx::memblockman::call_ssx_load_net_gui_elf(c)?;
                     }
                     if rd32(c, this.wrapping_add(LS_F8C44)) == 4 {
-                        gcall(c, DNASAUTH_RUN_BLOCKING, [])?;
+                        ssx3_game_dirtysock::dnasauth::call_dnas_auth_run_blocking(c)?;
                     }
                 }
                 let comm = rd32(c, gp.wrapping_sub(GP_COMM));
@@ -756,8 +713,8 @@ pub fn debug_menu_update(c: &mut Cpu, this: u32) -> R<()> {
                     wr32(c, this.wrapping_add(LS_F8C44), 4);
                 }
                 let app = app_ptr(c, gp);
-                let be = rd32(c, app.wrapping_add(APP_BE));
-                let net = gcall(c, BE_GET_INTERFACE, [be, 7])?;
+                let _be = rd32(c, app.wrapping_add(APP_BE));
+                let net = ssx3_game_be::library::call_be_library_get_interface(c, 7)?;
                 let mode = rd32(c, this.wrapping_add(LS_F8C44));
                 let on = if mode == 0 {
                     0
@@ -785,9 +742,9 @@ pub fn debug_menu_update(c: &mut Cpu, this: u32) -> R<()> {
                         if state == 3 || state == 4 {
                             loop {
                                 let comm = rd32(c, gp.wrapping_sub(GP_COMM));
-                                gcall(c, COMM_UPDATE, [comm])?;
-                                gcall(c, TIMER_SERVICE_CALLBACKS, [0])?;
-                                gcall(c, THREAD_YIELD_TICKS, [1])?;
+                                ssx3_game_seg::seg_156860::call_c_comm_system_update(c, comm)?;
+                                ssx3_game_sys::ealib::call_adapt_timer_service_callbacks(c, 0)?;
+                                ssx3_game_sys::eafile::call_adapt_yieldticks(c, 1)?;
                                 let comm = rd32(c, gp.wrapping_sub(GP_COMM));
                                 let state = rd32(c, comm.wrapping_add(COMM_STATE));
                                 if state != 3 && state != 4 {
@@ -844,7 +801,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, put_words};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
@@ -941,7 +898,7 @@ mod tests {
         ($name:ident, $shard:ident, $slot:ident, $gen:ident, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name));
+                    return fall_back($c);
                 }
                 $body
                 $c.pc = $c.g[RA][0] as u32;
@@ -1337,118 +1294,42 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0032_0c48, fake_eval_bool, prev_cell(fake_eval_bool));
-            hook(
-                0x0017_d0a8,
-                fake_start_multiplayer,
-                prev_cell(fake_start_multiplayer),
-            );
-            hook(0x0031_7d70, fake_mem_alloc, prev_cell(fake_mem_alloc));
-            hook(0x0023_2738, fake_prefe_ctor, prev_cell(fake_prefe_ctor));
-            hook(0x0023_2720, fake_pregame_ctor, prev_cell(fake_pregame_ctor));
-            hook(
-                0x0031_6ef8,
-                fake_set_next_state,
-                prev_cell(fake_set_next_state),
-            );
-            hook(0x0032_0bf0, fake_eval_float, prev_cell(fake_eval_float));
-            hook(
-                0x0014_dd58,
-                fake_get_interface,
-                prev_cell(fake_get_interface),
-            );
-            hook(0x0014_dc80, fake_get_instance, prev_cell(fake_get_instance));
-            hook(
-                0x0014_4df0,
-                fake_set_game_mode,
-                prev_cell(fake_set_game_mode),
-            );
-            hook(0x0014_4d98, fake_set_num_ai, prev_cell(fake_set_num_ai));
-            hook(0x0014_51e8, fake_set_event, prev_cell(fake_set_event));
-            hook(
-                0x0014_4b20,
-                fake_set_track_strings,
-                prev_cell(fake_set_track_strings),
-            );
-            hook(
-                0x0014_5c38,
-                fake_get_first_time_wc,
-                prev_cell(fake_get_first_time_wc),
-            );
-            hook(
-                0x0014_5cb0,
-                fake_set_first_time_wc,
-                prev_cell(fake_set_first_time_wc),
-            );
-            hook(
-                0x0014_5dd0,
-                fake_set_char_profile_flag,
-                prev_cell(fake_set_char_profile_flag),
-            );
-            hook(
-                0x0014_7448,
-                fake_set_character_by_slot,
-                prev_cell(fake_set_character_by_slot),
-            );
-            hook(
-                0x0014_7488,
-                fake_get_character,
-                prev_cell(fake_get_character),
-            );
-            hook(
-                0x0014_7658,
-                fake_set_control_map,
-                prev_cell(fake_set_control_map),
-            );
-            hook(0x0017_a028, fake_next_enabled, prev_cell(fake_next_enabled));
-            hook(0x0017_a0b8, fake_prev_enabled, prev_cell(fake_prev_enabled));
-            hook(
-                0x0017_a158,
-                fake_dispatch_item_op,
-                prev_cell(fake_dispatch_item_op),
-            );
-            hook(0x0017_a220, fake_find_next, prev_cell(fake_find_next));
-            hook(0x0017_a2c8, fake_find_prev, prev_cell(fake_find_prev));
-            hook(
-                0x0017_ac98,
-                fake_select_background,
-                prev_cell(fake_select_background),
-            );
-            hook(
-                0x0017_d008,
-                fake_debug_set_game_mode,
-                prev_cell(fake_debug_set_game_mode),
-            );
-            hook(
-                0x0017_d1b8,
-                fake_dispatch_action,
-                prev_cell(fake_dispatch_action),
-            );
-            hook(
-                0x0028_9520,
-                fake_load_playlist,
-                prev_cell(fake_load_playlist),
-            );
-            hook(
-                0x0028_b180,
-                fake_audio_get_instance,
-                prev_cell(fake_audio_get_instance),
-            );
-            hook(0x0025_6088, fake_load_net_gui, prev_cell(fake_load_net_gui));
-            hook(0x0025_60b0, fake_dnasauth_run, prev_cell(fake_dnasauth_run));
-            hook(0x0025_5f50, fake_comm_connect, prev_cell(fake_comm_connect));
-            hook(0x0025_5a20, fake_comm_update, prev_cell(fake_comm_update));
-            hook(
-                0x0025_5fa0,
-                fake_comm_disconnect,
-                prev_cell(fake_comm_disconnect),
-            );
-            hook(
-                0x003e_5928,
-                fake_timer_service,
-                prev_cell(fake_timer_service),
-            );
-            hook(0x003e_52b0, fake_yield_ticks, prev_cell(fake_yield_ticks));
+            hook(0x0032_0c48, fake_eval_bool);
+            hook(0x0017_d0a8, fake_start_multiplayer);
+            hook(0x0031_7d70, fake_mem_alloc);
+            hook(0x0023_2738, fake_prefe_ctor);
+            hook(0x0023_2720, fake_pregame_ctor);
+            hook(0x0031_6ef8, fake_set_next_state);
+            hook(0x0032_0bf0, fake_eval_float);
+            hook(0x0014_dd58, fake_get_interface);
+            hook(0x0014_dc80, fake_get_instance);
+            hook(0x0014_4df0, fake_set_game_mode);
+            hook(0x0014_4d98, fake_set_num_ai);
+            hook(0x0014_51e8, fake_set_event);
+            hook(0x0014_4b20, fake_set_track_strings);
+            hook(0x0014_5c38, fake_get_first_time_wc);
+            hook(0x0014_5cb0, fake_set_first_time_wc);
+            hook(0x0014_5dd0, fake_set_char_profile_flag);
+            hook(0x0014_7448, fake_set_character_by_slot);
+            hook(0x0014_7488, fake_get_character);
+            hook(0x0014_7658, fake_set_control_map);
+            hook(0x0017_a028, fake_next_enabled);
+            hook(0x0017_a0b8, fake_prev_enabled);
+            hook(0x0017_a158, fake_dispatch_item_op);
+            hook(0x0017_a220, fake_find_next);
+            hook(0x0017_a2c8, fake_find_prev);
+            hook(0x0017_ac98, fake_select_background);
+            hook(0x0017_d008, fake_debug_set_game_mode);
+            hook(0x0017_d1b8, fake_dispatch_action);
+            hook(0x0028_9520, fake_load_playlist);
+            hook(0x0028_b180, fake_audio_get_instance);
+            hook(0x0025_6088, fake_load_net_gui);
+            hook(0x0025_60b0, fake_dnasauth_run);
+            hook(0x0025_5f50, fake_comm_connect);
+            hook(0x0025_5a20, fake_comm_update);
+            hook(0x0025_5fa0, fake_comm_disconnect);
+            hook(0x003e_5928, fake_timer_service);
+            hook(0x003e_52b0, fake_yield_ticks);
         });
         c.bus.write32(GATE, MAGIC);
     }

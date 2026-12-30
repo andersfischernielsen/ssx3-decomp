@@ -17,7 +17,7 @@
 //! the dropped-argument audit). Kernel services: none (all calls are game functions).
 
 use crate::abi::{arg, arg64, ret, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall, gvcall};
+use crate::call::{JOB_RA, Unwound, call_ptr, gvcall};
 use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -34,26 +34,9 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const C_AUDIO_INTERFACE_GET_AI: u32 = 0x0028_b1d8;
-const SSX_AUDIO_WIPEOUT_SLIDE_END: u32 = 0x0029_6e20;
-const SSX_AUDIO_WIPEOUT_TUMBLE_END: u32 = 0x0029_7438;
-const SSX_AUDIO_END_UBER_SPIN: u32 = 0x0029_b3c0;
-const C_MUSIC_SYS_IS_OVERLAY_ARMED: u32 = 0x002b_46e8;
-const C_MUSIC_SYS_CLEAR_OVERLAY_ARMED: u32 = 0x002b_4708;
-const C_MUSIC_SYS_START_OVERLAY: u32 = 0x002b_4620;
-const C_MUSIC_SYS_GET_SONG_TAG: u32 = 0x002b_49e0;
-const SSX_AUDIO_IS_MUSIC_RADIO_MODE: u32 = 0x0028_d960;
 const C_MONITOR_MONITOR_DESTROY_ALL1: u32 = 0x002a_dde0;
-const SSX_AUDIO_SET_LAST_MUSIC_STATE: u32 = 0x0028_def0;
-const SSX_AUDIO_PICK_RANDOM_SONG: u32 = 0x0028_d488;
-const SSX_AUDIO_START_LOCATION_MUSIC: u32 = 0x0028_cf98;
-const C_BE_GET_BE: u32 = 0x0014_dc80;
 const C_BE_GET_INTERFACE: u32 = 0x0014_dd58;
 const C_BE_MISSION_INTERFACE_GET_AUDIO_TYPE: u32 = 0x0015_47a0;
-const MEMSET: u32 = 0x0041_6210;
-const SSX_AUDIO_GET_CURR_APPLIED_VOLUME_PTR: u32 = 0x0028_7968;
-const SSX_AUDIO_GET_CLOSEST_CAMERA: u32 = 0x0028_8a20;
-const C_BANK_SYS_SFX_END: u32 = 0x0029_06b8;
 
 // --- Guest state and offsets. ------------------------------------------------------------------
 
@@ -171,7 +154,7 @@ fn push_anim_voice(c: &mut Cpu, sys: u32, monitor: u32, sample: u32) -> R<(u32, 
     let slot = queue
         .wrapping_add(count.wrapping_shl(3))
         .wrapping_add(Q_SLOTS);
-    let _ = c.lend_at(&[slot], |c| gcall(c, MEMSET, [slot, 0, 8]))?;
+    let _ = c.lend_at(&[slot], |c| ssx3_game_libc::mem::call_memset(c, slot, 0, 8))?;
     // Default parameters (all zero except the 0x70 entry, 0x78 and 0x7c).
     push_table(c, monitor, |a| a.opts_ptr, 2, 0, 0);
     push_table(c, monitor, |a| a.opts_viewport, 2, 0, 0);
@@ -256,7 +239,7 @@ fn play_anim_event_voice(c: &mut Cpu, sys: u32, rider: u32, sample: u32) -> R<()
     let (record_ptr, volume_byte) = push_anim_voice(c, sys, monitor, sample)?;
     c.sb(record_ptr, volume_byte as u64);
     let holder = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
-    let _ = gcall(c, SSX_AUDIO_GET_CURR_APPLIED_VOLUME_PTR, [sys, 5, 0])?;
+    let _ = crate::audio_update::call_get_channel_gain_ptr(c, sys, 5, 0)?;
     let gain = c.g[V0][0] as u32;
     let root = vbase(c, holder);
     let count = bm(c, root, |a| a.opts_inst as u32);
@@ -267,13 +250,13 @@ fn play_anim_event_voice(c: &mut Cpu, sys: u32, rider: u32, sample: u32) -> R<()
     let count2 = bm(c, root2, |a| a.opts_inst as u32);
     set_position(c, root2, count2, rider.wrapping_add(RIDER_SOURCE));
     let holder3 = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
-    let _ = gcall(c, SSX_AUDIO_GET_CLOSEST_CAMERA, [sys, rider])?;
+    let _ = crate::ssxaudio_3::call_ssx_audio_system_get_rider_listener_index(c, sys, rider)?;
     let listener = c.g[V0][0] as u32;
     let root3 = vbase(c, holder3);
     let count3 = bm(c, root3, |a| a.opts_inst as u32);
     let listeners = bm(c, root3, |a| a.opts_viewport);
     wr32(c, listeners.wrapping_add(count3.wrapping_shl(2)), listener);
-    let _ = gcall(c, C_BANK_SYS_SFX_END, [sys])?;
+    let _ = crate::soundsys_15::call_audio_play_pushed_sound(c, sys)?;
     Ok(())
 }
 
@@ -313,25 +296,25 @@ pub fn ssx_audio_system_on_mission_end(c: &mut Cpu, sys: u32, mission: u64) -> R
     let bank = sys.wrapping_add(AUDIO_SYS_ROOT_HOLDER);
     with_audio(c, sys, |a| a.big_challenge_starting = 0);
 
-    let _ = gcall(c, C_AUDIO_INTERFACE_GET_AI, [])?;
+    let _ = crate::audio_update::call_get_race_man(c)?;
     let ai = c.g[V0][0] as u32;
     let rider = c.read_object::<Ai, _>(ai, |a| a.riders[0]);
-    let _ = gcall(c, SSX_AUDIO_WIPEOUT_SLIDE_END, [sys, rider])?;
+    let _ = crate::soundsys_14::call_ssx_audio_system_stop_wipeout_loop(c, rider)?;
 
-    let _ = gcall(c, C_AUDIO_INTERFACE_GET_AI, [])?;
+    let _ = crate::audio_update::call_get_race_man(c)?;
     let ai = c.g[V0][0] as u32;
     let rider = c.read_object::<Ai, _>(ai, |a| a.riders[0]);
-    let _ = gcall(c, SSX_AUDIO_WIPEOUT_TUMBLE_END, [sys, rider])?;
+    let _ = crate::soundsys_14::call_ssx_audio_system_stop_wipeout_loop_2(c, rider)?;
 
-    let _ = gcall(c, SSX_AUDIO_END_UBER_SPIN, [sys, 0])?;
+    let _ = crate::rider_events::call_stop_trick_meter_sound(c, sys, 0)?;
 
-    let _ = gcall(c, C_MUSIC_SYS_IS_OVERLAY_ARMED, [bank])?;
+    let _ = crate::bankmonitor_3::call_music_player_are_loops_active(c, bank)?;
     if c.g[V0][0] != 0 {
-        let _ = gcall(c, SSX_AUDIO_IS_MUSIC_RADIO_MODE, [sys])?;
+        let _ = crate::bankmanager::call_ssx_audio_system_is_game_music_enabled(c, sys)?;
         if c.g[V0][0] != 0 {
             let _ = gvcall(c, bank, AUDIO_SYS_MUSIC_VTABLE_OFF, 3, &[8])?;
         }
-        let _ = gcall(c, C_MUSIC_SYS_CLEAR_OVERLAY_ARMED, [bank])?;
+        let _ = crate::bankmanager_2::call_music_player_clear_loops_active(c, bank)?;
     }
 
     let radio_mode = read_audio(c, sys, |a| a.radio_mode_id) as u32;
@@ -339,7 +322,7 @@ pub fn ssx_audio_system_on_mission_end(c: &mut Cpu, sys: u32, mission: u64) -> R
         return Ok(());
     }
 
-    let tag = gcall(c, C_MUSIC_SYS_GET_SONG_TAG, [bank])?;
+    let tag = crate::bankmonitor_3::call_music_player_get_song_tag(c, bank)?;
     if tag.wrapping_sub(1) < 3 {
         for cb in [
             CB_POST_MUSIC_REQUEST,
@@ -351,17 +334,14 @@ pub fn ssx_audio_system_on_mission_end(c: &mut Cpu, sys: u32, mission: u64) -> R
             let monitor = root.wrapping_add(MON_QUEUE);
             let _ = call_wide(c, C_MONITOR_MONITOR_DESTROY_ALL1, &[sx(monitor), cb])?;
         }
-        let _ = gcall(c, SSX_AUDIO_SET_LAST_MUSIC_STATE, [sys, 18])?;
-        let _ = gcall(c, SSX_AUDIO_PICK_RANDOM_SONG, [sys])?;
-        let _ = gcall(
-            c,
-            SSX_AUDIO_START_LOCATION_MUSIC,
-            [sys, 0, 0, 0xffff_ffff, 0],
-        )?;
+        let _ = crate::bankmanager::call_ssx_audio_system_set_music_state(c, sys, 18)?;
+        let _ = crate::bankmanager_4::call_ssx_audio_system_select_random_song(c, sys)?;
+        let _ =
+            crate::bankmanager_4::call_ssx_audio_system_play_music(c, sys, 0, 0, 0xffff_ffff, 0)?;
         return Ok(());
     }
 
-    let _ = gcall(c, C_BE_GET_BE, [])?;
+    let _ = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
     let be_reg = c.g[V0][0];
     let iface_reg = call_wide(c, C_BE_GET_INTERFACE, &[be_reg, 10])?;
     let kind_reg = call_wide(
@@ -380,12 +360,12 @@ pub fn ssx_audio_system_on_mission_end(c: &mut Cpu, sys: u32, mission: u64) -> R
             _ => 0xffff_ffff,
         };
     }
-    let _ = gcall(c, C_MUSIC_SYS_START_OVERLAY, [bank])?;
+    let _ = crate::bankmonitor_15::call_music_player_attach_loop_bank(c, bank)?;
     if c.g[V0][0] != 0 {
         let _ = gvcall(c, bank, AUDIO_SYS_MUSIC_VTABLE_OFF, 4, &[track])?;
         with_audio(c, sys, |a| a.in_big_challenge = 1);
     }
-    let _ = gcall(c, C_MUSIC_SYS_CLEAR_OVERLAY_ARMED, [bank])?;
+    let _ = crate::bankmanager_2::call_music_player_clear_loops_active(c, bank)?;
     Ok(())
 }
 
@@ -423,6 +403,42 @@ fn a_ssx_audio_system_on_mission_end(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// SSXAudioSystem_OnMissionEnd called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ssx_audio_system_on_mission_end(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0029d6e0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ssx_audio_system_on_mission_end)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, ssx3_ee_rt::cpu::sx(x1), 0, 0, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = ssx_audio_system_on_mission_end(c, x0, ssx3_ee_rt::cpu::sx(x1));
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0029_bcf8,
@@ -451,7 +467,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, T0, V0};
@@ -539,7 +555,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
@@ -549,9 +565,7 @@ mod tests {
                 ONCE.call_once(|| {
                     $(hook(
                         ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
-                        $name,
-                        prev_cell($name),
-                    );)*
+                        $name);)*
                 });
                 c.bus.write32(GATE, MAGIC);
             }

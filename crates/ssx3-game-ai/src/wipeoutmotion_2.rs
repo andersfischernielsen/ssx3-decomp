@@ -225,8 +225,9 @@ pub fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 /// `+0x2e0` are cleared.
 pub fn enter(c: &mut Cpu, state: u32, launched: u32) -> R<()> {
     if rd32(c, state + WS_TREE) == 0 {
-        let memory = gcall(c, MEM_ALLOC_NAMED, [TREE_SIZE, TREE_NAME, 0, 0])?;
-        let tree = gcall(c, TREE_CTOR, [memory])?;
+        let memory =
+            ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, TREE_SIZE, TREE_NAME, 0, 0)?;
+        let tree = ssx3_game_intersect::sphere_tree::call_rider_sphere_tree_ctor(c, memory)?;
         wr32(c, state + WS_TREE, tree);
     }
     let rider = vbase(c, state + WS_RIDER);
@@ -237,10 +238,12 @@ pub fn enter(c: &mut Cpu, state: u32, launched: u32) -> R<()> {
         with_wipeout_motion(c, state, |s| s.wipeout_motion_state = 1);
         c.f[12] = lit(c, LIT_LAUNCH_SPEED).0;
         let predictor = read_rider(c, rider, |r| r.air_predictor);
-        gcall(
+        crate::airpredictor::call_air_predictor_prime(
             c,
-            AIR_PRIME,
-            [predictor, rider + R_POSITION, rider + R_VELOCITY],
+            predictor,
+            rider + R_POSITION,
+            rider + R_VELOCITY,
+            c.f[12],
         )?;
     } else {
         // `vel -= up * dot(vel, up)`.
@@ -283,10 +286,12 @@ pub fn set_velocity(c: &mut Cpu, state: u32, vel: u32, ang: u32) -> R<()> {
         let rider = vbase(c, state + WS_RIDER);
         c.f[12] = lit(c, LIT_THROW_SPEED).0;
         let predictor = read_rider(c, rider, |r| r.air_predictor);
-        gcall(
+        crate::airpredictor::call_air_predictor_prime(
             c,
-            AIR_PRIME,
-            [predictor, rider + R_POSITION, rider + R_VELOCITY],
+            predictor,
+            rider + R_POSITION,
+            rider + R_VELOCITY,
+            c.f[12],
         )?;
         with_wipeout_motion(c, state, |s| s.force_natural_air = 0);
     } else {
@@ -325,11 +330,12 @@ pub fn update_air(c: &mut Cpu, state: u32) -> R<()> {
         (FpuF32::from_f32(r.time_scale), r.air_predictor)
     });
     let dt = rate * tick;
-    c.f[12] = dt.0;
-    gcall(
+    crate::airpredictor::call_air_predictor_update(
         c,
-        AIR_UPDATE,
-        [predictor, rider + R_POSITION, rider + R_VELOCITY],
+        predictor,
+        rider + R_POSITION,
+        rider + R_VELOCITY,
+        dt.0,
     )?;
 
     let rider = vbase(c, state + WS_RIDER);
@@ -357,10 +363,13 @@ pub fn update_air(c: &mut Cpu, state: u32) -> R<()> {
         let turn = lit(c, LIT_TURN_RATE);
         c.f[13] = (rate * turn).0;
         let predictor = read_rider(c, rider, |r| r.air_predictor);
-        gcall(
+        crate::rider_14::call_rider_update_orientation(
             c,
-            UPDATE_ORIENTATION,
-            [rider, predictor + 0x20, predictor + 0x10],
+            rider,
+            predictor + 0x20,
+            predictor + 0x10,
+            c.f[12],
+            c.f[13],
         )?;
     }
 
@@ -370,7 +379,7 @@ pub fn update_air(c: &mut Cpu, state: u32) -> R<()> {
         s.rider_ang_velocity = floats(vscale(lanes(s.rider_ang_velocity), vu(decay)));
     });
     let rider = vbase(c, state + WS_RIDER);
-    gcall(c, BUILD_WORLD_MATRIX, [rider])?;
+    crate::rider_orientation::call_rider_build_world_matrix(c, rider)?;
     Ok(())
 }
 
@@ -435,19 +444,21 @@ const TB_LENT: u32 = 0x3c0;
 fn thrown_board(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
     let hit = buf + TB_HIT;
     let query = buf + TB_QUERY;
-    c.lend_at(&[state], |c| gcall(c, BUILD_SPHERES, [state]))?;
+    c.lend_at(&[state], |c| {
+        crate::wipeoutmotion::call_build_board_spheres(c, state)
+    })?;
     let tree = rd32(c, state + WS_TREE);
-    gcall(c, HULL_CTOR, [query, tree, 1])?;
+    ssx3_game_intersect::riderspheretree_3::call_coll_hull_ctor(c, query, tree, 1)?;
     copyq(c, query + Q_BOX_B, state + WS_BOX_A);
     copyq(c, query + Q_BOX_A, state + WS_BOX_B);
     let gp = c.g[GP][0] as u32;
     let app = rd32(c, gp.wrapping_sub(GP_APP));
     let game = rd32(c, app + APP_GAME);
     let nash = c.read_object::<GameModule, _>(game, |g| g.nash);
-    gcall(c, FIND_CLOSEST, [nash, query, hit, 0])?;
+    ssx3_game_intersect::worldsphtree_10::call_nash_find_closest_contact(c, nash, query, hit, 0)?;
     let depth = FpuF32(c.f[0]);
     if depth.lt(FpuF32::ZERO) {
-        gcall(c, HULL_DTOR, [query, 2])?;
+        ssx3_game_intersect::riderspheretree_3::call_coll_hull_dtor(c, query, 2)?;
         return Ok(());
     }
 
@@ -463,7 +474,7 @@ fn thrown_board(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
     // The translation reads the push through a pointer; the box corners take it as it is after.
     let push = lend(c, 0x10, |c, at| {
         wrq(c, at, push);
-        gcall(c, TREE_TRANSLATE, [tree, at])?;
+        ssx3_game_intersect::riderspheretree_7::call_rider_sphere_tree_translate(c, tree, at)?;
         Ok::<_, Unwound>(rdq(c, at))
     })?;
     for at in [WS_BOX_A, WS_BOX_B] {
@@ -498,7 +509,7 @@ fn thrown_board(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
             s.board_ang_velocity = floats(zero);
         });
     }
-    gcall(c, HULL_DTOR, [query, 2])?;
+    ssx3_game_intersect::riderspheretree_3::call_coll_hull_dtor(c, query, 2)?;
     Ok(())
 }
 
@@ -556,12 +567,12 @@ fn bounce_board(c: &mut Cpu, state: u32, hit: u32, v: FpuF32) -> R<()> {
         return Ok(());
     }
     c.f[12] = lit(c, LIT_PITCH_LO).0;
-    c.f[13] = lit(c, LIT_PITCH_HI).0;
-    gcall(c, RAND_RANGE, [0u32; 0])?;
+    let arg4 = lit(c, LIT_PITCH_HI).0;
+    ssx3_game_bx::bxrandom::call_rand_float_range(c, c.f[12], arg4)?;
     let pitch = FpuF32(c.f[0]);
     c.f[13] = lit(c, LIT_YAW_HI).0;
-    c.f[12] = lit(c, LIT_YAW_LO).0;
-    gcall(c, RAND_RANGE, [0u32; 0])?;
+    let arg3 = lit(c, LIT_YAW_LO).0;
+    ssx3_game_bx::bxrandom::call_rand_float_range(c, arg3, c.f[13])?;
     let yaw = FpuF32(c.f[0]);
     let sin_cos = |c: &mut Cpu, angle: FpuF32| -> R<(FpuF32, FpuF32)> {
         c.f[12] = angle.0;
@@ -572,9 +583,7 @@ fn bounce_board(c: &mut Cpu, state: u32, hit: u32, v: FpuF32) -> R<()> {
     };
     let (sin_pitch, cos_pitch) = sin_cos(c, pitch)?;
     let (sin_yaw, cos_yaw) = sin_cos(c, yaw)?;
-    c.f[12] = 0x4234_0000;
-    c.f[13] = 0x4334_0000;
-    gcall(c, RAND_RANGE, [0u32; 0])?;
+    ssx3_game_bx::bxrandom::call_rand_float_range(c, 0x4234_0000, 0x4334_0000)?;
     let deg = FpuF32(c.f[0]);
     let x = cos_pitch * sin_yaw;
     let y = cos_pitch * cos_yaw;
@@ -594,6 +603,41 @@ fn a_post_update_root_pose(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// RiderWipeoutState_SetVelocity called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_set_velocity(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00136de0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_set_velocity)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = set_velocity(c, x0, x1, x2);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0013_7750, a_update_air, "RiderWipeoutState_UpdateAir"),
     (0x0013_8ad8, a_save_state, "RiderWipeoutState_SaveState"),
@@ -609,7 +653,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::difftest::Portable as _;
@@ -791,7 +835,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
@@ -800,7 +844,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

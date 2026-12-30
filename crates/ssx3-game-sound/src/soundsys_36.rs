@@ -21,7 +21,7 @@
 //! them, and `v0` leftovers of void functions. Kernel services: none.
 
 use crate::abi::{arg, arg64, ret, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::back_edge_unwinds;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -56,20 +56,6 @@ const GET_RIDER_VOICE_MASK: u32 = 0x002a_1d48;
 const GET_FINISH_SPEECH_MASK: u32 = 0x002a_1e68;
 const SPCH_MAKE_ID: u32 = 0x003d_8008;
 const BANK_MONITOR_ADD_TIMER: u32 = 0x002a_dca0;
-
-const EA_MEM_FREE: u32 = 0x0031_7e98;
-const SNDMIDI_SHUTDOWN: u32 = 0x003b_9880;
-const MIDI_BANKS_BASE_DTOR: u32 = 0x0028_fea0;
-const SND_BANK_MAN_DTOR: u32 = 0x0028_bb10;
-const SOUND_MANAGER_REF_DTOR: u32 = 0x002a_dee8;
-const BUILTIN_DELETE: u32 = 0x0031_7e50;
-
-const MIDI_BANKS_PUSH_PLAY_PARAMS: u32 = 0x002a_8450;
-const MIDI_BANKS_PLAY: u32 = 0x002a_86b8;
-
-const FREE_SPU_BLOCK: u32 = 0x002a_92f8;
-
-const LIBC_MEMSET: u32 = 0x0041_6210;
 
 // --- Guest state and offsets. ------------------------------------------------------------------
 
@@ -517,20 +503,20 @@ pub fn midi_banks_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
         }
         let banks = read_audio(c, this, |a| a.midi_banks);
         if banks != 0 {
-            gcall(c, EA_MEM_FREE, [banks])?;
+            ssx3_game_mem::delete::call_ea_mem_free_a(c, banks)?;
         }
         wr32(c, gp(c, GP_MIDI_SYS), 0);
-        gcall(c, SNDMIDI_SHUTDOWN, [])?;
-        gcall(c, MIDI_BANKS_BASE_DTOR, [this, 0])?;
+        ssx3_game_sys::snd_util::call_midi_shutdown(c)?;
+        crate::soundsys::call_midi_banks_base_dtor(c, this, 0)?;
         if flags & 2 != 0 {
             let owner = audio_vbase(c, this, SsxAudio::BANK_SYS_VBASE);
-            gcall(c, SND_BANK_MAN_DTOR, [owner, 0])?;
+            crate::bankmanager_5::call_snd_bank_man_dtor(c, owner, 0)?;
             let owner2 = audio_vbase(c, this, SsxAudio::BANK_SYS_VBASE);
             let sub = vbase(c, owner2.wrapping_add(MB_OWNER_MONITOR));
-            gcall(c, SOUND_MANAGER_REF_DTOR, [sub, 0])?;
+            crate::streamsys::call_sound_manager_ref_dtor(c, sub, 0)?;
         }
         if flags & 1 != 0 {
-            gcall(c, BUILTIN_DELETE, [this])?;
+            ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
         }
         Ok(())
     })
@@ -546,7 +532,7 @@ pub fn midibanks_play_timer_callback(c: &mut Cpu, obj: u32) -> R<u32> {
     let mgr = rd32(c, gp(c, GP_MIDI_SYS));
     let a1 = obj_word(c, obj, OBC_PARAM_A);
     let a2 = obj_word(c, obj, OBC_PARAM_B);
-    gcall(c, MIDI_BANKS_PUSH_PLAY_PARAMS, [mgr, a1, a2])?;
+    crate::soundsys_8::call_midi_banks_push_play_params(c, mgr, a1, a2)?;
 
     let mgr2 = rd32(c, gp(c, GP_MIDI_SYS));
     let v_obj18 = obj_word(c, obj, OBC_PTR);
@@ -600,7 +586,7 @@ pub fn midibanks_play_timer_callback(c: &mut Cpu, obj: u32) -> R<u32> {
     }
     c.sb(params_addr, volume as u64);
     let mgr4 = rd32(c, gp(c, GP_MIDI_SYS));
-    gcall(c, MIDI_BANKS_PLAY, [mgr4])?;
+    crate::soundsys_35::call_midi_banks_play(c, mgr4)?;
     Ok(1)
 }
 
@@ -617,7 +603,7 @@ pub fn ps2_sound_manager_release_spu_block(c: &mut Cpu, this: u32, block: u32) -
     let e4 = sx(node_get(c, this, entry, SPU_ENTRY_WORD4));
     let boundary = boundary_word(c, this);
     if e4 == boundary {
-        gcall(c, FREE_SPU_BLOCK, [this, entry, 0x18])?;
+        crate::soundsys_8::call_ps2_sound_manager_free_spu_block(c, this, entry)?;
         let head = free_head(c, this);
         if head < 0 {
             return Ok(());
@@ -632,7 +618,7 @@ pub fn ps2_sound_manager_release_spu_block(c: &mut Cpu, this: u32, block: u32) -
             }
             let next = node_get(c, this, cur, SPU_ENTRY_NEXT);
             set_free_head(c, this, next);
-            gcall(c, FREE_SPU_BLOCK, [this, cur, 0x18])?;
+            crate::soundsys_8::call_ps2_sound_manager_free_spu_block(c, this, cur)?;
             let head2 = free_head(c, this);
             let next_scaled = (head2 as u32).wrapping_mul(SPU_ENTRY_STRIDE);
             if head2 < 0 {
@@ -752,10 +738,8 @@ fn push_play_record(c: &mut Cpu, monitor: u32) -> R<()> {
     let slot = queue
         .wrapping_add(count.wrapping_shl(3))
         .wrapping_add(Q_SLOTS);
-    let records = bm(c, monitor, |a| a.opts_current);
-    c.lend_at(&[slot], |c| {
-        gcall(c, LIBC_MEMSET, [slot, 0, 8, t38_entry, records, 0x18])
-    })?;
+    let _records = bm(c, monitor, |a| a.opts_current);
+    c.lend_at(&[slot], |c| ssx3_game_libc::mem::call_memset(c, slot, 0, 8))?;
 
     store_param(c, monitor, |a| a.opts_ptr, 2, 0, 0);
     store_param(c, monitor, |a| a.opts_viewport, 2, 0, 0);
@@ -862,6 +846,68 @@ fn a_audio_push_params_bank(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// SSXAudioSystem_PASay20C4 called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ssx_audio_system_pa_say20_c4(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002a34d0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ssx_audio_system_pa_say20_c4)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            ssx3_ee_rt::cpu::sx(x2),
+            ssx3_ee_rt::cpu::sx(x3),
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        if c.pc != PA_SAY_ENTRY {
+            let pc = c.pc;
+            c.jump_out(pc, PA_SAY_ENTRY, PA_SAY_END);
+            return;
+        }
+        let ra = c.g[RA][0];
+        let r = ssx_audio_system_pa_say20_c4(
+            c,
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            ssx3_ee_rt::cpu::sx(x2),
+            ssx3_ee_rt::cpu::sx(x3),
+        );
+        if let Ok(v) = r {
+            c.g[V0][0] = v;
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x002a_34d0,
@@ -901,7 +947,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_words};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2, T3, V0};
@@ -1033,7 +1079,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
@@ -1042,7 +1088,7 @@ mod tests {
             fn arm(c: &mut Cpu) {
                 static ARMED: std::sync::Once = std::sync::Once::new();
                 ARMED.call_once(|| {
-                    $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                    $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 });
                 c.bus.write32(GATE, MAGIC);
             }

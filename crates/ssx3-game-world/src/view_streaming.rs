@@ -11,6 +11,35 @@ use ssx3_game_base::section_cache::{
     FILE_SECTION_SIZE, MAX_SECTIONS, Streamer, section_state, section_state_address, streamer_mut,
 };
 
+/// cWorldCache_StreamerGetSectionCount called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_section_count(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003a9800;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_section_count)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let count = section_count(c, x0);
+        set_ret(c, count);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x003a_9800,
@@ -106,7 +135,7 @@ fn a_update_view(c: &mut Cpu) {
 mod tests {
     use super::*;
     use crate::difftest::GAME_GP;
-    use crate::difftest::fakes::{fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{fall_back, hook};
     use crate::difftest::{adopt_stale, maybe_stale};
     use ssx3_game_base::journaled;
     use ssx3_game_base::object_calls::testing::*;
@@ -132,7 +161,7 @@ mod tests {
     /// of small ones, so the view and its flag are kept in memory.
     fn node(c: &mut Cpu) {
         if !gated(c, GATE) {
-            return fall_back(c, prev_cell(node));
+            return fall_back(c);
         }
         let n = c.bus.read32(WALKS);
         put(c, WALKS, n + 1);
@@ -148,7 +177,7 @@ mod tests {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             let slot = 0x003a_a028;
-            hook(slot, node, prev_cell(node));
+            hook(slot, node);
         });
     }
 

@@ -141,7 +141,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
-    use fakes::{fall_back, hook, prev_cell};
+    use fakes::{fall_back, hook};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
 
     const GATE: u32 = DATA + 0x3f088;
@@ -275,7 +275,7 @@ mod tests {
         ($fake:ident, $target:expr, $old:path) => {
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($fake));
+                    return fall_back(c);
                 }
                 node_callback(c, $target);
             }
@@ -316,7 +316,7 @@ mod tests {
         ($fake:ident, $target:expr, $old:path) => {
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($fake));
+                    return fall_back(c);
                 }
                 input_callback(c, $target);
             }
@@ -380,9 +380,9 @@ mod tests {
         c.bus.write32(UNWIND_PC, 0);
         c.bus.write32(REPEAT, 0);
         c.bus.write64(FIRST_RESULT, 0);
-        hook(0x0039_7788, node_flat, prev_cell(node_flat));
-        hook(0x003a_51a0, group_flat, prev_cell(group_flat));
-        hook(0x0039_bd38, pair_flat, prev_cell(pair_flat));
+        hook(0x0039_7788, node_flat);
+        hook(0x003a_51a0, group_flat);
+        hook(0x0039_bd38, pair_flat);
         // The real tables' traverseFlat slots, as the ELF has them (the synthetic image
         // does not); the nodes below use the fixture's own tables.
         for (table, target) in [
@@ -428,20 +428,16 @@ mod tests {
         for &(table, target) in INPUT_INTERFACES {
             slot(c, table, INPUT_SLOT, 0, target);
         }
-        for (slot, fake, prev) in [
-            (
-                0x003a_4bd8,
-                object_input as GuestFn,
-                prev_cell(object_input),
-            ),
-            (0x003a_13e0, scroll_input, prev_cell(scroll_input)),
-            (0x0039_dfe8, slider_input, prev_cell(slider_input)),
-            (0x0039_9970, list_box_input, prev_cell(list_box_input)),
-            (0x0039_bed8, pair_input, prev_cell(pair_input)),
-            (0x0039_b000, menu_input, prev_cell(menu_input)),
-            (0x0039_8798, group_input, prev_cell(group_input)),
+        for (slot, fake) in [
+            (0x003a_4bd8, object_input as GuestFn),
+            (0x003a_13e0, scroll_input),
+            (0x0039_dfe8, slider_input),
+            (0x0039_9970, list_box_input),
+            (0x0039_bed8, pair_input),
+            (0x0039_b000, menu_input),
+            (0x0039_8798, group_input),
         ] {
-            hook(slot, fake, prev);
+            hook(slot, fake);
         }
         let target = INPUT_TARGETS[seed as usize % INPUT_TARGETS.len()];
         let next_target = INPUT_TARGETS[(seed as usize + 1) % INPUT_TARGETS.len()];

@@ -33,7 +33,7 @@
 //! arrays are 16-byte aligned). `MenuSysItem_HandleInput` maps the key codes as the generated
 //! body does (the old Rust sent every code below zero to 4).
 
-use crate::abi::{arg, c_lt_s, div, ret, set_ret};
+use crate::abi::{arg, c_lt_s, div, farg, ret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
@@ -48,25 +48,6 @@ use ssx3_game_base::scratch::lend;
 type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ------------------------------------------------
-
-/// `cMenuItem::isActive` (`MenuSysItem_IsVisible`): the visible bit.
-const ITEM_IS_VISIBLE: u32 = 0x002c_a378;
-/// `cMenuItem::isLocked` (`MenuSysItem_IsDisabled`): the disabled bit.
-const ITEM_IS_DISABLED: u32 = 0x002c_a3b0;
-/// `cMenuSys::getKey` (`MenuSys_GetInputCode`).
-const SYS_GET_INPUT_CODE: u32 = 0x002c_c248;
-/// `cMenuItem::getKey` (`MenuSysItem_GetInputCode`).
-const ITEM_GET_INPUT_CODE: u32 = 0x002c_a3e8;
-/// `cMenu::checkFocus` (`MenuSysPage_ValidateSelection`).
-const PAGE_VALIDATE: u32 = 0x002c_aab0;
-/// `cMenu::nextFocus` (`MenuSysPage_SelectNext`).
-const PAGE_SELECT_NEXT: u32 = 0x002c_ab08;
-/// `cMenu::prevFocus` (`MenuSysPage_SelectPrev`).
-const PAGE_SELECT_PREV: u32 = 0x002c_abe0;
-/// `cMenu::getFocusItem` (`MenuSysPage_GetSelectedItem`).
-const PAGE_GET_SELECTED_ITEM: u32 = 0x002c_bf30;
-/// `operator delete`.
-const DELETE: u32 = 0x0031_7e50;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -172,7 +153,7 @@ fn deleting_dtor(c: &mut Cpu, this: u32, flags: u32, off: u32, vtable: u32) -> R
     let flag = flags & 1;
     wr32(c, this + off, vtable);
     if flag != 0 {
-        return gcall(c, DELETE, [this, flag]);
+        return ssx3_game_mem::delete::call_builtin_delete_a(c, this);
     }
     Ok(vtable)
 }
@@ -186,7 +167,7 @@ pub fn menu_sys_item_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<u32> {
 /// current key: Down is `MIR_NextItem` (3), Up `MIR_PrevItem` (4), Cancel (7) `MIR_ExitMenu` (2),
 /// Back (8) `MIR_PopMenu` (1), anything else `MIR_Null` (0).
 pub fn menu_sys_item_handle_input(c: &mut Cpu, item: u32) -> R<u32> {
-    let code = gcall(c, ITEM_GET_INPUT_CODE, [item])?;
+    let code = call_item_get_input_code(c, item)?;
     Ok(match code as i32 {
         1 => 3,
         0 => 4,
@@ -198,10 +179,10 @@ pub fn menu_sys_item_handle_input(c: &mut Cpu, item: u32) -> R<u32> {
 
 /// `int cMenuItem::canHaveFocus()` (0x2ca320, `MenuSysItem_IsSelectable`): active and not locked.
 pub fn menu_sys_item_is_selectable(c: &mut Cpu, item: u32) -> R<u32> {
-    if gcall(c, ITEM_IS_VISIBLE, [item])? == 0 {
+    if call_item_is_visible(c, item)? == 0 {
         return Ok(0);
     }
-    let locked = gcall(c, ITEM_IS_DISABLED, [item])?;
+    let locked = call_item_is_disabled(c, item)?;
     Ok((locked < 1) as u32)
 }
 
@@ -233,7 +214,7 @@ pub fn menu_sys_item_is_disabled(c: &mut Cpu, item: u32) -> u32 {
 pub fn menu_sys_item_get_input_code(c: &mut Cpu, item: u32) -> R<u32> {
     let page = rd32(c, item + IT_OWNER);
     let sys = rd32(c, page + PG_SYS);
-    gcall(c, SYS_GET_INPUT_CODE, [sys])
+    call_sys_get_input_code(c, sys)
 }
 
 // --- The page. ---------------------------------------------------------------------------------
@@ -263,7 +244,7 @@ pub fn menu_sys_page_validate_selection(c: &mut Cpu, page: u32) -> R<u32> {
     if can != 0 {
         return Ok(can);
     }
-    gcall(c, PAGE_SELECT_NEXT, [page])
+    call_page_select_next(c, page)
 }
 
 /// `void cMenu::nextFocus()` (0x2cab08, `MenuSysPage_SelectNext`): step the selection forward
@@ -321,17 +302,17 @@ pub fn menu_sys_page_select_prev(c: &mut Cpu, page: u32) -> R<u32> {
 /// item's input; `MIR_NextItem` (3) and `MIR_PrevItem` (4) move the focus and give 0, anything
 /// else is returned.
 pub fn menu_sys_page_handle_input(c: &mut Cpu, page: u32) -> R<u32> {
-    gcall(c, PAGE_VALIDATE, [page])?;
+    call_page_validate_selection(c, page)?;
     let sel = rd32(c, page + PG_SELECTED);
     let item = rd32(c, slot(page + PG_ITEMS, sel));
     let result = gvcall(c, item, IT_VTABLE, VT_INPUT, &[])?;
     match result {
         3 => {
-            gcall(c, PAGE_SELECT_NEXT, [page])?;
+            call_page_select_next(c, page)?;
             Ok(0)
         }
         4 => {
-            gcall(c, PAGE_SELECT_PREV, [page])?;
+            call_page_select_prev(c, page)?;
             Ok(0)
         }
         r => Ok(r),
@@ -512,7 +493,7 @@ pub fn menu_sys_group_item_measure(c: &mut Cpu, out: u32, this: u32) -> R<u32> {
             loop {
                 let item = rd32(c, this + GR_ITEMS + 4 * i);
                 let rect = this + GR_RECTS + 16 * i;
-                if gcall(c, ITEM_IS_VISIBLE, [item])? != 0 {
+                if call_item_is_visible(c, item)? != 0 {
                     let item = rd32(c, this + GR_ITEMS + 4 * i);
                     let vt = rd32(c, item + IT_VTABLE);
                     let delta = c.lh(vt + 8 * VT_MEASURE) as u32;
@@ -528,7 +509,7 @@ pub fn menu_sys_group_item_measure(c: &mut Cpu, out: u32, this: u32) -> R<u32> {
                         wr32(c, rect + 4 * k as u32, w);
                     }
                     let owner = rd32(c, this + GR_OWNER);
-                    let focus = gcall(c, PAGE_GET_SELECTED_ITEM, [owner])?;
+                    let focus = call_page_get_selected_item(c, owner)?;
                     let item = rd32(c, this + GR_ITEMS + 4 * i);
                     let shown = rd32(c, this + GR_CURRENT);
                     if this == focus || item == shown {
@@ -599,22 +580,10 @@ const BACK_VTABLE: u32 = 0x0048_6d90;
 /// The text an enum item with no matching value draws (`0x4866b8`).
 const ENUM_DEFAULT_TEXT: u32 = 0x0048_66b8;
 
-/// `cMenuItem::cMenuItem(this, id)`.
-const ITEM_CTOR: u32 = 0x002c_a258;
-/// `cMenuItem::input()`.
-const ITEM_HANDLE_INPUT: u32 = 0x002c_a2b0;
 /// `MenuSysItem_DrawRow(item, ctx, a2, a3, text)`.
 const ITEM_DRAW_ROW: u32 = 0x002c_a988;
 /// `MenuSysItem_MeasureRow(out, item, a2, a3, t0)`.
 const ITEM_MEASURE_ROW: u32 = 0x002c_a4c8;
-/// `cMenuSys::setActive`.
-const SYS_SET_ACTIVE: u32 = 0x002c_c0b8;
-/// `cMenuSys::pushMenu`.
-const SYS_PUSH_PAGE: u32 = 0x002c_c3b8;
-/// `cMenuSys::popMenu`.
-const SYS_POP_PAGE: u32 = 0x002c_c460;
-/// `cMenu::getFocusIndex` (`MenuSysPage_GetSelectedIndex`).
-const PAGE_GET_SELECTED_INDEX: u32 = 0x002c_bf08;
 /// `InputBinding_EvalFloat(pad, binding)`: the binding's value (the float result in `f0`).
 const INPUT_EVAL_FLOAT: u32 = 0x0032_0bf0;
 /// `cUsbKeyboard_GetKey(keyboard, 0, &key, &chr)`.
@@ -659,20 +628,20 @@ pub fn menu_sys_page_set_selection(c: &mut Cpu, page: u32, index: u32) -> R<()> 
     wr32(c, page + PG_SELECTED, index);
     let new = rd32(c, slot(page + PG_ITEMS, index));
     gvcall(c, new, IT_VTABLE, VT_GAIN_FOCUS, &[2, new])?;
-    gcall(c, PAGE_VALIDATE, [page])?;
+    call_page_validate_selection(c, page)?;
     Ok(())
 }
 
 /// `int cMenu::getFocusIndex()` (0x2cbf08, `MenuSysPage_GetSelectedIndex`): `checkFocus`, then
 /// the selection.
 pub fn menu_sys_page_get_selected_index(c: &mut Cpu, page: u32) -> R<u32> {
-    gcall(c, PAGE_VALIDATE, [page])?;
+    call_page_validate_selection(c, page)?;
     Ok(rd32(c, page + PG_SELECTED))
 }
 
 /// `cMenuItem* cMenu::getFocusItem()` (0x2cbf30, `MenuSysPage_GetSelectedItem`).
 pub fn menu_sys_page_get_selected_item(c: &mut Cpu, page: u32) -> R<u32> {
-    let index = gcall(c, PAGE_GET_SELECTED_INDEX, [page])?;
+    let index = call_page_get_selected_index(c, page)?;
     Ok(rd32(c, slot(page + PG_ITEMS, index)))
 }
 
@@ -689,7 +658,7 @@ pub fn menu_sys_page_on_activate(c: &mut Cpu, page: u32, sys: u32) -> R<()> {
     }
     let item = rd32(c, slot(page + PG_ITEMS, sel));
     gvcall(c, item, IT_VTABLE, VT_GAIN_FOCUS, &[2, item])?;
-    gcall(c, PAGE_VALIDATE, [page])?;
+    call_page_validate_selection(c, page)?;
     Ok(())
 }
 
@@ -708,7 +677,7 @@ pub fn menu_sys_page_on_deactivate(c: &mut Cpu, page: u32) -> R<()> {
 pub fn menu_sys_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     let flag = flags & 1;
     if flag != 0 {
-        gcall(c, DELETE, [this, flag])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -778,11 +747,11 @@ pub fn menu_sys_update(c: &mut Cpu, sys: u32) -> R<()> {
     let page = rd32(c, slot(sys + SY_MENUS, depth.wrapping_sub(1)));
     match gvcall(c, page, PG_VTABLE, PVT_INPUT, &[page])? {
         1 => {
-            gcall(c, SYS_POP_PAGE, [sys])?;
+            call_sys_pop_page(c, sys)?;
         }
         2 => {
             while rd32(c, sys + SY_DEPTH) != 0 {
-                gcall(c, SYS_POP_PAGE, [sys])?;
+                call_sys_pop_page(c, sys)?;
             }
         }
         _ => {}
@@ -820,7 +789,7 @@ pub fn menu_sys_push_page(c: &mut Cpu, sys: u32, page: u32) -> R<()> {
     let at = slot(sys + SY_MENUS, depth);
     let top = rd32(c, at);
     gvcall(c, top, PG_VTABLE, PVT_ACTIVATE, &[sys, at, top])?;
-    gcall(c, SYS_SET_ACTIVE, [sys, 1])?;
+    call_sys_set_active(c, sys, 1)?;
     Ok(())
 }
 
@@ -844,7 +813,7 @@ pub fn menu_sys_pop_page(c: &mut Cpu, sys: u32) -> R<()> {
             return Ok(());
         }
     }
-    gcall(c, SYS_SET_ACTIVE, [sys, 0])?;
+    call_sys_set_active(c, sys, 0)?;
     Ok(())
 }
 
@@ -852,8 +821,8 @@ pub fn menu_sys_pop_page(c: &mut Cpu, sys: u32) -> R<()> {
 /// `Some(r)` when the item is locked or the base handled the key (`r` is the base's result),
 /// `None` (the base's result is 0) to go on.
 fn item_input_prologue(c: &mut Cpu, item: u32) -> R<Option<u32>> {
-    let r = gcall(c, ITEM_HANDLE_INPUT, [item])?;
-    let locked = gcall(c, ITEM_IS_DISABLED, [item])?;
+    let r = call_item_handle_input(c, item)?;
+    let locked = call_item_is_disabled(c, item)?;
     if locked != 0 || r != 0 {
         return Ok(Some(r));
     }
@@ -869,14 +838,14 @@ pub fn menu_sys_bool_item_handle_input(c: &mut Cpu, item: u32) -> R<u32> {
     }
     let mut flip = false;
     if rd32(c, item + IT_F18) != 0 && rd32(c, item + IT_F1C) != 0 {
-        let key = gcall(c, ITEM_GET_INPUT_CODE, [item])?;
+        let key = call_item_get_input_code(c, item)?;
         if key == 2 {
             flip = true;
-        } else if gcall(c, ITEM_GET_INPUT_CODE, [item])? == 3 {
+        } else if call_item_get_input_code(c, item)? == 3 {
             flip = true;
         }
     }
-    if !flip && gcall(c, ITEM_GET_INPUT_CODE, [item])? != 6 {
+    if !flip && call_item_get_input_code(c, item)? != 6 {
         return Ok(0);
     }
     let cell = rd32(c, item + IT_F20);
@@ -932,7 +901,7 @@ pub fn menu_sys_enum_item_draw(c: &mut Cpu, item: u32, ctx: u32) -> R<u32> {
 /// `cSubmenuItem::cSubmenuItem(this, cMenu* page, text)` (0x2cccc8, `MenuSysSubmenuItem_ctor`):
 /// the base item with id -1, the text (`+0x14`), the page it opens (`+0x18`), the submenu vtable.
 pub fn menu_sys_submenu_item_ctor(c: &mut Cpu, this: u32, page: u32, text: u32) -> R<u32> {
-    gcall(c, ITEM_CTOR, [this, 0xffff_ffff])?;
+    call_item_ctor(c, this, 0xffff_ffff)?;
     wr32(c, this + IT_F14, text);
     wr32(c, this + IT_F18, page);
     wr32(c, this + IT_VTABLE, SUBMENU_VTABLE);
@@ -945,13 +914,13 @@ pub fn menu_sys_submenu_item_handle_input(c: &mut Cpu, item: u32) -> R<u32> {
     if let Some(r) = item_input_prologue(c, item)? {
         return Ok(r);
     }
-    if gcall(c, ITEM_GET_INPUT_CODE, [item])? != 6 {
+    if call_item_get_input_code(c, item)? != 6 {
         return Ok(0);
     }
     let owner = rd32(c, item + IT_OWNER);
     let sys = rd32(c, owner + PG_SYS);
     let page = rd32(c, item + IT_F18);
-    gcall(c, SYS_PUSH_PAGE, [sys, page])?;
+    call_sys_push_page(c, sys, page)?;
     Ok(0)
 }
 
@@ -966,7 +935,7 @@ pub fn menu_sys_submenu_item_measure(c: &mut Cpu, out: u32, item: u32) -> R<u32>
 /// `cBackItem::cBackItem(this, text)` (0x2ccdf0, `MenuSysBackItem_ctor`): the base item with id
 /// -1, the text (`+0x14`), the back vtable. Returns `this`.
 pub fn menu_sys_back_item_ctor(c: &mut Cpu, this: u32, text: u32) -> R<u32> {
-    gcall(c, ITEM_CTOR, [this, 0xffff_ffff])?;
+    call_item_ctor(c, this, 0xffff_ffff)?;
     wr32(c, this + IT_F14, text);
     wr32(c, this + IT_VTABLE, BACK_VTABLE);
     Ok(this)
@@ -978,12 +947,12 @@ pub fn menu_sys_back_item_handle_input(c: &mut Cpu, item: u32) -> R<u32> {
     if let Some(r) = item_input_prologue(c, item)? {
         return Ok(r);
     }
-    if gcall(c, ITEM_GET_INPUT_CODE, [item])? != 6 {
+    if call_item_get_input_code(c, item)? != 6 {
         return Ok(0);
     }
     let owner = rd32(c, item + IT_OWNER);
     let sys = rd32(c, owner + PG_SYS);
-    gcall(c, SYS_POP_PAGE, [sys])?;
+    call_sys_pop_page(c, sys)?;
     Ok(0)
 }
 
@@ -1032,7 +1001,7 @@ pub fn menu_sys_back_item_measure(c: &mut Cpu, out: u32, item: u32) -> R<u32> {
 /// `MenuSysActionItem_ctor` (0x2ccf08): the base item with id -1, no text, no command (`+0x18`,
 /// `+0x1c`, `+0x20` zero), the action vtable. Returns `this`.
 pub fn menu_sys_action_item_ctor(c: &mut Cpu, this: u32) -> R<u32> {
-    gcall(c, ITEM_CTOR, [this, 0xffff_ffff])?;
+    call_item_ctor(c, this, 0xffff_ffff)?;
     wr32(c, this + IT_F14, 0);
     wr32(c, this + IT_VTABLE, ACTION_VTABLE);
     wr32(c, this + IT_F1C, 0);
@@ -1044,7 +1013,7 @@ pub fn menu_sys_action_item_ctor(c: &mut Cpu, this: u32) -> R<u32> {
 /// `MenuSysActionItem_ctor_3` (0x2ccf98): the base item (`a1`..`a3` go on to it), the text
 /// (`+0x14`) and the command argument (`+0x1c`), the action vtable. Returns `this`.
 pub fn menu_sys_action_item_ctor_3(c: &mut Cpu, this: u32, a1: u32, text: u32, arg: u32) -> R<u32> {
-    gcall(c, ITEM_CTOR, [this, a1, text, arg])?;
+    call_item_ctor(c, this, a1)?;
     wr32(c, this + IT_F14, text);
     wr32(c, this + IT_F1C, arg);
     wr32(c, this + IT_VTABLE, ACTION_VTABLE);
@@ -1060,7 +1029,7 @@ pub fn menusysactionitem_handle_input(c: &mut Cpu, item: u32) -> R<u32> {
     if let Some(r) = item_input_prologue(c, item)? {
         return Ok(r);
     }
-    if gcall(c, ITEM_GET_INPUT_CODE, [item])? != 6 {
+    if call_item_get_input_code(c, item)? != 6 {
         return Ok(0);
     }
     let owner = rd32(c, item + IT_OWNER);
@@ -1101,7 +1070,7 @@ pub fn menu_sys_callback_item_handle_input(c: &mut Cpu, item: u32) -> R<u32> {
     if let Some(r) = item_input_prologue(c, item)? {
         return Ok(r);
     }
-    if gcall(c, ITEM_GET_INPUT_CODE, [item])? != 6 {
+    if call_item_get_input_code(c, item)? != 6 {
         return Ok(0);
     }
     let f = rd32(c, item + IT_F18);
@@ -1169,7 +1138,7 @@ pub fn menu_sys_int_item_ctor_3(
     t0: u32,
     t1: u32,
 ) -> R<u32> {
-    gcall(c, ITEM_CTOR, [this, a1, a2, a3])?;
+    call_item_ctor(c, this, a1)?;
     wr32(c, this + IT_F14, t1);
     wr32(c, this + IT_F18, a2);
     wr32(c, this + IT_F1C, a3);
@@ -1221,7 +1190,7 @@ pub fn menu_sys_float_item_ctor_2(
 ) -> R<u32> {
     c.f[12] = lo;
     c.f[13] = hi;
-    gcall(c, ITEM_CTOR, [this, a1, a2, a3])?;
+    call_item_ctor(c, this, a1)?;
     wr32(c, this + IT_F14, a3);
     wr32(c, this + IT_F18, a2);
     wr32(c, this + IT_F1C, lo);
@@ -1595,7 +1564,7 @@ fn a_int_item_draw(c: &mut Cpu) {
 }
 fn a_float_item_ctor_2(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let (lo, hi) = (c.f[12], c.f[13]);
+    let (lo, hi) = (farg(c, 0).0, farg(c, 1).0);
     let r = menu_sys_float_item_ctor_2(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), lo, hi);
     done(c, ra, r);
 }
@@ -1617,8 +1586,6 @@ fn a_float_item_measure(c: &mut Cpu) {
 // rectangles the measures and the group's draw produce are copied out word by word (the old bodies
 // used unaligned doubleword moves; the game's rectangles are aligned).
 
-/// `MenuSys_FormatFloat(string, f12)`: builds the float's text in a string object.
-const FORMAT_FLOAT: u32 = 0x002c_dfd8;
 /// `cBXString::~cBXString(this, flags)`.
 const STRING_DTOR: u32 = 0x0031_8260;
 /// `__extendsfdf2`: the float in `f12`, the double in `v0` (64 bits).
@@ -1627,12 +1594,6 @@ const EXTEND_FLOAT: u32 = 0x0041_3af8;
 const STRNCPY: u32 = 0x0041_6ce0;
 /// `Font_MeasureText(font, text, 0, 0)` with the font's scale in `f12` / `f13`: the width in `f0`.
 const FONT_MEASURE_TEXT: u32 = 0x0039_1fb0;
-/// `cMenuItem::onFocus` (a no-op).
-const ITEM_ON_FOCUS: u32 = 0x002c_a368;
-/// `cMenu::setFocus(index)`.
-const PAGE_SET_SELECTION: u32 = 0x002c_be68;
-/// `cMenu::onActivate(sys)`.
-const PAGE_ON_ACTIVATE: u32 = 0x002c_bf60;
 /// `cWScriptMan::onObjectTrigger(this, source, volume, obj)`.
 const WSCRIPT_ON_OBJECT_TRIGGER: u32 = 0x0030_a060;
 /// `cWScriptMan::hasObjScript3(this, obj)`.
@@ -1732,8 +1693,7 @@ pub fn menu_sys_float_item_draw(c: &mut Cpu, item: u32, ctx: u32) -> R<()> {
         let scale = rdf(c, item + IT_F24);
         let value = rdf(c, cell);
         let bias = rdf(c, item + IT_F28);
-        c.f[12] = ((value * scale) + bias).0;
-        gcall(c, FORMAT_FLOAT, [buf])?;
+        crate::menu_8::call_format_float(c, buf, ((value * scale) + bias).0)?;
         let text_ptr = rd32(c, buf);
         let text = rd32(c, item + IT_F14);
         gcall5(c, ITEM_DRAW_ROW, [item, ctx, text, 0], text_ptr)?;
@@ -1768,7 +1728,7 @@ pub fn menu_sys_float_range_item_draw(c: &mut Cpu, item: u32, ctx: u32) -> R<u32
 /// to it), the field `+0x14` (`a1`), `+0x28` = 0, the vtable, the name (15 characters) copied to
 /// `+0x18` and terminated at `+0x27`. Returns `this`.
 pub fn menu_sys_text_edit_item_ctor(c: &mut Cpu, this: u32, a1: u32, name: u32) -> R<u32> {
-    gcall(c, ITEM_CTOR, [this, 0xffff_ffff, name])?;
+    call_item_ctor(c, this, 0xffff_ffff)?;
     wr32(c, this + IT_F14, a1);
     wr32(c, this + IT_F28, 0);
     wr32(c, this + IT_VTABLE, TEXT_EDIT_VTABLE);
@@ -1780,7 +1740,7 @@ pub fn menu_sys_text_edit_item_ctor(c: &mut Cpu, this: u32, a1: u32, name: u32) 
 /// `MenuSysColorChannelItem_ctor(this, a1, a2)` (0x2ced20): the base item with id -1 (`a2` goes on
 /// to it), the fields `+0x14` (`a1`), `+0x18` (`a2`), the vtable. Returns `this`.
 pub fn menu_sys_color_channel_item_ctor(c: &mut Cpu, this: u32, a1: u32, a2: u32) -> R<u32> {
-    gcall(c, ITEM_CTOR, [this, 0xffff_ffff, a2])?;
+    call_item_ctor(c, this, 0xffff_ffff)?;
     wr32(c, this + IT_F14, a1);
     wr32(c, this + IT_F18, a2);
     wr32(c, this + IT_VTABLE, COLOR_CHANNEL_VTABLE);
@@ -1790,7 +1750,7 @@ pub fn menu_sys_color_channel_item_ctor(c: &mut Cpu, this: u32, a1: u32, a2: u32
 /// `MenuSysColorSwatchItem_ctor(this, a1, a2)` (0x2cff28): as the channel item with the two
 /// fields swapped (`+0x14` = `a2`, `+0x18` = `a1`). Returns `this`.
 pub fn menu_sys_color_swatch_item_ctor(c: &mut Cpu, this: u32, a1: u32, a2: u32) -> R<u32> {
-    gcall(c, ITEM_CTOR, [this, 0xffff_ffff, a2])?;
+    call_item_ctor(c, this, 0xffff_ffff)?;
     wr32(c, this + IT_F14, a2);
     wr32(c, this + IT_F18, a1);
     wr32(c, this + IT_VTABLE, COLOR_SWATCH_VTABLE);
@@ -1800,7 +1760,7 @@ pub fn menu_sys_color_swatch_item_ctor(c: &mut Cpu, this: u32, a1: u32, a2: u32)
 /// `MenuSysGroupItem_v08(this)` (0x2cf8d8): the group's own menu's focused item, its vtable slot 8
 /// called on it. Returns the callee's result.
 pub fn menu_sys_group_item_v08(c: &mut Cpu, this: u32) -> R<u32> {
-    let item = gcall(c, PAGE_GET_SELECTED_ITEM, [this + GR_MENU])?;
+    let item = call_page_get_selected_item(c, this + GR_MENU)?;
     gvcall(c, item, IT_VTABLE, IVT_V08, &[])
 }
 
@@ -1824,9 +1784,9 @@ pub fn menu_sys_group_item_draw(c: &mut Cpu, this: u32, rect: u32) -> R<()> {
         let mut i: u32 = 0;
         loop {
             let item = rd32(c, this + GR_ITEMS + 4 * i);
-            if gcall(c, ITEM_IS_VISIBLE, [item])? != 0 {
+            if call_item_is_visible(c, item)? != 0 {
                 let owner = rd32(c, this + GR_OWNER);
-                let focus = gcall(c, PAGE_GET_SELECTED_ITEM, [owner])?;
+                let focus = call_page_get_selected_item(c, owner)?;
                 let item = rd32(c, this + GR_ITEMS + 4 * i);
                 let shown = rd32(c, this + GR_CURRENT);
                 if this == focus || item == shown {
@@ -1858,16 +1818,16 @@ pub fn menu_sys_group_item_draw(c: &mut Cpu, this: u32, rect: u32) -> R<()> {
 /// `onFocus`, then the group's own menu selects its first item (mode 0) or its last (mode 1) and is
 /// activated with the owner's menu system.
 pub fn menu_sys_group_item_on_focus(c: &mut Cpu, this: u32, mode: u32) -> R<()> {
-    gcall(c, ITEM_ON_FOCUS, [this, mode])?;
+    call_item_on_focus(c, this, mode)?;
     let menu = this + GR_MENU;
     if mode == 0 {
-        gcall(c, PAGE_SET_SELECTION, [menu, 0])?;
+        call_page_set_selection(c, menu, 0)?;
     } else if mode == 1 {
-        gcall(c, PAGE_SET_SELECTION, [menu, 0xffff_ffff])?;
+        call_page_set_selection(c, menu, 0xffff_ffff)?;
     }
     let owner = rd32(c, this + GR_OWNER);
     let sys = rd32(c, owner + PG_SYS);
-    gcall(c, PAGE_ON_ACTIVATE, [menu, sys])?;
+    call_page_on_activate(c, menu, sys)?;
     Ok(())
 }
 
@@ -1927,7 +1887,7 @@ pub fn menu_sys_vector_label_item_draw(c: &mut Cpu, item: u32, ctx: u32) -> R<u3
 /// `MenuSysPoint2DItem_OnFocus(this, mode)` (0x2d08e0): the base's `onFocus`, the edit state
 /// (`+0x40`) cleared.
 pub fn menu_sys_point2d_item_on_focus(c: &mut Cpu, this: u32, mode: u32) -> R<()> {
-    gcall(c, ITEM_ON_FOCUS, [this, mode])?;
+    call_item_on_focus(c, this, mode)?;
     wr32(c, this + P2_EDIT, 0);
     Ok(())
 }
@@ -1963,7 +1923,7 @@ fn measure_text_width(c: &mut Cpu, font: u32, text: u32) -> R<FpuF32> {
 /// (`+0x40` non-zero), the larger of 80 and twice a line plus 6, plus 24. Returns `out`.
 pub fn menu_sys_point2d_item_measure(c: &mut Cpu, out: u32, item: u32) -> R<u32> {
     let owner = rd32(c, item + IT_OWNER);
-    let focus = gcall(c, PAGE_GET_SELECTED_ITEM, [owner])?;
+    let focus = call_page_get_selected_item(c, owner)?;
     // `sltu 0, v0`: any non-zero word counts, a negative one too.
     let editing = item == focus && rd32(c, item + P2_EDIT) != 0;
     let label = rd32(c, item + IT_F14);
@@ -2490,7 +2450,7 @@ pub fn menu_sys_item_draw_row(
     right: u32,
 ) -> R<()> {
     let page = rd32(c, item + IT_OWNER);
-    let selected = gcall(c, PAGE_GET_SELECTED_ITEM, [page])?;
+    let selected = call_page_get_selected_item(c, page)?;
     let (style, rgb) = if item == selected {
         (COLOR_ON, ROW_COLOR_ON)
     } else {
@@ -2565,28 +2525,35 @@ fn a_wscriptman_run_obj_script0_hook(c: &mut Cpu) {
     let r = wscriptman_run_obj_script0_hook(c, arg(c, 0));
     done(c, ra, r);
 }
-fn a_item_query(c: &mut Cpu, f: fn(&mut Cpu, u32) -> R<u32>) {
+fn a_item_get_left_axis(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = f(c, arg(c, 0));
+    let r = menu_sys_item_get_left_axis(c, arg(c, 0));
     done(c, ra, r);
 }
-fn a_item_get_left_axis(c: &mut Cpu) {
-    a_item_query(c, menu_sys_item_get_left_axis);
-}
 fn a_item_get_right_axis(c: &mut Cpu) {
-    a_item_query(c, menu_sys_item_get_right_axis);
+    let ra = c.g[RA][0];
+    let r = menu_sys_item_get_right_axis(c, arg(c, 0));
+    done(c, ra, r);
 }
 fn a_item_get_up_axis(c: &mut Cpu) {
-    a_item_query(c, menu_sys_item_get_up_axis);
+    let ra = c.g[RA][0];
+    let r = menu_sys_item_get_up_axis(c, arg(c, 0));
+    done(c, ra, r);
 }
 fn a_item_get_down_axis(c: &mut Cpu) {
-    a_item_query(c, menu_sys_item_get_down_axis);
+    let ra = c.g[RA][0];
+    let r = menu_sys_item_get_down_axis(c, arg(c, 0));
+    done(c, ra, r);
 }
 fn a_item_is_slow_mod_held(c: &mut Cpu) {
-    a_item_query(c, menu_sys_item_is_slow_mod_held);
+    let ra = c.g[RA][0];
+    let r = menu_sys_item_is_slow_mod_held(c, arg(c, 0));
+    done(c, ra, r);
 }
 fn a_item_is_fine_mod_held(c: &mut Cpu) {
-    a_item_query(c, menu_sys_item_is_fine_mod_held);
+    let ra = c.g[RA][0];
+    let r = menu_sys_item_is_fine_mod_held(c, arg(c, 0));
+    done(c, ra, r);
 }
 fn a_item_measure_row(c: &mut Cpu) {
     let ra = c.g[RA][0];
@@ -2616,20 +2583,10 @@ fn a_item_draw_row(c: &mut Cpu) {
 // --- List `list-n6-util-menu-6`: the page's draw, its frame and arrows, item removal and sort, the
 // menu system's small methods and the on/off item. -------------------------------------------
 
-/// `cMenu::preRender` / `postRender` / `drawTexturedScreenQuad`, the two arrows, `checkFocus`.
-const PAGE_BEGIN_DRAW: u32 = 0x002c_b180;
-const PAGE_END_DRAW: u32 = 0x002c_b2f8;
-const BUILD_QUAD: u32 = 0x002c_b350;
-/// The arrow of the rows above the shown ones (`MenuSysPage_DrawScrollArrowDown`), and the one
-/// of the rows below (`MenuSysPage_DrawScrollArrowUp`).
-const ARROW_ABOVE: u32 = 0x002c_b8c8;
-const ARROW_BELOW: u32 = 0x002c_bac8;
 /// `qsort` and the page's comparator (it reads the sort key at `gp + 0x23cc`).
 const QSORT: u32 = 0x0041_8ef8;
 const SORT_COMPARE: u32 = 0x002d_4008;
 const GP_SORT_KEY: u32 = 0x23cc;
-/// `MenuSys_Reset`.
-const MENU_SYS_RESET: u32 = 0x002c_c070;
 /// The menu system's word at `+0x60`: the id of the draw state of a box (the font texture).
 const SY_UNK60: u32 = 0x60;
 /// The arrows' floats: `gp - 0x4000` (x of the upper arrow), `gp - 0x3ffc` / `gp - 0x3ff8` (x and
@@ -2696,7 +2653,7 @@ pub fn menu_sys_page_draw(c: &mut Cpu, page: u32) -> R<()> {
             loop {
                 let item = rd32(c, slot(page + PG_ITEMS, i));
                 let rect = rect_of(i);
-                if gcall(c, ITEM_IS_VISIBLE, [item])? != 0 {
+                if call_item_is_visible(c, item)? != 0 {
                     let item = rd32(c, slot(page + PG_ITEMS, i));
                     let vt = rd32(c, item + IT_VTABLE);
                     let delta = c.lh(vt + 8 * VT_MEASURE) as u32;
@@ -2767,12 +2724,12 @@ pub fn menu_sys_page_draw(c: &mut Cpu, page: u32) -> R<()> {
             }
             ypos = FpuF32(ROOM_BOTTOM);
         }
-        gcall(c, PAGE_BEGIN_DRAW, [page])?;
+        call_page_begin_draw(c)?;
         let mut s3 = rd_i32(c, page + PG_UNK8);
         if s3 < rd_i32(c, page + PG_COUNT) {
             loop {
                 let item = rd32(c, slot(page + PG_ITEMS, s3 as u32));
-                if gcall(c, ITEM_IS_VISIBLE, [item])? != 0 {
+                if call_item_is_visible(c, item)? != 0 {
                     let rect = rect_of(s3 as u32);
                     if s3 != rd_i32(c, page + PG_SELECTED) {
                         let room = rows_room(c, page);
@@ -2809,7 +2766,7 @@ pub fn menu_sys_page_draw(c: &mut Cpu, page: u32) -> R<()> {
             wr32(c, buf + 4, y.0);
             wr32(c, buf + 8, 0x41b0_0000);
             wr32(c, buf + 0xc, 0x4170_0000);
-            gcall(c, ARROW_ABOVE, [page, buf])?;
+            call_page_draw_scroll_arrow_down(c, page, buf)?;
         }
         if s3 != rd_i32(c, page + PG_COUNT) {
             let x = rd32(c, g.wrapping_sub(GP_ARROW_BELOW_X));
@@ -2818,9 +2775,9 @@ pub fn menu_sys_page_draw(c: &mut Cpu, page: u32) -> R<()> {
             wr32(c, buf + 4, y);
             wr32(c, buf + 8, 0x41b0_0000);
             wr32(c, buf + 0xc, 0x4170_0000);
-            gcall(c, ARROW_BELOW, [page, buf])?;
+            call_page_draw_scroll_arrow_up(c, page, buf)?;
         }
-        gcall(c, PAGE_END_DRAW, [page])?;
+        call_page_end_draw(c)?;
         Ok(())
     })
 }
@@ -2897,7 +2854,7 @@ pub fn menu_sys_page_draw_frame(c: &mut Cpu, page: u32, rect: u32, col: u32) -> 
                 wr32(c, quad_r + 4 * k, r4[k as usize]);
                 wr32(c, quad_t + 4 * k, t4[k as usize]);
             }
-            gcall(c, BUILD_QUAD, [buf, quad_r, quad_t])?;
+            call_build_quad(c, buf, quad_r, quad_t)?;
         }
         let gm = rd32(c, GRMAN_PTR);
         let top = rd32(c, gm + GM_TOP);
@@ -3024,7 +2981,7 @@ pub fn menu_sys_page_remove_item(c: &mut Cpu, page: u32, index: u32) -> R<()> {
     }
     let sel = rd32(c, page + PG_SELECTED);
     if index == sel {
-        gcall(c, PAGE_VALIDATE, [page])?;
+        call_page_validate_selection(c, page)?;
     }
     if (rd32(c, page + PG_SELECTED) as i32) < 0 {
         wr32(c, page + PG_SELECTED, 0);
@@ -3040,14 +2997,14 @@ pub fn menu_sys_page_sort_items(c: &mut Cpu, page: u32, key: u32) -> R<()> {
     let count = rd32(c, page + PG_COUNT);
     gcall(c, QSORT, [page + PG_ITEMS, count, 4, SORT_COMPARE])?;
     wr32(c, g.wrapping_add(GP_SORT_KEY), 0);
-    gcall(c, PAGE_VALIDATE, [page])?;
+    call_page_validate_selection(c, page)?;
     Ok(())
 }
 
 /// `cMenuSys::cMenuSys()` (0x2cc018, `MenuSys_ctor`): no page open, then `reset`. Returns `this`.
 pub fn menu_sys_ctor(c: &mut Cpu, this: u32) -> R<u32> {
     wr32(c, this + SY_DEPTH, 0);
-    gcall(c, MENU_SYS_RESET, [this])?;
+    call_sys_reset(c, this)?;
     Ok(this)
 }
 
@@ -3129,7 +3086,7 @@ pub fn menu_sys_bool_item_ctor(
     on: u32,
     off: u32,
 ) -> R<u32> {
-    gcall(c, ITEM_CTOR, [this, a1, a2, a3])?;
+    call_item_ctor(c, this, a1)?;
     wr32(c, this + IT_F14, a3);
     wr32(c, this + IT_F18, on);
     wr32(c, this + IT_F1C, off);
@@ -3214,19 +3171,20 @@ fn a_sys_set_active(c: &mut Cpu) {
     menu_sys_set_active(c, arg(c, 0), arg(c, 1));
     ret(c);
 }
-fn a_sys_get(c: &mut Cpu, f: fn(&mut Cpu, u32) -> u32) {
-    let v = f(c, arg(c, 0));
+fn a_sys_get_input_code(c: &mut Cpu) {
+    let v = menu_sys_get_input_code(c, arg(c, 0));
     set_ret(c, v);
     ret(c);
 }
-fn a_sys_get_input_code(c: &mut Cpu) {
-    a_sys_get(c, menu_sys_get_input_code);
-}
 fn a_sys_get_key_code(c: &mut Cpu) {
-    a_sys_get(c, menu_sys_get_key_code);
+    let v = menu_sys_get_key_code(c, arg(c, 0));
+    set_ret(c, v);
+    ret(c);
 }
 fn a_sys_get_key_char(c: &mut Cpu) {
-    a_sys_get(c, menu_sys_get_key_char);
+    let v = menu_sys_get_key_char(c, arg(c, 0));
+    set_ret(c, v);
+    ret(c);
 }
 fn a_sys_query(c: &mut Cpu, f: fn(&mut Cpu, u32) -> R<u32>) {
     let ra = c.g[RA][0];
@@ -3282,7 +3240,7 @@ const INT8_ITEM_VT: u32 = 0x0048_6c00;
 /// the value word (`+0x14`), the entry count (`+0x18`) and the value cell (`+0x20`) zero, the enum
 /// vtable. Returns `this`.
 pub fn menu_sys_enum_item_ctor(c: &mut Cpu, this: u32) -> R<u32> {
-    gcall(c, ITEM_CTOR, [this, 0xffff_ffff])?;
+    call_item_ctor(c, this, 0xffff_ffff)?;
     wr32(c, this + IT_F14, 0);
     wr32(c, this + IT_VTABLE, ENUM_ITEM_VT);
     wr32(c, this + IT_F20, 0);
@@ -3293,7 +3251,7 @@ pub fn menu_sys_enum_item_ctor(c: &mut Cpu, this: u32) -> R<u32> {
 /// `MenuSysEnumItem_ctor_2` (0x2cc7f8): as the first constructor, but the base item gets the
 /// caller's `a1` as its id. Returns `this`.
 pub fn menu_sys_enum_item_ctor_2(c: &mut Cpu, this: u32, a1: u32) -> R<u32> {
-    gcall(c, ITEM_CTOR, [this, a1])?;
+    call_item_ctor(c, this, a1)?;
     wr32(c, this + IT_F14, 0);
     wr32(c, this + IT_VTABLE, ENUM_ITEM_VT);
     wr32(c, this + IT_F20, 0);
@@ -3312,7 +3270,7 @@ pub fn menu_sys_enum_item_ctor_3(
     t0: u32,
     t1: u32,
 ) -> R<u32> {
-    gcall(c, ITEM_CTOR, [this, a1, a2, a3])?;
+    call_item_ctor(c, this, a1)?;
     wr32(c, this + IT_F14, a3);
     wr32(c, this + IT_F20, a2);
     wr32(c, this + IT_F18, t0);
@@ -3323,10 +3281,10 @@ pub fn menu_sys_enum_item_ctor_3(
 
 /// Whether the menu system's key is `first`, or (asked again, as the old body does) `second`.
 fn enum_key_is(c: &mut Cpu, item: u32, first: u32, second: u32) -> R<bool> {
-    if gcall(c, ITEM_GET_INPUT_CODE, [item])? == first {
+    if call_item_get_input_code(c, item)? == first {
         return Ok(true);
     }
-    Ok(gcall(c, ITEM_GET_INPUT_CODE, [item])? == second)
+    Ok(call_item_get_input_code(c, item)? == second)
 }
 
 /// `int cEnumMenuItem::input()` (`MenuSysEnumItem_HandleInput`, 0x2cc8f0): with the base handling
@@ -3340,7 +3298,7 @@ pub fn menu_sys_enum_item_handle_input(c: &mut Cpu, item: u32) -> R<u32> {
     if let Some(r) = item_input_prologue(c, item)? {
         return Ok(r);
     }
-    if gcall(c, ITEM_GET_INPUT_CODE, [item])? == 6 {
+    if call_item_get_input_code(c, item)? == 6 {
         let page = rd32(c, item + IT_OWNER);
         return gvcall(c, page, PG_VTABLE, PVT_COMMAND, &[item, 0, page]);
     }
@@ -3462,7 +3420,7 @@ pub fn menu_sys_back_item_draw(c: &mut Cpu, item: u32, ctx: u32) -> R<u32> {
 /// `MenuSysActionItem_ctor_2` (0x2ccf50): the base item (`a1` as the id), no text, no icon, no
 /// command argument (`+0x14`, `+0x18`, `+0x1c`, `+0x20` zero), the action vtable. Returns `this`.
 pub fn menu_sys_action_item_ctor_2(c: &mut Cpu, this: u32, a1: u32) -> R<u32> {
-    gcall(c, ITEM_CTOR, [this, a1])?;
+    call_item_ctor(c, this, a1)?;
     wr32(c, this + IT_F14, 0);
     wr32(c, this + IT_VTABLE, ACTION_VTABLE);
     wr32(c, this + IT_F1C, 0);
@@ -3474,7 +3432,7 @@ pub fn menu_sys_action_item_ctor_2(c: &mut Cpu, this: u32, a1: u32) -> R<u32> {
 /// `cCallbackMenuItem::cCallbackMenuItem()` (`MenuSysCallbackItem_ctor`, 0x2cd128): the base item
 /// with id -1, no text (`+0x14`) and no function (`+0x18`), the callback vtable. Returns `this`.
 pub fn menu_sys_callback_item_ctor(c: &mut Cpu, this: u32) -> R<u32> {
-    gcall(c, ITEM_CTOR, [this, 0xffff_ffff])?;
+    call_item_ctor(c, this, 0xffff_ffff)?;
     wr32(c, this + IT_F14, 0);
     wr32(c, this + IT_VTABLE, CALLBACK_ITEM_VT);
     wr32(c, this + IT_F18, 0);
@@ -3484,7 +3442,7 @@ pub fn menu_sys_callback_item_ctor(c: &mut Cpu, this: u32) -> R<u32> {
 /// `MenuSysCallbackItem_ctor_2` (0x2cd168): the base item (`a1`..`a3` go on to it), the text
 /// (`+0x14` = `a2`), the function (`+0x18` = `a3`), the callback vtable. Returns `this`.
 pub fn menu_sys_callback_item_ctor_2(c: &mut Cpu, this: u32, a1: u32, a2: u32, a3: u32) -> R<u32> {
-    gcall(c, ITEM_CTOR, [this, a1, a2, a3])?;
+    call_item_ctor(c, this, a1)?;
     wr32(c, this + IT_F14, a2);
     wr32(c, this + IT_F18, a3);
     wr32(c, this + IT_VTABLE, CALLBACK_ITEM_VT);
@@ -3501,7 +3459,7 @@ pub fn menu_sys_callback_item_draw(c: &mut Cpu, item: u32, ctx: u32) -> R<u32> {
 /// The label and spacer items' constructor: the base item with id -1, the data word `data` at
 /// `+0x14`, the class vtable. Returns `this`.
 fn data_item_ctor(c: &mut Cpu, this: u32, data: u32, vtable: u32) -> R<u32> {
-    gcall(c, ITEM_CTOR, [this, 0xffff_ffff])?;
+    call_item_ctor(c, this, 0xffff_ffff)?;
     wr32(c, this + IT_F14, data);
     wr32(c, this + IT_VTABLE, vtable);
     Ok(this)
@@ -3552,7 +3510,7 @@ fn int8_item_zero(c: &mut Cpu, this: u32) {
 /// `cCharMenuItem::cCharMenuItem()` (`MenuSysInt8Item_ctor`, 0x2cd3f8): the base item with id -1
 /// and the zeroed int8 fields. Returns `this`.
 pub fn menu_sys_int8_item_ctor(c: &mut Cpu, this: u32) -> R<u32> {
-    gcall(c, ITEM_CTOR, [this, 0xffff_ffff])?;
+    call_item_ctor(c, this, 0xffff_ffff)?;
     int8_item_zero(c, this);
     Ok(this)
 }
@@ -3560,7 +3518,7 @@ pub fn menu_sys_int8_item_ctor(c: &mut Cpu, this: u32) -> R<u32> {
 /// `MenuSysInt8Item_ctor_2` (0x2cd450): as the first constructor, but the base item gets the
 /// caller's `a1` as its id. Returns `this`.
 pub fn menu_sys_int8_item_ctor_2(c: &mut Cpu, this: u32, a1: u32) -> R<u32> {
-    gcall(c, ITEM_CTOR, [this, a1])?;
+    call_item_ctor(c, this, a1)?;
     int8_item_zero(c, this);
     Ok(this)
 }
@@ -3578,7 +3536,7 @@ pub fn menu_sys_int8_item_ctor_3(
     t0: u32,
     t1: u32,
 ) -> R<u32> {
-    gcall(c, ITEM_CTOR, [this, a1, a2, a3])?;
+    call_item_ctor(c, this, a1)?;
     wr32(c, this + IT_F14, t1);
     wr32(c, this + IT_F18, a2);
     c.sb(this + IT_F1C, (a3 & 0xff) as u64);
@@ -3702,6 +3660,1584 @@ fn a_int8_item_ctor_3(c: &mut Cpu) {
         arg(c, 5),
     );
     done(c, ra, r);
+}
+
+/// MenuSysItem_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_item_ctor(c: &mut Cpu, x0: u32, x1: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002ca258;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_item_ctor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let r = menu_sys_item_ctor(c, x0, x1);
+        set_ret(c, r);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MenuSysItem_dtor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_item_dtor(c: &mut Cpu, x0: u32, x1: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002ca280;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_item_dtor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = menu_sys_item_dtor(c, x0, x1);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MenuSysItem_HandleInput called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_item_handle_input(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002ca2b0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_item_handle_input)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = menu_sys_item_handle_input(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MenuSysItem_IsVisible called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_item_is_visible(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002ca378;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_item_is_visible)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let r = menu_sys_item_is_visible(c, x0);
+        set_ret(c, r);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MenuSysItem_IsDisabled called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_item_is_disabled(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002ca3b0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_item_is_disabled)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let r = menu_sys_item_is_disabled(c, x0);
+        set_ret(c, r);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MenuSysItem_GetInputCode called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_item_get_input_code(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002ca3e8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_item_get_input_code)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = menu_sys_item_get_input_code(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MenuSysPage_dtor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_page_dtor(c: &mut Cpu, x0: u32, x1: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002caa80;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_page_dtor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = menu_sys_page_dtor(c, x0, x1);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MenuSysPage_ValidateSelection called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_page_validate_selection(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002caab0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_page_validate_selection)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = menu_sys_page_validate_selection(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MenuSysPage_SelectNext called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_page_select_next(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002cab08;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_page_select_next)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = menu_sys_page_select_next(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MenuSysPage_SelectPrev called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_page_select_prev(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002cabe0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_page_select_prev)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = menu_sys_page_select_prev(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MenuSysPage_GetSelectedIndex called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_page_get_selected_index(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002cbf08;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_page_get_selected_index)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = menu_sys_page_get_selected_index(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MenuSysPage_GetSelectedItem called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_page_get_selected_item(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002cbf30;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_page_get_selected_item)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = menu_sys_page_get_selected_item(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MenuSys_SetActive called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_sys_set_active(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002cc0b8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_sys_set_active)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        menu_sys_set_active(c, x0, x1);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MenuSys_PushPage called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_sys_push_page(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002cc3b8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_sys_push_page)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = menu_sys_push_page(c, x0, x1);
+        done_unit(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MenuSys_PopPage called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_sys_pop_page(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002cc460;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_sys_pop_page)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = menu_sys_pop_page(c, x0);
+        done_unit(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MenuSysItem_OnFocus called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_item_on_focus(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002ca368;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_item_on_focus)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        menu_sys_item_on_focus(c, x0, x1);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MenuSysItem_OnBlur called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_item_on_blur(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002ca370;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_item_on_blur)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        menu_sys_item_on_blur(c, x0);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MenuSysPage_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_page_ctor(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002caa58;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_page_ctor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let r = menu_sys_page_ctor(c, x0);
+        set_ret(c, r);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MenuSys_BuildQuad called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_build_quad(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002cb350;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_build_quad)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = menu_sys_build_quad(c, x0, x1, x2);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MenuSysPage_DrawScrollArrowDown called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_page_draw_scroll_arrow_down(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002cb8c8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_page_draw_scroll_arrow_down)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = menu_sys_page_draw_scroll_arrow_down(c, x0, x1);
+        done_unit(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MenuSysPage_DrawScrollArrowUp called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_page_draw_scroll_arrow_up(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002cbac8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_page_draw_scroll_arrow_up)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = menu_sys_page_draw_scroll_arrow_up(c, x0, x1);
+        done_unit(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MenuSysPage_InsertItem called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_page_insert_item(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002cbcc8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_page_insert_item)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let r = menu_sys_page_insert_item(c, x0, x1, x2);
+        set_ret(c, r);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MenuSysPage_RemoveItem called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_page_remove_item(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002cbd50;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_page_remove_item)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = menu_sys_page_remove_item(c, x0, x1);
+        done_unit(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MenuSysPage_RemoveAllItems called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_page_remove_all_items(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002cbe10;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_page_remove_all_items)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        menu_sys_page_remove_all_items(c, x0);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MenuSysPage_SetSelection called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_page_set_selection(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002cbe68;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_page_set_selection)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = menu_sys_page_set_selection(c, x0, x1);
+        done_unit(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MenuSysPage_OnActivate called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_page_on_activate(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002cbf60;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_page_on_activate)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = menu_sys_page_on_activate(c, x0, x1);
+        done_unit(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MenuSysPage_OnDeactivate called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_page_on_deactivate(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002cbfd0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_page_on_deactivate)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = menu_sys_page_on_deactivate(c, x0);
+        done_unit(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MenuSys_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_sys_ctor(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002cc018;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_sys_ctor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = menu_sys_ctor(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MenuSys_dtor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_sys_dtor(c: &mut Cpu, x0: u32, x1: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002cc048;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_sys_dtor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = menu_sys_dtor(c, x0, x1);
+        done_unit(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MenuSys_Reset called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_sys_reset(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002cc070;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_sys_reset)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        menu_sys_reset(c, x0);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MenuSys_Update called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_sys_update(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002cc0c0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_sys_update)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = menu_sys_update(c, x0);
+        done_unit(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MenuSysSubmenuItem_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_submenu_item_ctor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002cccc8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_submenu_item_ctor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = menu_sys_submenu_item_ctor(c, x0, x1, x2);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MenuSysBackItem_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_back_item_ctor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002ccdf0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_back_item_ctor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = menu_sys_back_item_ctor(c, x0, x1);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MenuSysLabelItem_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_label_item_ctor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002cd2a0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_label_item_ctor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = menu_sys_label_item_ctor(c, x0, x1);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MenuSysSpacerItem_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_spacer_item_ctor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002cd350;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_spacer_item_ctor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = menu_sys_spacer_item_ctor(c, x0, x1);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MenuSysIntItem_ctor_3 called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_int_item_ctor_3(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+    x4: u32,
+    x5: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002cd8f8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_int_item_ctor_3)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3, x4, x5]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            x0 as u64, x1 as u64, x2 as u64, x3 as u64, x4 as u64, x5 as u64, 0, 0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::T0][0] = ssx3_ee_rt::cpu::sx(x4);
+    c.g[ssx3_ee_rt::cpu::reg::T1][0] = ssx3_ee_rt::cpu::sx(x5);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = menu_sys_int_item_ctor_3(c, x0, x1, x2, x3, x4, x5);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MenuSysColorChannelItem_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_color_channel_item_ctor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002ced20;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_color_channel_item_ctor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = menu_sys_color_channel_item_ctor(c, x0, x1, x2);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MenuSysColorSwatchItem_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_color_swatch_item_ctor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002cff28;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_color_swatch_item_ctor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = menu_sys_color_swatch_item_ctor(c, x0, x1, x2);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MenuSysPage_BeginDraw called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_page_begin_draw(c: &mut Cpu) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002cb180;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_page_begin_draw)
+    {
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = menu_sys_page_begin_draw(c);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MenuSysPage_EndDraw called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_page_end_draw(c: &mut Cpu) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002cb2f8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_page_end_draw)
+    {
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = menu_sys_page_end_draw(c);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MenuSysItem_GetLeftAxis called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_item_get_left_axis(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002ca408;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_item_get_left_axis)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = menu_sys_item_get_left_axis(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MenuSysItem_GetRightAxis called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_item_get_right_axis(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002ca428;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_item_get_right_axis)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = menu_sys_item_get_right_axis(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MenuSysItem_GetUpAxis called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_item_get_up_axis(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002ca448;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_item_get_up_axis)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = menu_sys_item_get_up_axis(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MenuSysItem_GetDownAxis called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_item_get_down_axis(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002ca468;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_item_get_down_axis)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = menu_sys_item_get_down_axis(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MenuSysItem_IsSlowModHeld called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_item_is_slow_mod_held(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002ca488;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_item_is_slow_mod_held)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = menu_sys_item_is_slow_mod_held(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MenuSysItem_IsFineModHeld called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_item_is_fine_mod_held(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002ca4a8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_item_is_fine_mod_held)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = menu_sys_item_is_fine_mod_held(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MenuSys_GetInputCode called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_sys_get_input_code(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002cc248;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_sys_get_input_code)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = menu_sys_get_input_code(c, x0);
+        set_ret(c, v);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MenuSys_GetKeyCode called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_sys_get_key_code(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002cc250;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_sys_get_key_code)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = menu_sys_get_key_code(c, x0);
+        set_ret(c, v);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MenuSys_GetKeyChar called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_sys_get_key_char(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002cc258;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_sys_get_key_char)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = menu_sys_get_key_char(c, x0);
+        set_ret(c, v);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MenuSysFloatItem_ctor_2 called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_float_item_ctor_2(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+    f0: u32,
+    f1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002cdce8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_float_item_ctor_2)
+    {
+        c.f[12] = f0;
+        c.f[13] = f1;
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter_f(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+        [f0, f1, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.f[12] = f0;
+    c.f[13] = f1;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let (lo, hi) = (
+            ssx3_game_base::ps2f::FpuF32(f0).0,
+            ssx3_game_base::ps2f::FpuF32(f1).0,
+        );
+        let r = menu_sys_float_item_ctor_2(c, x0, x1, x2, x3, lo, hi);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
 }
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
@@ -4074,7 +5610,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, FAKE, fall_back, hook};
     use crate::difftest::{DATA, Rng, SP as TEST_SP};
 
     const SEEDS: u32 = 300;
@@ -4187,7 +5723,7 @@ mod tests {
     /// `operator delete`: answers a constant.
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_delete));
+            return fall_back(c);
         }
         answer(c, 0x1234);
     }
@@ -4195,7 +5731,7 @@ mod tests {
     /// The items' measure method: writes the next rectangle of the script at `a0`.
     fn fake_measure(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_measure));
+            return fall_back(c);
         }
         let n = c.bus.read32(MSR_N);
         c.bus.write32(MSR_N, n + 1);
@@ -4210,12 +5746,10 @@ mod tests {
     /// Hook the fakes into the override slots (once per process) and gate them on for this
     /// machine.
     fn arm(c: &mut Cpu) {
-        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 2] = [
-            (0x0031_7e50, fake_delete, prev_cell(fake_delete)),
-            (0x002c_a988, fake_measure, prev_cell(fake_measure)),
-        ];
-        for (slot, f, prev) in slots {
-            hook(slot, f, prev);
+        let slots: [(u32, fn(&mut Cpu)); 2] =
+            [(0x0031_7e50, fake_delete), (0x002c_a988, fake_measure)];
+        for (slot, f) in slots {
+            hook(slot, f);
         }
         c.bus.write32(GATE, MAGIC);
     }
@@ -4578,7 +6112,7 @@ mod tests {
     /// `InputBinding_EvalFloat`: answers the float in `EVAL_RES` in `f0`.
     fn fake_eval(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_eval));
+            return fall_back(c);
         }
         c.f[0] = c.bus.read32(EVAL_RES);
         answer(c, 0x77);
@@ -4587,7 +6121,7 @@ mod tests {
     /// `cUsbKeyboard_GetKey`: writes the scripted key and character through `a2` / `a3`.
     fn fake_key(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_key));
+            return fall_back(c);
         }
         let (key, chr) = (c.g[A2][0] as u32, c.g[A3][0] as u32);
         let (k, h) = (c.bus.read32(KB_KEY), c.bus.read32(KB_CHR));
@@ -4600,7 +6134,7 @@ mod tests {
     /// The page's input slot (a real function of this unit's neighbourhood): the scripted answer.
     fn fake_page_input(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_page_input));
+            return fall_back(c);
         }
         let v = c.bus.read32(IN_RES);
         answer(c, v);
@@ -4609,7 +6143,7 @@ mod tests {
     /// `MenuSysItem_MeasureRow`: answers its first argument.
     fn fake_measure_row(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_measure_row));
+            return fall_back(c);
         }
         let out = c.g[A0][0] as u32;
         answer(c, out);
@@ -4618,14 +6152,14 @@ mod tests {
     /// [`arm`] and the fakes of this list.
     fn arm2(c: &mut Cpu) {
         arm(c);
-        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 4] = [
-            (0x0032_0bf0, fake_eval, prev_cell(fake_eval)),
-            (0x0026_6ba8, fake_key, prev_cell(fake_key)),
-            (0x002c_ad50, fake_page_input, prev_cell(fake_page_input)),
-            (0x002c_a4c8, fake_measure_row, prev_cell(fake_measure_row)),
+        let slots: [(u32, fn(&mut Cpu)); 4] = [
+            (0x0032_0bf0, fake_eval),
+            (0x0026_6ba8, fake_key),
+            (0x002c_ad50, fake_page_input),
+            (0x002c_a4c8, fake_measure_row),
         ];
-        for (slot, f, prev) in slots {
-            hook(slot, f, prev);
+        for (slot, f) in slots {
+            hook(slot, f);
         }
     }
 
@@ -5084,7 +6618,7 @@ mod tests {
     /// `MenuSysItem_DrawRow`: records its five arguments, answers a number of its call index.
     fn fake_row3(c: &mut Cpu) {
         if c.bus.read32(GATE3) != MAGIC {
-            return fall_back(c, prev_cell(fake_row3));
+            return fall_back(c);
         }
         let r = regs5(c);
         let n = log3(c, 1, r);
@@ -5094,7 +6628,7 @@ mod tests {
     /// `MenuSysItem_MeasureRow`: records its five arguments, answers a number of its call index.
     fn fake_mrow3(c: &mut Cpu) {
         if c.bus.read32(GATE3) != MAGIC {
-            return fall_back(c, prev_cell(fake_mrow3));
+            return fall_back(c);
         }
         let r = regs5(c);
         let n = log3(c, 2, r);
@@ -5105,7 +6639,7 @@ mod tests {
     /// value into the buffer.
     fn fake_spf3(c: &mut Cpu) {
         if c.bus.read32(GATE3) != MAGIC {
-            return fall_back(c, prev_cell(fake_spf3));
+            return fall_back(c);
         }
         let (buf, f, v) = (c.g[A0][0] as u32, c.g[A1][0] as u32, c.g[A2][0] as u32);
         // `a3` is a stale register in the old body (`sprintf` takes two arguments here).
@@ -5117,13 +6651,13 @@ mod tests {
     /// [`arm2`] and the recorders of this list (hooked after it, so they run first).
     fn arm3(c: &mut Cpu) {
         arm2(c);
-        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 3] = [
-            (0x002c_a988, fake_row3, prev_cell(fake_row3)),
-            (0x002c_a4c8, fake_mrow3, prev_cell(fake_mrow3)),
-            (0x0041_7828, fake_spf3, prev_cell(fake_spf3)),
+        let slots: [(u32, fn(&mut Cpu)); 3] = [
+            (0x002c_a988, fake_row3),
+            (0x002c_a4c8, fake_mrow3),
+            (0x0041_7828, fake_spf3),
         ];
-        for (slot, f, prev) in slots {
-            hook(slot, f, prev);
+        for (slot, f) in slots {
+            hook(slot, f);
         }
         c.bus.write32(GATE3, MAGIC);
         c.bus.write32(ROW_N, 0);
@@ -5487,7 +7021,7 @@ mod tests {
         ($name:ident, $gen:path, $c:ident => $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE4) != MAGIC {
-                    return fall_back($c, prev_cell($name));
+                    return fall_back($c);
                 }
                 $body
             }
@@ -5598,21 +7132,21 @@ mod tests {
     /// [`arm3`] and the fakes of this list (hooked after it, so they run first).
     fn arm4(c: &mut Cpu) {
         arm3(c);
-        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 11] = [
-            (0x002c_dfd8, fake_fmt4, prev_cell(fake_fmt4)),
-            (0x002c_a988, fake_row4, prev_cell(fake_row4)),
-            (0x002c_a4c8, fake_mrow4, prev_cell(fake_mrow4)),
-            (0x0041_7828, fake_spf4, prev_cell(fake_spf4)),
-            (0x0041_3af8, fake_ext4, prev_cell(fake_ext4)),
-            (0x0031_8260, fake_dtor4, prev_cell(fake_dtor4)),
-            (0x0039_1fb0, fake_font4, prev_cell(fake_font4)),
-            (0x0030_a060, fake_w060, prev_cell(fake_w060)),
-            (0x0030_a2e8, fake_w2e8, prev_cell(fake_w2e8)),
-            (0x0030_a548, fake_w548, prev_cell(fake_w548)),
-            (0x0030_a688, fake_w688, prev_cell(fake_w688)),
+        let slots: [(u32, fn(&mut Cpu)); 11] = [
+            (0x002c_dfd8, fake_fmt4),
+            (0x002c_a988, fake_row4),
+            (0x002c_a4c8, fake_mrow4),
+            (0x0041_7828, fake_spf4),
+            (0x0041_3af8, fake_ext4),
+            (0x0031_8260, fake_dtor4),
+            (0x0039_1fb0, fake_font4),
+            (0x0030_a060, fake_w060),
+            (0x0030_a2e8, fake_w2e8),
+            (0x0030_a548, fake_w548),
+            (0x0030_a688, fake_w688),
         ];
-        for (slot, f, prev) in slots {
-            hook(slot, f, prev);
+        for (slot, f) in slots {
+            hook(slot, f);
         }
         c.bus.write32(GATE4, MAGIC);
         c.bus.write32(LOG4_N, 0);
@@ -5985,7 +7519,7 @@ mod tests {
         ($name:ident, $gen:path, $c:ident => $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE5) != MAGIC {
-                    return fall_back($c, prev_cell($name));
+                    return fall_back($c);
                 }
                 $body
             }
@@ -6093,26 +7627,26 @@ mod tests {
     /// [`arm4`] and the fakes of this list (hooked after it, so they run first).
     fn arm5(c: &mut Cpu) {
         arm4(c);
-        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 16] = [
-            (0x0014_dc80, fake_inst5, prev_cell(fake_inst5)),
-            (0x0014_dd58, fake_iface5, prev_cell(fake_iface5)),
-            (0x0014_4c98, fake_peak5, prev_cell(fake_peak5)),
-            (0x0030_a598, fake_has_kill5, prev_cell(fake_has_kill5)),
-            (0x0030_a5c0, fake_run_kill5, prev_cell(fake_run_kill5)),
-            (0x0030_a610, fake_init5, prev_cell(fake_init5)),
-            (0x0010_32c0, fake_focus5, prev_cell(fake_focus5)),
-            (0x002c_c260, fake_left5, prev_cell(fake_left5)),
-            (0x002c_c280, fake_right5, prev_cell(fake_right5)),
-            (0x002c_c2a0, fake_up5, prev_cell(fake_up5)),
-            (0x002c_c2c0, fake_down5, prev_cell(fake_down5)),
-            (0x002c_c2e0, fake_slow5, prev_cell(fake_slow5)),
-            (0x002c_c318, fake_fine5, prev_cell(fake_fine5)),
-            (0x0039_1cb0, fake_text5, prev_cell(fake_text5)),
-            (0x002c_a768, fake_drt5, prev_cell(fake_drt5)),
-            (0x002c_bf30, fake_sel5, prev_cell(fake_sel5)),
+        let slots: [(u32, fn(&mut Cpu)); 16] = [
+            (0x0014_dc80, fake_inst5),
+            (0x0014_dd58, fake_iface5),
+            (0x0014_4c98, fake_peak5),
+            (0x0030_a598, fake_has_kill5),
+            (0x0030_a5c0, fake_run_kill5),
+            (0x0030_a610, fake_init5),
+            (0x0010_32c0, fake_focus5),
+            (0x002c_c260, fake_left5),
+            (0x002c_c280, fake_right5),
+            (0x002c_c2a0, fake_up5),
+            (0x002c_c2c0, fake_down5),
+            (0x002c_c2e0, fake_slow5),
+            (0x002c_c318, fake_fine5),
+            (0x0039_1cb0, fake_text5),
+            (0x002c_a768, fake_drt5),
+            (0x002c_bf30, fake_sel5),
         ];
-        for (slot, f, prev) in slots {
-            hook(slot, f, prev);
+        for (slot, f) in slots {
+            hook(slot, f);
         }
         c.bus.write32(GATE5, MAGIC);
     }
@@ -6408,7 +7942,7 @@ mod tests {
         ($name:ident, $gen:path, $c:ident => $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE6) != MAGIC {
-                    return fall_back($c, prev_cell($name));
+                    return fall_back($c);
                 }
                 $body
             }
@@ -6515,16 +8049,16 @@ mod tests {
 
     /// The fakes of this list, hooked in (once per process) and gated on for this machine.
     fn arm6(c: &mut Cpu) {
-        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 6] = [
-            (0x002c_a370, fake_item_draw6, prev_cell(fake_item_draw6)),
-            (0x002c_b8c8, fake_above6, prev_cell(fake_above6)),
-            (0x002c_bac8, fake_below6, prev_cell(fake_below6)),
-            (0x002c_b350, fake_quad6, prev_cell(fake_quad6)),
-            (0x002c_a368, fake_strip6, prev_cell(fake_strip6)),
-            (0x0041_8ef8, fake_qsort6, prev_cell(fake_qsort6)),
+        let slots: [(u32, fn(&mut Cpu)); 6] = [
+            (0x002c_a370, fake_item_draw6),
+            (0x002c_b8c8, fake_above6),
+            (0x002c_bac8, fake_below6),
+            (0x002c_b350, fake_quad6),
+            (0x002c_a368, fake_strip6),
+            (0x0041_8ef8, fake_qsort6),
         ];
-        for (slot, f, prev) in slots {
-            hook(slot, f, prev);
+        for (slot, f) in slots {
+            hook(slot, f);
         }
         c.bus.write32(GATE6, MAGIC);
         c.bus.write32(LOG4_N, 0);

@@ -16,7 +16,7 @@
 //! callee-unwind bookkeeping `ra` (typed calls use `JOB_RA`). Kernel services: none.
 
 use crate::abi::{arg, arg64, ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -25,10 +25,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const RCMP_STATIC_INIT_DESTROY: u32 = 0x003b_0770;
-const MPEG2_GET_BITS: u32 = 0x003b_1300;
-const MPEG2_MARKER_BIT: u32 = 0x003b_2360;
-const MPEG2_EXTENSION_AND_USER_DATA: u32 = 0x003b_1988;
 const RCMP_OPERATOR_DELETE: u32 = 0x0031_7e50;
 
 /// `D_00509434[0]`: the RCMP free hook pointer (called with the object pointer).
@@ -72,9 +68,6 @@ const GROUP_FRAME: u32 = 0x0050_9638;
 const GROUP_CLOSED_GOP: u32 = 0x0050_963c;
 const GROUP_BROKEN_LINK: u32 = 0x0050_9640;
 
-/// `str_group_of_pictures_header` passed to `MPEG2_marker_bit` (`0x490000 + 0x5468`).
-const STR_GROUP_OF_PICTURES_HEADER: u32 = 0x0049_5468;
-
 // --- Helpers. ----------------------------------------------------------------------------------
 
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
@@ -92,10 +85,12 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
 /// `void* RCMP_GlobalCtors(void)` (0x3b07b8): run the unit's static constructors
 /// (`__sti__rcmpbase_cpp(1, 0xffff)`) and return its whole `v0`.
 pub fn rcmp_global_ctors(c: &mut Cpu) -> R<u64> {
-    gcall(
+    crate::wscriptcache_2::call_rcmp_static_init_destroy(
         c,
-        RCMP_STATIC_INIT_DESTROY,
-        [RCMP_STATIC_INIT, RCMP_STATIC_PRIORITY_ALL],
+        RCMP_STATIC_INIT,
+        RCMP_STATIC_PRIORITY_ALL,
+        0,
+        0,
     )?;
     Ok(c.g[V0][0])
 }
@@ -103,10 +98,12 @@ pub fn rcmp_global_ctors(c: &mut Cpu) -> R<u64> {
 /// `void* RCMP_GlobalDtors(void)` (0x3b07d8): run the unit's static destructors
 /// (`__sti__rcmpbase_cpp(0, 0xffff)`) and return its whole `v0`.
 pub fn rcmp_global_dtors(c: &mut Cpu) -> R<u64> {
-    gcall(
+    crate::wscriptcache_2::call_rcmp_static_init_destroy(
         c,
-        RCMP_STATIC_INIT_DESTROY,
-        [RCMP_STATIC_DESTROY, RCMP_STATIC_PRIORITY_ALL],
+        RCMP_STATIC_DESTROY,
+        RCMP_STATIC_PRIORITY_ALL,
+        0,
+        0,
     )?;
     Ok(c.g[V0][0])
 }
@@ -133,22 +130,22 @@ pub fn mpeg2_group_of_pictures_header_2(c: &mut Cpu) -> R<u64> {
         c.sw(TEMPORAL_REFERENCE_BASE, base as u64);
     }
 
-    let drop_flag = gcall(c, MPEG2_GET_BITS, [1])?;
+    let drop_flag = crate::wscriptcache_2::call_mpeg2_get_bits(c, 1, 0, 0, 0)?;
     c.sw(GROUP_DROP_FLAG, drop_flag as u64);
-    let hour = gcall(c, MPEG2_GET_BITS, [5])?;
+    let hour = crate::wscriptcache_2::call_mpeg2_get_bits(c, 5, 0, 0, 0)?;
     c.sw(GROUP_HOUR, hour as u64);
-    let minute = gcall(c, MPEG2_GET_BITS, [6])?;
+    let minute = crate::wscriptcache_2::call_mpeg2_get_bits(c, 6, 0, 0, 0)?;
     c.sw(GROUP_MINUTE, minute as u64);
-    gcall(c, MPEG2_MARKER_BIT, [STR_GROUP_OF_PICTURES_HEADER])?;
-    let second = gcall(c, MPEG2_GET_BITS, [6])?;
+    crate::wscriptcache_12::call_mpeg2_marker_bit(c)?;
+    let second = crate::wscriptcache_2::call_mpeg2_get_bits(c, 6, 0, 0, 0)?;
     c.sw(GROUP_SECOND, second as u64);
-    let frame = gcall(c, MPEG2_GET_BITS, [6])?;
+    let frame = crate::wscriptcache_2::call_mpeg2_get_bits(c, 6, 0, 0, 0)?;
     c.sw(GROUP_FRAME, frame as u64);
-    let closed_gop = gcall(c, MPEG2_GET_BITS, [1])?;
+    let closed_gop = crate::wscriptcache_2::call_mpeg2_get_bits(c, 1, 0, 0, 0)?;
     c.sw(GROUP_CLOSED_GOP, closed_gop as u64);
-    let broken_link = gcall(c, MPEG2_GET_BITS, [1])?;
+    let broken_link = crate::wscriptcache_2::call_mpeg2_get_bits(c, 1, 0, 0, 0)?;
     c.sw(GROUP_BROKEN_LINK, broken_link as u64);
-    gcall(c, MPEG2_EXTENSION_AND_USER_DATA, [])?;
+    crate::wscriptcache_12::call_mpeg2_extension_and_user_data(c)?;
     Ok(c.g[V0][0])
 }
 
@@ -254,7 +251,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
 
@@ -286,35 +283,35 @@ mod tests {
 
     fn fake_static_init(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_static_init));
+            return fall_back(c);
         }
         fakes::fake_call(c, 0x003b_0770);
     }
 
     fn fake_get_bits(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_bits));
+            return fall_back(c);
         }
         fakes::fake_call(c, 0x003b_1300);
     }
 
     fn fake_marker_bit(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_marker_bit));
+            return fall_back(c);
         }
         fakes::fake_call(c, 0x003b_2360);
     }
 
     fn fake_extension_and_user_data(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_extension_and_user_data));
+            return fall_back(c);
         }
         fakes::fake_call(c, 0x003b_1988);
     }
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_delete));
+            return fall_back(c);
         }
         fakes::fake_call(c, 0x0031_7e50);
     }
@@ -322,15 +319,11 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x003b_0770, fake_static_init, prev_cell(fake_static_init));
-            hook(0x003b_1300, fake_get_bits, prev_cell(fake_get_bits));
-            hook(0x003b_2360, fake_marker_bit, prev_cell(fake_marker_bit));
-            hook(
-                0x003b_1988,
-                fake_extension_and_user_data,
-                prev_cell(fake_extension_and_user_data),
-            );
-            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
+            hook(0x003b_0770, fake_static_init);
+            hook(0x003b_1300, fake_get_bits);
+            hook(0x003b_2360, fake_marker_bit);
+            hook(0x003b_1988, fake_extension_and_user_data);
+            hook(0x0031_7e50, fake_delete);
         });
         c.bus.write32(GATE, MAGIC);
     }

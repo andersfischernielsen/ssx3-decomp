@@ -346,13 +346,13 @@ macro_rules! callees {
                 return;
             }
             if !active($suite) {
-                return fall_back(c, prev_cell($fake));
+                return fall_back(c);
             }
             answer(c, $target, $lanes, &[$($look),*]);
         })*
         $(fn $name(c: &mut Cpu) {
             fn body(c: &mut Cpu) {
-                fall_back(c, prev_cell($name));
+                crate::difftest::fakes::fall_back_from(c, $name);
             }
             if active($suite) {
                 // BuddyMan_Connect returns the second destructor's v0.
@@ -368,13 +368,13 @@ macro_rules! callees {
         })*
         $(fn $free(c: &mut Cpu) {
             if INSIDE.get().is_none() {
-                return fall_back(c, prev_cell($free));
+                return fall_back(c);
             }
             c.pc = c.g[RA][0] as u32;
         })*
         $(fn $either(c: &mut Cpu) {
             fn body(c: &mut Cpu) {
-                fall_back(c, prev_cell($either));
+                crate::difftest::fakes::fall_back_from(c, $either);
             }
             if !active($suite) {
                 body(c);
@@ -389,10 +389,10 @@ macro_rules! callees {
         fn arm() {
             static ONCE: std::sync::Once = std::sync::Once::new();
             ONCE.call_once(|| {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $fake, prev_cell($fake));)*
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$sshard::$sslot)), $name, prev_cell($name));)*
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$fshard::$fslot)), $free, prev_cell($free));)*
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$eshard::$eslot)), $either, prev_cell($either));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $fake);)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$sshard::$sslot)), $name);)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$fshard::$fslot)), $free);)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$eshard::$eslot)), $either);)*
             });
         }
     };

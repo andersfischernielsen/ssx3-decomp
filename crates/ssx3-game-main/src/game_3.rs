@@ -918,7 +918,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, fall_back_from, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill, put_words};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, AT, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_game_base::view_man::{CAMERAS, CURRENT_VIEW, GameViewMan, NUM_VIEW};
@@ -1015,7 +1015,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
@@ -1027,9 +1027,7 @@ mod tests {
                     $(
                         hook(
                             ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
-                            $name,
-                            prev_cell($name),
-                        );
+                            $name);
                     )*
                 });
                 c.bus.write32(GATE, MAGIC);
@@ -1066,10 +1064,7 @@ mod tests {
             // a call (`load_matrix_rows`), so the matrix is compared through RAM and this call
             // (dropped by `render_ui_map`) neither counts nor unwinds. Its port, the slot's
             // previous occupant: a replay has no generated body.
-            fall_back(
-                c,
-                prev_cell(fake_load_matrix),
-            );
+            fall_back_from(c, fake_load_matrix);
         };
         fake_end_frame s12 OVERRIDE_00377A10 f_00377a10__generated |c| {
             answer(c, 0);

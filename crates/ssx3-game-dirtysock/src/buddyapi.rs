@@ -47,17 +47,11 @@ const TAG_FIELD_SET_TOKEN: u32 = 0x003e_c0f8;
 const BUDDY_API_LOOKUP_PRODUCT: u32 = 0x003e_fe20;
 const BUDDY_API_SEND_PACKET: u32 = 0x003f_00d8;
 const BUDDY_API_DEBUG_PRINTF: u32 = 0x003e_fed0;
+#[cfg(test)]
 const BUDDY_API_DEBUG_PACKET: u32 = 0x003e_ff40;
 const PROTO_ARIES_SEND: u32 = 0x003f_5910;
-const PROTO_ARIES_TICK: u32 = 0x003f_5d88;
-const PROTO_ARIES_CREATE: u32 = 0x003f_5478;
-const PROTO_ARIES_DESTROY: u32 = 0x003f_55b8;
-const BUDDY_API_DISCONNECT: u32 = 0x003f_0b50;
-const BUDDY_API_FLUSH_ROSTER: u32 = 0x003f_0be0;
-const LOBBY_MEM_ALLOC: u32 = 0x0025_91e8;
+#[cfg(test)]
 const LOBBY_MEM_FREE: u32 = 0x0025_9210;
-const MEMSET: u32 = 0x0041_6210;
-const STRCHR: u32 = 0x0041_6404;
 
 // --- Guest data, tables and offsets. -----------------------------------------------------------
 
@@ -545,6 +539,7 @@ pub fn buddy_api_debug_packet(c: &mut Cpu, self_: u32, prefix: u32, packet: u32)
             (((code_w as i32) >> 8) as u32) as u64,
         );
         c.sw(local.wrapping_add(0x10), code_w as u64);
+        // Stays on `gcall`: a test's fake records the argument a direct call would drop.
         gcall(
             c,
             BUDDY_API_DEBUG_PRINTF,
@@ -598,13 +593,13 @@ pub fn buddy_api_debug_packet(c: &mut Cpu, self_: u32, prefix: u32, packet: u32)
         }
     }
     if count == 0 {
-        gcall(c, BUDDY_API_DEBUG_PRINTF, [self_, BUDDY_FMT_NULL_DATA])?;
+        call_buddy_api_debug_printf(c, self_, BUDDY_FMT_NULL_DATA)?;
     } else if binary != 0 {
-        gcall(c, BUDDY_API_DEBUG_PRINTF, [self_, BUDDY_FMT_BINARY_DATA])?;
+        call_buddy_api_debug_printf(c, self_, BUDDY_FMT_BINARY_DATA)?;
     } else if ((count as i32) as i64) < 513 {
-        gcall(c, BUDDY_API_DEBUG_PRINTF, [self_, BUDDY_FMT_LINE, data])?;
+        call_buddy_api_debug_printf(c, self_, BUDDY_FMT_LINE)?;
     } else {
-        gcall(c, BUDDY_API_DEBUG_PRINTF, [self_, BUDDY_FMT_LONG_DATA])?;
+        call_buddy_api_debug_printf(c, self_, BUDDY_FMT_LONG_DATA)?;
     }
     Ok(())
 }
@@ -629,7 +624,7 @@ pub fn buddy_api_send_packet(c: &mut Cpu, self_: u32, kind: u32, data: u32) -> R
             c.sw(local.wrapping_add(BUDDY_PACKET_DATA), data as u64);
             c.sw(local.wrapping_add(BUDDY_PACKET_CODE), 0);
             c.sw(local.wrapping_add(BUDDY_PACKET_TYPE), 0);
-            gcall(c, BUDDY_API_DEBUG_PACKET, [self_, BUDDY_FMT_SEND, local])
+            call_buddy_api_debug_packet(c, self_, BUDDY_FMT_SEND, local)
         })?;
     }
     Ok(())
@@ -640,11 +635,11 @@ pub fn buddy_api_send_packet(c: &mut Cpu, self_: u32, kind: u32, data: u32) -> R
 /// `void BuddyApi_StripUserName(char* name)` (0x3f0150): cut `name` at its first `@` and then
 /// at its first `/` in place; the second `strchr` result stays in `v0`.
 pub fn buddy_api_strip_user_name(c: &mut Cpu, name: u32) -> R<()> {
-    let at = gcall(c, STRCHR, [name, b'@' as u32])?;
+    let at = ssx3_game_sys::ealib::call_adapt_strchr(c, name, b'@' as u32)?;
     if at != 0 {
         c.sb(at, 0);
     }
-    let slash = gcall(c, STRCHR, [name, b'/' as u32])?;
+    let slash = ssx3_game_sys::ealib::call_adapt_strchr(c, name, b'/' as u32)?;
     if slash != 0 {
         c.sb(slash, 0);
     }
@@ -696,8 +691,8 @@ pub fn buddy_api_set_pending_op(
     let deadline: u32 = if (timeout as i64) <= 0 {
         0
     } else {
-        let aries = rd32(c, self_.wrapping_add(BUDDY_ARIES));
-        let tick = gcall(c, PROTO_ARIES_TICK, [aries])?;
+        let _aries = rd32(c, self_.wrapping_add(BUDDY_ARIES));
+        let tick = crate::buddyapi_5::call_proto_aries_tick(c)?;
         tick.wrapping_add((timeout as u32).wrapping_mul(BUDDY_MS_PER_SECOND))
     };
     let slot_base = self_.wrapping_add(op.wrapping_mul(BUDDY_OP_SIZE));
@@ -720,26 +715,24 @@ pub fn buddy_api_set_pending_op(
 /// and clear the `0x50c`-byte object, copy the two strings, create the Aries connection
 /// (`0x8000`-byte buffer), store it and start the op counter at 100; 0 when allocation fails.
 pub fn buddy_api_create(c: &mut Cpu, product: u32, version: u32) -> R<u32> {
-    let obj = gcall(c, LOBBY_MEM_ALLOC, [BUDDY_SIZE])?;
+    let obj = crate::lobbyutil_6::call_lobby_mem_alloc(c, BUDDY_SIZE)?;
     if obj == 0 {
         return Ok(0);
     }
-    gcall(c, MEMSET, [obj, 0, BUDDY_SIZE])?;
-    gcall(
+    ssx3_game_libc::mem::call_memset(c, obj, 0, BUDDY_SIZE)?;
+    crate::tags::call_tag_field_strnzcpy(
         c,
-        TAG_FIELD_STRNZCPY,
-        [
-            obj.wrapping_add(BUDDY_PRODUCT_NAME),
-            BUDDY_STRING_SIZE,
-            product,
-        ],
+        obj.wrapping_add(BUDDY_PRODUCT_NAME),
+        BUDDY_STRING_SIZE,
+        product,
     )?;
-    gcall(
+    crate::tags::call_tag_field_strnzcpy(
         c,
-        TAG_FIELD_STRNZCPY,
-        [obj.wrapping_add(BUDDY_VERSION), BUDDY_STRING_SIZE, version],
+        obj.wrapping_add(BUDDY_VERSION),
+        BUDDY_STRING_SIZE,
+        version,
     )?;
-    let aries = gcall(c, PROTO_ARIES_CREATE, [BUDDY_ARIES_BUFFER])?;
+    let aries = crate::buddyapi_5::call_proto_aries_create(c, BUDDY_ARIES_BUFFER)?;
     wr32(c, obj.wrapping_add(BUDDY_ARIES), aries);
     wr32(c, obj.wrapping_add(BUDDY_OP_COUNTER), BUDDY_FIRST_OP);
     Ok(obj)
@@ -757,11 +750,11 @@ pub fn buddy_api_destroy(c: &mut Cpu, self_: u32) -> R<()> {
         gcall(c, release, [lookup])?;
         wr32(c, self_, 0);
     }
-    gcall(c, BUDDY_API_DISCONNECT, [self_])?;
-    gcall(c, BUDDY_API_FLUSH_ROSTER, [self_])?;
+    crate::buddyapi_2::call_buddy_api_disconnect(c, self_)?;
+    crate::buddyapi_2::call_buddy_api_flush_roster(c, self_)?;
     let aries = rd32(c, self_.wrapping_add(BUDDY_ARIES));
-    gcall(c, PROTO_ARIES_DESTROY, [aries])?;
-    gcall(c, LOBBY_MEM_FREE, [self_])?;
+    crate::buddyapi_5::call_proto_aries_destroy(c, aries)?;
+    crate::lobbyutil_6::call_lobby_mem_free(c, self_)?;
     Ok(())
 }
 
@@ -779,10 +772,11 @@ pub fn buddy_api_config(
     codes: u32,
     accept_dotted: u32,
 ) -> R<u32> {
-    gcall(
+    crate::tags::call_tag_field_strnzcpy(
         c,
-        TAG_FIELD_STRNZCPY,
-        [self_.wrapping_add(BUDDY_PRES), BUDDY_STRING_SIZE, pres],
+        self_.wrapping_add(BUDDY_PRES),
+        BUDDY_STRING_SIZE,
+        pres,
     )?;
     wr32(c, self_.wrapping_add(BUDDY_PRODUCT), product);
     let mut src = codes;
@@ -931,6 +925,206 @@ fn a_buddy_api_send_presence(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// BuddyApi_DebugPacket called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_buddy_api_debug_packet(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003eff40;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_buddy_api_debug_packet)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = buddy_api_debug_packet(c, x0, x1, x2);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// BuddyApi_SetState called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_buddy_api_set_state(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003f0610;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_buddy_api_set_state)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = buddy_api_set_state(c, x0, x1);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// BuddyApi_Create called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_buddy_api_create(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003f0710;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_buddy_api_create)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = buddy_api_create(c, x0, x1);
+        done_u32(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// BuddyApi_Destroy called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_buddy_api_destroy(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003f07a0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_buddy_api_destroy)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = buddy_api_destroy(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// BuddyApi_SendPacket called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_buddy_api_send_packet(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003f00d8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_buddy_api_send_packet)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = buddy_api_send_packet(c, x0, x1, x2);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// BuddyApi_DebugPrintf called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_buddy_api_debug_printf(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003efed0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_buddy_api_debug_printf)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let regs = std::array::from_fn(|i| arg64(c, 2 + i));
+        let stack = c.g[SP][0] as u32;
+        let r = buddy_api_debug_printf(c, x0, x1, regs, stack);
+        done_u64(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x003e_fed0,
@@ -984,7 +1178,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1025,14 +1219,14 @@ mod tests {
 
     fn fake_tag_strnzcpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_tag_strnzcpy));
+            return fall_back(c);
         }
         answer(c, 0);
     }
 
     fn fake_debug_printf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_debug_printf));
+            return fall_back(c);
         }
         if c.g[A1][0] as u32 == BUDDY_FMT_PACKET_HEADER {
             for i in 0..4usize {
@@ -1049,7 +1243,7 @@ mod tests {
 
     fn fake_debug_packet(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_debug_packet));
+            return fall_back(c);
         }
         let a1 = c.g[A1][0] as u32;
         if a1 == c.g[SP][0] as u32 {
@@ -1069,7 +1263,7 @@ mod tests {
 
     fn fake_proto_aries_send(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_proto_aries_send));
+            return fall_back(c);
         }
         c.bus.write64(J_SEND_T0, c.g[T0][0]);
         answer(c, 0);
@@ -1077,7 +1271,7 @@ mod tests {
 
     fn fake_proto_aries_tick(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_proto_aries_tick));
+            return fall_back(c);
         }
         let v = c.bus.read32(CFG + CFG_TICK);
         answer(c, v);
@@ -1085,7 +1279,7 @@ mod tests {
 
     fn fake_proto_aries_create(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_proto_aries_create));
+            return fall_back(c);
         }
         let v = c.bus.read32(CFG + CFG_ARIES);
         answer(c, v);
@@ -1093,28 +1287,28 @@ mod tests {
 
     fn fake_proto_aries_destroy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_proto_aries_destroy));
+            return fall_back(c);
         }
         answer(c, 0);
     }
 
     fn fake_disconnect(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_disconnect));
+            return fall_back(c);
         }
         answer(c, 0);
     }
 
     fn fake_flush_roster(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_flush_roster));
+            return fall_back(c);
         }
         answer(c, 0);
     }
 
     fn fake_lobby_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_lobby_alloc));
+            return fall_back(c);
         }
         let v = c.bus.read32(CFG + CFG_ALLOC);
         answer(c, v);
@@ -1122,14 +1316,14 @@ mod tests {
 
     fn fake_lobby_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_lobby_free));
+            return fall_back(c);
         }
         answer(c, 0);
     }
 
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_memset));
+            return fall_back(c);
         }
         let dst = c.g[A0][0] as u32;
         let val = (c.g[A1][0] as u32) as u8;
@@ -1142,7 +1336,7 @@ mod tests {
 
     fn fake_strchr(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_strchr));
+            return fall_back(c);
         }
         let s = c.g[A0][0] as u32;
         let ch = c.g[A1][0] as u8;
@@ -1166,35 +1360,19 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x003e_bb60, fake_tag_strnzcpy, prev_cell(fake_tag_strnzcpy));
-        hook(0x003e_fed0, fake_debug_printf, prev_cell(fake_debug_printf));
-        hook(0x003e_ff40, fake_debug_packet, prev_cell(fake_debug_packet));
-        hook(
-            0x003f_5910,
-            fake_proto_aries_send,
-            prev_cell(fake_proto_aries_send),
-        );
-        hook(
-            0x003f_5d88,
-            fake_proto_aries_tick,
-            prev_cell(fake_proto_aries_tick),
-        );
-        hook(
-            0x003f_5478,
-            fake_proto_aries_create,
-            prev_cell(fake_proto_aries_create),
-        );
-        hook(
-            0x003f_55b8,
-            fake_proto_aries_destroy,
-            prev_cell(fake_proto_aries_destroy),
-        );
-        hook(0x003f_0b50, fake_disconnect, prev_cell(fake_disconnect));
-        hook(0x003f_0be0, fake_flush_roster, prev_cell(fake_flush_roster));
-        hook(0x0025_91e8, fake_lobby_alloc, prev_cell(fake_lobby_alloc));
-        hook(0x0025_9210, fake_lobby_free, prev_cell(fake_lobby_free));
-        hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
-        hook(0x0041_6404, fake_strchr, prev_cell(fake_strchr));
+        hook(0x003e_bb60, fake_tag_strnzcpy);
+        hook(0x003e_fed0, fake_debug_printf);
+        hook(0x003e_ff40, fake_debug_packet);
+        hook(0x003f_5910, fake_proto_aries_send);
+        hook(0x003f_5d88, fake_proto_aries_tick);
+        hook(0x003f_5478, fake_proto_aries_create);
+        hook(0x003f_55b8, fake_proto_aries_destroy);
+        hook(0x003f_0b50, fake_disconnect);
+        hook(0x003f_0be0, fake_flush_roster);
+        hook(0x0025_91e8, fake_lobby_alloc);
+        hook(0x0025_9210, fake_lobby_free);
+        hook(0x0041_6210, fake_memset);
+        hook(0x0041_6404, fake_strchr);
         c.bus.write32(GATE, MAGIC);
     }
 

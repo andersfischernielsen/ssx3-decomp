@@ -18,8 +18,11 @@
 //! Not reproduced on purpose: cycle charges, event delivery inside the loops, stack frames and
 //! saved registers, the scratch values the old bodies left in registers.
 
+/// `operator new(size, tag, flags, 0)` (`operator_new_named`).
+#[cfg(test)]
+const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
 use crate::abi::{arg, ret, set_ret};
-use crate::call::{Unwound, gcall, gvcall};
+use crate::call::{Unwound, gvcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -73,26 +76,24 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `operator new(size, tag, flags, 0)` (`operator_new_named`).
-const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
 /// `EA_MemAllocNamed(size, tag, flags, 0)`.
+#[cfg(test)]
 const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
 /// `EA_MemFree(ptr)`.
+#[cfg(test)]
 const EA_MEM_FREE: u32 = 0x0031_7e98;
 /// `__builtin_delete(ptr)`.
+#[cfg(test)]
 const BUILTIN_DELETE: u32 = 0x0031_7e50;
 /// `cAdfDataSource_ctor(mem, data)`: the bank object.
+#[cfg(test)]
 const ADF_CTOR: u32 = 0x0031_1220;
 /// `AdfDataSource_dtor(obj, 3)`.
+#[cfg(test)]
 const ADF_DTOR: u32 = 0x0031_12c8;
 /// `AnimDataBase_FreeChanCaches(table)`.
+#[cfg(test)]
 const ANIM_DB_FREE_CHAN_CACHES: u32 = 0x0031_1110;
-/// `ScriptAnimBankMan_RemoveAll(self)`.
-const REMOVE_ALL: u32 = 0x0027_5698;
-/// `ScriptAnimBankMan_FindBank(self, id)`.
-const FIND_BANK: u32 = 0x0027_5718;
-/// `ScriptAnimBankMan_FindFreeEntry(self)`.
-const FIND_FREE_ENTRY: u32 = 0x0027_57f0;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -161,7 +162,7 @@ pub fn script_anim_bank_man_find_bank(c: &mut Cpu, this: u32, id: u32) -> u32 {
 /// `void ScriptAnimBankMan_RemoveBank(ScriptAnimBankMan* self, int id)` (0x275650): when the bank
 /// exists, unlink it through the manager's vtable (slot 2, called with the entry).
 pub fn script_anim_bank_man_remove_bank(c: &mut Cpu, this: u32, id: u32) -> R<()> {
-    let entry = gcall(c, FIND_BANK, [this, id])?;
+    let entry = call_find_bank(c, this, id)?;
     if entry != 0 {
         gvcall(c, this, M_VTABLE, SLOT_UNLINK, &[entry])?;
     }
@@ -193,13 +194,13 @@ pub fn script_anim_bank_man_remove_all(c: &mut Cpu, this: u32) -> R<()> {
 /// flag bit is set.
 pub fn script_anim_bank_man_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     wr32(c, this.wrapping_add(M_VTABLE), VTABLE);
-    gcall(c, REMOVE_ALL, [this, flags])?;
+    call_remove_all(c, this)?;
     let entries = read_bank_manager(c, this, |m| m.bank_info);
     if entries != 0 {
-        gcall(c, EA_MEM_FREE, [entries])?;
+        ssx3_game_mem::delete::call_ea_mem_free_a(c, entries)?;
     }
     if flags & 1 != 0 {
-        gcall(c, BUILTIN_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -214,14 +215,14 @@ pub fn script_anim_bank_man_free_entry(c: &mut Cpu, _this: u32, entry: u32) -> R
     let bank_num = c.lbu(entry.wrapping_add(E_BANK_NUM)) as u32;
     let object = db_source(c, db, bank_num);
     set_db_source(c, db, bank_num, 0);
-    gcall(c, ANIM_DB_FREE_CHAN_CACHES, [db, entry])?;
+    ssx3_game_animation::animmodel::call_free_chan_caches(c, db, entry)?;
     if object != 0 {
-        gcall(c, ADF_DTOR, [object, 3])?;
+        ssx3_game_animation::animmodel::call_adf_dtor(c, object, 3)?;
     }
     if rd32(c, entry.wrapping_add(E_USED)) != 0 {
         let map = rd32(c, entry.wrapping_add(E_MAP));
         if map != 0 {
-            gcall(c, EA_MEM_FREE, [map])?;
+            ssx3_game_mem::delete::call_ea_mem_free_a(c, map)?;
         }
     }
     wr32(c, entry.wrapping_add(E_MAP), 0);
@@ -246,17 +247,18 @@ fn item_set(c: &mut Cpu, bank: u32, i: u32) -> bool {
 /// non-empty items and (when there are any) the table of their indices, and is entered in the
 /// animation database at the entry's bank number.
 pub fn script_anim_bank_man_add_bank(c: &mut Cpu, this: u32, id: u32, data: u32) -> R<u32> {
-    let found = gcall(c, FIND_BANK, [this, id, data])?;
+    let found = call_find_bank(c, this, id)?;
     if found != 0 {
         return Ok(rd32(c, found.wrapping_add(E_BANK_NUM)));
     }
-    let entry = gcall(c, FIND_FREE_ENTRY, [this, id])?;
+    let entry = call_find_free_entry(c, this)?;
     wr32(c, entry.wrapping_add(E_ID), id);
     wr32(c, entry.wrapping_add(E_DATA), data);
     let flags = read_bank_manager(c, this, |m| m.mem_flags) as u32;
-    let mem = gcall(c, EA_MEM_ALLOC_NAMED, [0x18, STR_ADF_DATA_SOURCE, flags, 0])?;
+    let mem =
+        ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, 0x18, STR_ADF_DATA_SOURCE, flags, 0)?;
     let entry_data = rd32(c, entry.wrapping_add(E_DATA));
-    let bank = gcall(c, ADF_CTOR, [mem, entry_data])?;
+    let bank = ssx3_game_animation::animmodel::call_cadf_ctor(c, mem, entry_data)?;
     let header = read_source(c, bank, |b| b.archive);
     let n = c.lh(header.wrapping_add(H_COUNT)) as u16 as i16 as i32;
     wr32(c, entry.wrapping_add(E_USED), 0);
@@ -271,10 +273,12 @@ pub fn script_anim_bank_man_add_bank(c: &mut Cpu, this: u32, id: u32, data: u32)
     let used = rd32(c, entry.wrapping_add(E_USED));
     if used != 0 {
         let flags = read_bank_manager(c, this, |m| m.mem_flags) as u32;
-        let map = gcall(
+        let map = ssx3_game_mem::allocate::call_operator_new_named_a(
             c,
-            OPERATOR_NEW_NAMED,
-            [used << 2, STR_TABLE_ANIM_ID, flags, 0],
+            used << 2,
+            STR_TABLE_ANIM_ID,
+            flags,
+            0,
         )?;
         wr32(c, entry.wrapping_add(E_MAP), map);
         if n > 0 {
@@ -310,7 +314,8 @@ pub fn script_anim_bank_man_ctor_2(
     m.mem_flags = flags as i32;
     m.max_banks = count as i32;
     wr32(c, this.wrapping_add(M_VTABLE), VTABLE);
-    let entries = gcall(c, OPERATOR_NEW_NAMED, [size, STR_BANK_INFO, flags, 0])?;
+    let entries =
+        ssx3_game_mem::allocate::call_operator_new_named_a(c, size, STR_BANK_INFO, flags, 0)?;
     with_bank_manager(c, this, |m| m.bank_info = entries);
     for i in 0..(count as i32).max(0) as u32 {
         let entry = entries.wrapping_add(i.wrapping_mul(ENTRY_SIZE));
@@ -374,6 +379,228 @@ fn a_ctor(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// ScriptAnimBankMan_AddBank called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_add_bank(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00275500;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_add_bank)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = script_anim_bank_man_add_bank(c, x0, x1, x2);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ScriptAnimBankMan_FindBank called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_find_bank(c: &mut Cpu, x0: u32, x1: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00275718;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_find_bank)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = script_anim_bank_man_find_bank(c, x0, x1);
+        set_ret(c, v);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ScriptAnimBankMan_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ctor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002753b8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ctor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = script_anim_bank_man_ctor_2(c, x0, x1, x2, x3);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ScriptAnimBankMan_dtor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_dtor(c: &mut Cpu, x0: u32, x1: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00275498;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_dtor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = script_anim_bank_man_dtor(c, x0, x1);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ScriptAnimBankMan_RemoveBank called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_remove_bank(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00275650;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_remove_bank)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = script_anim_bank_man_remove_bank(c, x0, x1);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ScriptAnimBankMan_RemoveAll called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_remove_all(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00275698;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_remove_all)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = script_anim_bank_man_remove_all(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ScriptAnimBankMan_FindFreeEntry called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_find_free_entry(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002757f0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_find_free_entry)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = script_anim_bank_man_find_free_entry(c, x0);
+        set_ret(c, v);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0027_5498, a_dtor, "ScriptAnimBankMan_dtor"),
     (0x0027_5650, a_remove_bank, "ScriptAnimBankMan_RemoveBank"),
@@ -396,7 +623,6 @@ mod tests {
     use crate::difftest::{DATA, Rng, adopt_stale};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::script_engine::BankManager;
-    use std::sync::atomic::AtomicUsize;
 
     /// The manager's entry count and entry array (the fixtures write the block raw).
     const M_COUNT: u32 = 0x4;
@@ -473,10 +699,9 @@ mod tests {
     macro_rules! gate_fakes {
         ($(($fake:ident, $prev:ident, $addr:expr, $slot:path, $generated:path)),* $(,)?) => {
             $(
-                static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$prev);
+                        return fall_back(c);
                     }
                     fake_answer(c, $addr);
                 }
@@ -484,7 +709,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and gate them on for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, &$prev); )*
+                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $fake); )*
                 c.bus.write32(GATE, MAGIC);
             }
         };

@@ -214,7 +214,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, prev_cell};
+    use crate::difftest::fakes::{self, fall_back};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -295,7 +295,7 @@ mod tests {
 
     fn fake_get_font(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_font));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_FONT_RET);
         c.pc = c.g[RA][0] as u32;
@@ -303,7 +303,7 @@ mod tests {
 
     fn fake_add_line(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_add_line));
+            return fall_back(c);
         }
         mutate(c, CFG_ADD_MUT_ADDR, CFG_ADD_MUT_VAL);
         c.g[V0][0] = c.bus.read64(CFG + CFG_ADDLINE_RET);
@@ -312,7 +312,7 @@ mod tests {
 
     fn fake_font_get_char_width_w(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_font_get_char_width_w));
+            return fall_back(c);
         }
         mutate(c, CFG_CHAR_MUT_ADDR, CFG_CHAR_MUT_VAL);
         c.f[0] = c.bus.read32(CFG + CFG_WIDTH);
@@ -321,7 +321,7 @@ mod tests {
 
     fn fake_operator_new(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_operator_new));
+            return fall_back(c);
         }
         mutate(c, CFG_ALLOC_MUT_ADDR, CFG_ALLOC_MUT_VAL);
         c.g[V0][0] = c.bus.read64(CFG + CFG_ALLOC_RET);
@@ -330,22 +330,18 @@ mod tests {
 
     fn fake_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_free));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_FREE_RET);
         c.pc = c.g[RA][0] as u32;
     }
 
     fn arm(c: &mut Cpu) {
-        fakes::hook(0x003a_12d0, fake_get_font, prev_cell(fake_get_font));
-        fakes::hook(0x003a_1bf8, fake_add_line, prev_cell(fake_add_line));
-        fakes::hook(
-            0x0039_2c60,
-            fake_font_get_char_width_w,
-            prev_cell(fake_font_get_char_width_w),
-        );
-        fakes::hook(0x0031_7e30, fake_operator_new, prev_cell(fake_operator_new));
-        fakes::hook(0x0031_7e98, fake_free, prev_cell(fake_free));
+        fakes::hook(0x003a_12d0, fake_get_font);
+        fakes::hook(0x003a_1bf8, fake_add_line);
+        fakes::hook(0x0039_2c60, fake_font_get_char_width_w);
+        fakes::hook(0x0031_7e30, fake_operator_new);
+        fakes::hook(0x0031_7e98, fake_free);
         c.bus.write32(GATE, MAGIC);
     }
 

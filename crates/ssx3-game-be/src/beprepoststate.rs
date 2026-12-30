@@ -21,7 +21,7 @@
 //! (native code charges no cycles, so the 60 Hz boundary fixtures never make an event due).
 
 use crate::abi::{arg, arg64, ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -34,7 +34,6 @@ type R<T> = Result<T, Unwound>;
 
 const BE_INIT_CHAR_PROFILE: u32 = 0x0015_1600;
 const BE_RESET_CHAR_RIVALRIES: u32 = 0x0015_19e0;
-const MEM_COPY: u32 = 0x003e_6574;
 
 // --- Guest data, constants and field offsets. --------------------------------------------------
 
@@ -183,7 +182,7 @@ pub fn be_backup_character(c: &mut Cpu, self_addr: u32, rider: u32) -> R<()> {
     let slot = slot_addr(c, D_004A125C);
     c.sb(slot, rider as u64);
     let record = self_addr.wrapping_add(rider.wrapping_mul(RIDER_STRIDE));
-    let _ = gcall(c, MEM_COPY, [D_004C4090, record, RIDER_STRIDE])?;
+    let _ = ssx3_game_libc::mem::call_ea_mem_copy(c, D_004C4090, record, RIDER_STRIDE)?;
     Ok(())
 }
 
@@ -193,7 +192,7 @@ pub fn be_restore_character(c: &mut Cpu, self_addr: u32) -> R<()> {
     let slot = slot_addr(c, D_004A125C);
     let index = c.lb(slot) as i32;
     let record = self_addr.wrapping_add((index as u32).wrapping_mul(RIDER_STRIDE));
-    let _ = gcall(c, MEM_COPY, [record, D_004C4090, RIDER_STRIDE])?;
+    let _ = ssx3_game_libc::mem::call_ea_mem_copy(c, record, D_004C4090, RIDER_STRIDE)?;
     Ok(())
 }
 
@@ -212,7 +211,7 @@ pub fn be_copy_profile_characters(c: &mut Cpu, dst: u32, src: u32) -> R<()> {
         let record = dst.wrapping_add(offset);
         let map = c.lw(record.wrapping_add(RIDER_INDEX)) as u32;
         let src_record = src.wrapping_add(offset);
-        let _ = gcall(c, MEM_COPY, [record, src_record, RIDER_STRIDE])?;
+        let _ = ssx3_game_libc::mem::call_ea_mem_copy(c, record, src_record, RIDER_STRIDE)?;
         let at = slot_addr(c, D_004A11E8);
         let count = c.lw(at) as i64;
         c.sw(record.wrapping_add(RIDER_INDEX), map as u64);
@@ -307,6 +306,39 @@ fn a_be_copy_profile_characters(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// BE_ResetProfileRivalries called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_be_reset_profile_rivalries(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00156810;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_be_reset_profile_rivalries)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [ssx3_ee_rt::cpu::sx(x0), 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = be_reset_profile_rivalries(c, ssx3_ee_rt::cpu::sx(x0));
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0015_64b0, a_be_post_race_exit, "BEPostRace_Exit"),
     (0x0015_6510, a_be_post_race_enter, "BEPostRace_Enter"),
@@ -336,7 +368,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -355,7 +387,7 @@ mod tests {
 
     fn fake_init_char_profile(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_init_char_profile));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -363,7 +395,7 @@ mod tests {
 
     fn fake_reset_char_rivalries(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_reset_char_rivalries));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -371,7 +403,7 @@ mod tests {
 
     fn fake_mem_copy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mem_copy));
+            return fall_back(c);
         }
         if c.bus.read32(CFG_MARKER) == MAGIC {
             let dst = c.g[A0][0] as u32;
@@ -384,17 +416,9 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x0015_1600,
-                fake_init_char_profile,
-                prev_cell(fake_init_char_profile),
-            );
-            hook(
-                0x0015_19e0,
-                fake_reset_char_rivalries,
-                prev_cell(fake_reset_char_rivalries),
-            );
-            hook(0x003e_6574, fake_mem_copy, prev_cell(fake_mem_copy));
+            hook(0x0015_1600, fake_init_char_profile);
+            hook(0x0015_19e0, fake_reset_char_rivalries);
+            hook(0x003e_6574, fake_mem_copy);
         });
     }
 

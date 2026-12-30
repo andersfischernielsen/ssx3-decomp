@@ -34,10 +34,6 @@ const NO_ARGS: [u32; 0] = [];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `EA_MemAllocNamed(size, name, flags, 0)`.
-const ALLOC_NAMED: u32 = 0x0031_7d70;
-/// `operator delete(this, flags)`.
-const DELETE: u32 = 0x0031_7e50;
 /// `UStr_SprintfAsciiFmt_2(buf, fmt, a2, a3, t0)`.
 const SPRINTF: u32 = 0x002c_27c0;
 /// `UStr_CopyN(dst, src, count)`.
@@ -46,13 +42,7 @@ const COPY_N: u32 = 0x002c_25b8;
 const TIME_ADD_SECONDS: u32 = 0x002c_7328;
 /// `Date_IsLeapYear(clock, year)`.
 const DATE_IS_LEAP_YEAR: u32 = 0x002c_71c0;
-/// `Date_DaysInMonth` and `Date_AddDays` (typed in this unit, called by address).
-const DATE_DAYS_IN_MONTH: u32 = 0x002c_7208;
 const DATE_ADD_DAYS: u32 = 0x002c_7260;
-/// `ConsoleClock_Update` (typed in this unit, called by address).
-const CLOCK_UPDATE: u32 = 0x002c_73c0;
-/// `cPS2ConsoleConfig_ctor` (typed in this unit, called by address).
-const CONFIG_CTOR: u32 = 0x002c_7478;
 /// The libscf queries: SPDIF, language, date format, time notation, and libcdvd's clock read,
 /// libscf's local-time conversion.
 const SCF_GET_SPDIF: u32 = 0x0040_baa8;
@@ -252,7 +242,7 @@ pub fn clock_update(c: &mut Cpu, this: u32) -> R<()> {
 /// Update the clock, then copy three of its words to the caller's pointers (`a1`, `a2`, `a3` stay
 /// as they were for the update call).
 fn clock_read3(c: &mut Cpu, this: u32, out: [u32; 3], fields: [u32; 3]) -> R<()> {
-    gcall(c, CLOCK_UPDATE, [this, out[0], out[1], out[2]])?;
+    call_clock_update(c, this)?;
     for k in 0..3 {
         let v = rd32(c, this + fields[k]);
         wr32(c, out[k], v);
@@ -302,7 +292,7 @@ pub fn date_add_days(
     loop {
         let month = rd32(c, month_ptr);
         let year = rd32(c, year_ptr);
-        let in_month = gcall(c, DATE_DAYS_IN_MONTH, [this, month, year])? as i32;
+        let in_month = call_days_in_month(c, this, month, year)? as i32;
         let day = rd32(c, day_ptr) as i32;
         let target = day.wrapping_add(left);
         if in_month >= target {
@@ -332,8 +322,8 @@ pub fn date_add_days(
 /// `cPS2ConsoleConfig* cPS2ConsoleConfig_Create()` (0x2c7440): allocate the configuration and
 /// construct it; the constructor's answer.
 pub fn config_create(c: &mut Cpu) -> R<u32> {
-    let mem = gcall(c, ALLOC_NAMED, [CONFIG_SIZE, CONFIG_TAG])?;
-    gcall(c, CONFIG_CTOR, [mem])
+    let mem = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, CONFIG_SIZE, CONFIG_TAG, 0, 0)?;
+    call_config_ctor(c, mem)
 }
 
 /// The two BCD digits of an RTC byte.
@@ -399,7 +389,7 @@ pub fn config_ctor(c: &mut Cpu, this: u32) -> R<u32> {
 pub fn config_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<u32> {
     wr32(c, this + CF_VTABLE, CONFIG_VTABLE);
     if flags & 1 != 0 {
-        return gcall(c, DELETE, [this, 1]);
+        return ssx3_game_mem::delete::call_builtin_delete_a(c, this);
     }
     Ok(CONFIG_VTABLE)
 }
@@ -503,6 +493,99 @@ fn a_config_dtor(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// Date_DaysInMonth called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_days_in_month(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002c7208;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_days_in_month)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = days_in_month(c, x0, x1, x2);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// cPS2ConsoleConfig_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_config_ctor(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002c7478;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_config_ctor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = config_ctor(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ConsoleClock_Update called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_clock_update(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002c73c0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_clock_update)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = clock_update(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x002c_6f78, a_format_time, "ConsoleClock_FormatTime"),
     (0x002c_7440, a_config_create, "cPS2ConsoleConfig_Create"),
@@ -520,7 +603,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, SP as STACK_TOP, elf_image};
 
     const SEEDS: u32 = 200;
@@ -600,7 +683,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_alloc));
+            return fall_back(c);
         }
         let v = c.bus.read32(ALLOC_ANSWER);
         answer(c, v);
@@ -608,7 +691,7 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_delete));
+            return fall_back(c);
         }
         let v = c.bus.read32(DELETE_ANSWER);
         answer(c, v);
@@ -618,7 +701,7 @@ mod tests {
         ($name:ident, $generated:path, $idx:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let v = c.bus.read32(SCRIPT + 4 * $idx);
                 answer(c, v);
@@ -651,7 +734,7 @@ mod tests {
     /// `sceCdReadClock(buf)`: writes the two scripted words into the buffer, answers the script.
     fn fake_read_clock(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_read_clock));
+            return fall_back(c);
         }
         let buf = c.g[A0][0] as u32;
         let (lo, hi) = (c.bus.read32(CLOCK_WORDS), c.bus.read32(CLOCK_WORDS + 4));
@@ -664,18 +747,18 @@ mod tests {
     /// Hook the fakes into the override slots (once per process) and gate them on for this
     /// machine.
     fn arm(c: &mut Cpu) {
-        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 8] = [
-            (0x0031_7d70, fake_alloc, prev_cell(fake_alloc)),
-            (0x0031_7e50, fake_delete, prev_cell(fake_delete)),
-            (0x0040_baa8, fake_spdif, prev_cell(fake_spdif)),
-            (0x0040_b9e8, fake_language, prev_cell(fake_language)),
-            (0x0040_bb38, fake_date_format, prev_cell(fake_date_format)),
-            (0x0040_bc08, fake_notation, prev_cell(fake_notation)),
-            (0x0040_bfe0, fake_local_time, prev_cell(fake_local_time)),
-            (0x0040_2520, fake_read_clock, prev_cell(fake_read_clock)),
+        let slots: [(u32, fn(&mut Cpu)); 8] = [
+            (0x0031_7d70, fake_alloc),
+            (0x0031_7e50, fake_delete),
+            (0x0040_baa8, fake_spdif),
+            (0x0040_b9e8, fake_language),
+            (0x0040_bb38, fake_date_format),
+            (0x0040_bc08, fake_notation),
+            (0x0040_bfe0, fake_local_time),
+            (0x0040_2520, fake_read_clock),
         ];
-        for (slot, f, prev) in slots {
-            hook(slot, f, prev);
+        for (slot, f) in slots {
+            hook(slot, f);
         }
         c.bus.write32(GATE, MAGIC);
     }

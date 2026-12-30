@@ -30,7 +30,7 @@
 //! spray. Kernel services: none.
 
 use crate::abi::arg;
-use crate::call::{Unwound, gcall, gvcall};
+use crate::call::{Unwound, gvcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -45,16 +45,6 @@ type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
-
-/// `CollSegment* CollSegment_ctor(CollSegment*, const Vec4* from, const Vec4* to, int mask,
-/// float radius /*f12*/)`.
-const COLL_SEGMENT_CTOR: u32 = 0x0032_e100;
-/// `float OverlapList_FindClosestContact(OverlapList*, const CollSegment*, Hit*, int)` (the
-/// distance along the ray in `f0`; the hit record is filled in).
-const FIND_CLOSEST_CONTACT: u32 = 0x0033_42d0;
-/// `void RiderBase_TriggerDynamicSpray(void* obj, const Vec4* point, const Vec4* normal, int
-/// surface, float speed /*f12*/)`.
-const TRIGGER_DYNAMIC_SPRAY: u32 = 0x0011_1aa0;
 
 // --- Guest data and struct offsets. ------------------------------------------------------------
 
@@ -246,13 +236,22 @@ fn probe_ground(c: &mut Cpu, r: u32, pos: Pos) -> R<()> {
         wrq(c, buf + F_LOW, low);
         let high = vadd(centre, vscale(normal, ABOVE));
         wrq(c, buf + F_HIGH, high);
-        gcall(
+        ssx3_game_intersect::riderspheretree_3::call_coll_segment_ctor(
             c,
-            COLL_SEGMENT_CTOR,
-            [buf + F_RAY, buf + F_LOW, buf + F_HIGH, RAY_MASK],
+            buf + F_RAY,
+            buf + F_LOW,
+            buf + F_HIGH,
+            RAY_MASK,
+            c.f[12],
         )?;
         let list = read_rider(c, r, |x| x.overlap_list);
-        gcall(c, FIND_CLOSEST_CONTACT, [list, buf + F_RAY, hit, 0])?;
+        ssx3_game_intersect::worldsphtree_8::call_overlap_list_find_closest_contact(
+            c,
+            list,
+            buf + F_RAY,
+            hit,
+            0,
+        )?;
         let dist = FpuF32(c.f[0]);
         with_rider(c, r, |x| x.last_ground_normal = x.ground_normal);
 
@@ -307,10 +306,12 @@ fn probe_ground(c: &mut Cpu, r: u32, pos: Pos) -> R<()> {
                 let level = VuF32::sqrt(vdot(vel, vel));
                 let surface = rd32(c, hit + HIT_SURFACE);
                 c.f[12] = level.0;
-                gcall(
+                crate::computer_6::call_rider_base_trigger_dynamic_spray(
                     c,
-                    TRIGGER_DYNAMIC_SPRAY,
-                    [obj, hit, hit + HIT_NORMAL, surface],
+                    obj,
+                    hit,
+                    hit + HIT_NORMAL,
+                    surface,
                 )?;
             }
             // Grounded; the surface type (-1 -> 0).
@@ -412,7 +413,7 @@ mod tests {
     const R_AUDIO_754: u32 = 0x754;
     const R_AUDIO_BOARD: u32 = 0x758;
     const R_AUDIO_SPEED: u32 = 0x75c;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, elf_image};
 
     /// The gate word of this module's fakes and its magic.
@@ -469,7 +470,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     let v: u32 = $body;
                     $c.g[V0][0] = sx(v);
@@ -478,7 +479,7 @@ mod tests {
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

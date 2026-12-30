@@ -584,6 +584,71 @@ fn a_be_option_int_destroy_instance(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// BEOptionInt_GetPlayerHandicap called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_be_option_int_get_player_handicap(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0014f7a8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_be_option_int_get_player_handicap)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [ssx3_ee_rt::cpu::sx(x0), 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let index = ssx3_ee_rt::cpu::sx(x0);
+        let v = be_option_int_get_player_handicap(c, index);
+        done_u32(c, ra, v);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// BEOptionInt_GetComputerHandicap called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_be_option_int_get_computer_handicap(
+    c: &mut Cpu,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0014f7e8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_be_option_int_get_computer_handicap)
+    {
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let v = be_option_int_get_computer_handicap(c);
+        done_u32(c, ra, v);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0014_f2a8, a_be_option_int_commit, "BEOptionInt_Commit"),
     (0x0014_f360, a_be_option_int_reset, "BEOptionInt_Reset"),
@@ -665,7 +730,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng};
 
     /// This module's gate word and magic (`target/gate/native/n23/gates.tsv` row `beintoption`).
@@ -728,70 +793,70 @@ mod tests {
 
     fn fake_648(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_648));
+            return fall_back(c);
         }
         fake_answer(c, 0, CFG_648);
     }
 
     fn fake_600(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_600));
+            return fall_back(c);
         }
         fake_answer(c, 1, CFG_600);
     }
 
     fn fake_4f8(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_4f8));
+            return fall_back(c);
         }
         fake_answer(c, 2, CFG_4F8);
     }
 
     fn fake_458(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_458));
+            return fall_back(c);
         }
         fake_answer(c, 3, CFG_458);
     }
 
     fn fake_678(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_678));
+            return fall_back(c);
         }
         fake_answer(c, 4, CFG_QKEY);
     }
 
     fn fake_6e8(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_6e8));
+            return fall_back(c);
         }
         fake_answer(c, 5, CFG_6E8);
     }
 
     fn fake_strlen(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_strlen));
+            return fall_back(c);
         }
         fake_answer(c, 6, CFG_STRLEN);
     }
 
     fn fake_dcb(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_dcb));
+            return fall_back(c);
         }
         fake_answer(c, 7, CFG_DCB);
     }
 
     fn fake_870(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_870));
+            return fall_back(c);
         }
         fake_answer(c, 8, CFG_MAX);
     }
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_delete));
+            return fall_back(c);
         }
         fake_answer(c, 9, CFG_DELETE);
     }
@@ -799,16 +864,16 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0014_f648, fake_648, prev_cell(fake_648));
-            hook(0x0014_f600, fake_600, prev_cell(fake_600));
-            hook(0x0014_f4f8, fake_4f8, prev_cell(fake_4f8));
-            hook(0x0014_f458, fake_458, prev_cell(fake_458));
-            hook(0x0014_f678, fake_678, prev_cell(fake_678));
-            hook(0x0014_f6e8, fake_6e8, prev_cell(fake_6e8));
-            hook(0x0041_6810, fake_strlen, prev_cell(fake_strlen));
-            hook(0x003d_cb20, fake_dcb, prev_cell(fake_dcb));
-            hook(0x0014_f870, fake_870, prev_cell(fake_870));
-            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
+            hook(0x0014_f648, fake_648);
+            hook(0x0014_f600, fake_600);
+            hook(0x0014_f4f8, fake_4f8);
+            hook(0x0014_f458, fake_458);
+            hook(0x0014_f678, fake_678);
+            hook(0x0014_f6e8, fake_6e8);
+            hook(0x0041_6810, fake_strlen);
+            hook(0x003d_cb20, fake_dcb);
+            hook(0x0014_f870, fake_870);
+            hook(0x0031_7e50, fake_delete);
         });
     }
 
@@ -817,14 +882,14 @@ mod tests {
     /// holds the magic.
     fn fold_sprintf(c: &mut Cpu) {
         if c.bus.read32(GATE + 4) != MAGIC {
-            return fall_back(c, prev_cell(fold_sprintf));
+            return fall_back(c);
         }
         fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     fn fold_str_hash(c: &mut Cpu) {
         if c.bus.read32(GATE + 4) != MAGIC {
-            return fall_back(c, prev_cell(fold_str_hash));
+            return fall_back(c);
         }
         fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
@@ -832,8 +897,8 @@ mod tests {
     fn install_folds() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0041_7828, fold_sprintf, prev_cell(fold_sprintf));
-            hook(0x0031_7670, fold_str_hash, prev_cell(fold_str_hash));
+            hook(0x0041_7828, fold_sprintf);
+            hook(0x0031_7670, fold_str_hash);
         });
     }
 

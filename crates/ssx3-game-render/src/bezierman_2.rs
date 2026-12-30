@@ -23,17 +23,6 @@
 //! old bodies leave for callees that do not read them, the packet pointers' upper halves and the
 //! `v0` leftovers of these void functions.
 
-use crate::abi::{arg, ret};
-use crate::call::{Unwound, gcall};
-use crate::ps2f::{Vec4, vu0_scratch};
-use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::funcs::GuestFn;
-
-type R<T> = Result<T, Unwound>;
-
-// --- Guest functions still called by address. --------------------------------------------------
-
 /// `SprStream_Upload(obj, 0x1b0, 2)` (0x38f708): uploads the patch record to the scratchpad and
 /// answers its pointer.
 const SPR_STREAM_UPLOAD: u32 = 0x0038_f708;
@@ -44,6 +33,17 @@ const TEST_PATCH_BOUNDS: u32 = 0x0038_ca08;
 const EMIT_PATCH_MATRIX_PASS: u32 = 0x0038_d168;
 /// `PS2BezierMan_EmitPatchProjectorPasses(self, kind, tbl, patch, mask, handle)` (0x38d448).
 const EMIT_PATCH_PROJECTOR_PASSES: u32 = 0x0038_d448;
+use crate::abi::{arg, ret};
+use crate::call::Unwound;
+use crate::call::gcall;
+use crate::ps2f::{Vec4, vu0_scratch};
+use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::cpu::reg::*;
+use ssx3_ee_rt::funcs::GuestFn;
+
+type R<T> = Result<T, Unwound>;
+
+// --- Guest functions still called by address. --------------------------------------------------
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -229,6 +229,7 @@ pub fn ps2_bezier_man_emit_patch_type1(
     let cache_entry = rd32(c, self_.wrapping_add(kind_off).wrapping_add(MAN_BASE28))
         .wrapping_add(sub.wrapping_mul(CACHE_RECORD_SIZE));
     let obj = rd32(c, patch.wrapping_add(PATCH_OBJ));
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let patch_copy = gcall(c, SPR_STREAM_UPLOAD, [obj, 0x1b0, 2])?;
     let base44c = rd32(c, self_.wrapping_add(kind_off).wrapping_add(MAN_BASE44C));
     let addr = base44c.wrapping_add(sub.wrapping_shl(8));
@@ -245,6 +246,7 @@ pub fn ps2_bezier_man_emit_patch_type1(
         }
     }
     let res = if kind == 2 {
+        // Stays on `gcall`: a test's fake records the argument a direct call would drop.
         gcall(c, TEST_PATCH_BOUNDS, [self_, patch_copy])?
     } else {
         0
@@ -305,6 +307,7 @@ pub fn ps2_bezier_man_emit_patch_type1(
         let h = rd32(c, handle);
         wr32(c, handle, h.wrapping_add(HANDLE_ADVANCE));
         if do_a {
+            // Stays on `gcall`: a test's fake records the argument a direct call would drop.
             gcall(
                 c,
                 EMIT_PATCH_MATRIX_PASS,
@@ -312,6 +315,7 @@ pub fn ps2_bezier_man_emit_patch_type1(
             )?;
         }
         if do_b {
+            // Stays on `gcall`: a test's fake records the argument a direct call would drop.
             gcall(
                 c,
                 EMIT_PATCH_PROJECTOR_PASSES,
@@ -356,6 +360,7 @@ pub fn ps2_bezier_man_emit_patch_type2(
     let base = rd32(c, self_.wrapping_add(MAN_CACHE_BASE_30))
         .wrapping_add(sub.wrapping_mul(CACHE_RECORD_SIZE));
     let obj = rd32(c, patch.wrapping_add(PATCH_OBJ));
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let patch_copy = gcall(c, SPR_STREAM_UPLOAD, [obj, 0x1b0, 2])?;
     let gm = rd32(c, GP_BASE.wrapping_add(GP_GRAPHICS_MAN));
     let addr = rd32(c, self_.wrapping_add(MAN_VIF_POS_8X8)).wrapping_add(sub.wrapping_shl(8));
@@ -364,6 +369,7 @@ pub fn ps2_bezier_man_emit_patch_type2(
     if do_a && rd32(c, GP_BASE.wrapping_add(GP_DISABLE_PATCH_REFLECTION)) != 0 {
         do_a = false;
     }
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let res = gcall(c, TEST_PATCH_BOUNDS, [self_, patch_copy])?;
     let mut do_b = res != 0;
     let tex0 = rd16u(c, patch_copy.wrapping_add(PATCH_TEX0));
@@ -426,13 +432,12 @@ pub fn ps2_bezier_man_emit_patch_type2(
     let h = rd32(c, handle);
     wr32(c, handle, h.wrapping_add(HANDLE_ADVANCE));
     if do_a {
-        gcall(
-            c,
-            EMIT_PATCH_MATRIX_PASS,
-            [self_, base, patch_copy, 2, tbl, patch, handle],
+        call_ps2_bezier_man_emit_patch_matrix_pass(
+            c, self_, base, patch_copy, 2, tbl, patch, handle,
         )?;
     }
     if do_b {
+        // Stays on `gcall`: a test's fake records the argument a direct call would drop.
         gcall(
             c,
             EMIT_PATCH_PROJECTOR_PASSES,
@@ -595,6 +600,51 @@ fn a_ps2_bezier_man_free_caches_stub(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// PS2BezierMan_EmitPatchMatrixPass called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ps2_bezier_man_emit_patch_matrix_pass(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+    x4: u32,
+    x5: u32,
+    x6: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0038d168;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ps2_bezier_man_emit_patch_matrix_pass)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3, x4, x5, x6]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            x0 as u64, x1 as u64, x2 as u64, x3 as u64, x4 as u64, x5 as u64, x6 as u64, 0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::T0][0] = ssx3_ee_rt::cpu::sx(x4);
+    c.g[ssx3_ee_rt::cpu::reg::T1][0] = ssx3_ee_rt::cpu::sx(x5);
+    c.g[ssx3_ee_rt::cpu::reg::T2][0] = ssx3_ee_rt::cpu::sx(x6);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        ps2_bezier_man_emit_patch_matrix_pass(c, x0, x1, x2, x3, x4, x5, x6);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0038_ca70,
@@ -621,7 +671,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::sx;
@@ -694,14 +744,14 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     let v: u32 = $body;
                     finish($c, $addr, v);
                 }
             )*
             fn install_fakes() {
-                $( hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::s12::$slot)), $name, prev_cell($name)); )*
+                $( hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::s12::$slot)), $name); )*
             }
         };
     }

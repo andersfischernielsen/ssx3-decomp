@@ -522,8 +522,6 @@ pub fn irradiance_ref_resolve(c: &mut Cpu, r_full: u64) -> R<u64> {
 
 const SECTION_GET_EVENT_WORLD_SECTION: u32 = 0x0022_e098;
 const RIDER_GET_MAIN_STATE: u32 = 0x0011_fe98;
-const BLEND_VIEW_COLOURS: u32 = 0x002e_d1d0;
-const LERP_VIEW_COLOURS: u32 = 0x002e_d338;
 const COMPUTE_COLOUR_FACTOR: u32 = 0x002e_df00;
 const GET_LIGHTING28: u32 = 0x002e_eff0;
 
@@ -660,8 +658,7 @@ fn lerp_colours(c: &mut Cpu, rider: u32, record: u32) -> R<()> {
     }
     lend(c, 0x20, |c, buf| -> R<()> {
         store_pair(c, buf, &pair);
-        c.f[12] = factor.0;
-        gcall(c, LERP_VIEW_COLOURS, [record, buf, buf.wrapping_add(0x10)])?;
+        call_world_painter_lerp_view_colours(c, record, buf, buf.wrapping_add(0x10), factor.0)?;
         Ok(())
     })
 }
@@ -683,7 +680,7 @@ fn surface_colours(c: &mut Cpu, rider: u32, tile: u32, record: u32) -> R<()> {
             for (i, w) in [0, one, one, one].into_iter().enumerate() {
                 c.sw(buf.wrapping_add(4 * i as u32), u64::from(w));
             }
-            gcall(c, BLEND_VIEW_COLOURS, [record, buf, BLEND_COLOURS, 0])?;
+            crate::view_colours::call_blend_view_colours(c, record, buf, BLEND_COLOURS, 0)?;
             Ok(())
         });
     }
@@ -701,10 +698,12 @@ fn surface_colours(c: &mut Cpu, rider: u32, tile: u32, record: u32) -> R<()> {
             pair[4..].copy_from_slice(&colour_words(colours.ratio));
             store_pair(c, buf, &pair);
         }
-        gcall(
+        crate::view_colours::call_blend_view_colours(
             c,
-            BLEND_VIEW_COLOURS,
-            [record, buf, buf.wrapping_add(0x10), pending],
+            record,
+            buf,
+            buf.wrapping_add(0x10),
+            pending,
         )?;
         Ok(())
     })?;
@@ -926,6 +925,221 @@ fn a_world_painter_update_view(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// Bolts_GetDB called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_bolts_get_db(c: &mut Cpu) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0014bdb8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_bolts_get_db)
+    {
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        set_ret(c, bolts_get_db());
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// Bolts_GetCharBolts called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_bolts_get_char_bolts(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0014d998;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_bolts_get_char_bolts)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = bolts_get_char_bolts(c, x0, x1);
+        set_ret(c, v);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// cBoltOnFXInterface_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_c_bolt_on_fx_interface_ctor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002ec9e0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_c_bolt_on_fx_interface_ctor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            ssx3_ee_rt::cpu::sx(x2),
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = c_bolt_on_fx_interface_ctor(
+            c,
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            ssx3_ee_rt::cpu::sx(x2),
+        );
+        done_u64_result(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// WorldPainter_FreeViewQueries called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_world_painter_free_view_queries(
+    c: &mut Cpu,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002ecfa0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_world_painter_free_view_queries)
+    {
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = world_painter_free_view_queries(c);
+        done_u64_result(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// WorldPainter_GetViewIrradiance called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_world_painter_get_view_irradiance(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002edfb8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_world_painter_get_view_irradiance)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = world_painter_get_view_irradiance(x0);
+        set_ret(c, v);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// WorldPainter_LerpViewColours called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_world_painter_lerp_view_colours(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    f0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002ed338;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_world_painter_lerp_view_colours)
+    {
+        c.f[12] = f0;
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter_f(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0],
+        [f0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.f[12] = f0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        world_painter_lerp_view_colours(c, x0, x1, x2, ssx3_game_base::ps2f::FpuF32(f0));
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0014_ad28,
@@ -996,7 +1210,7 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[];
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
@@ -1066,7 +1280,7 @@ mod tests {
 
     fn fake_create_emitter(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_create_emitter));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -1077,7 +1291,7 @@ mod tests {
 
     fn fake_attached_create(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_attached_create));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -1088,7 +1302,7 @@ mod tests {
 
     fn fake_find_index(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_find_index));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -1097,25 +1311,17 @@ mod tests {
     }
 
     fn arm_create_emitter(c: &mut Cpu) {
-        hook(
-            0x002e_cc28,
-            fake_create_emitter,
-            prev_cell(fake_create_emitter),
-        );
+        hook(0x002e_cc28, fake_create_emitter);
         c.bus.write32(GATE, MAGIC);
     }
 
     fn arm_attached_create(c: &mut Cpu) {
-        hook(
-            0x002f_2130,
-            fake_attached_create,
-            prev_cell(fake_attached_create),
-        );
+        hook(0x002f_2130, fake_attached_create);
         c.bus.write32(GATE, MAGIC);
     }
 
     fn arm_find_index(c: &mut Cpu) {
-        hook(0x0038_ac50, fake_find_index, prev_cell(fake_find_index));
+        hook(0x0038_ac50, fake_find_index);
         c.bus.write32(GATE, MAGIC);
     }
 
@@ -1696,7 +1902,7 @@ mod tests {
 
     fn uv_fake_state(c: &mut Cpu) {
         if c.bus.read32(UV_GATE) != UV_MAGIC {
-            return fall_back(c, prev_cell(uv_fake_state));
+            return fall_back(c);
         }
         let n = c.bus.read32(U);
         c.bus.write32(U, n + 1);
@@ -1707,7 +1913,7 @@ mod tests {
 
     fn uv_fake_section(c: &mut Cpu) {
         if c.bus.read32(UV_GATE) != UV_MAGIC {
-            return fall_back(c, prev_cell(uv_fake_section));
+            return fall_back(c);
         }
         c.g[V0][0] = sx(c.bus.read32(U + 0xc));
         uv_return(c);
@@ -1715,7 +1921,7 @@ mod tests {
 
     fn uv_fake_factor(c: &mut Cpu) {
         if c.bus.read32(UV_GATE) != UV_MAGIC {
-            return fall_back(c, prev_cell(uv_fake_factor));
+            return fall_back(c);
         }
         c.f[0] = c.bus.read32(U + 0x10);
         uv_return(c);
@@ -1723,35 +1929,35 @@ mod tests {
 
     fn uv_fake_lighting(c: &mut Cpu) {
         if c.bus.read32(UV_GATE) != UV_MAGIC {
-            return fall_back(c, prev_cell(uv_fake_lighting));
+            return fall_back(c);
         }
         c.f[0] = c.bus.read32(U + 0x14);
         uv_return(c);
     }
 
-    fn uv_fake_name(c: &mut Cpu, index: usize, fake: impl Fn(&mut Cpu) + Copy + 'static) {
+    fn uv_fake_name(c: &mut Cpu, index: usize) {
         if c.bus.read32(UV_GATE) != UV_MAGIC {
-            return fall_back(c, prev_cell(fake));
+            return fall_back(c);
         }
         c.g[V0][0] = sx(UV_NAMES[index]);
         uv_return(c);
     }
 
     fn uv_fake_name0(c: &mut Cpu) {
-        uv_fake_name(c, 0, uv_fake_name0);
+        uv_fake_name(c, 0);
     }
 
     fn uv_fake_name1(c: &mut Cpu) {
-        uv_fake_name(c, 1, uv_fake_name1);
+        uv_fake_name(c, 1);
     }
 
     fn uv_fake_name2(c: &mut Cpu) {
-        uv_fake_name(c, 2, uv_fake_name2);
+        uv_fake_name(c, 2);
     }
 
     fn uv_fake_entry(c: &mut Cpu) {
         if c.bus.read32(UV_GATE) != UV_MAGIC {
-            return fall_back(c, prev_cell(uv_fake_entry));
+            return fall_back(c);
         }
         let tag = c.g[A0][0] as u32;
         let k = UV_NAMES.iter().position(|n| *n == tag).unwrap_or(2) as u32;
@@ -1762,11 +1968,7 @@ mod tests {
     fn arm_update_view(c: &mut Cpu) {
         macro_rules! arm {
             ($slot:path, $fake:ident) => {
-                hook(
-                    ssx3_game_base::ports::named(stringify!($slot)),
-                    $fake,
-                    prev_cell($fake),
-                )
+                hook(ssx3_game_base::ports::named(stringify!($slot)), $fake)
             };
         }
         arm!(ssx3_ee::s00::OVERRIDE_0011FE98, uv_fake_state);

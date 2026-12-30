@@ -53,8 +53,6 @@ type R<T> = Result<T, Unwound>;
 pub const GRAPH_PARAM: u32 = 0x0045_1550;
 
 // Callees that are still register-level (by address).
-const SCE_GS_GET_GPARAM: u32 = 0x003f_daa0;
-const GS_PUT_IMR: u32 = 0x0042_40e0;
 const SET_GS_CRT: u32 = 0x0042_39a0;
 const SCE_PRINTF: u32 = 0x0042_5c60;
 
@@ -608,7 +606,7 @@ pub fn sce_gs_reset_graph(c: &mut Cpu, mode: i32, dx: i32, dy: i32, inter: i32) 
     };
     let interlaced = (inter != 0) as u64;
     if mode == 5 {
-        let p = gcall(c, SCE_GS_GET_GPARAM, [0u32; 0])?;
+        let p = crate::frame_state::call_get_gparam(c)?;
         let csr = c.ld(GS_CSR);
         c.sh(p.wrapping_add(4), interlaced);
         c.sh(p, dx as u64);
@@ -617,13 +615,13 @@ pub fn sce_gs_reset_graph(c: &mut Cpu, mode: i32, dx: i32, dy: i32, inter: i32) 
         return set_crt(c);
     }
     if mode == 0 {
-        let p = gcall(c, SCE_GS_GET_GPARAM, [0u32; 0])?;
+        let p = crate::frame_state::call_get_gparam(c)?;
         c.sd(GS_CSR, 0x200);
         c.sh(p, dx as u64);
         let csr = c.ld(GS_CSR);
         c.sh(p.wrapping_add(2), dy as u64);
         c.sh(p.wrapping_add(6), (csr >> 16) & 0xff);
-        gcall(c, GS_PUT_IMR, [0xff00u32])?;
+        crate::kernel::call_gs_put_imr_a(c, 0xff00u32)?;
         let handler = lw(c, p.wrapping_add(0x8));
         c.sh(p.wrapping_add(4), interlaced);
         if handler != 0 {
@@ -1117,7 +1115,7 @@ mod tests {
 
     fn fake_vu0_get_state(c: &mut Cpu) {
         if c.bus.read32(STATE_GATE) != STATE_MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(fake_vu0_get_state));
+            return fakes::fall_back(c);
         }
         c.g[V0][0] = c.bus.read32(FORCED_STATE) as u64;
         ret(c);
@@ -1125,23 +1123,15 @@ mod tests {
 
     fn fake_vu1_get_state(c: &mut Cpu) {
         if c.bus.read32(STATE_GATE) != STATE_MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(fake_vu1_get_state));
+            return fakes::fall_back(c);
         }
         c.g[V0][0] = c.bus.read32(FORCED_STATE) as u64;
         ret(c);
     }
 
     fn forced_vu_state(c: &mut Cpu, state: Option<u32>) {
-        fakes::hook(
-            0x003f_e7d8,
-            fake_vu0_get_state,
-            fakes::prev_cell(fake_vu0_get_state),
-        );
-        fakes::hook(
-            0x003f_ed08,
-            fake_vu1_get_state,
-            fakes::prev_cell(fake_vu1_get_state),
-        );
+        fakes::hook(0x003f_e7d8, fake_vu0_get_state);
+        fakes::hook(0x003f_ed08, fake_vu1_get_state);
         if let Some(state) = state {
             c.bus.write32(STATE_GATE, STATE_MAGIC);
             c.bus.write32(FORCED_STATE, state);

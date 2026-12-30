@@ -876,7 +876,7 @@ mod tests {
     const RIDER_BONE_A: u32 = 0x89c;
     const RIDER_BONE_B: u32 = 0x8b0;
     const RIDER_BONE_C: u32 = 0x8b8;
-    use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, FAKE, fall_back, hook};
     use crate::difftest::{DATA, Rng, adopt_stale, fill};
     use ssx3_game_base::vbase::VbPtr;
 
@@ -950,7 +950,7 @@ mod tests {
         ($name:ident, $gen:path, $ret:expr $(,)?) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 c.g[V0][0] = c.bus.read64(CFG + $ret);
                 c.pc = c.g[RA][0] as u32;
@@ -990,32 +990,12 @@ mod tests {
     );
 
     fn arm(c: &mut Cpu) {
-        hook(0x0031_9cc8, fake_mem_report, prev_cell(fake_mem_report));
-        hook(
-            0x002e_4f28,
-            fake_snow_box_dtor,
-            prev_cell(fake_snow_box_dtor),
-        );
-        hook(
-            0x0035_46c8,
-            fake_game_process_dtor,
-            prev_cell(fake_game_process_dtor),
-        );
-        hook(
-            0x002e_4f10,
-            fake_snow_box_reset,
-            prev_cell(fake_snow_box_reset),
-        );
-        hook(
-            0x0011_fe98,
-            fake_rider_main_state,
-            prev_cell(fake_rider_main_state),
-        );
-        hook(
-            0x002e_6c08,
-            fake_update_points,
-            prev_cell(fake_update_points),
-        );
+        hook(0x0031_9cc8, fake_mem_report);
+        hook(0x002e_4f28, fake_snow_box_dtor);
+        hook(0x0035_46c8, fake_game_process_dtor);
+        hook(0x002e_4f10, fake_snow_box_reset);
+        hook(0x0011_fe98, fake_rider_main_state);
+        hook(0x002e_6c08, fake_update_points);
         c.bus.write32(GATE, MAGIC);
     }
 

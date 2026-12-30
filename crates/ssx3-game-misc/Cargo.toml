@@ -20,6 +20,13 @@ ssx3-game-seg = { path = "../ssx3-game-seg", default-features = false }
 ssx3-game-util = { path = "../ssx3-game-util", default-features = false }
 ssx3-game-sys = { path = "../ssx3-game-sys", default-features = false }
 ssx3-game-visualfx = { path = "../ssx3-game-visualfx", default-features = false }
+ssx3-game-libc = { path = "../ssx3-game-libc", default-features = false }
+ssx3-game-mem = { path = "../ssx3-game-mem", default-features = false }
+ssx3-game-sound = { path = "../ssx3-game-sound", default-features = false }
+ssx3-game-lib = { path = "../ssx3-game-lib", default-features = false }
+ssx3-game-dirtysock = { path = "../ssx3-game-dirtysock", default-features = false }
+ssx3-game-object = { path = "../ssx3-game-object", default-features = false }
+ssx3-game-luno = { path = "../ssx3-game-luno", default-features = false }
 
 [features]
 

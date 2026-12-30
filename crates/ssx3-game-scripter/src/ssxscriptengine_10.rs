@@ -29,6 +29,22 @@
 //! saved registers (including `f20`..`f22`), the scratch values the old bodies left in registers
 //! (and `v0` of the void functions), the FCC bit the compares left latched.
 
+/// `ScriptViewObj_CutToShot(view, frame, currFrame in f12)`.
+#[cfg(test)]
+const CUT_TO_SHOT: u32 = 0x0028_1c68;
+/// `ScriptView_ReadFields(obj, frame)` / `ScriptView_GetParams(obj)`.
+#[cfg(test)]
+const VIEW_READ_FIELDS: u32 = 0x0027_c8e0;
+#[cfg(test)]
+const VIEW_GET_PARAMS: u32 = 0x0027_c888;
+/// `SSXAudioSystem_GetInstance()`, `SSXAudioSystem_HandleMusicEvent(audio, event, 1)`.
+#[cfg(test)]
+const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
+#[cfg(test)]
+const AUDIO_HANDLE_MUSIC_EVENT: u32 = 0x0028_e8c0;
+/// `cMusicSys_GetTimeToNextBeat(timer)` (the float answer is in `f0`).
+#[cfg(test)]
+const TIME_TO_NEXT_BEAT: u32 = 0x002b_4920;
 use crate::abi::{arg, farg, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
@@ -80,39 +96,41 @@ fn gcall_t(c: &mut Cpu, f: u32, a: [u32; 4], t: [u32; 4]) -> R<u32> {
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `ScriptView_ReadFields(obj, frame)` / `ScriptView_GetParams(obj)`.
-const VIEW_READ_FIELDS: u32 = 0x0027_c8e0;
-const VIEW_GET_PARAMS: u32 = 0x0027_c888;
-/// `SSXAudioSystem_GetInstance()`, `SSXAudioSystem_HandleMusicEvent(audio, event, 1)`.
-const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
-const AUDIO_HANDLE_MUSIC_EVENT: u32 = 0x0028_e8c0;
-/// `cMusicSys_GetTimeToNextBeat(timer)` (the float answer is in `f0`).
-const TIME_TO_NEXT_BEAT: u32 = 0x002b_4920;
-/// `ScriptViewObj_CutToShot(view, frame, currFrame in f12)`.
-const CUT_TO_SHOT: u32 = 0x0028_1c68;
 /// `ScriptViewObj_GetSlotCam(view, track)`.
+#[cfg(test)]
 const GET_SLOT_CAM: u32 = 0x0028_1c40;
 /// `ScriptObjCam_SetWeight(cam, weight in f12)`.
+#[cfg(test)]
 const CAM_SET_WEIGHT: u32 = 0x0027_d788;
 /// `ScriptObjCam_SetCameraEntity(cam, 0)` / `ScriptObjCam_SetCameraManager(cam, 0)`.
+#[cfg(test)]
 const CAM_SET_ENTITY: u32 = 0x0027_d688;
+#[cfg(test)]
 const CAM_SET_MANAGER: u32 = 0x0027_d680;
 /// `cTransitionMan_ScriptAdvanceTimer(transition, dt in f12)`.
+#[cfg(test)]
 const TRANSITION_ADVANCE_TIMER: u32 = 0x0028_2d30;
 /// `ScriptObj_dtor(obj, flags)`.
+#[cfg(test)]
 const SCRIPT_OBJ_DTOR: u32 = 0x0028_3228;
 /// `__builtin_delete(ptr)`.
+#[cfg(test)]
 const BUILTIN_DELETE: u32 = 0x0031_7e50;
 /// `ScriptEngine_StaticInitDestroy(init, priority)`.
+#[cfg(test)]
 const STATIC_INIT: u32 = 0x0028_3e60;
 /// `GetHashValue32(str)`.
+#[cfg(test)]
 const STR_HASH: u32 = 0x0031_7670;
 /// `cRider_getIdentity(rider)`.
+#[cfg(test)]
 const RIDER_IDENTITY: u32 = 0x0012_3128;
 /// `ScriptEngine_ListAddChoice(engine, list, a, b, c, d, e, f)`, `ListPrepare(engine, list)`,
 /// `ListStart(engine, list, 0, 1)`.
 const LIST_ADD_CHOICE: u32 = 0x0027_8e50;
+#[cfg(test)]
 const LIST_PREPARE: u32 = 0x0027_8f38;
+#[cfg(test)]
 const LIST_START: u32 = 0x0027_8f68;
 
 // --- Guest data. -------------------------------------------------------------------------------
@@ -214,7 +232,7 @@ pub fn script_view_obj_remove_cam(c: &mut Cpu, this: u32, key: u32) -> R<u32> {
         }
         let in_use = rd32(c, this.wrapping_add(V_IN_USE)) as i32;
         if in_use > 0 && read_script_obj_camera(c, cam, |m| m.camera_entity) != 0 {
-            gcall(c, CAM_SET_ENTITY, [cam, 0])?;
+            crate::ssxscriptengine_4::call_cam_set_binding(c, cam, 0)?;
             with_cam_mgr(c, this, |m| {
                 if let Some(a) = m
                     .attached_camera_object
@@ -227,7 +245,7 @@ pub fn script_view_obj_remove_cam(c: &mut Cpu, this: u32, key: u32) -> R<u32> {
         }
         // The slot is read again, as the old body did.
         let cam = read_cam_mgr(c, this, |m| m.camera_objects[i as usize]);
-        gcall(c, CAM_SET_MANAGER, [cam, 0])?;
+        crate::ssxscriptengine_8::call_cam_set_owner(c, cam, 0)?;
         with_cam_mgr(c, this, |m| m.camera_objects[i as usize] = 0);
         return Ok(1);
     }
@@ -255,17 +273,17 @@ fn transition_end(c: &mut Cpu, node: u32) -> FpuF32 {
 
 /// `ScriptObjCam_SetWeight(cam, weight)` (the weight travels in `f12`).
 fn set_weight(c: &mut Cpu, cam: u32, weight: FpuF32) -> R<()> {
-    c.f[12] = weight.0;
-    gcall(c, CAM_SET_WEIGHT, [cam])?;
+    crate::ssxscriptengine_9::call_obj_cam_set_weight(c, cam, weight.0)?;
     Ok(())
 }
 
 /// The cameras of the node's track and of the other track.
 fn node_cameras(c: &mut Cpu, this: u32, node: u32) -> R<(u32, u32)> {
     let track = rd32(c, node.wrapping_add(N_TRACK));
-    let cam = gcall(c, GET_SLOT_CAM, [this, track])?;
+    let cam = crate::ssxscriptengine_5::call_view_get_slot_cam(c, this, track)?;
     let track = rd32(c, node.wrapping_add(N_TRACK));
-    let other = gcall(c, GET_SLOT_CAM, [this, 1u32.wrapping_sub(track)])?;
+    let other =
+        crate::ssxscriptengine_5::call_view_get_slot_cam(c, this, 1u32.wrapping_sub(track))?;
     Ok((cam, other))
 }
 
@@ -273,8 +291,7 @@ fn node_cameras(c: &mut Cpu, this: u32, node: u32) -> R<(u32, u32)> {
 /// count (its guest header).
 fn advance_transition(c: &mut Cpu, this: u32, dt: FpuF32) -> R<u32> {
     let transition = read_cam_mgr(c, this, |m| m.transition_object);
-    c.f[12] = dt.0;
-    gcall(c, TRANSITION_ADVANCE_TIMER, [transition])?;
+    crate::bxscriptengine::call_transition_advance_timer(c, transition, dt.0)?;
     let transition = read_cam_mgr(c, this, |m| m.transition_object);
     Ok(rd32(c, transition.wrapping_add(TR_IN_USE)))
 }
@@ -297,13 +314,16 @@ fn end_transition(c: &mut Cpu, this: u32) {
 pub fn script_view_obj_tick(c: &mut Cpu, this: u32, obj: u32, cur: FpuF32, dt: FpuF32) -> R<()> {
     // The frame record `ScriptView_ReadFields` fills and the cut reads: guest memory.
     let (count, node) = lend(c, FRAME_SIZE, |c, frame| -> R<(u32, u32)> {
-        gcall(c, VIEW_READ_FIELDS, [obj, frame])?;
-        let params = gcall(c, VIEW_GET_PARAMS, [obj])?;
+        crate::ssxscriptengine_3::call_view_read_fields(c, obj, frame)?;
+        let params = crate::ssxscriptengine_7::call_view_get_params(c, obj)?;
         if c.lb(params) != 0 {
             with_cam_mgr(c, this, |m| m.beat_occurred = 0);
-            let audio = gcall(c, AUDIO_GET_INSTANCE, [])?;
+            let audio = ssx3_game_sound::asyncsys::call_ssx_audio_system_get_instance(c)?;
             if read_audio(c, audio, |a| a.music_song_playing) != 0 {
-                gcall(c, TIME_TO_NEXT_BEAT, [audio.wrapping_add(AUDIO_TIMER)])?;
+                ssx3_game_sound::bankmonitor_3::call_music_player_get_ms_to_next_beat(
+                    c,
+                    audio.wrapping_add(AUDIO_TIMER),
+                )?;
                 let now = FpuF32(c.f[0]);
                 let (last, cut) = read_cam_mgr(c, this, |m| {
                     (FpuF32(m.last_beat_time_left.to_bits()), m.cut_on_beat)
@@ -312,8 +332,7 @@ pub fn script_view_obj_tick(c: &mut Cpu, this: u32, obj: u32, cur: FpuF32, dt: F
                 if beat && cut != 0 {
                     // The cut sees the beat; the cut flag and the clock are written after it.
                     with_cam_mgr(c, this, |m| m.beat_occurred = 1);
-                    c.f[12] = cur.0;
-                    gcall(c, CUT_TO_SHOT, [this, frame])?;
+                    crate::ssxscriptengine_7::call_cut_to_shot(c, this, frame, cur.0)?;
                     with_cam_mgr(c, this, |m| {
                         m.cut_on_beat = 0;
                         m.last_beat_time_left = f32::from_bits(now.0);
@@ -494,7 +513,7 @@ pub fn script_engine_static_init_destroy(c: &mut Cpu, init: u32, priority: u32) 
     for n in 0..SLOT_COUNT {
         wr32(c, gp.wrapping_add(GP_SLOTS + SLOT_SIZE * n), n | (n << 8));
     }
-    let hash = gcall(c, STR_HASH, [STR_NO_SCRIPT])?;
+    let hash = ssx3_game_fe::ui_boundaries::call_str_hash_a(c, STR_NO_SCRIPT)?;
     wr32(c, gp.wrapping_add(GP_NO_SCRIPT_HASH), hash);
     Ok(())
 }
@@ -502,7 +521,7 @@ pub fn script_engine_static_init_destroy(c: &mut Cpu, init: u32, priority: u32) 
 /// `void ScriptEngine_GlobalCtors(void)` (0x284b80): the static initialisation of the scripter's
 /// globals (construction pass, default priority).
 pub fn script_engine_global_ctors(c: &mut Cpu) -> R<()> {
-    gcall(c, STATIC_INIT, [1, INIT_PRIORITY])?;
+    call_static_init_destroy(c, 1, INIT_PRIORITY)?;
     Ok(())
 }
 
@@ -515,7 +534,7 @@ pub fn script_view_obj_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     wr32(c, this.wrapping_add(0x10), 0x0048_2360);
     wr32(c, this.wrapping_add(0xc), 0x0048_2398);
     c.release_object(this);
-    gcall(c, SCRIPT_OBJ_DTOR, [this, flags])?;
+    crate::bxscriptengine::call_script_obj_dtor(c, this, flags)?;
     Ok(())
 }
 
@@ -531,9 +550,9 @@ fn script_obj_derived_dtor(
 ) -> R<()> {
     wr32(c, this.wrapping_add(0x18), script_vtbl);
     wr32(c, this, vtbl);
-    gcall(c, SCRIPT_OBJ_DTOR, [this.wrapping_add(0xc), 0])?;
+    crate::bxscriptengine::call_script_obj_dtor(c, this.wrapping_add(0xc), 0)?;
     if flags & 1 != 0 {
-        gcall(c, BUILTIN_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -558,7 +577,7 @@ pub fn rider_script_obj_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
 /// as they came.
 pub fn script_obj_cam_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     c.release_object(this);
-    gcall(c, SCRIPT_OBJ_DTOR, [this, flags])?;
+    crate::bxscriptengine::call_script_obj_dtor(c, this, flags)?;
     Ok(())
 }
 
@@ -606,7 +625,7 @@ fn ai_run_word(c: &mut Cpu, ai: u32, index: u32) -> R<u32> {
 
 /// The character bit of the rider `rider` (`kCharacterMappingTable[cRider_getIdentity(rider)]`).
 fn character_bit(c: &mut Cpu, rider: u32) -> R<u32> {
-    let identity = gcall(c, RIDER_IDENTITY, [rider])?;
+    let identity = ssx3_game_ai::rider_16::call_rider_get_character(c, rider)?;
     Ok(rd32(c, (identity << 2).wrapping_add(CHARACTER_TABLE)))
 }
 
@@ -724,10 +743,10 @@ pub fn script_engine_queue_finish_scripts_4(
             add_choice(c, this, 0xf, 8, 0)?;
         }
     }
-    gcall(c, LIST_PREPARE, [this, 1])?;
-    gcall(c, LIST_START, [this, 1, 0, 1])?;
-    let audio = gcall(c, AUDIO_GET_INSTANCE, [])?;
-    gcall(c, AUDIO_HANDLE_MUSIC_EVENT, [audio, 0x14, 1])?;
+    ssx3_game_main::gamestate_2::call_script_engine_list_prepare(c, this, 1)?;
+    crate::ssxscriptengine::call_list_start(c, this, 1, 0, 1)?;
+    let audio = ssx3_game_sound::asyncsys::call_ssx_audio_system_get_instance(c)?;
+    ssx3_game_sound::bankmanager_6::call_ssx_audio_system_handle_music_event(c, audio, 0x14, 1)?;
     Ok(())
 }
 
@@ -839,6 +858,111 @@ fn a_load_bank(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// ScriptEngine_StaticInitDestroy called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_static_init_destroy(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00283e60;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_static_init_destroy)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = script_engine_static_init_destroy(c, x0, x1);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ScriptEngine_EvalChoiceParams called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_eval_choice_params(
+    c: &mut Cpu,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+    x4: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0027bdb8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_eval_choice_params)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [0, x1, x2, x3, x4]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [0, x1 as u64, x2 as u64, x3 as u64, x4 as u64, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::T0][0] = ssx3_ee_rt::cpu::sx(x4);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = script_engine_eval_choice_params(c, x1, x2, x3, x4);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ScriptViewObj_RemoveCam called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_remove_cam(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002811e8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_remove_cam)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = script_view_obj_remove_cam(c, x0, x1);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0028_11e8, a_remove_cam, "ScriptViewObj_RemoveCam"),
     (
@@ -885,7 +1009,6 @@ mod tests {
     use crate::difftest::{DATA, GAME_GP, Rng, SP as TEST_SP, elf_image, maybe_stale};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::script_engine::{ScriptObjCamMgr, ScriptObjCamera};
-    use std::sync::atomic::AtomicUsize;
 
     const SEEDS: u32 = 300;
     /// This file's gate word and magic (the real bodies run when it is off), where the wrappers
@@ -1056,10 +1179,9 @@ mod tests {
     macro_rules! gate_fakes {
         ($(($fake:ident, $prev:ident, $addr:expr, $slot:path, $generated:path)),* $(,)?) => {
             $(
-                static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$prev);
+                        return fall_back(c);
                     }
                     fake_for(c, $addr);
                 }
@@ -1067,7 +1189,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and gate them on for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, &$prev); )*
+                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $fake); )*
                 c.bus.write32(GATE, MAGIC);
                 c.bus.write32(TRACE_N, 0);
                 c.bus.write32(ANS_CAM0, 0);

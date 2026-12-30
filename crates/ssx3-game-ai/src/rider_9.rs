@@ -12,7 +12,7 @@
 //! compare leaves it. Kernel services: none.
 
 use crate::abi::arg;
-use crate::call::{Unwound, gcall, gvcall};
+use crate::call::{Unwound, gvcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -20,13 +20,6 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
-
-/// `int Rider_GetMainState(Rider*)`.
-const GET_MAIN_STATE: u32 = 0x0011_fe98;
-/// `int Rider_GetSubState(Rider*)`.
-const GET_SUB_STATE: u32 = 0x0011_fee8;
-/// `void Rider_SetTimedEvent(Rider*, int event)` (the event time in `f12`).
-const SET_TIMED_EVENT: u32 = 0x0010_e028;
 
 /// The rider base object (its vtable pointer is its first word); it stays in guest RAM.
 const R_BASE: u32 = 0x6c0;
@@ -91,7 +84,8 @@ pub fn rider_update_boost_timers(c: &mut Cpu, r: u32) -> R<()> {
     with_rider(c, r, |x| x.power_up_boost_timer = new_a.to_f32());
     // The second timer decays, except when it is not over the limit and the rider is in the air
     // (main state 1).
-    let hold_b = !limit.lt(b) && gcall(c, GET_MAIN_STATE, [r])? == MAIN_STATE_AIR;
+    let hold_b =
+        !limit.lt(b) && crate::rider_accessors::call_get_main_state(c, r)? == MAIN_STATE_AIR;
     if !hold_b {
         with_rider(c, r, |x| {
             let v = decay(FpuF32::from_f32(x.power_up_trick_timer), step);
@@ -104,10 +98,10 @@ pub fn rider_update_boost_timers(c: &mut Cpu, r: u32) -> R<()> {
     gvcall(c, base, 0, BASE_HOOK_SLOT, &[base])?;
 
     // The boost amount: raise to one frame, or decay.
-    let in_air = if gcall(c, GET_MAIN_STATE, [r])? == MAIN_STATE_AIR {
+    let in_air = if crate::rider_accessors::call_get_main_state(c, r)? == MAIN_STATE_AIR {
         true
     } else {
-        gcall(c, GET_SUB_STATE, [r])? == SUB_STATE_AIR
+        crate::rider_accessors::call_get_sub_state(c, r)? == SUB_STATE_AIR
     };
     let mut give_up = true;
     if in_air {
@@ -128,7 +122,7 @@ pub fn rider_update_boost_timers(c: &mut Cpu, r: u32) -> R<()> {
             c.f[12] = 0;
             with_rider(c, r, |x| x.uber_timer = left.to_f32());
             if left.eq_s(FpuF32::ZERO) {
-                gcall(c, SET_TIMED_EVENT, [r, EVENT_BOOST_END])?;
+                crate::computer_2::call_rider_set_timed_event(c, r, EVENT_BOOST_END, c.f[12])?;
             }
         }
     }
@@ -148,7 +142,7 @@ pub fn rider_update_boost_timers(c: &mut Cpu, r: u32) -> R<()> {
         let kind = read_rider(c, r, |x| x.boost_mode);
         match kind {
             0 => with_rider(c, r, |x| x.boost_power_bar = FpuF32::ONE.to_f32()),
-            1 | 2 if gcall(c, GET_SUB_STATE, [r])? != SUB_STATE_NO_DECAY => {
+            1 | 2 if crate::rider_accessors::call_get_sub_state(c, r)? != SUB_STATE_NO_DECAY => {
                 let off = if kind == 1 {
                     LIT_RATE_KIND1
                 } else {
@@ -177,6 +171,41 @@ fn a_rider_update_boost_timers(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// Rider_UpdateBoostTimers called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_update_boost_timers(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x001200d0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_update_boost_timers)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = rider_update_boost_timers(c, x0);
+        if r.is_ok() {
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[(
     0x0012_00d0,
     a_rider_update_boost_timers,
@@ -193,7 +222,7 @@ mod tests {
     const R_BOOST_SCALE: u32 = 0x2f8;
     const R_DELTA_TIME: u32 = 0x300;
     const R_BOOST_KIND: u32 = 0x304;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, elf_image};
     use ssx3_ee_rt::cpu::sx;
 
@@ -236,7 +265,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     let v: u32 = $body;
                     $c.g[V0][0] = sx(v);
@@ -245,7 +274,7 @@ mod tests {
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

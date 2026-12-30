@@ -25,7 +25,7 @@
 //! record becomes a Rust value when those two callees are native.
 
 use crate::abi::{arg, ret};
-use crate::call::{Unwound, gcall, gvcall};
+use crate::call::{Unwound, gvcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -34,19 +34,6 @@ use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::RIDER_HANDLER_STATE;
 
 type R<T> = Result<T, Unwound>;
-
-/// `RiderBase_SetMainState(owner, state)`.
-const BASE_SET_MAIN_STATE: u32 = 0x0011_12b8;
-/// `RiderBase_SetSubState(owner, state)`.
-const BASE_SET_SUB_STATE: u32 = 0x0011_1538;
-/// `RiderBase_UpdateMainState(owner)`.
-const BASE_UPDATE_MAIN_STATE: u32 = 0x0011_1408;
-/// `RiderBase_PostUpdateMainState(owner)`.
-const BASE_POST_UPDATE_MAIN_STATE: u32 = 0x0011_14a0;
-/// `RiderBase_HandleSubStateInput(owner, record)`.
-const BASE_HANDLE_SUB_STATE_INPUT: u32 = 0x0011_1728;
-/// `RiderModel_SetPosition(model, delta)`: moves the model's nodes by the vec4 `delta`.
-const MODEL_SET_POSITION: u32 = 0x0031_0530;
 
 /// The rider's model position (`model_offset`, a vec4 at `+0x9d0`); its address goes to
 /// `RiderModel_SetPosition`.
@@ -76,21 +63,21 @@ fn owner_of(c: &mut Cpu, rider: u32) -> u32 {
 /// `RiderBase` (exits the old main state, enters the new one).
 pub fn rider_set_main_state(c: &mut Cpu, rider: u32, state: u32) -> R<()> {
     let owner = owner_of(c, rider);
-    gcall(c, BASE_SET_MAIN_STATE, [owner, state])?;
+    crate::rider_transitions::call_rider_base_set_main_state(c, owner, state)?;
     Ok(())
 }
 
 /// `void Rider_SetSubState(cRider* rider, int state)` (0x11fec8): the same for the sub state.
 pub fn rider_set_sub_state(c: &mut Cpu, rider: u32, state: u32) -> R<()> {
     let owner = owner_of(c, rider);
-    gcall(c, BASE_SET_SUB_STATE, [owner, state])?;
+    crate::race_state::call_rider_base_set_sub_state(c, owner, state)?;
     Ok(())
 }
 
 /// `void Rider_UpdateMainState(cRider* rider)` (0x1216e0): the owner's main state update.
 pub fn rider_update_main_state(c: &mut Cpu, rider: u32) -> R<()> {
     let owner = owner_of(c, rider);
-    gcall(c, BASE_UPDATE_MAIN_STATE, [owner])?;
+    crate::computer_3::call_rider_base_update_main_state(c, owner)?;
     Ok(())
 }
 
@@ -118,7 +105,7 @@ fn process_control_record(c: &mut Cpu, rider: u32, record: u32) -> R<()> {
         )
     })?;
     let owner = owner_of(c, rider);
-    gcall(c, BASE_HANDLE_SUB_STATE_INPUT, [owner, record])?;
+    crate::computer_3::call_rider_base_handle_sub_state_input(c, owner, record, 0)?;
     Ok(())
 }
 
@@ -127,7 +114,7 @@ fn process_control_record(c: &mut Cpu, rider: u32, record: u32) -> R<()> {
 /// `-0` equals `+0`, denormals compare as zero), the model's nodes are moved by it.
 pub fn rider_post_update_main_state(c: &mut Cpu, rider: u32) -> R<()> {
     let owner = owner_of(c, rider);
-    gcall(c, BASE_POST_UPDATE_MAIN_STATE, [owner])?;
+    crate::computer_3::call_rider_base_post_update_main_state(c, owner)?;
     let pos = rider.wrapping_add(RIDER_MODEL_POS);
     let at = read_rider(c, rider, |r| r.model_offset);
     let moved = (0..4u32).any(|i| {
@@ -136,7 +123,7 @@ pub fn rider_post_update_main_state(c: &mut Cpu, rider: u32) -> R<()> {
     });
     if moved {
         let model = read_rider(c, rider, |r| r.anim_model);
-        gcall(c, MODEL_SET_POSITION, [model, pos])?;
+        ssx3_game_animation::skeleton::call_translate(c, model, pos)?;
     }
     Ok(())
 }
@@ -183,6 +170,72 @@ fn a_rider_post_update_main_state(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// Rider_SetMainState called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_set_main_state(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0011fe78;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_set_main_state)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = rider_set_main_state(c, x0, x1);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// Rider_SetSubState called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_set_sub_state(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0011fec8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_set_sub_state)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = rider_set_sub_state(c, x0, x1);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0011_fe78, a_rider_set_main_state, "Rider_SetMainState"),
     (0x0011_fec8, a_rider_set_sub_state, "Rider_SetSubState"),
@@ -206,7 +259,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng};
     use ssx3_ee_rt::cpu::sx;
 
@@ -247,7 +300,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     c.g[V0][0] = 0;
                     c.pc = c.g[RA][0] as u32;
@@ -257,7 +310,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::s00::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::s00::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

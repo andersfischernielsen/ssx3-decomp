@@ -83,6 +83,45 @@ fn binding_bool_adapter(c: &mut Cpu) {
     }
 }
 
+/// InputBinding_EvalBool called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_binding_bool_adapter(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00320c48;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(binding_bool_adapter)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, ssx3_ee_rt::cpu::sx(x1), 0, 0, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let (binding, state, ra) = (x0, ssx3_ee_rt::cpu::sx(x1), c.g[RA][0]);
+        if let Ok(result) = input_binding_eval_bool(c, binding, state) {
+            c.g[V0][0] = result;
+            c.g[RA][0] = ra;
+            abi::ret(c);
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0018_0240, is_zoom_adapter, "FEUIInput_IsCamZoom"),
     (0x0018_0260, is_pan_adapter, "FEUIInput_IsCamPan"),
@@ -97,7 +136,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{DATA, fakes};
-    use fakes::{Map, fall_back, hook, prev_cell};
+    use fakes::{Map, fall_back, hook};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
     use ssx3_game_base::input::Input;
 
@@ -189,7 +228,7 @@ mod tests {
         ($name:ident, $generated:path, $body:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 ($body)(c);
             }
@@ -242,14 +281,10 @@ mod tests {
         for i in 0..4 {
             c.f[12 + i] = 0x3e80_0000 ^ seed.rotate_left(9) ^ i as u32;
         }
-        hook(0x0032_1108, map_bool, prev_cell(map_bool));
-        hook(0x0032_0fa8, map_float, prev_cell(map_float));
-        hook(0x0032_0c48, old_bool_producer, prev_cell(old_bool_producer));
-        hook(
-            0x0032_0bf0,
-            old_float_producer,
-            prev_cell(old_float_producer),
-        );
+        hook(0x0032_1108, map_bool);
+        hook(0x0032_0fa8, map_float);
+        hook(0x0032_0c48, old_bool_producer);
+        hook(0x0032_0bf0, old_float_producer);
     }
 
     fn call_map(_c: &mut Cpu, record: &[u64; 7]) -> Map {

@@ -793,6 +793,62 @@ fn a_mesh_anim_update(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// IntersectInfo_EvalDerivative called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_intersect_info_eval_derivative(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    f0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00351660;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_intersect_info_eval_derivative)
+    {
+        c.f[12] = f0;
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter_f(
+        AT,
+        [
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            ssx3_ee_rt::cpu::sx(x2),
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+        [f0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.f[12] = f0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = intersect_info_eval_derivative(
+            c,
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            ssx3_ee_rt::cpu::sx(x2),
+            ssx3_game_base::ps2f::FpuF32(f0),
+        );
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0035_12c0,
@@ -829,7 +885,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
@@ -907,7 +963,7 @@ mod tests {
 
     fn fake_run_kill_script(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_run_kill_script));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_RUN_RET);
         c.pc = c.g[RA][0] as u32;
@@ -915,7 +971,7 @@ mod tests {
 
     fn fake_replace_dead(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_replace_dead));
+            return fall_back(c);
         }
         let this = c.g[A0][0] as u32;
         let kind = c.bus.read32(CFG + CFG_DEAD);
@@ -926,7 +982,7 @@ mod tests {
 
     fn fake_world_obj_save(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_world_obj_save));
+            return fall_back(c);
         }
         let stream = c.g[A1][0] as u32;
         let new_vt = c.bus.read32(CFG + CFG_NEW_VT);
@@ -940,17 +996,9 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x0034_fcc0,
-                fake_run_kill_script,
-                prev_cell(fake_run_kill_script),
-            );
-            hook(0x0034_fe28, fake_replace_dead, prev_cell(fake_replace_dead));
-            hook(
-                0x0034_fe90,
-                fake_world_obj_save,
-                prev_cell(fake_world_obj_save),
-            );
+            hook(0x0034_fcc0, fake_run_kill_script);
+            hook(0x0034_fe28, fake_replace_dead);
+            hook(0x0034_fe90, fake_world_obj_save);
         });
         c.bus.write32(GATE, MAGIC);
     }

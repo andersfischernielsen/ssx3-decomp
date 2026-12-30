@@ -46,13 +46,8 @@ const NO_ARGS: [u32; 0] = [];
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-/// `__builtin_delete(p)`.
-const BUILTIN_DELETE: u32 = 0x0031_7e50;
-/// `ChaseCameraAlgorithm_ctor(this)`.
-const CHASE_ALGORITHM_CTOR: u32 = 0x0016_2318;
 /// `ChaseCameraAlgorithm_ResetForRider(this, id)`, `..._InitFromRider(this)`.
 const CHASE_RESET_FOR_RIDER: u32 = 0x0016_6c60;
-const CHASE_INIT_FROM_RIDER: u32 = 0x0016_6550;
 
 // --- Guest object layouts. ---------------------------------------------------------------------
 
@@ -119,7 +114,7 @@ pub fn algorithmic_script_camera_algo_dtor(c: &mut Cpu, this: u32, flags: u32) -
         SCRIPT_RELATIVE_VTABLE,
     );
     if flags & 1 != 0 {
-        gcall(c, BUILTIN_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -147,7 +142,7 @@ pub fn camera_point_bound_obj_clamp_point(c: &mut Cpu, v: u32, out: u32) {
 fn delete_array_member(c: &mut Cpu, this: u32) -> R<()> {
     let p = rd32(c, this.wrapping_add(8));
     if p != 0 {
-        gcall(c, BUILTIN_DELETE, [p])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, p)?;
     }
     Ok(())
 }
@@ -167,7 +162,7 @@ pub fn camera_trigger_array_45c1b8_v01(c: &mut Cpu, this: u32) -> R<()> {
 /// The common chase-camera constructor: base constructor, type tag at `+0xc`, class method table
 /// at `+0x10`; returns `this`.
 fn chase_algorithm_ctor(c: &mut Cpu, this: u32, tag: u32, vtable: u32) -> R<u32> {
-    gcall(c, CHASE_ALGORITHM_CTOR, [this])?;
+    crate::cameratriggerfactory::call_chase_camera_algorithm_ctor(c, this)?;
     with_chase(c, this, |a| a.algorithm_type = tag as i32);
     wr32(c, this.wrapping_add(ALGORITHM_VTABLE), vtable);
     Ok(this)
@@ -191,7 +186,7 @@ pub fn default_4_chase_camera_algorithm_ctor(c: &mut Cpu, this: u32) -> R<u32> {
 /// `DirectionNeChaseCameraAlgorithm_ctor(this, n)` (0x1774c0): tag `n + 0x12`, vtable
 /// `D_0045CB28` and the orbit angle `(float)n * 0.7853982` at `+0x390`.
 pub fn direction_ne_chase_camera_algorithm_ctor(c: &mut Cpu, this: u32, n: u32) -> R<u32> {
-    gcall(c, CHASE_ALGORITHM_CTOR, [this])?;
+    crate::cameratriggerfactory::call_chase_camera_algorithm_ctor(c, this)?;
     let angle = FpuF32::from_i32(n as i32) * gp_float(c, -0x5f4c);
     with_chase(c, this, |a| a.algorithm_type = n.wrapping_add(0x12) as i32);
     wr32(c, this.wrapping_add(ALGORITHM_VTABLE), 0x0045_cb28);
@@ -332,9 +327,7 @@ fn chase_reset_for_rider(c: &mut Cpu, this: u32, id: u64, f12_off: u32) -> R<()>
     }
     algorithm_reset_for_rider(c, this, id)?;
     let f12 = gp_float(c, -(f12_off as i32));
-    c.f[12] = f12.0;
-    c.f[13] = INIT_HEIGHT_300;
-    gcall(c, CHASE_INIT_FROM_RIDER, [this])?;
+    crate::chase_view::call_init_from_rider(c, this, f12.0, INIT_HEIGHT_300)?;
     gvcall(c, this, ALGORITHM_VTABLE, SLOT_NOTIFY, &NO_ARGS)?;
     Ok(())
 }
@@ -652,9 +645,7 @@ pub fn spoke_chase_camera_algorithm_reset_for_rider(c: &mut Cpu, this: u32, id: 
     with_chase(c, this, |a| a.target_pos = bits_of(focus));
     algorithm_reset_for_rider(c, this, id)?;
     let f12 = gp_float(c, -0x5dc4);
-    c.f[12] = f12.0;
-    c.f[13] = INIT_HEIGHT_300;
-    gcall(c, CHASE_INIT_FROM_RIDER, [this])?;
+    crate::chase_view::call_init_from_rider(c, this, f12.0, INIT_HEIGHT_300)?;
     gvcall(c, this, ALGORITHM_VTABLE, SLOT_NOTIFY, &NO_ARGS)?;
     Ok(())
 }
@@ -842,6 +833,71 @@ reset_adapter!(
 );
 
 /// The replacements of this unit: (address, adapter, name).
+/// Default_3ChaseCameraAlgorithm_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_default_3_chase_camera_algorithm_ctor(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00176d68;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_default_3_chase_camera_algorithm_ctor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = default_3_chase_camera_algorithm_ctor(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// DirectionNeChaseCameraAlgorithm_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_direction_ne_chase_camera_algorithm_ctor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x001774c0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_direction_ne_chase_camera_algorithm_ctor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = direction_ne_chase_camera_algorithm_ctor(c, x0, x1);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0017_6358,
@@ -987,7 +1043,7 @@ mod tests {
     const ALGORITHM_TARGET: u32 = 0x30;
     const SPOKE_FOCUS: u32 = 0x20;
     const SPOKE_EYE: u32 = 0x40;
-    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale};
     use ssx3_game_base::camera_target::RiderCameraTarget;
 
@@ -1145,21 +1201,21 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_delete));
+            return fall_back(c);
         }
         answer(c, 0);
     }
 
     fn fake_chase_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_chase_ctor));
+            return fall_back(c);
         }
         answer(c, 0);
     }
 
     fn fake_reset_for_rider(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_reset_for_rider));
+            return fall_back(c);
         }
         c.bus.write64(RESET_LOG, c.g[A1][0]);
         answer(c, 0);
@@ -1167,14 +1223,14 @@ mod tests {
 
     fn fake_init_from_rider(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_init_from_rider));
+            return fall_back(c);
         }
         answer(c, 0);
     }
 
     fn fake_find(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_find));
+            return fall_back(c);
         }
         let trigger = c.g[A1][0] as u32;
         let ans = c.bus.read32(trigger.wrapping_add(0x10));
@@ -1183,7 +1239,7 @@ mod tests {
 
     fn fake_add(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_add));
+            return fall_back(c);
         }
         let trigger = c.g[A1][0] as u32;
         if c.bus.read32(trigger.wrapping_add(0x14)) != 0 {
@@ -1196,7 +1252,7 @@ mod tests {
     /// body is covered by its own test.
     fn fake_gather(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_gather));
+            return fall_back(c);
         }
         let info = c.g[A1][0] as u32;
         let q = c.bus.read128(S_INFO_VEL);
@@ -1207,29 +1263,21 @@ mod tests {
     /// `Rider_getMotionState`: the fixture's 64-bit answer.
     fn fake_motion_state(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_motion_state));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(S_MODE);
         c.pc = c.g[RA][0] as u32;
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x0016_2568, fake_gather, prev_cell(fake_gather));
-        hook(0x0011_fe98, fake_motion_state, prev_cell(fake_motion_state));
-        hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
-        hook(0x0016_2318, fake_chase_ctor, prev_cell(fake_chase_ctor));
-        hook(
-            0x0016_6c60,
-            fake_reset_for_rider,
-            prev_cell(fake_reset_for_rider),
-        );
-        hook(
-            0x0016_6550,
-            fake_init_from_rider,
-            prev_cell(fake_init_from_rider),
-        );
-        hook(0x0016_c6b0, fake_find, prev_cell(fake_find));
-        hook(0x0016_c718, fake_add, prev_cell(fake_add));
+        hook(0x0016_2568, fake_gather);
+        hook(0x0011_fe98, fake_motion_state);
+        hook(0x0031_7e50, fake_delete);
+        hook(0x0016_2318, fake_chase_ctor);
+        hook(0x0016_6c60, fake_reset_for_rider);
+        hook(0x0016_6550, fake_init_from_rider);
+        hook(0x0016_c6b0, fake_find);
+        hook(0x0016_c718, fake_add);
         c.bus.write32(GATE, MAGIC);
     }
 

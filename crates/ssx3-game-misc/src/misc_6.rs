@@ -115,12 +115,6 @@ const HUD_DRAW_PANEL_SEGMENT: u32 = 0x0021_ea00;
 
 const WORLD_LIGHT_MAN_GET_INSTANCE_LIGHTING: u32 = 0x002f_5400;
 
-const PATH_PLAT_SET_VOLUME: u32 = 0x002a_f6c0;
-
-const EA_MUTEX_LOCK: u32 = 0x003e_5700;
-const EA_MUTEX_UNLOCK: u32 = 0x003e_5760;
-const EA_FILE_SET_REQUEST_PRIORITY: u32 = 0x003d_cfc0;
-
 // --- Guest data and named offsets. -------------------------------------------------------------
 
 /// `logf`: `_LIB_VERSION` and the libm doubles/string (`0x4a0000 - offset`).
@@ -1000,7 +994,7 @@ pub fn path_track_set_volume(c: &mut Cpu, track: u32, volume: u32) -> R<u64> {
     }
     let product = crate::abi::mult(c, scale, signed_volume);
     let (q, _) = crate::abi::div(c, product, 100);
-    gcall(c, PATH_PLAT_SET_VOLUME, [plat, q])?;
+    ssx3_game_sound::bankmonitor_3::call_path_plat_set_volume(c, plat, q)?;
     Ok(c.g[V0][0])
 }
 
@@ -1013,12 +1007,12 @@ pub fn path_track_set_volume(c: &mut Cpu, track: u32, volume: u32) -> R<u64> {
 /// call's `v0`.
 pub fn stream_file_consume_bytes(c: &mut Cpu, st: u32, n: u32) -> R<u64> {
     let mutex = st.wrapping_add(SF_MUTEX);
-    gcall(c, EA_MUTEX_LOCK, [mutex])?;
+    ssx3_game_sys::ea_mutex::call_lock(c, mutex)?;
     let old_word = c.lw(st.wrapping_add(SF_BUFFERED)) as u32;
     let old = old_word as i32;
     let new_word = old_word.wrapping_sub(n);
     c.sw(st.wrapping_add(SF_BUFFERED), new_word as u64);
-    gcall(c, EA_MUTEX_UNLOCK, [mutex])?;
+    ssx3_game_sys::ea_mutex::call_unlock(c, mutex)?;
     let low_word = c.lw(st.wrapping_add(SF_LOW_WATER)) as u32;
     let low = low_word as i32;
     if old < low {
@@ -1032,7 +1026,7 @@ pub fn stream_file_consume_bytes(c: &mut Cpu, st: u32, n: u32) -> R<u64> {
         if mode == SF_MODE_STREAMING {
             let priority = c.lw(st.wrapping_add(SF_PRIORITY)) as u32;
             let handle = c.lw(st.wrapping_add(SF_HANDLE)) as u32;
-            gcall(c, EA_FILE_SET_REQUEST_PRIORITY, [handle, priority])?;
+            ssx3_game_sys::eafile::call_adapt_set_request_priority(c, handle, priority)?;
             return Ok(c.g[V0][0]);
         }
     }
@@ -1041,11 +1035,6 @@ pub fn stream_file_consume_bytes(c: &mut Cpu, st: u32, n: u32) -> R<u64> {
 
 // --- ComputerActorRider_CruiseApproachJump (0x001009e0). -------------------------------------
 
-/// `ComputerActorRider_CruiseFollowPath(self, pad)`, `ComputerActorRider_PlanAirTricks(self, f1,
-/// f0, f2, f3)` and `ComputerActorRider_CrouchAndBoost(self, pad)`.
-const CAJ_CRUISE_FOLLOW_PATH: u32 = 0x0010_0680;
-const CAJ_PLAN_AIR_TRICKS: u32 = 0x0010_bfa8;
-const CAJ_CROUCH_AND_BOOST: u32 = 0x0010_c140;
 /// The AI actor: its rider (+0x18, the ground motion's `_vb$6cRider` word, through `vbase`), the
 /// cruise speed word (`desired_speed`, which `FindJumpMarker` fills), the think state
 /// (`cruise_logic_id`) and the think handler (+0xf44, an 8-byte member pointer, raw: no declared
@@ -1116,7 +1105,7 @@ pub fn computer_actor_rider_cruise_approach_jump(c: &mut Cpu, me: u32, pad: u32)
             CAJ_THINK_TABLE.wrapping_add(8),
         );
         with_computer_fields(c, me.wrapping_add(OWN_FIELDS), |f| f.cruise_logic_id = 1);
-        gcall(c, CAJ_CRUISE_FOLLOW_PATH, [me, pad])?;
+        ssx3_game_ai::computer::call_computer_actor_rider_cruise_follow_path(c, me, pad)?;
         return Ok(());
     };
 
@@ -1140,7 +1129,7 @@ pub fn computer_actor_rider_cruise_approach_jump(c: &mut Cpu, me: u32, pad: u32)
     if tricks {
         // `PlanAirTricks(self, o5, o6, o4, o3)`: the flag bits 1, 0, 2, 3.
         let [f3, f2, f1, f0] = marker.flags;
-        gcall(c, CAJ_PLAN_AIR_TRICKS, [me, f1, f0, f2, f3])?;
+        crate::misc_10::call_computer_actor_rider_plan_air_tricks(c, me, f1, f0, f2, f3)?;
         let word = caj_rd(c, pad);
         caj_wr(c, pad, word | 0xc000);
         return Ok(());
@@ -1150,7 +1139,7 @@ pub fn computer_actor_rider_cruise_approach_jump(c: &mut Cpu, me: u32, pad: u32)
     }));
     let band = caj_rdf(c, gp.wrapping_sub(CAJ_SPEED_BAND_GP));
     if len.lt(speed - band) {
-        gcall(c, CAJ_CROUCH_AND_BOOST, [me, pad])?;
+        ssx3_game_ai::computer_6::call_computer_actor_rider_crouch_and_boost(c, me, pad)?;
     } else if (speed + band).lt(len) {
         let word = caj_rd(c, pad.wrapping_add(4));
         caj_wr(c, pad.wrapping_add(4), word & 0xffff_ffc0 | 0x1f);
@@ -1442,9 +1431,6 @@ fn a_computer_actor_rider_cruise_approach_jump(c: &mut Cpu) {
 
 // --- StreamFile_ReleaseChunk (0x003e13e8). -----------------------------------------------------
 
-/// `StreamFile_ConsumeBytes` and `StreamFile_IssueRead` (the mutex calls are `EA_MUTEX_*`).
-const SF_CONSUME_BYTES: u32 = 0x003d_fc48;
-const SF_ISSUE_READ: u32 = 0x003e_03d0;
 /// Stream block (`SF_MUTEX` above): the chunk buffer's start and end, the read state (2 = stalled for
 /// space, set to 1 = reading again), the two read sizes and the low-water flag choosing one.
 const SF_BUFFER_START: u32 = 0x30;
@@ -1488,13 +1474,13 @@ pub fn stream_file_release_chunk(c: &mut Cpu, handle: u64, chunk: u64) -> R<()> 
     }
     let bytes = rd32(c, at.wrapping_add(SF_CHUNK_BYTES));
     wr32(c, at.wrapping_add(SF_CHUNK_STATUS), SF_CHUNK_RELEASED);
-    gcall(c, SF_CONSUME_BYTES, [stream, bytes])?;
-    gcall(c, EA_MUTEX_LOCK, [stream.wrapping_add(SF_MUTEX)])?;
+    call_stream_file_consume_bytes(c, stream, bytes)?;
+    ssx3_game_sys::ea_mutex::call_lock(c, stream.wrapping_add(SF_MUTEX))?;
     let state = rd32(c, stream.wrapping_add(SF_READ_STATE));
     if state == SF_STALLED {
         wr32(c, stream.wrapping_add(SF_READ_STATE), 1);
     }
-    gcall(c, EA_MUTEX_UNLOCK, [stream.wrapping_add(SF_MUTEX)])?;
+    ssx3_game_sys::ea_mutex::call_unlock(c, stream.wrapping_add(SF_MUTEX))?;
     if state != SF_STALLED {
         return Ok(());
     }
@@ -1504,7 +1490,7 @@ pub fn stream_file_release_chunk(c: &mut Cpu, handle: u64, chunk: u64) -> R<()> 
         SF_READ_SIZE_LOW
     };
     let size = rd32(c, stream.wrapping_add(size_at));
-    gcall(c, SF_ISSUE_READ, [stream, size])?;
+    ssx3_game_sys::ealib::call_adapt_issue_read(c, stream, size)?;
     Ok(())
 }
 
@@ -1515,6 +1501,79 @@ fn a_stream_file_release_chunk(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// StreamFile_ConsumeBytes called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_stream_file_consume_bytes(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003dfc48;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_stream_file_consume_bytes)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let st = x0;
+        let n = x1;
+        let r = stream_file_consume_bytes(c, st, n);
+        done_u64(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// Rider_ProbeRail called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_probe_rail(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x001086b8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_probe_rail)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        if let Ok(v) = rider_probe_rail(c, x0, x1, x2) {
+            c.g[V0][0] = v as u64;
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x003e_13e8,
@@ -1564,7 +1623,7 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[];
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
 
@@ -1623,7 +1682,7 @@ mod tests {
 
     fn fake_ieee754_logf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ieee754_logf));
+            return fall_back(c);
         }
         let x = FpuF32(c.f[12]);
         let v = x * FpuF32(0x3f00_0000) + FpuF32(0x3f80_0000);
@@ -1633,7 +1692,7 @@ mod tests {
 
     fn fake_isnanf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_isnanf));
+            return fall_back(c);
         }
         let mag = c.f[12] & 0x7fff_ffff;
         let nan = (mag > 0x7f80_0000) as u32;
@@ -1643,7 +1702,7 @@ mod tests {
 
     fn fake_extendsfdf2(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_extendsfdf2));
+            return fall_back(c);
         }
         let x = c.f[12] as u64;
         let handled = (c.bus.read32(LOGF_HANDLED) & 1) as u64;
@@ -1654,7 +1713,7 @@ mod tests {
 
     fn fake_subdf3(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_subdf3));
+            return fall_back(c);
         }
         let a = c.g[A0][0];
         let b = c.g[A1][0];
@@ -1664,7 +1723,7 @@ mod tests {
 
     fn fake_getreent(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_getreent));
+            return fall_back(c);
         }
         c.g[V0][0] = LOGF_REENT as u64;
         logf_fake_ret(c, 5);
@@ -1672,7 +1731,7 @@ mod tests {
 
     fn fake_matherr(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_matherr));
+            return fall_back(c);
         }
         let p = c.g[A0][0] as u32;
         let arg1 = c.ld(p.wrapping_add(8));
@@ -1683,7 +1742,7 @@ mod tests {
 
     fn fake_truncdfsf2(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_truncdfsf2));
+            return fall_back(c);
         }
         let d = c.g[A0][0];
         let bits = (d as u32) ^ ((d >> 32) as u32) ^ 0x3f80_0000;
@@ -1693,13 +1752,13 @@ mod tests {
 
     fn arm_logf(c: &mut Cpu) {
         arm_gate(c);
-        hook(0x0040_e550, fake_ieee754_logf, prev_cell(fake_ieee754_logf));
-        hook(0x0040_f9d0, fake_isnanf, prev_cell(fake_isnanf));
-        hook(0x0041_3af8, fake_extendsfdf2, prev_cell(fake_extendsfdf2));
-        hook(0x0041_1f70, fake_subdf3, prev_cell(fake_subdf3));
-        hook(0x0041_5fb8, fake_getreent, prev_cell(fake_getreent));
-        hook(0x0040_f878, fake_matherr, prev_cell(fake_matherr));
-        hook(0x0041_27a8, fake_truncdfsf2, prev_cell(fake_truncdfsf2));
+        hook(0x0040_e550, fake_ieee754_logf);
+        hook(0x0040_f9d0, fake_isnanf);
+        hook(0x0041_3af8, fake_extendsfdf2);
+        hook(0x0041_1f70, fake_subdf3);
+        hook(0x0041_5fb8, fake_getreent);
+        hook(0x0040_f878, fake_matherr);
+        hook(0x0041_27a8, fake_truncdfsf2);
     }
 
     fn new_logf(c: &mut Cpu) {
@@ -1881,7 +1940,7 @@ mod tests {
 
     fn fake_ai_all_players_finished(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ai_all_players_finished));
+            return fall_back(c);
         }
         let finished = (c.bus.read32(CFG + 0x14) != 0) as u64;
         let high = (c.bus.read32(CFG + 0x18) & 1) as u64;
@@ -1895,35 +1954,23 @@ mod tests {
 
     fn fake_ai_set_race_state(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ai_set_race_state));
+            return fall_back(c);
         }
         race_fake_ret(c, 2, 0x1111_2222_3333_4444);
     }
 
     fn fake_game_module_request_state(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_game_module_request_state));
+            return fall_back(c);
         }
         race_fake_ret(c, 3, 0xaaaa_bbbb_cccc_dddd);
     }
 
     fn arm_race(c: &mut Cpu) {
         arm_gate(c);
-        hook(
-            0x0012_a250,
-            fake_ai_all_players_finished,
-            prev_cell(fake_ai_all_players_finished),
-        );
-        hook(
-            0x0011_3b10,
-            fake_ai_set_race_state,
-            prev_cell(fake_ai_set_race_state),
-        );
-        hook(
-            0x0023_1250,
-            fake_game_module_request_state,
-            prev_cell(fake_game_module_request_state),
-        );
+        hook(0x0012_a250, fake_ai_all_players_finished);
+        hook(0x0011_3b10, fake_ai_set_race_state);
+        hook(0x0023_1250, fake_game_module_request_state);
     }
 
     fn new_race_state(c: &mut Cpu) {
@@ -1984,7 +2031,7 @@ mod tests {
 
     fn fake_hud_panel_segment(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_hud_panel_segment));
+            return fall_back(c);
         }
         let n = c.bus.read32(HUD_JCOUNT);
         c.bus.write32(HUD_JCOUNT, n.wrapping_add(1));
@@ -2021,11 +2068,7 @@ mod tests {
 
     fn arm_hud(c: &mut Cpu) {
         arm_gate(c);
-        hook(
-            0x0021_ea00,
-            fake_hud_panel_segment,
-            prev_cell(fake_hud_panel_segment),
-        );
+        hook(0x0021_ea00, fake_hud_panel_segment);
     }
 
     fn new_hud(c: &mut Cpu) {
@@ -2123,7 +2166,7 @@ mod tests {
 
     fn fake_get_instance_lighting(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_instance_lighting));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -2139,11 +2182,7 @@ mod tests {
 
     fn arm_light(c: &mut Cpu) {
         arm_gate(c);
-        hook(
-            0x002f_5400,
-            fake_get_instance_lighting,
-            prev_cell(fake_get_instance_lighting),
-        );
+        hook(0x002f_5400, fake_get_instance_lighting);
     }
 
     fn new_light(c: &mut Cpu) {
@@ -2195,7 +2234,7 @@ mod tests {
 
     fn fake_plat_set_volume(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_plat_set_volume));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -2210,11 +2249,7 @@ mod tests {
 
     fn arm_track(c: &mut Cpu) {
         arm_gate(c);
-        hook(
-            0x002a_f6c0,
-            fake_plat_set_volume,
-            prev_cell(fake_plat_set_volume),
-        );
+        hook(0x002a_f6c0, fake_plat_set_volume);
     }
 
     fn new_track(c: &mut Cpu) {
@@ -2268,7 +2303,7 @@ mod tests {
 
     fn fake_ea_mutex_lock(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ea_mutex_lock));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0] as u32;
         let st = a0.wrapping_sub(SF_MUTEX);
@@ -2286,7 +2321,7 @@ mod tests {
 
     fn fake_ea_mutex_unlock(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ea_mutex_unlock));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0] as u32;
         let st = a0.wrapping_sub(SF_MUTEX);
@@ -2310,7 +2345,7 @@ mod tests {
 
     fn fake_ea_file_set_request_priority(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ea_file_set_request_priority));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0] as u64;
         let a1 = c.g[A1][0] as u64;
@@ -2324,21 +2359,9 @@ mod tests {
 
     fn arm_stream(c: &mut Cpu) {
         arm_gate(c);
-        hook(
-            0x003e_5700,
-            fake_ea_mutex_lock,
-            prev_cell(fake_ea_mutex_lock),
-        );
-        hook(
-            0x003e_5760,
-            fake_ea_mutex_unlock,
-            prev_cell(fake_ea_mutex_unlock),
-        );
-        hook(
-            0x003d_cfc0,
-            fake_ea_file_set_request_priority,
-            prev_cell(fake_ea_file_set_request_priority),
-        );
+        hook(0x003e_5700, fake_ea_mutex_lock);
+        hook(0x003e_5760, fake_ea_mutex_unlock);
+        hook(0x003d_cfc0, fake_ea_file_set_request_priority);
     }
 
     fn new_stream(c: &mut Cpu) {
@@ -2430,21 +2453,21 @@ mod tests {
 
     fn mb_get_pos(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(mb_get_pos));
+            return fall_back(c);
         }
         fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     fn mb_get_size(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(mb_get_size));
+            return fall_back(c);
         }
         fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     fn mb_get_scale(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(mb_get_scale));
+            return fall_back(c);
         }
         fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
@@ -2453,7 +2476,7 @@ mod tests {
     /// two alignment helpers it calls are compared).
     fn mb_align(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(mb_align));
+            return fall_back(c);
         }
         ssx3_game_base::difftest::fakes::deleted_body(c);
     }
@@ -2479,14 +2502,14 @@ mod tests {
 
     fn mb_align_x(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(mb_align_x));
+            return fall_back(c);
         }
         mb_align_answer(c, 0x0021_e750);
     }
 
     fn mb_align_y(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(mb_align_y));
+            return fall_back(c);
         }
         mb_align_answer(c, 0x0021_e7a8);
     }
@@ -2495,7 +2518,7 @@ mod tests {
     /// state's texture short, then answers like any fake.
     fn mb_draw_prims(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(mb_draw_prims));
+            return fall_back(c);
         }
         let n = c.bus.read32(MB_JCOUNT);
         c.bus.write32(MB_JCOUNT, n.wrapping_add(1));
@@ -2517,13 +2540,13 @@ mod tests {
 
     fn arm_meter(c: &mut Cpu) {
         arm_gate(c);
-        hook(0x001e_91f8, mb_get_pos, prev_cell(mb_get_pos));
-        hook(0x001e_9220, mb_get_size, prev_cell(mb_get_size));
-        hook(0x001e_9290, mb_get_scale, prev_cell(mb_get_scale));
-        hook(0x001f_10f8, mb_align, prev_cell(mb_align));
-        hook(0x0021_e750, mb_align_x, prev_cell(mb_align_x));
-        hook(0x0021_e7a8, mb_align_y, prev_cell(mb_align_y));
-        hook(0x0039_1cb0, mb_draw_prims, prev_cell(mb_draw_prims));
+        hook(0x001e_91f8, mb_get_pos);
+        hook(0x001e_9220, mb_get_size);
+        hook(0x001e_9290, mb_get_scale);
+        hook(0x001f_10f8, mb_align);
+        hook(0x0021_e750, mb_align_x);
+        hook(0x0021_e7a8, mb_align_y);
+        hook(0x0039_1cb0, mb_draw_prims);
     }
 
     fn mb_setup(c: &mut Cpu, seed: u32) {
@@ -2695,7 +2718,7 @@ mod approach_jump_tests {
     use super::*;
     const CAJ_RIDER_VELOCITY: u32 = 0x1e0;
     const CAJ_RIDER_HEIGHT: u32 = 0x4c8;
-    use crate::difftest::fakes::{self, FAKE, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, FAKE, Map, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill, put_words};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -2727,7 +2750,7 @@ mod approach_jump_tests {
 
     fn fake_query(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_query));
+            return fall_back(c);
         }
         let buf = c.g[A1][0] as u32;
         for i in 0..48u32 {
@@ -2742,7 +2765,7 @@ mod approach_jump_tests {
 
     fn fake_point_at(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_point_at));
+            return fall_back(c);
         }
         let out = c.g[A0][0] as u32;
         let w = [
@@ -2759,7 +2782,7 @@ mod approach_jump_tests {
 
     fn fake_follow(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_follow));
+            return fall_back(c);
         }
         let regs = [c.g[A0][0], c.g[A1][0]];
         journal(c, 2, &regs);
@@ -2768,7 +2791,7 @@ mod approach_jump_tests {
 
     fn fake_plan(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_plan));
+            return fall_back(c);
         }
         let regs = [c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0], c.g[T0][0]];
         journal(c, 3, &regs);
@@ -2777,7 +2800,7 @@ mod approach_jump_tests {
 
     fn fake_crouch(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_crouch));
+            return fall_back(c);
         }
         let regs = [c.g[A0][0], c.g[A1][0]];
         journal(c, 4, &regs);
@@ -2785,29 +2808,17 @@ mod approach_jump_tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x0014_06c0, fake_query, prev_cell(fake_query));
-        hook(0x0026_ab20, fake_point_at, prev_cell(fake_point_at));
-        hook(0x0010_0680, fake_follow, prev_cell(fake_follow));
-        hook(0x0010_bfa8, fake_plan, prev_cell(fake_plan));
-        hook(0x0010_c140, fake_crouch, prev_cell(fake_crouch));
-        for (slot, f, prev) in [
-            (
-                0x0010_b980,
-                fake_find_jump_marker as fn(&mut Cpu),
-                prev_cell(fake_find_jump_marker),
-            ),
-            (
-                0x0010_0610,
-                fake_get_steer_target,
-                prev_cell(fake_get_steer_target),
-            ),
-            (
-                0x0010_0348,
-                fake_compute_steer,
-                prev_cell(fake_compute_steer),
-            ),
+        hook(0x0014_06c0, fake_query);
+        hook(0x0026_ab20, fake_point_at);
+        hook(0x0010_0680, fake_follow);
+        hook(0x0010_bfa8, fake_plan);
+        hook(0x0010_c140, fake_crouch);
+        for (slot, f) in [
+            (0x0010_b980, fake_find_jump_marker as fn(&mut Cpu)),
+            (0x0010_0610, fake_get_steer_target),
+            (0x0010_0348, fake_compute_steer),
         ] {
-            hook(slot, f, prev);
+            hook(slot, f);
         }
         c.bus.write32(GATE, MAGIC);
     }
@@ -2826,7 +2837,7 @@ mod approach_jump_tests {
     /// call and run the real body (its own callees stay recorded).
     fn fake_find_jump_marker(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_find_jump_marker));
+            return fall_back(c);
         }
         let _ = ssx3_ee_rt::prof::trace::pop_last();
         ssx3_game_base::difftest::fakes::deleted_body(c);
@@ -2834,7 +2845,7 @@ mod approach_jump_tests {
 
     fn fake_get_steer_target(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_steer_target));
+            return fall_back(c);
         }
         let _ = ssx3_ee_rt::prof::trace::pop_last();
         ssx3_game_base::difftest::fakes::deleted_body(c);
@@ -2842,7 +2853,7 @@ mod approach_jump_tests {
 
     fn fake_compute_steer(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_compute_steer));
+            return fall_back(c);
         }
         let _ = ssx3_ee_rt::prof::trace::pop_last();
         ssx3_game_base::difftest::fakes::deleted_body(c);
@@ -2988,7 +2999,7 @@ mod probe_rail_tests {
     /// recorded for the old side's call and run the real body (its callees stay recorded).
     fn fold_nearest_rail(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(fold_nearest_rail));
+            return fakes::fall_back(c);
         }
         let _ = ssx3_ee_rt::prof::trace::pop_last();
         ssx3_game_base::difftest::fakes::deleted_body(c);
@@ -3014,11 +3025,7 @@ mod probe_rail_tests {
             let target = DATA + 0x7000;
             let dir = DATA + 0x7100;
             c.bus.write64(RESULT, 0);
-            fakes::hook(
-                0x0033_4680,
-                fold_nearest_rail,
-                fakes::prev_cell(fold_nearest_rail),
-            );
+            fakes::hook(0x0033_4680, fold_nearest_rail);
             c.bus.write32(GATE, MAGIC);
             c.bus.write32(me + PR_PATH, path);
             c.bus.write32(path + 0x2c, nodes);
@@ -3104,7 +3111,7 @@ mod probe_rail_tests {
 #[cfg(test)]
 mod release_chunk_tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng};
 
     /// Gate word, magic and fixture block (inside `DATA + 0x174_0000 .. + 0x178_0000`).
@@ -3124,7 +3131,7 @@ mod release_chunk_tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
@@ -3136,9 +3143,7 @@ mod release_chunk_tests {
                     $(
                         hook(
                             ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
-                            $name,
-                            prev_cell($name),
-                        );
+                            $name);
                     )*
                 });
                 c.bus.write32(GATE, MAGIC);

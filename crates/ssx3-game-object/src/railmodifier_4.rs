@@ -657,7 +657,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, V0};
 
@@ -734,7 +734,7 @@ mod tests {
 
     fn fake_free_block(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_free_block));
+            return fall_back(c);
         }
         if c.bus.read32(CFG + CFG_UNWIND_FREE_BLOCK) != 0 {
             c.pc = 0xdead_0000;
@@ -745,7 +745,7 @@ mod tests {
 
     fn fake_free_all(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_free_all));
+            return fall_back(c);
         }
         let mode = c.bus.read32(CFG + CFG_UNWIND_FREE_ALL);
         let a0 = c.g[A0][0] as u32;
@@ -764,7 +764,7 @@ mod tests {
 
     fn fake_init_table(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_init_table));
+            return fall_back(c);
         }
         if c.bus.read32(CFG + CFG_UNWIND_INIT_TABLE) != 0 {
             c.pc = 0xdead_0000;
@@ -775,7 +775,7 @@ mod tests {
 
     fn fake_heap_init(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_heap_init));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0] as u32;
         let second = a0 == TEX.wrapping_add(TEX_MAN_HEAP_LARGE);
@@ -793,7 +793,7 @@ mod tests {
 
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_memset));
+            return fall_back(c);
         }
         if c.bus.read32(CFG + CFG_UNWIND_MEMSET) != 0 {
             c.pc = 0xdead_0000;
@@ -803,11 +803,11 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x0036_63d8, fake_free_block, prev_cell(fake_free_block));
-        hook(0x0036_6618, fake_free_all, prev_cell(fake_free_all));
-        hook(0x0036_70e0, fake_init_table, prev_cell(fake_init_table));
-        hook(0x0036_5e40, fake_heap_init, prev_cell(fake_heap_init));
-        hook(0x003e_6448, fake_memset, prev_cell(fake_memset));
+        hook(0x0036_63d8, fake_free_block);
+        hook(0x0036_6618, fake_free_all);
+        hook(0x0036_70e0, fake_init_table);
+        hook(0x0036_5e40, fake_heap_init);
+        hook(0x003e_6448, fake_memset);
         c.bus.write32(GATE, MAGIC);
     }
 

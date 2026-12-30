@@ -389,7 +389,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_words};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
@@ -449,7 +449,7 @@ mod tests {
 
     fn fake_get_instance(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_instance));
+            return fall_back(c);
         }
         if check_unwind(c) {
             return;
@@ -466,7 +466,7 @@ mod tests {
 
     fn fake_get_human_rider(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_human_rider));
+            return fall_back(c);
         }
         if check_unwind(c) {
             return;
@@ -477,7 +477,7 @@ mod tests {
 
     fn fake_get_character(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_character));
+            return fall_back(c);
         }
         if check_unwind(c) {
             return;
@@ -488,7 +488,7 @@ mod tests {
 
     fn fake_get_track_peak(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_track_peak));
+            return fall_back(c);
         }
         if check_unwind(c) {
             return;
@@ -499,7 +499,7 @@ mod tests {
 
     fn fake_operator_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_operator_delete));
+            return fall_back(c);
         }
         if check_unwind(c) {
             return;
@@ -516,7 +516,7 @@ mod tests {
 
     fn fake_game_rand(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_game_rand));
+            return fall_back(c);
         }
         if check_unwind(c) {
             return;
@@ -528,28 +528,12 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0014_5970, fake_get_instance, prev_cell(fake_get_instance));
-            hook(
-                0x0014_6e98,
-                fake_get_human_rider,
-                prev_cell(fake_get_human_rider),
-            );
-            hook(
-                0x0014_7398,
-                fake_get_character,
-                prev_cell(fake_get_character),
-            );
-            hook(
-                0x0014_4c78,
-                fake_get_track_peak,
-                prev_cell(fake_get_track_peak),
-            );
-            hook(
-                0x0031_7e50,
-                fake_operator_delete,
-                prev_cell(fake_operator_delete),
-            );
-            hook(0x0023_7cd8, fake_game_rand, prev_cell(fake_game_rand));
+            hook(0x0014_5970, fake_get_instance);
+            hook(0x0014_6e98, fake_get_human_rider);
+            hook(0x0014_7398, fake_get_character);
+            hook(0x0014_4c78, fake_get_track_peak);
+            hook(0x0031_7e50, fake_operator_delete);
+            hook(0x0023_7cd8, fake_game_rand);
         });
     }
 

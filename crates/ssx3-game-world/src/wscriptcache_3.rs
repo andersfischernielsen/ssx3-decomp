@@ -527,7 +527,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -705,7 +705,7 @@ mod tests {
 
     fn fake_normalize_bpp(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_normalize_bpp));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_NORM_RET);
         c.pc = c.g[RA][0] as u32;
@@ -713,7 +713,7 @@ mod tests {
 
     fn fake_calc_image_size(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_calc_image_size));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_IMG_RET);
         c.pc = c.g[RA][0] as u32;
@@ -721,7 +721,7 @@ mod tests {
 
     fn fake_palette_entries_for_bpp(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_palette_entries_for_bpp));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_PAL_RET);
         c.pc = c.g[RA][0] as u32;
@@ -730,21 +730,9 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x003b_2528,
-                fake_normalize_bpp,
-                prev_cell(fake_normalize_bpp),
-            );
-            hook(
-                0x003b_2558,
-                fake_calc_image_size,
-                prev_cell(fake_calc_image_size),
-            );
-            hook(
-                0x003b_2688,
-                fake_palette_entries_for_bpp,
-                prev_cell(fake_palette_entries_for_bpp),
-            );
+            hook(0x003b_2528, fake_normalize_bpp);
+            hook(0x003b_2558, fake_calc_image_size);
+            hook(0x003b_2688, fake_palette_entries_for_bpp);
         });
         c.bus.write32(GATE, MAGIC);
     }

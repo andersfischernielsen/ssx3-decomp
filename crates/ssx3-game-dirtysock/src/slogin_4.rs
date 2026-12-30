@@ -715,7 +715,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, FAKE, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -759,7 +759,7 @@ mod tests {
         ($name:ident, $module:ident, $gen:ident |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name));
+                    return fall_back($c);
                 }
                 $body
             }
@@ -934,30 +934,18 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: Once = Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x003f_9208,
-                fake_is_initialized,
-                prev_cell(fake_is_initialized),
-            );
-            hook(0x0026_6728, fake_alloc, prev_cell(fake_alloc));
-            hook(0x0026_6760, fake_free, prev_cell(fake_free));
-            hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
-            hook(0x0041_66f4, fake_strcpy, prev_cell(fake_strcpy));
-            hook(0x0041_6810, fake_strlen, prev_cell(fake_strlen));
-            hook(0x003f_86f0, fake_set_error, prev_cell(fake_set_error));
-            hook(
-                0x003f_86b8,
-                fake_count_devices,
-                prev_cell(fake_count_devices),
-            );
-            hook(0x003f_8550, fake_first_device, prev_cell(fake_first_device));
-            hook(0x003f_8588, fake_last_device, prev_cell(fake_last_device));
-            hook(0x003f_b2f8, fake_set_busy, prev_cell(fake_set_busy));
-            hook(
-                0x003f_a6e8,
-                fake_get_data_offset,
-                prev_cell(fake_get_data_offset),
-            );
+            hook(0x003f_9208, fake_is_initialized);
+            hook(0x0026_6728, fake_alloc);
+            hook(0x0026_6760, fake_free);
+            hook(0x0041_6210, fake_memset);
+            hook(0x0041_66f4, fake_strcpy);
+            hook(0x0041_6810, fake_strlen);
+            hook(0x003f_86f0, fake_set_error);
+            hook(0x003f_86b8, fake_count_devices);
+            hook(0x003f_8550, fake_first_device);
+            hook(0x003f_8588, fake_last_device);
+            hook(0x003f_b2f8, fake_set_busy);
+            hook(0x003f_a6e8, fake_get_data_offset);
         });
         c.bus.write32(GATE, MAGIC);
     }

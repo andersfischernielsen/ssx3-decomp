@@ -21,6 +21,228 @@ use ssx3_game_base::race::{read_rider, with_rider};
 use ssx3_game_base::tick;
 use ssx3_game_base::vbase::vbase;
 
+/// RiderSpinSub_GetHUDAngle called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_spin_sub_get_hud_angle(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x001360c8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(rider_spin_sub_get_hud_angle)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let (centred, angle) = get_hud_angle(c, c.g[GP][0] as u32, x0, x1);
+        c.g[V0][0] = centred as u64;
+        set_fret(c, angle);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// Rider_SetAnimTimeScale called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_set_anim_time_scale(
+    c: &mut Cpu,
+    x0: u32,
+    f0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00120090;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(rider_set_anim_time_scale)
+    {
+        c.f[12] = f0;
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter_f(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0], [f0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.f[12] = f0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let scale = set_anim_time_scale(c, c.g[GP][0] as u32, x0, ssx3_game_base::ps2f::FpuF32(f0));
+        c.f[12] = scale.0;
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// RiderBase_SetMainState called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_base_set_main_state(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x001112b8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(rider_base_set_main_state)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let state = ssx3_ee_rt::cpu::sx(x1);
+        adapt(c, ssx3_ee_rt::cpu::sx(x0), |c, owner| {
+            set_main_state(c, owner, state)
+        });
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// Rider_TryEnterPrewind called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_try_enter_prewind(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x001162c8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(rider_try_enter_prewind)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            ssx3_ee_rt::cpu::sx(x2),
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let (jump, cheat) = (ssx3_ee_rt::cpu::sx(x1), ssx3_ee_rt::cpu::sx(x2));
+        adapt(c, ssx3_ee_rt::cpu::sx(x0), |c, rider| {
+            try_enter_prewind(c, rider, jump, cheat)
+        });
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// Rider_IsOnGround called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_is_on_ground(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x001231a8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(rider_is_on_ground)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [ssx3_ee_rt::cpu::sx(x0), 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        adapt(c, ssx3_ee_rt::cpu::sx(x0), is_on_ground);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// RiderCruiseSub_CheckAirborne called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_cruise_sub_check_airborne(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00131cc0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(rider_cruise_sub_check_airborne)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [ssx3_ee_rt::cpu::sx(x0), 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        adapt(c, ssx3_ee_rt::cpu::sx(x0), check_airborne);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0011_12b8,
@@ -114,9 +336,8 @@ const TIME_SCALE_STEP_GP: u32 = 0x795c;
 /// The angle that stands for a centred stick (1e30).
 const STICK_CENTRED_GP: u32 = 0x7308;
 
-/// Run `body` on the object whose whole register is in `a0`.
-fn adapt(c: &mut Cpu, body: impl FnOnce(&mut Cpu, u64) -> R<u64>) {
-    let object = arg64(c, 0);
+/// Run `body` on `object` (the whole register `a0`).
+fn adapt(c: &mut Cpu, object: u64, body: impl FnOnce(&mut Cpu, u64) -> R<u64>) {
     answer(c, |c| body(c, object));
 }
 
@@ -135,7 +356,7 @@ fn set_main_state(c: &mut Cpu, owner: u64, state: u64) -> R<u64> {
 
 fn rider_base_set_main_state(c: &mut Cpu) {
     let state = arg64(c, 1);
-    adapt(c, |c, owner| set_main_state(c, owner, state));
+    adapt(c, arg64(c, 0), |c, owner| set_main_state(c, owner, state));
 }
 
 /// Start a jump on a fresh press or when a cheat input forces it, cancelling a
@@ -171,7 +392,9 @@ fn try_enter_prewind(c: &mut Cpu, rider: u64, jump: u64, cheat: u64) -> R<u64> {
 
 fn rider_try_enter_prewind(c: &mut Cpu) {
     let (jump, cheat) = (arg64(c, 1), arg64(c, 2));
-    adapt(c, |c, rider| try_enter_prewind(c, rider, jump, cheat));
+    adapt(c, arg64(c, 0), |c, rider| {
+        try_enter_prewind(c, rider, jump, cheat)
+    });
 }
 
 /// The step `x` (a per-60-Hz-tick amount) as the amount of one tick at the
@@ -225,7 +448,7 @@ fn is_on_ground(c: &mut Cpu, rider: u64) -> R<u64> {
 }
 
 fn rider_is_on_ground(c: &mut Cpu) {
-    adapt(c, is_on_ground);
+    adapt(c, arg64(c, 0), is_on_ground);
 }
 
 /// Leave the cruise for the natural air sub state once the rider is in the
@@ -244,7 +467,7 @@ fn check_airborne(c: &mut Cpu, sub: u64) -> R<u64> {
 }
 
 fn rider_cruise_sub_check_airborne(c: &mut Cpu) {
-    adapt(c, check_airborne);
+    adapt(c, arg64(c, 0), check_airborne);
 }
 
 /// The stick angle for the spin display, 0 while the stick is centred, and
@@ -276,7 +499,7 @@ fn wipeout_step(c: &mut Cpu, state: u64, root_pose: u32, ground: u32, air: u32) 
 }
 
 fn rider_wipeout_state_update(c: &mut Cpu) {
-    adapt(c, |c, state| {
+    adapt(c, arg64(c, 0), |c, state| {
         wipeout_step(
             c,
             state,
@@ -288,7 +511,7 @@ fn rider_wipeout_state_update(c: &mut Cpu) {
 }
 
 fn rider_wipeout_state_post_update(c: &mut Cpu) {
-    adapt(c, |c, state| {
+    adapt(c, arg64(c, 0), |c, state| {
         wipeout_step(
             c,
             state,
@@ -306,7 +529,7 @@ fn handplant_post_update(c: &mut Cpu, state: u64) -> R<u64> {
 }
 
 fn rider_handplant_state_post_update(c: &mut Cpu) {
-    adapt(c, handplant_post_update);
+    adapt(c, arg64(c, 0), handplant_post_update);
 }
 
 /// The tick rate has no counterpart in the generated code.

@@ -33,9 +33,7 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const MEM_MAN_ALLOC: u32 = 0x0031_7d70;
 const OPERATOR_DELETE: u32 = 0x0031_7e50;
-const MEM_MAN_FREE: u32 = 0x0031_7e98;
 const VRAM_HEAP_FREE_BLOCK: u32 = 0x0036_63d8;
 const VRAM_HEAP_FREE_UNLOCKED: u32 = 0x0036_6548;
 const VRAM_HEAP_ALLOC: u32 = 0x0036_6ce0;
@@ -44,7 +42,6 @@ const TEX_MAN_DESTROY_NB_TEX_INFO_ARRAY: u32 = 0x0036_7230;
 const TEX_MAN_FREE_B_TEX_INFO: u32 = 0x0036_72c0;
 const TEX_MAN_DESTROY_B_TEX_INFO_ARRAY: u32 = 0x0036_7310;
 const TEX_MAN_LOAD_TEXTURE: u32 = 0x0036_7440;
-const TEX_MAN_EMIT_PATH3_WINDOW: u32 = 0x0036_8138;
 const TEX_MAN_EMIT_IMAGE_UPLOAD: u32 = 0x0036_8170;
 const TEX_MAN_EMIT_CLUT_UPLOAD: u32 = 0x0036_84f0;
 const TEX_MAN_EMIT_TEX0: u32 = 0x0036_8970;
@@ -157,10 +154,12 @@ pub fn tex_man_alloc_nb_tex_info(c: &mut Cpu, this: u32) -> R<u64> {
         .wrapping_add(id.wrapping_mul(4));
     wr32(c, this.wrapping_add(TM_NB_FREE_HEAD), next);
     wr32(c, this.wrapping_add(TM_NUM_NBTEX), count);
-    let ptr = gcall(
+    let ptr = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
         c,
-        MEM_MAN_ALLOC,
-        [TEX_INFO_SIZE, TEX_INFO_TAG, TEX_INFO_FLAGS, 0],
+        TEX_INFO_SIZE,
+        TEX_INFO_TAG,
+        TEX_INFO_FLAGS,
+        0,
     )?;
     wr32(c, slot, ptr);
     Ok(sx(id))
@@ -175,7 +174,7 @@ pub fn tex_man_free_nb_tex_info(c: &mut Cpu, this: u32, id: u32) -> R<u64> {
     let off = id.wrapping_shl(2);
     let slot = this.wrapping_add(8).wrapping_add(off);
     let ptr = rd32(c, slot);
-    gcall(c, OPERATOR_DELETE, [ptr])?;
+    ssx3_game_mem::delete::call_builtin_delete_a(c, ptr)?;
     let free_head = rd32(c, this.wrapping_add(TM_NB_FREE_HEAD));
     let new_head = this.wrapping_add(8).wrapping_add(off);
     wr32(c, slot, free_head);
@@ -194,10 +193,12 @@ pub fn tex_man_alloc_btex_info(c: &mut Cpu, this: u32, id: u32) -> R<u64> {
     const TEX_INFO_TAG: u32 = 0x0049_2078;
     const TEX_INFO_FLAGS: u32 = 0x2100_0000;
     let slot = this.wrapping_add(8).wrapping_add(id.wrapping_shl(2));
-    let ptr = gcall(
+    let ptr = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
         c,
-        MEM_MAN_ALLOC,
-        [TEX_INFO_SIZE, TEX_INFO_TAG, TEX_INFO_FLAGS, 0],
+        TEX_INFO_SIZE,
+        TEX_INFO_TAG,
+        TEX_INFO_FLAGS,
+        0,
     )?;
     wr32(c, slot, ptr);
     let count = rd32(c, this.wrapping_add(TM_NUM_BTEX)).wrapping_add(1);
@@ -212,7 +213,7 @@ pub fn tex_man_alloc_btex_info(c: &mut Cpu, this: u32, id: u32) -> R<u64> {
 pub fn tex_man_free_btex_info(c: &mut Cpu, this: u32, id: u32) -> R<u64> {
     let slot = this.wrapping_add(8).wrapping_add(id.wrapping_shl(2));
     let ptr = rd32(c, slot);
-    gcall(c, OPERATOR_DELETE, [ptr])?;
+    ssx3_game_mem::delete::call_builtin_delete_a(c, ptr)?;
     wr32(c, slot, 0);
     let count = rd32(c, this.wrapping_add(TM_NUM_BTEX)).wrapping_sub(1);
     wr32(c, this.wrapping_add(TM_NUM_BTEX), count);
@@ -408,7 +409,7 @@ pub fn tex_man_emit_clut_upload(
     // The path3 cursor cell, lent to `TexMan_EmitPath3Window`, which advances it.
     let new_d = lend(c, 0x10, |c, cell| {
         wr32(c, cell, saved_d);
-        gcall(c, TEX_MAN_EMIT_PATH3_WINDOW, [this, cell])
+        call_tex_man_emit_path3_window(c, cell)
     })?;
     wr32(c, dma, new_d);
     wr32(c, gif_cell, p.wrapping_add(0xb0));
@@ -723,7 +724,7 @@ pub fn ps2_graphics_man_free_blended_matrix_history(c: &mut Cpu, this: u32) -> R
     if buffer == 0 {
         wr32(c, this.wrapping_add(GM_BLENDED_HISTORY_COUNT), 0);
     } else {
-        gcall(c, MEM_MAN_FREE, [buffer])?;
+        ssx3_game_mem::delete::call_ea_mem_free_a(c, buffer)?;
         wr32(c, this.wrapping_add(GM_BLENDED_HISTORY_COUNT), 0);
     }
     wr32(c, this.wrapping_add(GM_BLENDED_HISTORY_PTR), 0);
@@ -766,11 +767,11 @@ pub fn tex_man_free_texture(c: &mut Cpu, this: u64, id: u64) -> R<u64> {
     if owned != 0 {
         let buf_a = rd32(c, tex.wrapping_add(TEX_BUF_A));
         if buf_a != 0 {
-            gcall(c, MEM_MAN_FREE, [buf_a])?;
+            ssx3_game_mem::delete::call_ea_mem_free_a(c, buf_a)?;
         }
         let buf_b = rd32(c, tex.wrapping_add(TEX_BUF_B));
         if buf_b != 0 {
-            gcall(c, MEM_MAN_FREE, [buf_b])?;
+            ssx3_game_mem::delete::call_ea_mem_free_a(c, buf_b)?;
         }
     }
     if (id as i64) < 1500 {
@@ -950,6 +951,135 @@ fn a_tex_man_free_texture(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// TexMan_UnlockVram called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_tex_man_unlock_vram(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00367b60;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_tex_man_unlock_vram)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = tex_man_unlock_vram(c, x0, x1);
+        ret_u64(c, v);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// PS2GraphicsMan_SetShapeBanks called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ps2_graphics_man_set_shape_banks(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00369890;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ps2_graphics_man_set_shape_banks)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        ps2_graphics_man_set_shape_banks(c, x0, x1, x2);
+        c.pc = c.g[RA][0] as u32;
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// PS2GraphicsMan_FreeBlendedMatrixHistory called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ps2_graphics_man_free_blended_matrix_history(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003698a0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ps2_graphics_man_free_blended_matrix_history)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = ps2_graphics_man_free_blended_matrix_history(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// TexMan_EmitPath3Window called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_tex_man_emit_path3_window(
+    c: &mut Cpu,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00368138;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_tex_man_emit_path3_window)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = tex_man_emit_path3_window(c, x1);
+        ret_whole32(c, v);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0036_8660, a_tex_man_bind_textures, "TexMan_BindTextures"),
     (
@@ -1026,7 +1156,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row
@@ -1125,7 +1255,7 @@ mod tests {
 
     fn fake_mem_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mem_alloc));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG_RET);
         if c.bus.read32(CFG_UNWIND) != 0 {
@@ -1137,7 +1267,7 @@ mod tests {
 
     fn fake_operator_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_operator_delete));
+            return fall_back(c);
         }
         c.g[V0][0] = V0_CONST_DELETE;
         if c.bus.read32(CFG_UNWIND) != 0 {
@@ -1159,7 +1289,7 @@ mod tests {
 
     fn fake_mem_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mem_free));
+            return fall_back(c);
         }
         c.g[V0][0] = V0_CONST_FREE;
         bump_and_maybe_unwind(c);
@@ -1167,7 +1297,7 @@ mod tests {
 
     fn fake_destroy_nb(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_destroy_nb));
+            return fall_back(c);
         }
         c.g[V0][0] = V0_CONST_DELETE;
         bump_and_maybe_unwind(c);
@@ -1175,7 +1305,7 @@ mod tests {
 
     fn fake_destroy_b(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_destroy_b));
+            return fall_back(c);
         }
         c.g[V0][0] = V0_CONST_DELETE;
         bump_and_maybe_unwind(c);
@@ -1183,7 +1313,7 @@ mod tests {
 
     fn fake_vram_free_unlocked(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_vram_free_unlocked));
+            return fall_back(c);
         }
         c.g[V0][0] = V0_CONST_DELETE;
         bump_and_maybe_unwind(c);
@@ -1191,7 +1321,7 @@ mod tests {
 
     fn fake_vram_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_vram_alloc));
+            return fall_back(c);
         }
         for (i, r) in [A0, A1, A2, A3, T0, T1].into_iter().enumerate() {
             c.bus.write64(JOURNAL + 8 * i as u32, c.g[r][0]);
@@ -1206,7 +1336,7 @@ mod tests {
 
     fn fake_vram_free_block(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_vram_free_block));
+            return fall_back(c);
         }
         c.g[V0][0] = V0_CONST_FREE;
         bump_and_maybe_unwind(c);
@@ -1214,7 +1344,7 @@ mod tests {
 
     fn fake_free_btex(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_free_btex));
+            return fall_back(c);
         }
         c.g[V0][0] = V0_CONST_FREE;
         bump_and_maybe_unwind(c);
@@ -1222,7 +1352,7 @@ mod tests {
 
     fn fake_free_nbtex(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_free_nbtex));
+            return fall_back(c);
         }
         c.g[V0][0] = V0_CONST_FREE;
         bump_and_maybe_unwind(c);
@@ -1230,7 +1360,7 @@ mod tests {
 
     fn fake_load_texture(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_load_texture));
+            return fall_back(c);
         }
         let regs = [A0, A1, A2, A3, T0, T1, T2, T3];
         for (i, r) in regs.into_iter().enumerate() {
@@ -1252,29 +1382,17 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0031_7d70, fake_mem_alloc, prev_cell(fake_mem_alloc));
-            hook(
-                0x0031_7e50,
-                fake_operator_delete,
-                prev_cell(fake_operator_delete),
-            );
-            hook(0x0031_7e98, fake_mem_free, prev_cell(fake_mem_free));
-            hook(0x0036_7230, fake_destroy_nb, prev_cell(fake_destroy_nb));
-            hook(0x0036_7310, fake_destroy_b, prev_cell(fake_destroy_b));
-            hook(
-                0x0036_6548,
-                fake_vram_free_unlocked,
-                prev_cell(fake_vram_free_unlocked),
-            );
-            hook(0x0036_6ce0, fake_vram_alloc, prev_cell(fake_vram_alloc));
-            hook(
-                0x0036_63d8,
-                fake_vram_free_block,
-                prev_cell(fake_vram_free_block),
-            );
-            hook(0x0036_72c0, fake_free_btex, prev_cell(fake_free_btex));
-            hook(0x0036_71c8, fake_free_nbtex, prev_cell(fake_free_nbtex));
-            hook(0x0036_7440, fake_load_texture, prev_cell(fake_load_texture));
+            hook(0x0031_7d70, fake_mem_alloc);
+            hook(0x0031_7e50, fake_operator_delete);
+            hook(0x0031_7e98, fake_mem_free);
+            hook(0x0036_7230, fake_destroy_nb);
+            hook(0x0036_7310, fake_destroy_b);
+            hook(0x0036_6548, fake_vram_free_unlocked);
+            hook(0x0036_6ce0, fake_vram_alloc);
+            hook(0x0036_63d8, fake_vram_free_block);
+            hook(0x0036_72c0, fake_free_btex);
+            hook(0x0036_71c8, fake_free_nbtex);
+            hook(0x0036_7440, fake_load_texture);
         });
     }
 
@@ -2071,14 +2189,14 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != BT_MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     bt_fake(c, $target, $cells);
                 }
             )*
             fn install_bt_fakes() {
                 $(
-                    hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::s12::$slot)), $name, prev_cell($name));
+                    hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::s12::$slot)), $name);
                 )*
             }
         };

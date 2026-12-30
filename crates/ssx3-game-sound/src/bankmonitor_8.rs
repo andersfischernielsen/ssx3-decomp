@@ -35,21 +35,7 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const PATH_PLAT_FIND_FREE_TRACK_SLOT: u32 = 0x002a_e1b8;
-const PATH_PLAT_TRACK_INIT: u32 = 0x002a_e138;
-const PATH_PLAT_FIND_BANK_SLOT: u32 = 0x002a_e230;
-const PATH_PLAT_CLEAR_BANK: u32 = 0x002a_e1f0;
-const PATH_PLAT_FORGET_PLAYER: u32 = 0x002a_e188;
-const SND_PLAY_SET_DEF: u32 = 0x003b_a020;
-const SNDSTRM_CREATE: u32 = 0x003b_7818;
-const SNDSTRM_DESTROY: u32 = 0x003b_7838;
 const LIBC_SPRINTF: u32 = 0x0041_7828;
-const SPCH_START_NEXT_REQUEST: u32 = 0x003d_7ec8;
-const C_SOUNDSYS_CTOR: u32 = 0x002a_de88;
-const C_BANKMANAGER_CTOR: u32 = 0x0028_b9b8;
-const C_STREAMSYS_CTOR: u32 = 0x002a_a490;
-const C_SPEECHSYS_CLEAR_REQUESTS: u32 = 0x002b_1428;
-const OPERATOR_NEW: u32 = 0x0031_7e30;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
 
@@ -159,11 +145,7 @@ pub fn path_plat_add_track(
     mem: u32,
     size: u32,
 ) -> R<u32> {
-    gcall(
-        c,
-        PATH_PLAT_FIND_FREE_TRACK_SLOT,
-        [name, desc, count as u32, max_chunks as u32, mem, size],
-    )?;
+    crate::bankmonitor::call_path_plat_find_free_track_slot(c)?;
     let slot = c.g[V0][0];
     if (slot as i64) < 0 {
         return Ok(0xffff_fff3);
@@ -171,11 +153,7 @@ pub fn path_plat_add_track(
     let slot_at = PATH_PLAT_PLAYERS.wrapping_add((slot as u32).wrapping_shl(2));
     wr32(c, slot_at, mem);
     let mut mem_cur = mem.wrapping_add(PLAT_PLAYER_SIZE);
-    gcall(
-        c,
-        PATH_PLAT_TRACK_INIT,
-        [mem, desc, count as u32, max_chunks as u32, mem, size],
-    )?;
+    crate::bankmonitor::call_path_plat_track_init(c, mem)?;
     let player = rd32(c, slot_at);
     let count_lo = count as u32;
     // The player: from here on its fields live in the typed object (each request from the
@@ -224,19 +202,8 @@ pub fn path_plat_add_track(
         Addr(player.wrapping_add(PLAT_OPTS + 8)).write_u64_unaligned(c, q1);
         Addr(player.wrapping_add(PLAT_OPTS + 16)).write_u64_unaligned(c, q2);
     } else {
-        let a1_lane = if (count as i64) > 0 { u32::MAX } else { a1 };
-        gcall(
-            c,
-            SND_PLAY_SET_DEF,
-            [
-                player.wrapping_add(PLAT_OPTS),
-                a1_lane,
-                count as u32,
-                max_chunks as u32,
-                mem,
-                size,
-            ],
-        )?;
+        let _a1_lane = if (count as i64) > 0 { u32::MAX } else { a1 };
+        ssx3_game_sys::snd_handles::call_init_play_params(c, player.wrapping_add(PLAT_OPTS))?;
     }
     c.sb(player.wrapping_add(PLAT_OPTS_FX0), 0);
     // The name text is guest bytes; a long name would run on into the typed fields behind it.
@@ -250,16 +217,13 @@ pub fn path_plat_add_track(
     if (max_chunks as i64) <= 0 {
         with_player(c, player, |p| p.is_bank = 1);
     } else {
-        let handle = gcall(
+        let handle = ssx3_game_sys::sndstrm::call_adapt_create(
             c,
-            SNDSTRM_CREATE,
-            [
-                player.wrapping_add(PLAT_OPTS),
-                count as u32,
-                max_chunks as u32,
-                mem_cur,
-                size_rem,
-            ],
+            player.wrapping_add(PLAT_OPTS),
+            count as u32,
+            max_chunks as u32,
+            mem_cur,
+            size_rem,
         )?;
         with_player(c, player, |p| p.handle = handle);
     }
@@ -283,7 +247,7 @@ pub fn path_plat_stop_track(c: &mut Cpu, idx: u32) -> R<()> {
     let slot_at = PATH_PLAT_PLAYERS.wrapping_add(idx.wrapping_shl(2));
     let player = rd32(c, slot_at);
     if read_player(c, player, |p| p.is_bank) != 0 {
-        gcall(c, PATH_PLAT_FIND_BANK_SLOT, [idx, 0xffff_ffff])?;
+        crate::bankmonitor::call_path_plat_find_bank_slot(c, idx, 0xffff_ffff)?;
         let first = c.g[V0][0];
         if (first as i64) >= 0 {
             let mut off = (first as u32).wrapping_mul(PATH_BANK_SIZE);
@@ -297,8 +261,8 @@ pub fn path_plat_stop_track(c: &mut Cpu, idx: u32) -> R<()> {
                         gcall(c, hook_full as u32, [memory_full as u32, 0xffff_ffff])?;
                     }
                 }
-                gcall(c, PATH_PLAT_CLEAR_BANK, [record, 0xffff_ffff])?;
-                gcall(c, PATH_PLAT_FIND_BANK_SLOT, [idx, 0xffff_ffff])?;
+                crate::bankmonitor::call_path_plat_bank_slot_init(c, record)?;
+                crate::bankmonitor::call_path_plat_find_bank_slot(c, idx, 0xffff_ffff)?;
                 let next = c.g[V0][0];
                 if (next as i64) < 0 {
                     break;
@@ -309,11 +273,11 @@ pub fn path_plat_stop_track(c: &mut Cpu, idx: u32) -> R<()> {
                 }
             }
         }
-        gcall(c, PATH_PLAT_FORGET_PLAYER, [player, 0xffff_ffff])?;
+        crate::bankmonitor::call_path_plat_remove_track_slot(c, player)?;
     } else {
         let handle = read_player(c, player, |p| p.handle);
-        gcall(c, SNDSTRM_DESTROY, [handle])?;
-        gcall(c, PATH_PLAT_FORGET_PLAYER, [player])?;
+        ssx3_game_sys::sndstrm::call_adapt_close(c, handle)?;
+        crate::bankmonitor::call_path_plat_remove_track_slot(c, player)?;
     }
     Ok(())
 }
@@ -324,7 +288,7 @@ pub fn path_plat_stop_track(c: &mut Cpu, idx: u32) -> R<()> {
 /// next speech request (`SPCH_startNextRequest(channel)`) and clear the instance's ready flag at
 /// `+0x900` when it returns nonzero; returns the callee's whole `v0`.
 pub fn speech_instance_cancel_pending(c: &mut Cpu, this: u32, channel: u32) -> R<u64> {
-    gcall(c, SPCH_START_NEXT_REQUEST, [channel, channel])?;
+    ssx3_game_sys::speech::call_dequeue_channel(c, channel)?;
     let result = c.g[V0][0];
     if result != 0 {
         wr32(c, this.wrapping_add(SPEECH_INSTANCE_READY), 0);
@@ -354,15 +318,11 @@ pub fn speech_system_ctor(
             set_vbase(c, this.wrapping_add(SPEECH_STREAMSYS_BASE), vbank);
             set_vbase(c, this, vstream);
             set_vbase(c, this.wrapping_add(SPEECH_SOUNDSYS_PTR), vsound);
-            gcall(c, C_SOUNDSYS_CTOR, [vsound, heap, vstream, max_streams])?;
+            crate::streamsys::call_sound_manager_ref_ctor(c, vsound, heap)?;
             let bank = vbase(c, this.wrapping_add(SPEECH_STREAMSYS_BASE));
-            gcall(c, C_BANKMANAGER_CTOR, [bank, 0, max_banks, heap])?;
+            crate::bankmanager_3::call_snd_bank_man_ctor(c, bank, 0, max_banks, heap)?;
             let stream = vbase(c, this);
-            gcall(
-                c,
-                C_STREAMSYS_CTOR,
-                [stream, 0, max_banks, max_streams, heap],
-            )?;
+            crate::streamsys_3::call_stream_array_ctor(c, stream, 0, max_banks, max_streams, heap)?;
         }
         let stream = vbase(c, this);
         let bank = vbase(c, stream);
@@ -418,13 +378,14 @@ pub fn speech_system_ctor(
         });
         let at = gp(c, GP_SPEECH_SYSTEM);
         wr32(c, at, this);
-        let array = gcall(c, OPERATOR_NEW, [8, SPEECH_INSTANCE_NAME, 0, 0])?;
+        let array =
+            ssx3_game_mem::allocate::call_operator_new_named_a(c, 8, SPEECH_INSTANCE_NAME, 0, 0)?;
         with_audio_base(c, this, SPEECH_SYS, |a| a.speech_instance = array);
         for i in 0..2u32 {
             let array = read_audio_base(c, this, SPEECH_SYS, |a| a.speech_instance);
             wr32(c, i.wrapping_shl(2).wrapping_add(array), 0);
         }
-        gcall(c, C_SPEECHSYS_CLEAR_REQUESTS, [this, 2])?;
+        crate::bankmonitor_9::call_speech_system_clear_event_contexts(c, this)?;
         copy_big_name(
             c,
             this.wrapping_add(SPEECH_BIG_NAMES),
@@ -517,6 +478,146 @@ fn a_speech_system_ctor(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// PATH_PlatStopTrack called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_path_plat_stop_track(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002ae690;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_path_plat_stop_track)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = path_plat_stop_track(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// PATH_PlatAddTrack called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_path_plat_add_track(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+    x4: u32,
+    x5: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002ae4c0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_path_plat_add_track)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3, x4, x5]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            x0 as u64,
+            x1 as u64,
+            ssx3_ee_rt::cpu::sx(x2),
+            ssx3_ee_rt::cpu::sx(x3),
+            x4 as u64,
+            x5 as u64,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::T0][0] = ssx3_ee_rt::cpu::sx(x4);
+    c.g[ssx3_ee_rt::cpu::reg::T1][0] = ssx3_ee_rt::cpu::sx(x5);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = path_plat_add_track(
+            c,
+            x0,
+            x1,
+            ssx3_ee_rt::cpu::sx(x2),
+            ssx3_ee_rt::cpu::sx(x3),
+            x4,
+            x5,
+        );
+        done_u32(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SpeechSystem_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_speech_system_ctor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+    x4: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002b07f8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_speech_system_ctor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3, x4]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            x0 as u64,
+            ssx3_ee_rt::cpu::sx(x1),
+            x2 as u64,
+            x3 as u64,
+            x4 as u64,
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::T0][0] = ssx3_ee_rt::cpu::sx(x4);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = speech_system_ctor(c, x0, ssx3_ee_rt::cpu::sx(x1), x2, x3, x4);
+        done_u32(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x002a_e4c0, a_path_plat_add_track, "PATH_PlatAddTrack"),
     (0x002a_e690, a_path_plat_stop_track, "PATH_PlatStopTrack"),
@@ -533,7 +634,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
 
     const GATE: u32 = DATA + 0x2200;
@@ -630,14 +731,14 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

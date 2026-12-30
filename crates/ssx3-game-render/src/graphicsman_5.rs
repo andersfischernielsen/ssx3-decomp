@@ -22,6 +22,12 @@
 //! charges no cycles; the 60 Hz boundary fixtures never make an event due), and the incidental `v0`
 //! of these void functions. Kernel services: none.
 
+/// `SprStream_BeginBlock(stream, src, size, flags)` (0x0038f460).
+#[cfg(test)]
+const SPR_STREAM_BEGIN_BLOCK: u32 = 0x0038_f460;
+/// `SprStream_EndBlock(stream, mode, flags)` (0x0038f598).
+#[cfg(test)]
+const SPR_STREAM_END_BLOCK: u32 = 0x0038_f598;
 use crate::abi::{arg, arg64};
 use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
@@ -33,11 +39,6 @@ use ssx3_ee_rt::funcs::GuestFn;
 type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
-
-/// `SprStream_BeginBlock(stream, src, size, flags)` (0x0038f460).
-const SPR_STREAM_BEGIN_BLOCK: u32 = 0x0038_f460;
-/// `SprStream_EndBlock(stream, mode, flags)` (0x0038f598).
-const SPR_STREAM_END_BLOCK: u32 = 0x0038_f598;
 
 // --- Guest data, fields and constants. ---------------------------------------------------------
 
@@ -337,7 +338,7 @@ pub fn ps2_graphics_man_build_depth_fog_clut(c: &mut Cpu, man: u32, mat: u32, id
     let density_bits = c.bus.read32(fog.wrapping_add(FOG_DENSITY));
     c.bus.write32(density_slot, density_bits);
 
-    let buf = gcall(c, SPR_STREAM_BEGIN_BLOCK, [stream, mat, 0x400, 0])?;
+    let buf = crate::scratchpad::call_begin(c, stream, mat, 0x400)?;
 
     let mode = c.lw(fog.wrapping_add(FOG_MODE));
     if mode == 1 {
@@ -366,7 +367,7 @@ pub fn ps2_graphics_man_build_depth_fog_clut(c: &mut Cpu, man: u32, mat: u32, id
         }
     }
 
-    gcall(c, SPR_STREAM_END_BLOCK, [stream, 0x400, 4])?;
+    crate::scratchpad::call_end(c, stream, 0x400, 4)?;
     Ok(())
 }
 
@@ -579,7 +580,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, FAKE, LOG_UNWIND_AT, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, FAKE, LOG_UNWIND_AT, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, fresh};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, V0};
 
@@ -622,7 +623,7 @@ mod tests {
 
     fn fake_begin(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_begin));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, SPR_STREAM_BEGIN_BLOCK, ra);
@@ -634,7 +635,7 @@ mod tests {
 
     fn fake_end(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_end));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, SPR_STREAM_END_BLOCK, ra);
@@ -644,8 +645,8 @@ mod tests {
     }
 
     fn install_clut_fakes() {
-        hook(0x0038_f460, fake_begin, prev_cell(fake_begin));
-        hook(0x0038_f598, fake_end, prev_cell(fake_end));
+        hook(0x0038_f460, fake_begin);
+        hook(0x0038_f598, fake_end);
     }
 
     /// Common fixture for one seed: manager fog record + view matrix, mode, density, colour, the

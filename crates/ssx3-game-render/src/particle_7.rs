@@ -42,6 +42,7 @@ use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
+type V3 = [FpuF32; 3];
 
 // --- Guest functions still called by address. --------------------------------------------------
 
@@ -174,12 +175,7 @@ fn inverse_shape(c: &mut Cpu, light: u32, inv: FpuF32) -> FpuF32 {
 /// types do nothing.
 ///
 /// The value core: the adapter reads `surf` once.
-pub fn irradiance_add_dynamic_light_at(
-    c: &mut Cpu,
-    ctx: u64,
-    surf: [FpuF32; 3],
-    light: u32,
-) -> R<()> {
+pub fn irradiance_add_dynamic_light_at(c: &mut Cpu, ctx: u64, surf: V3, light: u32) -> R<()> {
     let ty = c.lw(light.wrapping_add(LIGHT_TYPE)) as u32 as i32;
     let (vector, scale) = match ty {
         1 => {
@@ -915,6 +911,92 @@ fn a_bezier_patch_cache_tess_positions_alt(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// Irradiance_AddCameraRelativeLight called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_irradiance_add_camera_relative_light(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    f0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00389cb8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_irradiance_add_camera_relative_light)
+    {
+        c.f[12] = f0;
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter_f(
+        AT,
+        [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0],
+        [f0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.f[12] = f0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = irradiance_add_camera_relative_light(c, x0, x1, ssx3_game_base::ps2f::FpuF32(f0));
+        if r.is_ok() {
+            c.g[V0][0] = 0;
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// Irradiance_AddDynamicLight called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_irradiance_add_dynamic_light(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0038a6a8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_irradiance_add_dynamic_light)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [ssx3_ee_rt::cpu::sx(x0), x1 as u64, x2 as u64, 0, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let (ctx, surf, light) = (ssx3_ee_rt::cpu::sx(x0), x1, x2);
+        let point = [0, 4, 8].map(|k| rd_float(c, surf.wrapping_add(k)));
+        let r = irradiance_add_dynamic_light_at(c, ctx, point, light);
+        if r.is_ok() {
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0038_a6a8,
@@ -948,7 +1030,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
 
@@ -1013,7 +1095,7 @@ mod tests {
 
     fn fake_find_index(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_find_index));
+            return fall_back(c);
         }
         let s = c.g[A0][0];
         let name = c.g[A1][0];
@@ -1030,7 +1112,7 @@ mod tests {
 
     fn fake_get_entry(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_entry));
+            return fall_back(c);
         }
         let s = c.g[A0][0];
         let index = c.g[A1][0];
@@ -1048,8 +1130,8 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0038_ac50, fake_find_index, prev_cell(fake_find_index));
-            hook(0x0038_abf8, fake_get_entry, prev_cell(fake_get_entry));
+            hook(0x0038_ac50, fake_find_index);
+            hook(0x0038_abf8, fake_get_entry);
         });
         c.bus.write32(GATE, MAGIC);
     }

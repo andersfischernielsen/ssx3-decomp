@@ -692,7 +692,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, fill};
 
     /// This module's gate word and magic (`target/gate/native/n21/gates.tsv` row `slogin_6`).
@@ -729,7 +729,7 @@ mod tests {
     /// further argument lanes to `Crc32_BuildTable`).
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_alloc));
+            return fall_back(c);
         }
         journal_args(c, J_ALLOC);
         let v = c.bus.read64(CFG);
@@ -742,7 +742,7 @@ mod tests {
     /// The free fake: records `a0`..`a3` to the journal and answers 0.
     fn fake_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_free));
+            return fall_back(c);
         }
         journal_args(c, J_FREE);
         answer(c, 0);
@@ -752,16 +752,16 @@ mod tests {
     /// (the table pointer) to the journal and answers 0.
     fn fake_build_table(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_build_table));
+            return fall_back(c);
         }
         journal_args(c, J_BUILD);
         answer(c, 0);
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x0026_6728, fake_alloc, prev_cell(fake_alloc));
-        hook(0x0026_6760, fake_free, prev_cell(fake_free));
-        hook(0x003f_b358, fake_build_table, prev_cell(fake_build_table));
+        hook(0x0026_6728, fake_alloc);
+        hook(0x0026_6760, fake_free);
+        hook(0x003f_b358, fake_build_table);
         c.bus.write32(GATE, MAGIC);
     }
 

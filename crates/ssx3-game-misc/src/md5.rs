@@ -264,7 +264,7 @@ mod tests {
         a_md5_hash_string, a_md5_hash_string_discard, a_md5_hash_string64,
         a_md5_hash_string64_discard, a_md5_init,
     };
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, elf_image, fill};
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
@@ -319,7 +319,7 @@ mod tests {
             c.pc = 0xdead_0003;
             return;
         }
-        fall_back(c, prev_cell(fake_hash64));
+        fall_back(c);
     }
 
     fn fake_hash(c: &mut Cpu) {
@@ -327,14 +327,14 @@ mod tests {
             c.pc = 0xdead_0004;
             return;
         }
-        fall_back(c, prev_cell(fake_hash));
+        fall_back(c);
     }
 
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0031_7690, fake_hash64, prev_cell(fake_hash64));
-            hook(0x0031_7710, fake_hash, prev_cell(fake_hash));
+            hook(0x0031_7690, fake_hash64);
+            hook(0x0031_7710, fake_hash);
         });
         c.bus.write32(GATE, MAGIC);
     }

@@ -728,6 +728,51 @@ fn a_game_mode_man_start_mode(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// GameModeMan_StartMode called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_game_mode_man_start_mode(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00238160;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_game_mode_man_start_mode)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = game_mode_man_start_mode(c, ssx3_ee_rt::cpu::sx(x0), ssx3_ee_rt::cpu::sx(x1));
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0023_c560, a_gm_handler7_v06, "GMHandler7_v06"),
     (0x0023_c770, a_game_rand_shuffle, "GameRand_Shuffle"),
@@ -749,7 +794,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale};
     use ssx3_ee_rt::cpu::reg::{A0, A1, GP, RA, V0};
@@ -835,7 +880,7 @@ mod tests {
         ($fake:ident, $target:expr, $shard:ident, $generated:ident) => {
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($fake));
+                    return fall_back(c);
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $target, ra);
@@ -866,32 +911,20 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0014_dc80, fake_be_get, prev_cell(fake_be_get));
-            hook(0x0014_dd58, fake_be_iface, prev_cell(fake_be_iface));
-            hook(0x0014_4be0, fake_func_144be0, prev_cell(fake_func_144be0));
-            hook(0x0014_5668, fake_func_145668, prev_cell(fake_func_145668));
-            hook(0x0014_5750, fake_func_145750, prev_cell(fake_func_145750));
-            hook(0x0014_6e98, fake_func_146e98, prev_cell(fake_func_146e98));
-            hook(0x0014_7398, fake_func_147398, prev_cell(fake_func_147398));
-            hook(0x0011_95d8, fake_func_1195d8, prev_cell(fake_func_1195d8));
-            hook(
-                0x0023_7cd8,
-                fake_game_rand_next,
-                prev_cell(fake_game_rand_next),
-            );
-            hook(0x0023_82d8, fake_reset_mode, prev_cell(fake_reset_mode));
-            hook(
-                0x0023_a4f0,
-                fake_pick_opponents,
-                prev_cell(fake_pick_opponents),
-            );
-            hook(
-                0x0023_a668,
-                fake_setup_rider_slots,
-                prev_cell(fake_setup_rider_slots),
-            );
-            hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
-            hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
+            hook(0x0014_dc80, fake_be_get);
+            hook(0x0014_dd58, fake_be_iface);
+            hook(0x0014_4be0, fake_func_144be0);
+            hook(0x0014_5668, fake_func_145668);
+            hook(0x0014_5750, fake_func_145750);
+            hook(0x0014_6e98, fake_func_146e98);
+            hook(0x0014_7398, fake_func_147398);
+            hook(0x0011_95d8, fake_func_1195d8);
+            hook(0x0023_7cd8, fake_game_rand_next);
+            hook(0x0023_82d8, fake_reset_mode);
+            hook(0x0023_a4f0, fake_pick_opponents);
+            hook(0x0023_a668, fake_setup_rider_slots);
+            hook(0x0031_7d70, fake_alloc);
+            hook(0x0041_6210, fake_memset);
         });
         c.bus.write32(GATE, MAGIC);
     }

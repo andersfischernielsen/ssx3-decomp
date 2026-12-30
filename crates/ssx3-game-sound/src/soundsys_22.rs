@@ -21,7 +21,7 @@
 //! alarm or handler calls in these functions).
 
 use crate::abi::{arg, arg64, ret, set_ret};
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::soundsys_20::{mgr_word, opts_word, set_mgr_word};
@@ -36,20 +36,6 @@ use ssx3_game_base::vbase::{set_vbase, vbase};
 type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
-
-const INI_SKIP_COMMENT: u32 = 0x002a_79c8;
-const INI_GET_CHAR: u32 = 0x002a_78e0;
-const INI_SKIP_WHITESPACE: u32 = 0x002a_78f8;
-const INI_EXPECT: u32 = 0x002a_7ef0;
-const SOUND_MANAGER_REF_CTOR: u32 = 0x002a_de88;
-const SND_BANK_MAN_CTOR: u32 = 0x0028_b9b8;
-const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
-const IS_TRACKED_SOUND_PLAYING: u32 = 0x0029_5028;
-const MEMSET: u32 = 0x0041_6210;
-const GET_CHANNEL_GAIN_PTR: u32 = 0x0028_7968;
-const GET_RIDER_LISTENER_INDEX: u32 = 0x0028_8a20;
-const AUDIO_PLAY_PUSHED_SOUND: u32 = 0x0029_06b8;
-const TRACK_SOUND: u32 = 0x0029_5628;
 
 // --- Guest state and offsets. ------------------------------------------------------------------
 
@@ -156,7 +142,7 @@ fn div_rem_hi(n: i32, d: i32) -> i32 {
 /// the input cursor against `text` character by character; mismatch returns 1, otherwise the
 /// character of `text` at the stop position (0 at the end).
 pub fn ini_parser_expect_2(c: &mut Cpu, p: u32, text: u32) -> R<u32> {
-    gcall(c, INI_SKIP_WHITESPACE, [p, text])?;
+    crate::soundsys_20::call_ini_parser_skip_whitespace(c, p)?;
     let ptr = rd32(c, p.wrapping_add(INI_MPTR));
     let head = c.lb(ptr);
     let mut v1 = text;
@@ -169,7 +155,7 @@ pub fn ini_parser_expect_2(c: &mut Cpu, p: u32, text: u32) -> R<u32> {
     let mut s2: u32 = 0;
     let mut s0 = text;
     loop {
-        gcall(c, INI_GET_CHAR, [p, text])?;
+        crate::soundsys_7::call_ini_parser_get_char(c, p)?;
         let got = c.g[V0][0];
         let want = c.lb(s0);
         if got != want {
@@ -207,7 +193,7 @@ fn ini_next_section_scan(c: &mut Cpu, p: u32) -> R<u32> {
     if first != SECTION_CLOSE as u64 {
         let buf = p.wrapping_add(INI_TEMP);
         loop {
-            gcall(c, INI_GET_CHAR, [p])?;
+            crate::soundsys_7::call_ini_parser_get_char(c, p)?;
             let ch = c.g[V0][0];
             let at = buf.wrapping_add(s1);
             c.sb(at, ch);
@@ -223,7 +209,7 @@ fn ini_next_section_scan(c: &mut Cpu, p: u32) -> R<u32> {
             }
         }
     }
-    gcall(c, INI_EXPECT, [p, SECTION_TOKEN])?;
+    call_ini_parser_expect(c, p, SECTION_TOKEN)?;
     let expect_failed = c.g[V0][0] != 0;
     let s4 = p.wrapping_add(INI_TEMP);
     let end = s4.wrapping_add(s1);
@@ -244,8 +230,8 @@ pub fn ini_parser_next_section(c: &mut Cpu, p: u32) -> R<u32> {
         return Ok(0);
     }
     loop {
-        gcall(c, INI_SKIP_COMMENT, [p])?;
-        gcall(c, INI_GET_CHAR, [p])?;
+        crate::soundsys_7::call_ini_parser_skip_comment(c, p)?;
+        crate::soundsys_7::call_ini_parser_get_char(c, p)?;
         let ch = c.g[V0][0];
         if ch == SECTION_OPEN as u64 {
             return ini_next_section_scan(c, p);
@@ -303,9 +289,9 @@ pub fn midi_banks_base_ctor(
             // -> the sound-manager reference.
             set_vbase(c, this, bank_mgr);
             set_vbase(c, this.wrapping_add(0x1f0), sound_ref);
-            gcall(c, SOUND_MANAGER_REF_CTOR, [sound_ref, heap, banks, heap])?;
+            crate::streamsys::call_sound_manager_ref_ctor(c, sound_ref, heap)?;
             let bank_mgr = vbase(c, this);
-            gcall(c, SND_BANK_MAN_CTOR, [bank_mgr, 0, banks, heap])?;
+            crate::bankmanager_3::call_snd_bank_man_ctor(c, bank_mgr, 0, banks, heap)?;
         }
 
         let vt_sound = VT_SOUND_MANAGER;
@@ -365,9 +351,11 @@ pub fn midi_banks_base_ctor(
         wr32(c, this.wrapping_add(0xc), vt_system);
         let gp = c.g[GP][0] as u32;
         wr32(c, gp.wrapping_add(GP_BANKS_SYSTEM), this);
-        let a = gcall(c, OPERATOR_NEW_NAMED, [0x10, ALLOC_BANKS_NAME, 0, 0])?;
+        let a =
+            ssx3_game_mem::allocate::call_operator_new_named_a(c, 0x10, ALLOC_BANKS_NAME, 0, 0)?;
         set_bank_table(c, this, in_charge, a);
-        let b = gcall(c, OPERATOR_NEW_NAMED, [0x10, ALLOC_PATCHES_NAME, 0, 0])?;
+        let b =
+            ssx3_game_mem::allocate::call_operator_new_named_a(c, 0x10, ALLOC_PATCHES_NAME, 0, 0)?;
         set_patch_table(c, this, in_charge, b);
         Ok(this)
     })
@@ -597,7 +585,7 @@ pub fn ssx_audio_system_play_rider_bump_sound(
         return Ok(());
     }
 
-    gcall(c, IS_TRACKED_SOUND_PLAYING, [snd, 5, 0])?;
+    crate::soundsys_9::call_ssx_audio_system_is_tracked_sound_playing(c, snd, 5, 0)?;
     if c.g[V0][0] != 0 {
         return Ok(());
     }
@@ -641,7 +629,7 @@ pub fn ssx_audio_system_play_rider_bump_sound(
         .wrapping_add(count.wrapping_shl(3))
         .wrapping_add(Q_SLOTS);
     // The slot is a play-option callback (a named field): lent to the memset.
-    c.lend_at(&[slot], |c| gcall(c, MEMSET, [slot, 0, 8, table38_entry]))?;
+    c.lend_at(&[slot], |c| ssx3_game_libc::mem::call_memset(c, slot, 0, 8))?;
 
     let count = mgr_word(c, player, MON_PUSH_COUNT);
     let ptr = opts_word(c, queue, Q_TABLE60);
@@ -710,7 +698,7 @@ pub fn ssx_audio_system_play_rider_bump_sound(
     wr32(c, push_sample.wrapping_add(count.wrapping_shl(2)), 0x5a);
 
     let holder = audio_vbase(c, snd, SsxAudio::MUSIC_SYS_VBASE);
-    gcall(c, GET_CHANNEL_GAIN_PTR, [snd, 5, 0, push_sample])?;
+    crate::audio_update::call_get_channel_gain_ptr(c, snd, 5, 0)?;
     let gain = c.g[V0][0] as u32;
 
     let player_gain = vbase(c, holder);
@@ -730,11 +718,7 @@ pub fn ssx_audio_system_play_rider_bump_sound(
     );
 
     let holder3 = audio_vbase(c, snd, SsxAudio::MUSIC_SYS_VBASE);
-    gcall(
-        c,
-        GET_RIDER_LISTENER_INDEX,
-        [snd, rider_a, holder2, player_gain],
-    )?;
+    crate::ssxaudio_3::call_ssx_audio_system_get_rider_listener_index(c, snd, rider_a)?;
     let listener = c.g[V0][0] as u32;
 
     let player_list = vbase(c, holder3);
@@ -742,18 +726,14 @@ pub fn ssx_audio_system_play_rider_bump_sound(
     let listeners = mgr_word(c, player_list, MON_LISTENERS);
     wr32(c, listeners.wrapping_add(count.wrapping_shl(2)), listener);
 
-    gcall(
-        c,
-        AUDIO_PLAY_PUSHED_SOUND,
-        [snd, player_list, listeners, player_gain],
-    )?;
+    crate::soundsys_15::call_audio_play_pushed_sound(c, snd)?;
     let pushed = c.g[V0][0] as u32;
 
     let holder4 = audio_vbase(c, snd, SsxAudio::MUSIC_SYS_VBASE);
     let player_track = vbase(c, holder4);
     let clock = mgr_word(c, player_track, MON_CLOCK);
     let time = clock.wrapping_add(0x32);
-    gcall(c, TRACK_SOUND, [snd, 5, pushed, time, 0, 0])?;
+    crate::soundsys_10::call_ssx_audio_system_track_sound(c, snd, 5, pushed, time, 0, 0)?;
     Ok(())
 }
 
@@ -805,6 +785,129 @@ fn a_ssx_audio_system_play_rider_bump_sound(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// IniParser_NextSection called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ini_parser_next_section(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002a7b08;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ini_parser_next_section)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        if let Ok(v) = ini_parser_next_section(c, x0) {
+            set_ret(c, v);
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// IniParser_Expect called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ini_parser_expect(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002a7ef0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ini_parser_expect)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        if let Ok(v) = ini_parser_expect_2(c, x0, x1) {
+            set_ret(c, v);
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SSXAudioSystem_SetTrackedSoundExpiry called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ssx_audio_system_set_tracked_sound_expiry(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00295950;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ssx_audio_system_set_tracked_sound_expiry)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            x0 as u64,
+            ssx3_ee_rt::cpu::sx(x1),
+            ssx3_ee_rt::cpu::sx(x2),
+            ssx3_ee_rt::cpu::sx(x3),
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        ssx_audio_system_set_tracked_sound_expiry(
+            c,
+            x0,
+            ssx3_ee_rt::cpu::sx(x1),
+            ssx3_ee_rt::cpu::sx(x2),
+            ssx3_ee_rt::cpu::sx(x3),
+        );
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x002a_7ef0, a_ini_parser_expect, "IniParser_Expect"),
     (
@@ -836,7 +939,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     const RIDER_BUMP_ACTIVE: u32 = 0x874;
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, Rng, elf_image, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
@@ -894,7 +997,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
@@ -906,9 +1009,7 @@ mod tests {
                     $(
                         hook(
                             ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
-                            $name,
-                            prev_cell($name),
-                        );
+                            $name);
                     )*
                 });
                 c.bus.write32(GATE, MAGIC);

@@ -1,7 +1,7 @@
 //! The callees of the buddy functions, for [`crate::row_fakes`].
 
 use crate::difftest::GAME_GP;
-use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+use crate::difftest::fakes::{self, fall_back, hook};
 use crate::row_fakes::{self, INSIDE, Look, active, answer, callees, heap, on_stack, stand_in};
 use Look::*;
 use ssx3_ee_rt::Cpu;

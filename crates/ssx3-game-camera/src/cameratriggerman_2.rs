@@ -26,23 +26,6 @@ const UPDATE_FOR_RIDER: u32 = 0x0016_d320;
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `ActiveCameraTriggerList_ClearFlags(list)`.
-const CLEAR_FLAGS: u32 = 0x0016_c678;
-/// `ActiveCameraTriggerList_Find(list, trigger)`.
-const FIND: u32 = 0x0016_c6b0;
-/// `ActiveCameraTriggerList_FindById(list, id)`.
-const FIND_BY_ID: u32 = 0x0016_c6e0;
-/// `ActiveCameraTriggerList_Add(list, trigger)`.
-const ADD: u32 = 0x0016_c718;
-/// `ActiveCameraTriggerList_Remove(list, node)`.
-const REMOVE: u32 = 0x0016_c778;
-/// `CameraTriggerMan_PopTriggerStack(stack, key, changed*, out*)`.
-const POP_TRIGGER: u32 = 0x0016_d260;
-/// `CameraTriggerMan_PushTriggerStack(stack, key)`.
-const PUSH_TRIGGER: u32 = 0x0016_d238;
-/// `CameraTrigger_ApplyAction(action, cam)`.
-const APPLY_ACTION: u32 = 0x0016_e1d8;
-
 // --- Guest data. -------------------------------------------------------------------------------
 
 /// `gp` as the game runs; `SSXApp` is the pointer at `gp - 0x848`.
@@ -143,9 +126,13 @@ fn mark_triggers(c: &mut Cpu, mut entry: u32, active: u32, cam: u32) -> R<bool> 
             let position = rider_position(c, cam)?;
             let holds = rd32(c, vtable.wrapping_add(VOLUME_SLOT_FN));
             if gcall(c, holds, [volume.wrapping_add(delta), position])? != 0 {
-                let found = gcall(c, FIND, [active, trigger])?;
+                let found = crate::triggeralgorithms::call_active_camera_trigger_list_find(
+                    c, active, trigger,
+                )?;
                 if found == 0 {
-                    gcall(c, ADD, [active, trigger])?;
+                    crate::triggeralgorithms::call_active_camera_trigger_list_add(
+                        c, active, trigger,
+                    )?;
                 } else {
                     wr32(c, found.wrapping_add(LIST_NODE_POP_FLAG), 1);
                 }
@@ -168,7 +155,7 @@ fn update_for_rider(c: &mut Cpu, this: u32, cam: u32) -> R<()> {
     let list_addr = this
         .wrapping_add(idx.wrapping_mul(MAN_LIST_STRIDE))
         .wrapping_add(MAN_LIST);
-    gcall(c, CLEAR_FLAGS, [list_addr])?;
+    crate::triggeralgorithms::call_active_camera_trigger_list_clear_flags(c, list_addr)?;
 
     let app = rd32(c, SSX_APP);
     let game = rd32(c, app.wrapping_add(APP_GAME));
@@ -201,20 +188,33 @@ fn update_for_rider(c: &mut Cpu, this: u32, cam: u32) -> R<()> {
                 }
                 let record = rd32(c, node.wrapping_add(LIST_NODE_RECORD));
                 let key = rd32(c, record.wrapping_add(RECORD_KEY));
-                let popped = gcall(c, POP_TRIGGER, [stack, key, changed_ptr, out_ptr])?;
+                let popped = crate::cameratriggerman::call_camera_trigger_man_pop_trigger_stack(
+                    c,
+                    stack,
+                    key,
+                    changed_ptr,
+                    out_ptr,
+                )?;
                 let changed = rd32(c, changed_ptr);
                 if popped != 0 {
                     let action = rd32(c, record.wrapping_add(RECORD_ACTION_POP));
-                    gcall(c, APPLY_ACTION, [action, cam])?;
+                    crate::cameratriggerman_8::call_camera_trigger_apply_action(c, action, cam)?;
                 } else if changed != 0 {
                     let out = rd32(c, out_ptr);
-                    let found = gcall(c, FIND_BY_ID, [list_addr, out])?;
+                    let found =
+                        crate::triggeralgorithms::call_active_camera_trigger_list_find_by_id(
+                            c, list_addr, out,
+                        )?;
                     if found != 0 {
                         let action = rd32(c, found.wrapping_add(RECORD_ACTION_PUSH));
-                        gcall(c, APPLY_ACTION, [action, cam])?;
+                        crate::cameratriggerman_8::call_camera_trigger_apply_action(
+                            c, action, cam,
+                        )?;
                     }
                 }
-                node = gcall(c, REMOVE, [list_addr, node])?;
+                node = crate::triggeralgorithms::call_active_camera_trigger_list_remove(
+                    c, list_addr, node,
+                )?;
             }
             Ok(())
         })?;
@@ -232,10 +232,10 @@ fn update_for_rider(c: &mut Cpu, this: u32, cam: u32) -> R<()> {
             if push != 0 {
                 let record = rd32(c, node.wrapping_add(LIST_NODE_RECORD));
                 let key = rd32(c, record.wrapping_add(RECORD_KEY));
-                gcall(c, PUSH_TRIGGER, [stack, key])?;
+                crate::cameratriggerman::call_camera_trigger_man_push_trigger_stack(c, stack, key)?;
                 let record = rd32(c, node.wrapping_add(LIST_NODE_RECORD));
                 let action = rd32(c, record.wrapping_add(RECORD_ACTION_PUSH));
-                gcall(c, APPLY_ACTION, [action, cam])?;
+                crate::cameratriggerman_8::call_camera_trigger_apply_action(c, action, cam)?;
             }
             node = rd32(c, node.wrapping_add(LIST_NODE_NEXT));
         }
@@ -255,6 +255,42 @@ fn a_camera_trigger_man_update_for_rider(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// CameraTriggerMan_UpdateForRider called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_camera_trigger_man_update_for_rider(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0016d320;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_camera_trigger_man_update_for_rider)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = update_for_rider(c, x0, x1);
+        if r.is_ok() {
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[(
     UPDATE_FOR_RIDER,
     a_camera_trigger_man_update_for_rider,
@@ -268,7 +304,7 @@ mod tests {
     const CAM_ACTIVE: u32 = 0x874;
     const CAM_ACTIVE_FLAG: u32 = 0x87c;
     use crate::difftest::cells::{self, Reached, Script, Trees};
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -352,14 +388,14 @@ mod tests {
 
     fn fake_clear_flags(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_clear_flags));
+            return fall_back(c);
         }
         c.pc = c.g[RA][0] as u32;
     }
 
     fn fake_find(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_find));
+            return fall_back(c);
         }
         let n = next_call(c, N_FIND);
         let v = table_word(c, T_FIND, n, 64);
@@ -369,7 +405,7 @@ mod tests {
 
     fn fake_find_by_id(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_find_by_id));
+            return fall_back(c);
         }
         let n = next_call(c, N_FINDID);
         let v = table_word(c, T_FINDID, n, 16);
@@ -378,14 +414,14 @@ mod tests {
 
     fn fake_add(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_add));
+            return fall_back(c);
         }
         SCRIPT.end_call(c);
     }
 
     fn fake_remove(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_remove));
+            return fall_back(c);
         }
         let n = next_call(c, N_REMOVE);
         let v = table_word(c, T_REMOVE, n, 16);
@@ -394,7 +430,7 @@ mod tests {
 
     fn fake_pop(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_pop));
+            return fall_back(c);
         }
         let n = next_call(c, N_POP);
         let base = T_POP.wrapping_add((n % 16) * 12);
@@ -412,21 +448,21 @@ mod tests {
 
     fn fake_push(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_push));
+            return fall_back(c);
         }
         c.pc = c.g[RA][0] as u32;
     }
 
     fn fake_apply_action(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_apply_action));
+            return fall_back(c);
         }
         c.pc = c.g[RA][0] as u32;
     }
 
     fn fake_position(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_position));
+            return fall_back(c);
         }
         let n = next_call(c, N_POSITION);
         if c.bus.read32(TYPED) != 0 {
@@ -438,7 +474,7 @@ mod tests {
 
     fn fake_contains(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_contains));
+            return fall_back(c);
         }
         let n = next_call(c, N_CONTAINS);
         let v = table_word(c, T_CONTAINS, n, 64);
@@ -447,16 +483,16 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x0016_c678, fake_clear_flags, prev_cell(fake_clear_flags));
-        hook(0x0016_c6b0, fake_find, prev_cell(fake_find));
-        hook(0x0016_c6e0, fake_find_by_id, prev_cell(fake_find_by_id));
-        hook(0x0016_c718, fake_add, prev_cell(fake_add));
-        hook(0x0016_c778, fake_remove, prev_cell(fake_remove));
-        hook(0x0016_d260, fake_pop, prev_cell(fake_pop));
-        hook(0x0016_d238, fake_push, prev_cell(fake_push));
-        hook(0x0016_e1d8, fake_apply_action, prev_cell(fake_apply_action));
-        hook(0x0017_6808, fake_position, prev_cell(fake_position));
-        hook(0x0016_c628, fake_contains, prev_cell(fake_contains));
+        hook(0x0016_c678, fake_clear_flags);
+        hook(0x0016_c6b0, fake_find);
+        hook(0x0016_c6e0, fake_find_by_id);
+        hook(0x0016_c718, fake_add);
+        hook(0x0016_c778, fake_remove);
+        hook(0x0016_d260, fake_pop);
+        hook(0x0016_d238, fake_push);
+        hook(0x0016_e1d8, fake_apply_action);
+        hook(0x0017_6808, fake_position);
+        hook(0x0016_c628, fake_contains);
         c.bus.write32(GATE, MAGIC);
         for at in [
             N_POSITION, N_CONTAINS, N_FIND, N_FINDID, N_POP, N_REMOVE, TYPED,

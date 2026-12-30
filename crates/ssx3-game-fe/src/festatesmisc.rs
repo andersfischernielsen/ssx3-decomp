@@ -3076,6 +3076,77 @@ value_adapter!(
 
 /// Nothing is installed yet: the orchestrator registers the entries of `CANDIDATES` after
 /// qualification.
+/// WScriptMan_IsMissionType2Active called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_wscript_is_mission_type2_active_a(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0030b8c0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(wscript_is_mission_type2_active_a)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [ssx3_ee_rt::cpu::sx(x0), 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let this = ssx3_ee_rt::cpu::sx(x0);
+        if let Ok(value) = wscript_is_mission_type2_active(c, this) {
+            c.g[V0][0] = value;
+            c.g[RA][0] = ra;
+            abi::ret(c);
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// FEModule_SetRiderPreviewIndices called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_set_rider_preview_indices_a(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x001a0498;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(set_rider_preview_indices_a)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [ssx3_ee_rt::cpu::sx(x0), 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let this = ssx3_ee_rt::cpu::sx(x0);
+        let value = set_rider_preview_indices(c, this);
+        c.g[V0][0] = value;
+        abi::ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0019_e680,
@@ -3733,7 +3804,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name));
+                        return fakes::fall_back(c);
                     }
                     fake(c, $target);
                 }
@@ -3741,8 +3812,7 @@ mod tests {
 
             fn install_fakes() {
                 $(fakes::hook(
-                    ssx3_game_base::ports::named(stringify!(ee::$module::$slot)), $name, fakes::prev_cell($name),
-                );)*
+                    ssx3_game_base::ports::named(stringify!(ee::$module::$slot)), $name);)*
             }
         };
     }
@@ -5128,14 +5198,14 @@ mod tests {
 
     fn fake_irradiance_clear(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(fake_irradiance_clear));
+            return fakes::fall_back(c);
         }
         fold_real(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     fn fake_irradiance_add_scaled(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(fake_irradiance_add_scaled));
+            return fakes::fall_back(c);
         }
         fold_real(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
@@ -5146,25 +5216,13 @@ mod tests {
             // guest call.
             ssx3_ee_rt::prof::trace::pop_last();
         }
-        fakes::fall_back(c, fakes::prev_cell(fake_irradiance_camera_light));
+        fakes::fall_back(c);
     }
 
     fn install_render_fakes() {
-        fakes::hook(
-            0x0038_9260,
-            fake_irradiance_clear,
-            fakes::prev_cell(fake_irradiance_clear),
-        );
-        fakes::hook(
-            0x0038_9590,
-            fake_irradiance_add_scaled,
-            fakes::prev_cell(fake_irradiance_add_scaled),
-        );
-        fakes::hook(
-            0x0038_9cb8,
-            fake_irradiance_camera_light,
-            fakes::prev_cell(fake_irradiance_camera_light),
-        );
+        fakes::hook(0x0038_9260, fake_irradiance_clear);
+        fakes::hook(0x0038_9590, fake_irradiance_add_scaled);
+        fakes::hook(0x0038_9cb8, fake_irradiance_camera_light);
     }
 
     /// Float-filled areas and the camera/constants the sun term reads: the view matrix, the bone

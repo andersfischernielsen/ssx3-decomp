@@ -859,7 +859,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::sx;
 
@@ -927,7 +927,7 @@ mod tests {
 
     fn fake_ui_anim_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ui_anim_alloc));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG_ALLOC_RET);
         c.pc = c.g[RA][0] as u32;
@@ -935,7 +935,7 @@ mod tests {
 
     fn fake_ui_anim_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ui_anim_free));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG_FREE_RET);
         c.pc = c.g[RA][0] as u32;
@@ -943,7 +943,7 @@ mod tests {
 
     fn fake_ui_anim_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ui_anim_delete));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG_DELETE_RET);
         c.pc = c.g[RA][0] as u32;
@@ -951,7 +951,7 @@ mod tests {
 
     fn fake_operator_new_ui(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_operator_new_ui));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG_NEW_RET);
         c.pc = c.g[RA][0] as u32;
@@ -959,7 +959,7 @@ mod tests {
 
     fn fake_ui_anim_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ui_anim_ctor));
+            return fall_back(c);
         }
         c.g[V0][0] = c.g[A0][0];
         c.pc = c.g[RA][0] as u32;
@@ -967,7 +967,7 @@ mod tests {
 
     fn fake_ui_anim_eval(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ui_anim_eval));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0] as u32;
         let a1 = c.g[A1][0] as u32;
@@ -977,7 +977,7 @@ mod tests {
 
     fn fake_ui_anim_count_safe(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ui_anim_count_safe));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0] as u32;
         c.g[V0][0] = c.bus.read64(CFG_COUNT_RET) ^ (a0 as u64 & 0xffff);
@@ -986,7 +986,7 @@ mod tests {
 
     fn fake_ui_object_set_anim_param(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ui_object_set_anim_param));
+            return fall_back(c);
         }
         c.g[V0][0] = c.f[12] as u64;
         c.pc = c.g[RA][0] as u32;
@@ -995,34 +995,14 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x0031_7d70,
-                fake_ui_anim_alloc,
-                prev_cell(fake_ui_anim_alloc),
-            );
-            hook(0x0031_7e98, fake_ui_anim_free, prev_cell(fake_ui_anim_free));
-            hook(
-                0x0031_7e50,
-                fake_ui_anim_delete,
-                prev_cell(fake_ui_anim_delete),
-            );
-            hook(
-                0x0031_7e30,
-                fake_operator_new_ui,
-                prev_cell(fake_operator_new_ui),
-            );
-            hook(0x0039_72a0, fake_ui_anim_ctor, prev_cell(fake_ui_anim_ctor));
-            hook(0x0039_71c8, fake_ui_anim_eval, prev_cell(fake_ui_anim_eval));
-            hook(
-                0x0039_7278,
-                fake_ui_anim_count_safe,
-                prev_cell(fake_ui_anim_count_safe),
-            );
-            hook(
-                0x003a_0048,
-                fake_ui_object_set_anim_param,
-                prev_cell(fake_ui_object_set_anim_param),
-            );
+            hook(0x0031_7d70, fake_ui_anim_alloc);
+            hook(0x0031_7e98, fake_ui_anim_free);
+            hook(0x0031_7e50, fake_ui_anim_delete);
+            hook(0x0031_7e30, fake_operator_new_ui);
+            hook(0x0039_72a0, fake_ui_anim_ctor);
+            hook(0x0039_71c8, fake_ui_anim_eval);
+            hook(0x0039_7278, fake_ui_anim_count_safe);
+            hook(0x003a_0048, fake_ui_object_set_anim_param);
         });
         c.bus.write32(GATE, MAGIC);
     }

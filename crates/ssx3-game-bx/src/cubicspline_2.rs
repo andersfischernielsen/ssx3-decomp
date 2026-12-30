@@ -543,7 +543,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, SP};
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -604,7 +604,7 @@ mod tests {
         ($name:ident, $gen:path, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name));
+                    return fall_back($c);
                 }
                 $body
                 $c.pc = $c.g[RA][0] as u32;
@@ -640,9 +640,9 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0031_d790, fake_free, prev_cell(fake_free));
-            hook(0x0031_7e30, fake_new, prev_cell(fake_new));
-            hook(0x0031_9e48, fake_pool_alloc, prev_cell(fake_pool_alloc));
+            hook(0x0031_d790, fake_free);
+            hook(0x0031_7e30, fake_new);
+            hook(0x0031_9e48, fake_pool_alloc);
         });
     }
 

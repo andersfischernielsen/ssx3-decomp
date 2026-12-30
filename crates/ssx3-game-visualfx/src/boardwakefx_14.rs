@@ -49,11 +49,7 @@ type R<T> = Result<T, Unwound>;
 const SCRIPT_OBJ_DTOR: u32 = 0x0028_3228;
 const BOARD_WAKE_RESET_HEAD: u32 = 0x002d_e368;
 const BOARD_WAKE_RESET: u32 = 0x002d_cf28;
-const GET_BONE_SKEL_INDEX: u32 = 0x0031_0c48;
 const RIDER_CTOR: u32 = 0x0011_b698;
-const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
-const LENS_FX_FLARE_CTOR_STUB: u32 = 0x002e_2860;
-const LENS_FX_INIT_FLARE_SET: u32 = 0x002f_4380;
 
 // --- Guest data, layouts and constants. --------------------------------------------------------
 
@@ -283,7 +279,7 @@ pub fn cdynamic_spray_fx_find_bones(c: &mut Cpu, this: u32) -> R<u64> {
         // The part's `_vb$6cRider` word (`+0`), read again each round as the old body does.
         let rider = vbase(c, this);
         let model = read_rider(c, rider, |r| r.anim_model);
-        let bone = gcall(c, GET_BONE_SKEL_INDEX, [model, 0, name])?;
+        let bone = ssx3_game_animation::animmodel::call_find_bone(c, model, 0, name)?;
         let out = read_dynamic_spray_fx(c, this, |s| s.bone_indicies);
         c.bus.write32(out.wrapping_add(4 * i as u32), bone);
     }
@@ -376,15 +372,23 @@ pub fn cboard_wake_fx_ctor(c: &mut Cpu, this_full: u64, from_derived: u64) -> R<
             c.bus.write16(base.wrapping_add(0x58), patch2 as u16);
         }
 
-        let first = gcall(
+        let first = ssx3_game_mem::allocate::call_operator_new_named_a(
             c,
-            OPERATOR_NEW_NAMED,
-            [BWFX_STRIP_POOL_SIZE, BWFX_STRIPS_NAME],
+            BWFX_STRIP_POOL_SIZE,
+            BWFX_STRIPS_NAME,
+            0,
+            0,
         )?;
         // The wake lines are typed state from their allocation on (nothing wrote them yet).
         c.object::<WakeLines>(first);
         with_board_wake_fx(c, this, |w| w.wake_lines = first);
-        let second = gcall(c, OPERATOR_NEW_NAMED, [BWFX_ROW_POOL_SIZE, BWFX_ROWS_NAME])?;
+        let second = ssx3_game_mem::allocate::call_operator_new_named_a(
+            c,
+            BWFX_ROW_POOL_SIZE,
+            BWFX_ROWS_NAME,
+            0,
+            0,
+        )?;
         // The wake's vertices are typed state from their allocation on (nothing wrote them yet).
         adopt_wake_verts(c, second);
         with_board_wake_fx(c, this, |w| w.wake_verts[0] = second);
@@ -493,12 +497,12 @@ pub fn lens_fx_base_ctor(c: &mut Cpu, this_full: u64) -> R<u64> {
     for block in 0..LensFx::LISTS {
         for item in 0..LensFx::LIST_LEN {
             let addr = LensFx::element_at(this, block, item);
-            let _ = gcall(c, LENS_FX_FLARE_CTOR_STUB, [addr])?;
+            let _ = call_lensfx_flare_ctor_stub(c, addr)?;
         }
     }
     for i in 0..LensFx::LISTS {
         let addr = LensFx::set_at(this, i);
-        let _ = gcall(c, LENS_FX_INIT_FLARE_SET, [addr])?;
+        let _ = crate::boardwakefx_17::call_lensfx_init_flare_set(c, addr)?;
     }
     with_lens_views(c, this, |v| v.busy = 1);
     c.object::<LensFx>(this).counts = [0; 2];
@@ -585,6 +589,71 @@ fn a_lens_fx_base_ctor(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// cDynamicSprayFX_FindBones called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_cdynamic_spray_fx_find_bones(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002df4d0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_cdynamic_spray_fx_find_bones)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = cdynamic_spray_fx_find_bones(c, x0);
+        done_u64(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// LensFX_FlareCtorStub called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_lensfx_flare_ctor_stub(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002e2860;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_lensfx_flare_ctor_stub)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [ssx3_ee_rt::cpu::sx(x0), 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = lensfx_flare_ctor_stub(c, ssx3_ee_rt::cpu::sx(x0));
+        c.g[V0][0] = v;
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0028_4aa8,
@@ -640,7 +709,7 @@ mod tests {
     const BOARD_VIEW_INDEX: u32 = 0x870;
     const RIDER_VIEW_INDEX: u32 = 0x870;
     const RIDER_ANIM_MODEL: u32 = 0x780;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, elf_image, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -684,7 +753,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     let ra = c.g[RA][0] as u32;
                     fakes::fake(c, $addr, ra);
@@ -694,7 +763,7 @@ mod tests {
             fn arm(c: &mut Cpu) {
                 static ONCE: std::sync::Once = std::sync::Once::new();
                 ONCE.call_once(|| {
-                    $( hook(ssx3_game_base::ports::named(stringify!($slot)), $name, prev_cell($name)); )*
+                    $( hook(ssx3_game_base::ports::named(stringify!($slot)), $name); )*
                 });
                 c.bus.write32(GATE, MAGIC);
             }

@@ -991,7 +991,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
@@ -1092,7 +1092,7 @@ mod tests {
         ($name:ident $shard:ident $slot:ident $gen:ident |$c:ident| $body:expr) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name));
+                    return fall_back($c);
                 }
                 $body;
             }
@@ -1201,35 +1201,19 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x002d_1cb0,
-                fake_world_get_flag_manager,
-                prev_cell(fake_world_get_flag_manager),
-            );
-            hook(
-                0x002d_1ba0,
-                fake_world_get_peak_number,
-                prev_cell(fake_world_get_peak_number),
-            );
-            hook(0x0031_77f0, fake_bx_rand, prev_cell(fake_bx_rand));
-            hook(0x0031_7e30, fake_operator_new, prev_cell(fake_operator_new));
-            hook(0x0031_7e98, fake_ea_mem_free, prev_cell(fake_ea_mem_free));
-            hook(0x0034_b818, fake_group_update, prev_cell(fake_group_update));
-            hook(0x0034_b9b0, fake_group_render, prev_cell(fake_group_render));
-            hook(
-                0x0034_b168,
-                fake_group_remove_flag,
-                prev_cell(fake_group_remove_flag),
-            );
-            hook(0x0034_c2e0, fake_group_save, prev_cell(fake_group_save));
-            hook(0x0035_5280, fake_mod_obj_ctor, prev_cell(fake_mod_obj_ctor));
-            hook(
-                0x0034_e448,
-                fake_alloc_node_info,
-                prev_cell(fake_alloc_node_info),
-            );
-            hook(0x0035_1508, fake_get_duration, prev_cell(fake_get_duration));
-            hook(0x0034_e348, fake_anim_v52, prev_cell(fake_anim_v52));
+            hook(0x002d_1cb0, fake_world_get_flag_manager);
+            hook(0x002d_1ba0, fake_world_get_peak_number);
+            hook(0x0031_77f0, fake_bx_rand);
+            hook(0x0031_7e30, fake_operator_new);
+            hook(0x0031_7e98, fake_ea_mem_free);
+            hook(0x0034_b818, fake_group_update);
+            hook(0x0034_b9b0, fake_group_render);
+            hook(0x0034_b168, fake_group_remove_flag);
+            hook(0x0034_c2e0, fake_group_save);
+            hook(0x0035_5280, fake_mod_obj_ctor);
+            hook(0x0034_e448, fake_alloc_node_info);
+            hook(0x0035_1508, fake_get_duration);
+            hook(0x0034_e348, fake_anim_v52);
         });
         c.bus.write32(GATE, MAGIC);
     }

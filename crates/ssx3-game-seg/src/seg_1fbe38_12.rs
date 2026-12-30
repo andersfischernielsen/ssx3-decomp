@@ -24,7 +24,7 @@
 //! function is held out of `TYPED`.
 
 use crate::abi::{arg64, ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
@@ -40,7 +40,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const MEM_COPY: u32 = 0x003e_6574;
 const WSCRIPT_MAN_SET_PENDING_RIDER_CONFIG: u32 = 0x0030_b520;
 const MOVE_NODE_ADD_FADE: u32 = 0x0035_5878;
 const MOVE_NODE_ADD_DEBOUNCE: u32 = 0x0035_5888;
@@ -275,7 +274,7 @@ pub fn wscript_fn_set_rider_config_bits(
     let src = RIDER_CONFIG_TEMPLATE;
     let mut rec = read_words(c, src, RIDER_CONFIG_WORDS);
     lend(c, RIDER_CONFIG_COPY_LEN, |c, buf| {
-        gcall(c, MEM_COPY, &[buf, src, RIDER_CONFIG_COPY_LEN][..])
+        ssx3_game_libc::mem::call_ea_mem_copy(c, buf, src, RIDER_CONFIG_COPY_LEN)
     })?;
     fill_record(
         c,
@@ -322,7 +321,7 @@ pub fn wscript_fn_set_object_field24(
     let src = OBJECT_FIELD_TEMPLATE;
     let mut rec = read_words(c, src, OBJECT_FIELD_WORDS);
     lend(c, OBJECT_FIELD_COPY_LEN, |c, buf| {
-        gcall(c, MEM_COPY, &[buf, src, OBJECT_FIELD_COPY_LEN][..])
+        ssx3_game_libc::mem::call_ea_mem_copy(c, buf, src, OBJECT_FIELD_COPY_LEN)
     })?;
     fill_record(
         c,
@@ -363,7 +362,7 @@ pub fn wscript_fn_replay_highlight(c: &mut Cpu, out_full: u64, count: u64, param
     }
     let mut rec = read_words(c, template, REPLAY_WORDS);
     lend(c, REPLAY_COPY_LEN, |c, buf| {
-        gcall(c, MEM_COPY, &[buf, template, REPLAY_COPY_LEN][..])
+        ssx3_game_libc::mem::call_ea_mem_copy(c, buf, template, REPLAY_COPY_LEN)
     })?;
     fill_record(
         c,
@@ -409,7 +408,7 @@ pub fn wscript_get_rider_height_above_object(
     }
     let mut rec = read_words(c, template, RIDER_HEIGHT_WORDS);
     lend(c, RIDER_HEIGHT_COPY_LEN, |c, buf| {
-        gcall(c, MEM_COPY, &[buf, template, RIDER_HEIGHT_COPY_LEN][..])
+        ssx3_game_libc::mem::call_ea_mem_copy(c, buf, template, RIDER_HEIGHT_COPY_LEN)
     })?;
     fill_record(
         c,
@@ -478,7 +477,7 @@ pub fn wscript_call_object_slot41(c: &mut Cpu, out_full: u64, count: u64, params
     let src = CALL_SLOT_TEMPLATE;
     let mut rec = read_words(c, src, CALL_SLOT_WORDS);
     lend(c, CALL_SLOT_COPY_LEN, |c, buf| {
-        gcall(c, MEM_COPY, &[buf, src, CALL_SLOT_COPY_LEN][..])
+        ssx3_game_libc::mem::call_ea_mem_copy(c, buf, src, CALL_SLOT_COPY_LEN)
     })?;
     fill_record(
         c,
@@ -519,7 +518,7 @@ pub fn wscript_fn_nop_4ff0(c: &mut Cpu, out_full: u64, count: u64, params: u64) 
     let src = NOP_TEMPLATE;
     let mut rec = read_words(c, src, NOP_WORDS);
     lend(c, NOP_COPY_LEN, |c, buf| {
-        gcall(c, MEM_COPY, &[buf, src, NOP_COPY_LEN][..])
+        ssx3_game_libc::mem::call_ea_mem_copy(c, buf, src, NOP_COPY_LEN)
     })?;
     fill_record(
         c,
@@ -614,7 +613,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng};
     use crate::difftest::{hold_live, maybe_stale};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
@@ -793,7 +792,7 @@ mod tests {
 
     fn fake_query(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_query));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG_QUERY_RET);
         c.pc = c.g[RA][0] as u32;
@@ -801,7 +800,7 @@ mod tests {
 
     fn fake_replay(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_replay));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -809,7 +808,7 @@ mod tests {
 
     fn fake_add_fade(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_add_fade));
+            return fall_back(c);
         }
         let buf = c.g[A1][0] as u32;
         for i in 0..3u32 {
@@ -822,7 +821,7 @@ mod tests {
 
     fn fake_add_debounce(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_add_debounce));
+            return fall_back(c);
         }
         let buf = c.g[A1][0] as u32;
         for i in 0..3u32 {
@@ -836,10 +835,10 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0014_06c0, fake_query, prev_cell(fake_query));
-            hook(0x0027_09d8, fake_replay, prev_cell(fake_replay));
-            hook(0x0035_5878, fake_add_fade, prev_cell(fake_add_fade));
-            hook(0x0035_5888, fake_add_debounce, prev_cell(fake_add_debounce));
+            hook(0x0014_06c0, fake_query);
+            hook(0x0027_09d8, fake_replay);
+            hook(0x0035_5878, fake_add_fade);
+            hook(0x0035_5888, fake_add_debounce);
         });
     }
 

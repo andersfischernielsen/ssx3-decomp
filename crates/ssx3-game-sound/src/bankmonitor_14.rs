@@ -24,7 +24,7 @@
 //! callees that ignore them, and the `v0` leftovers of void functions. Kernel services: none.
 
 use crate::abi::{arg, arg64, farg, ret, set_ret};
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::guest_call;
 use crate::ps2f::FpuF32;
@@ -42,30 +42,11 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const SND_SYS_ENTER_CRITICAL: u32 = 0x003b_58a0;
 const SND_SYS_LEAVE_CRITICAL: u32 = 0x003b_58d8;
-const SND_SET_FX_LEVEL: u32 = 0x003b_88c8;
-const SNDSTRM_SET_FX_LEVEL: u32 = 0x003b_8050;
 const SND_TIME_REMAINING: u32 = 0x003b_8ad8;
+#[cfg(test)]
 const SND_GET_VOLUME: u32 = 0x003b_86c0;
 const SNDSTRM_GET_VOLUME: u32 = 0x003b_7f18;
-
-const SPEECH_BANK_DTOR: u32 = 0x002a_f900;
-const MEM_FREE: u32 = 0x0025_23a8;
-const STREAM_ARRAY_DESTROY_STREAM: u32 = 0x002a_abd0;
-const STREAM_ARRAY_DTOR: u32 = 0x002a_a648;
-const SND_BANK_MAN_DTOR: u32 = 0x0028_bb10;
-const SOUND_MANAGER_REF_DTOR: u32 = 0x002a_dee8;
-const EA_MEM_FREE: u32 = 0x0031_7e98;
-const OPERATOR_DELETE: u32 = 0x0031_7e50;
-
-const STREAM_ARRAY_IS_PLAYING: u32 = 0x002a_b028;
-const SPEECH_INSTANCE_IS_PLAYING: u32 = 0x002b_07c0;
-const SPEECH_INSTANCE_SET_PARAM_8C4: u32 = 0x002b_07e8;
-const SPEECH_INSTANCE_SET_PARAM_8C8: u32 = 0x002b_07f0;
-const SPEECH_INSTANCE_LOAD_SPEECH_INF: u32 = 0x002b_0088;
-const SPEECH_SYSTEM_REQUEST_EVENT: u32 = 0x002b_1058;
-const SPCH_SERVICE_CHANNEL: u32 = 0x003d_8040;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
 
@@ -198,14 +179,14 @@ pub fn path_plat_set_aux_send_2(c: &mut Cpu, idx: u32, effect_bus: u32, send_lev
     let player = rd32(c, slot);
     let mut result = 0xffff_fff8u32;
     if player != 0 {
-        gcall(c, SND_SYS_ENTER_CRITICAL, [slot, effect_bus, send_level])?;
+        ssx3_game_fe::audio_lock_support::call_lock_adapter(c)?;
         let (handle, is_bank) = read_player(c, player, |p| (p.handle, p.is_bank != 0));
         result = if is_bank {
-            gcall(c, SND_SET_FX_LEVEL, [handle, effect_bus, send_level])?
+            ssx3_game_sys::snd_util::call_set_aux_send(c, handle, effect_bus, send_level)?
         } else {
-            gcall(c, SNDSTRM_SET_FX_LEVEL, [handle, effect_bus, send_level])?
+            ssx3_game_sys::sndstrm::call_adapt_set_aux_send(c, handle, effect_bus, send_level)?
         };
-        gcall(c, SND_SYS_LEAVE_CRITICAL, [])?;
+        ssx3_game_fe::audio_lock_support::call_unlock_adapter(c)?;
         with_player(c, player, |p| p.fx_level = send_level);
     }
     Ok(result)
@@ -295,7 +276,7 @@ fn track_status(c: &mut Cpu, track: u32, out: &mut PositionOutput<'_>) -> R<i32>
         return Ok(ERR_NO_STREAM);
     }
     with_player(c, player, |p| p.dirty = 1);
-    gcall(c, SND_SYS_ENTER_CRITICAL, [])?;
+    ssx3_game_fe::audio_lock_support::call_lock_adapter(c)?;
     // `lb`: the byte sign-extended (the old body leaves it in `v0`).
     let is_bank = read_player(c, player, |p| p.is_bank as i8 as i64 as u64);
     let (status, left) = if is_bank != 0 {
@@ -361,7 +342,7 @@ fn bank_track_status(
     let length = read_request(c, first, |r| r.length);
     with_player(c, player, |p| p.buffered = length);
     let voice = read_request(c, first, |r| r.handle);
-    let volume = gcall(c, SND_GET_VOLUME, [voice])?;
+    let volume = ssx3_game_sys::snd::call_get_volume(c, voice)?;
     with_player(c, player, |p| p.volume = volume);
     let first = request(c, player, 0);
     let voice = read_request(c, first, |r| r.handle);
@@ -470,7 +451,7 @@ pub fn speech_instance_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
         loop {
             let bank = rd32(c, bank_ptr);
             if bank != 0 {
-                gcall(c, SPEECH_BANK_DTOR, [bank, 3])?;
+                crate::bankmonitor_2::call_speech_bank_dtor(c, bank, 3)?;
             }
             let count = c.lw(this.wrapping_add(SPEECH_INST_BANK_COUNT)) as i32;
             i = i.wrapping_add(1);
@@ -499,7 +480,7 @@ pub fn speech_instance_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
                 let word = rd32(c, word_ptr);
                 inner = inner.wrapping_sub(1);
                 if word != 0 {
-                    gcall(c, MEM_FREE, [word])?;
+                    ssx3_game_mem::block_alloc::call_free(c, word)?;
                 }
                 word_ptr = word_ptr.wrapping_add(4);
                 if !(inner >= 0) {
@@ -514,7 +495,7 @@ pub fn speech_instance_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
             let a = rd32(c, pair_a);
             if a != 0 {
                 let b = rd32(c, pair_b);
-                gcall(c, MEM_FREE, [b])?;
+                ssx3_game_mem::block_alloc::call_free(c, b)?;
                 wr32(c, pair_a, 0);
                 wr32(c, pair_b, 0);
             }
@@ -532,9 +513,9 @@ pub fn speech_instance_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     let speech = gp_word(c, GP_SPEECH_SYSTEM);
     let stream_slot = rd32(c, this.wrapping_add(SPEECH_INST_STREAM));
     let array = rd32(c, speech);
-    gcall(c, STREAM_ARRAY_DESTROY_STREAM, [array, stream_slot])?;
+    crate::streamsys::call_stream_array_destroy_stream(c, array, stream_slot)?;
     if flags & 1 != 0 {
-        gcall(c, OPERATOR_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -545,7 +526,7 @@ pub fn speech_instance_is_playing(c: &mut Cpu, this: u32) -> R<u32> {
     let speech = gp_word(c, GP_SPEECH_SYSTEM);
     let array = rd32(c, speech);
     let stream = rd32(c, this.wrapping_add(SPEECH_INST_STREAM));
-    gcall(c, STREAM_ARRAY_IS_PLAYING, [array, stream])
+    crate::streamsys::call_stream_array_is_playing(c, array, stream)
 }
 
 /// `void SpeechInstance_SetParam8c4(SpeechInstance* this, int value)` (0x2b07e8).
@@ -622,23 +603,23 @@ pub fn speech_system_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
         }
         let instance = speech_instances(c, this);
         if instance != 0 {
-            gcall(c, EA_MEM_FREE, [instance])?;
+            ssx3_game_mem::delete::call_ea_mem_free_a(c, instance)?;
         }
         let destroy_managers = flags & 2 != 0;
         set_gp_word(c, GP_SPEECH_SYSTEM, 0);
         if destroy_managers {
             let stream = rd32(c, this);
-            gcall(c, STREAM_ARRAY_DTOR, [stream, 0])?;
+            crate::streamsys_4::call_stream_array_dtor(c, stream, 0)?;
             let stream = rd32(c, this);
             let bank = rd32(c, stream);
-            gcall(c, SND_BANK_MAN_DTOR, [bank, 0])?;
+            crate::bankmanager_5::call_snd_bank_man_dtor(c, bank, 0)?;
             let stream = rd32(c, this);
             let bank = rd32(c, stream);
             let sound = rd32(c, bank.wrapping_add(SOUNDSYS_SOUNDSYS_PTR));
-            gcall(c, SOUND_MANAGER_REF_DTOR, [sound, 0])?;
+            crate::streamsys::call_sound_manager_ref_dtor(c, sound, 0)?;
         }
         if flags & 1 != 0 {
-            gcall(c, OPERATOR_DELETE, [this])?;
+            ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
         }
         Ok(())
     })
@@ -651,11 +632,7 @@ pub fn speech_system_load_speech_inf(c: &mut Cpu, this: u32, index: u32, section
     let array = speech_instances(c, this);
     let instance = rd32(c, array.wrapping_add(index.wrapping_shl(2)));
     if instance != 0 {
-        gcall(
-            c,
-            SPEECH_INSTANCE_LOAD_SPEECH_INF,
-            [instance, index, section, 0],
-        )?;
+        crate::speech_config::call_load_speech_inf(c, instance, index, section, 0)?;
     }
     Ok(())
 }
@@ -671,7 +648,7 @@ pub fn speech_system_set_instance_param8c4(
     let array = speech_instances(c, this);
     let instance = rd32(c, array.wrapping_add(index.wrapping_shl(2)));
     if instance != 0 {
-        gcall(c, SPEECH_INSTANCE_SET_PARAM_8C4, [instance, value])?;
+        call_speech_instance_set_param8c4(c, instance, value)?;
     }
     Ok(())
 }
@@ -687,7 +664,7 @@ pub fn speech_system_set_instance_param_8c8(
     let array = speech_instances(c, this);
     let instance = rd32(c, array.wrapping_add(index.wrapping_shl(2)));
     if instance != 0 {
-        gcall(c, SPEECH_INSTANCE_SET_PARAM_8C8, [instance, value])?;
+        call_speech_instance_set_param8c8(c, instance, value)?;
     }
     Ok(())
 }
@@ -727,11 +704,7 @@ pub fn speech_system_request_event(
             a.speech_callback_instance = index as i32;
         });
     }
-    gcall(
-        c,
-        SPCH_SERVICE_CHANNEL,
-        [index, index, play_arg, callback as u32, volume_arg],
-    )?;
+    ssx3_game_sys::speech::call_service_channel(c, index)?;
     let array = speech_instances(c, this);
     with_audio_base(c, this, SPEECH_SYS, |a| {
         a.speech_callback = 0;
@@ -758,8 +731,7 @@ pub fn speech_system_flush_instance(c: &mut Cpu, this: u32, index: u32) -> R<()>
     set_gp_word(c, GP_SPEECH_FLUSH, 1);
     let mut remaining: i32 = 3;
     loop {
-        c.f[12] = 0;
-        gcall(c, SPEECH_SYSTEM_REQUEST_EVENT, [this, index, 0, 0, 0])?;
+        call_speech_system_request_event(c, this, index, 0, 0, 0, 0)?;
         remaining = remaining.wrapping_sub(1);
         if remaining >= 0 {
             if event_due(c) {
@@ -782,7 +754,7 @@ pub fn speech_system_is_instance_playing(c: &mut Cpu, this: u32, index: u32) -> 
     if instance == 0 {
         Ok(0)
     } else {
-        gcall(c, SPEECH_INSTANCE_IS_PLAYING, [instance, slot])
+        call_speech_instance_is_playing(c, instance)
     }
 }
 
@@ -894,6 +866,267 @@ fn a_speech_system_is_instance_playing(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// PATH_PlatSetAuxSend called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_path_plat_set_aux_send_2(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002af4e0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_path_plat_set_aux_send_2)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = path_plat_set_aux_send_2(c, x0, x1, x2);
+        done_u32(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SpeechInstance_dtor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_speech_instance_dtor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002afb38;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_speech_instance_dtor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = speech_instance_dtor(c, x0, x1);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SpeechInstance_SetParam8c4 called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_speech_instance_set_param8c4(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002b07e8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_speech_instance_set_param8c4)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        speech_instance_set_param8c4(c, x0, x1);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SpeechInstance_SetParam8c8 called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_speech_instance_set_param8c8(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002b07f0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_speech_instance_set_param8c8)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        speech_instance_set_param8c8(c, x0, x1);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SpeechSystem_dtor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_speech_system_dtor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002b0ae8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_speech_system_dtor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, ssx3_ee_rt::cpu::sx(x1), 0, 0, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = speech_system_dtor(c, x0, ssx3_ee_rt::cpu::sx(x1));
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SpeechInstance_IsPlaying called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_speech_instance_is_playing(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002b07c0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_speech_instance_is_playing)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = speech_instance_is_playing(c, x0);
+        done_u32(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SpeechSystem_RequestEvent called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_speech_system_request_event(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+    x4: u32,
+    f0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002b1058;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_speech_system_request_event)
+    {
+        c.f[12] = f0;
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3, x4]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter_f(
+        AT,
+        [
+            x0 as u64,
+            x1 as u64,
+            x2 as u64,
+            ssx3_ee_rt::cpu::sx(x3),
+            x4 as u64,
+            0,
+            0,
+            0,
+        ],
+        [f0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::T0][0] = ssx3_ee_rt::cpu::sx(x4);
+    c.f[12] = f0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = speech_system_request_event(
+            c,
+            x0,
+            x1,
+            x2,
+            ssx3_ee_rt::cpu::sx(x3),
+            x4,
+            ssx3_game_base::ps2f::FpuF32(f0),
+        );
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x002a_ec58,
@@ -964,7 +1197,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
     use crate::driver_fakes::{self, BASE, LOCK, OBJECT, Row, Script, UNLOCK};
     use crate::path_fakes;
@@ -1046,14 +1279,14 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

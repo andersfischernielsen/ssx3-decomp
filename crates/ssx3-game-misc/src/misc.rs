@@ -44,8 +44,6 @@ fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
 
 // --- LensFX_UpdateSunPosition (0x002f4db8). ----------------------------------------------------
 
-/// `WorldPainter_GetSunTexture`, `GetSunAzimuth` and `GetSunElevation`.
-const SUN_TEXTURE: u32 = 0x002e_e220;
 const SUN_AZIMUTH: u32 = 0x002e_e0b8;
 const SUN_ELEVATION: u32 = 0x002e_e070;
 
@@ -124,7 +122,7 @@ fn sun_world_position(
 pub fn lens_fx_update_sun_position(c: &mut Cpu, fx: u32, cam: u32, alt: u64) -> R<()> {
     let gp = c.g[GP][0] as u32;
     let renderer = rd32(c, gp.wrapping_add(LENS_GRAPHICS_GP));
-    gcall(c, SUN_TEXTURE, [6])?;
+    ssx3_game_visualfx::view_colours::call_sun_texture(c, 6)?;
     if c.g[V0][0] == u64::MAX {
         // No sun.
         c.object::<FlareSet>(fx).flags = [0; 2];
@@ -228,7 +226,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, elf_image, fill};
     use ssx3_ee_rt::cpu::sx;
 
@@ -262,7 +260,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
@@ -274,9 +272,7 @@ mod tests {
                     $(
                         hook(
                             ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
-                            $name,
-                            prev_cell($name),
-                        );
+                            $name);
                     )*
                 });
                 c.bus.write32(GATE, MAGIC);

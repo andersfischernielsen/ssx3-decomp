@@ -37,7 +37,7 @@
 //! read them.
 
 use crate::abi::{arg, arg64};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -62,10 +62,6 @@ const PLANE_DISTANCE: u32 = 0x0033_0360;
 const TRIANGLE_INTERSECT: u32 = 0x0032_b6a8;
 /// `CollSphere_HitsTriangleEdges(sphere, a, b, c)`.
 const HITS_TRIANGLE_EDGES: u32 = 0x0033_0250;
-/// `EA_MemFree(ptr)`.
-const MEM_FREE: u32 = 0x0031_7e98;
-/// `RLE_Decode(dest, compressed tree)`: unpacks a tree's bit tree.
-const RLE_DECODE: u32 = 0x0032_b620;
 
 /// The game's `gp`: the `.lit4` constants and the cache globals are read at `gp + off`.
 const GP_BASE: u32 = 0x004a_30f0;
@@ -412,14 +408,14 @@ fn free_buffer_table(c: &mut Cpu, table_g: u32, count_g: u32) -> R<()> {
         let current = rd32(c, table_g);
         let buffer = rd32(c, current.wrapping_add((i as u32) << 2));
         if buffer != 0 {
-            gcall(c, MEM_FREE, [buffer])?;
+            ssx3_game_mem::delete::call_ea_mem_free_a(c, buffer)?;
         }
         n = rd32(c, count_g) as i32;
         i += 1;
         table = rd32(c, table_g);
     }
     if table != 0 {
-        gcall(c, MEM_FREE, [table])?;
+        ssx3_game_mem::delete::call_ea_mem_free_a(c, table)?;
     }
     wr32(c, table_g, 0);
     Ok(())
@@ -429,7 +425,7 @@ fn free_buffer_table(c: &mut Cpu, table_g: u32, count_g: u32) -> R<()> {
 fn free_id_table(c: &mut Cpu, ids_g: u32) -> R<()> {
     let ids = rd32(c, ids_g);
     if ids != 0 {
-        gcall(c, MEM_FREE, [ids])?;
+        ssx3_game_mem::delete::call_ea_mem_free_a(c, ids)?;
         wr32(c, ids_g, 0);
     }
     Ok(())
@@ -480,7 +476,7 @@ pub fn sphere_tree_cache_get_masks(c: &mut Cpu, info: u32) -> R<u32> {
     let buffers = rd32(c, buffers_g);
     let cmp_tree = rd32(c, info.wrapping_add(TI_CMP_TREE));
     let dest = rd32(c, buffers.wrapping_add(next << 2));
-    gcall(c, RLE_DECODE, [dest, cmp_tree])?;
+    crate::riderspheretree_7::call_rle_decode(c, dest, cmp_tree)?;
     let next = rd32(c, next_g);
     let ids = rd32(c, ids_g);
     wr32(c, ids.wrapping_add(next << 2), key);
@@ -673,6 +669,38 @@ fn a_coll_sphere_collide_triangle(c: &mut Cpu) {
     done(c, ra, r.map(u32::from));
 }
 
+/// SphereTreeCache_GetMasks called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_sphere_tree_cache_get_masks(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0032df28;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_sphere_tree_cache_get_masks)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = sphere_tree_cache_get_masks(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0032_d470,
@@ -706,7 +734,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, elf_image, fill, put_vec};
 
     const SEEDS: u32 = 300;
@@ -907,7 +935,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     let f: fn(&mut Cpu) -> u64 = $ans;
                     let v = f(c);
@@ -918,7 +946,7 @@ mod tests {
             // Hook the fakes into the override slots (once per process) and open the gate for
             // this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

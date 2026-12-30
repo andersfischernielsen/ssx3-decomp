@@ -41,7 +41,7 @@
 //! forever on a cell its levels can never contain). No kernel service is used.
 
 use crate::abi::{arg, arg64, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -59,18 +59,12 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `EA_MemAllocNamed(size, name, flags, 0)`.
-const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
 /// `operator_new_named(size, name, flags, 0)`.
 const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
-/// `EA_MemSet(dst, byte, len)`.
-const EA_MEM_SET: u32 = 0x003e_6448;
 /// `EA_MemCopy(dst, src, len)`.
 const EA_MEM_COPY: u32 = 0x003e_6574;
 /// `AIFwdDiffCacheEntry` constructor `(entry)`.
 const CACHE_ENTRY_CTOR: u32 = 0x0034_0970;
-/// `SphereTreeCache_GetMasks(block)`: the pointer to the block's child masks.
-const SPHERE_TREE_GET_MASKS: u32 = 0x0032_df28;
 /// `SphereTree_CollideSphereNode(tree, node, origin, 0)` with `t0 = 0`, `t1`, `t2` the caller's
 /// two words and `f12` the radius; non-zero when the node hits.
 const SPHERE_TREE_COLLIDE_NODE: u32 = 0x0032_cdb0;
@@ -248,10 +242,12 @@ fn call_raw(c: &mut Cpu, f: u32, a: [u64; 4]) -> R<u64> {
 /// A new node's block, adopted as a typed cell (the list heads and the children are cleared by
 /// the callers, in the order the old body does).
 fn new_node(c: &mut Cpu) -> R<u32> {
-    let n = gcall(
+    let n = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
         c,
-        EA_MEM_ALLOC_NAMED,
-        [NashCell::SIZE, NAME_NODE, 0x2000_0000, 0],
+        NashCell::SIZE,
+        NAME_NODE,
+        0x2000_0000,
+        0,
     )?;
     c.object::<NashCell>(n);
     Ok(n)
@@ -264,7 +260,7 @@ fn clear_lists(c: &mut Cpu, node: u32) {
 /// The child words, by `EA_MemSet` in a lent window of the cell.
 fn clear_children(c: &mut Cpu, node: u32) -> R<()> {
     c.lend_span(node, NODE_CHILDREN_BYTES, |c| {
-        gcall(c, EA_MEM_SET, [node, 0, NODE_CHILDREN_BYTES])
+        ssx3_game_libc::mem::call_ea_mem_set(c, node, 0, NODE_CHILDREN_BYTES)
     })?;
     Ok(())
 }
@@ -352,15 +348,16 @@ fn chunk_resolve_parse_header(c: &mut Cpu, this_reg: u64, buf_reg: u64, ctx: u32
     // The two size words are lent to the copies (they fill them) and read once after them.
     let (len0, len1) = lend(c, 0x10, |c, at| -> R<_> {
         call_raw(c, EA_MEM_COPY, [sx(at), buf_reg, 4, 0])?;
-        gcall(c, EA_MEM_COPY, [at.wrapping_add(4), buf.wrapping_add(4), 4])?;
+        ssx3_game_libc::mem::call_ea_mem_copy(c, at.wrapping_add(4), buf.wrapping_add(4), 4)?;
         Ok((rd32(c, at), rd32(c, at.wrapping_add(4))))
     })?;
     for (dst, src, len) in HEADER_COPIES {
         let blk = rd32(c, this.wrapping_add(TREE_BLOCK));
-        gcall(
+        ssx3_game_libc::mem::call_ea_mem_copy(
             c,
-            EA_MEM_COPY,
-            [blk.wrapping_add(dst), buf.wrapping_add(src), len],
+            blk.wrapping_add(dst),
+            buf.wrapping_add(src),
+            len,
         )?;
     }
     let levels = buf.wrapping_add(0x70);
@@ -448,10 +445,12 @@ fn cache_init(c: &mut Cpu, this: u32, n_reg: u64) -> R<()> {
         x.hash_size = buckets;
         x.age_queue = first;
     });
-    let table = gcall(
+    let table = ssx3_game_mem::allocate::call_operator_new_named_a(
         c,
-        OPERATOR_NEW_NAMED,
-        [buckets << 2, NAME_CACHE_BUCKETS, 0x8000_0000, 0],
+        buckets << 2,
+        NAME_CACHE_BUCKETS,
+        0x8000_0000,
+        0,
     )?;
     with_fwd_diff_cache(c, this, |x| x.patch_hash = table);
     Ok(())
@@ -463,7 +462,7 @@ fn cache_init(c: &mut Cpu, this: u32, n_reg: u64) -> R<()> {
 fn refresh_masks(c: &mut Cpu, this: u32) -> R<()> {
     let blk = rd32(c, this.wrapping_add(TREE_BLOCK));
     if rd32(c, blk.wrapping_add(BLK_FLAG)) != 0 {
-        let masks = gcall(c, SPHERE_TREE_GET_MASKS, [blk])?;
+        let masks = crate::riderspheretree_9::call_sphere_tree_cache_get_masks(c, blk)?;
         let blk = rd32(c, this.wrapping_add(TREE_BLOCK));
         wr32(c, blk.wrapping_add(BLK_MASKS), masks);
     }
@@ -729,7 +728,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
 
     const SEEDS: u32 = 120;
@@ -966,7 +965,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     $body(c)
                 }
@@ -975,7 +974,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

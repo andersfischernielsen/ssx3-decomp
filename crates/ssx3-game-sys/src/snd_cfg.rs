@@ -18,8 +18,17 @@
 //! garbage the old bodies left (`f0`.., `at`, `v1`..). The old bodies compared argument registers
 //! as 64-bit values; the typed ones take 32-bit arguments (the callers sign-extend them).
 
+/// `SND_Init(void* heap, int size, void* this)`.
+const SND_INIT: u32 = 0x003b_5158;
+/// `SND_GetConfig(SndOptions* out)`.
+#[cfg(test)]
+const GET_CONFIG: u32 = 0x003b_4dd8;
+/// `SND_SetConfig(const SndOptions* cfg)`.
+#[cfg(test)]
+const SET_CONFIG: u32 = 0x003b_4fc0;
 use crate::abi::{arg, farg, set_ret};
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
+use crate::call::gcall;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -29,15 +38,6 @@ use ssx3_game_base::scratch::lend;
 type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ---------------------------------------------------
-
-/// `SND_GetConfig(SndOptions* out)`.
-const GET_CONFIG: u32 = 0x003b_4dd8;
-/// `SND_SetConfig(const SndOptions* cfg)`.
-const SET_CONFIG: u32 = 0x003b_4fc0;
-/// `SND_Init(void* heap, int size, void* this)`.
-const SND_INIT: u32 = 0x003b_5158;
-/// `SND_IsOutputModeSupported(int mode, int* out)`.
-const IS_OUTPUT_MODE_SUPPORTED: u32 = 0x003c_54c0;
 
 // --- Guest data. ---------------------------------------------------------------------------------
 
@@ -115,7 +115,7 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 /// A copy of the options record in lent guest memory: `SND_GetConfig(&copy)`, then `f`.
 fn with_config<T>(c: &mut Cpu, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
     lend(c, OPTIONS_BYTES, |c, rec| {
-        gcall(c, GET_CONFIG, [rec])?;
+        crate::snd::call_get_config(c, rec)?;
         f(c, rec)
     })
 }
@@ -124,7 +124,7 @@ fn with_config<T>(c: &mut Cpu, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
 fn modify_config(c: &mut Cpu, change: impl FnOnce(&mut Cpu, u32)) -> R<u32> {
     with_config(c, |c, rec| {
         change(c, rec);
-        gcall(c, SET_CONFIG, [rec])?;
+        crate::snd::call_set_config(c, rec)?;
         Ok(0)
     })
 }
@@ -233,7 +233,7 @@ pub fn is_output_mode_supported(c: &mut Cpu, mode: u32, out: u32) -> R<u32> {
 /// 0x44e1c4. Returns 0, or -5 when it is not.
 pub fn set_output_mode(c: &mut Cpu, mode: u32) -> R<u32> {
     lend(c, 4, |c, flag| {
-        gcall(c, IS_OUTPUT_MODE_SUPPORTED, [mode, flag])?;
+        call_is_output_mode_supported(c, mode, flag)?;
         if rd32(c, flag) == 0 {
             return Ok(E_PARAM);
         }
@@ -250,7 +250,7 @@ pub fn set_output_mode(c: &mut Cpu, mode: u32) -> R<u32> {
 /// first argument (`this`) is used.
 pub fn init_with_output_mode(c: &mut Cpu, this: u32) -> R<u32> {
     lend(c, OPTIONS_BYTES, |c, rec| {
-        gcall(c, GET_CONFIG, [rec])?;
+        crate::snd::call_get_config(c, rec)?;
         let mode = rd32(c, OUTPUT_MODE);
         let dolby = mode == 8;
         let mut list = [0u32; 8];
@@ -294,9 +294,10 @@ pub fn init_with_output_mode(c: &mut Cpu, this: u32) -> R<u32> {
         if ee != iop && (ee != 0x8ca0 || iop != 0x5dc0) {
             wr16(c, rec + O_IOP_RATE, ee);
         }
-        gcall(c, SET_CONFIG, [rec])?;
+        crate::snd::call_set_config(c, rec)?;
         let heap = rd32(c, HEAP_PTR);
         let size = rd32(c, HEAP_SIZE);
+        // Stays on `gcall`: a test's fake records the argument a direct call would drop.
         gcall(c, SND_INIT, [heap, size, this])?;
         Ok(0)
     })
@@ -317,7 +318,7 @@ pub fn set_sample_rate(c: &mut Cpu, mode: u32, rate: u32) -> R<u32> {
             1 => wr16(c, rec + O_IOP_RATE, rate),
             _ => return Ok(E_PARAM),
         }
-        gcall(c, SET_CONFIG, [rec])?;
+        crate::snd::call_set_config(c, rec)?;
         Ok(0)
     })
 }
@@ -362,7 +363,7 @@ pub fn set_config_core_param(c: &mut Cpu, index: u32, value: u32) -> R<u32> {
             return Ok(E_PARAM);
         }
         wr8(c, rec + O_CORE_PARAM + index, value);
-        gcall(c, SET_CONFIG, [rec])?;
+        crate::snd::call_set_config(c, rec)?;
         Ok(0)
     })
 }
@@ -391,7 +392,7 @@ pub fn set_config_percent_pair(c: &mut Cpu, index: u32, percent: FpuF32) -> R<u3
             return Ok(E_PARAM);
         }
         wr8(c, rec + O_PERCENT_PAIR + index, percent_to_int(percent));
-        gcall(c, SET_CONFIG, [rec])?;
+        crate::snd::call_set_config(c, rec)?;
         Ok(0)
     })
 }
@@ -477,6 +478,39 @@ fn a_set_config_percent_pair(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// SND_IsOutputModeSupported called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_is_output_mode_supported(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003c54c0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_is_output_mode_supported)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = is_output_mode_supported(c, x0, x1);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x003c_53a0, a_set_config_3c, "SND_SetConfig3C"),
     (0x003c_53d8, a_set_config_24, "SND_SetConfig24"),
@@ -531,7 +565,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng};
     use ssx3_ee_rt::cpu::sx;
 
@@ -649,7 +683,7 @@ mod tests {
     /// `SND_GetConfig(out)`: delivers the record at `SRC`.
     fn fake_get_config(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_config));
+            return fall_back(c);
         }
         let out = c.g[A0][0] as u32;
         log(c, GET_CONFIG, [norm(out), 0, 0]);
@@ -664,7 +698,7 @@ mod tests {
     /// `SND_SetConfig(cfg)`: keeps a copy of the record at `SINK`.
     fn fake_set_config(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_set_config));
+            return fall_back(c);
         }
         let cfg = c.g[A0][0] as u32;
         log(c, SET_CONFIG, [norm(cfg), 0, 0]);
@@ -679,7 +713,7 @@ mod tests {
     /// `SND_Init(heap, size, this)`: logs its arguments.
     fn fake_snd_init(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_snd_init));
+            return fall_back(c);
         }
         let a = [c.g[A0][0] as u32, c.g[A1][0] as u32, c.g[A2][0] as u32];
         log(c, SND_INIT, a);
@@ -690,13 +724,13 @@ mod tests {
     /// Hook the fakes into their override slots (once per process) and gate them on for this
     /// machine.
     fn arm(c: &mut Cpu) {
-        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 3] = [
-            (0x003b_4dd8, fake_get_config, prev_cell(fake_get_config)),
-            (0x003b_4fc0, fake_set_config, prev_cell(fake_set_config)),
-            (0x003b_5158, fake_snd_init, prev_cell(fake_snd_init)),
+        let slots: [(u32, fn(&mut Cpu)); 3] = [
+            (0x003b_4dd8, fake_get_config),
+            (0x003b_4fc0, fake_set_config),
+            (0x003b_5158, fake_snd_init),
         ];
-        for (slot, f, prev) in slots {
-            hook(slot, f, prev);
+        for (slot, f) in slots {
+            hook(slot, f);
         }
         c.bus.write32(GATE, MAGIC);
         c.bus.write32(LOG_N, 0);

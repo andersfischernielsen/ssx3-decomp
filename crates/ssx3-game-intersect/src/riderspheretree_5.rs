@@ -437,7 +437,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
 
     const SEEDS: u32 = 400;
@@ -717,7 +717,7 @@ mod tests {
     /// script's `v0` (low and high word).
     fn fake_triangle_intersect(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_triangle_intersect));
+            return fall_back(c);
         }
         let n = c.bus.read32(COUNTER);
         c.bus.write32(COUNTER, n + 1);
@@ -744,11 +744,7 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(
-            0x0032_b6a8,
-            fake_triangle_intersect,
-            prev_cell(fake_triangle_intersect),
-        );
+        hook(0x0032_b6a8, fake_triangle_intersect);
         c.bus.write32(GATE, MAGIC);
     }
 

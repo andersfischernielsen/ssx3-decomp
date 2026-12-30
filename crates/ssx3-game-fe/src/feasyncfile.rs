@@ -3400,24 +3400,20 @@ mod tests {
             $(
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($fake));
+                        return fakes::fall_back(c);
                     }
                     fake_body(c, $target);
                 }
             )*
 
             fn install_fakes() {
-                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, fakes::prev_cell($fake));)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $fake);)*
                 fakes::hook(
                     0x0031_7670,
-                    fake_hash,
-                    fakes::prev_cell(fake_hash),
-                );
+                    fake_hash);
                 fakes::hook(
                     0x0041_7828,
-                    fake_sprintf,
-                    fakes::prev_cell(fake_sprintf),
-                );
+                    fake_sprintf);
             }
         };
     }
@@ -4007,14 +4003,14 @@ mod tests {
             $(
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC || c.bus.read32(FOLD_FLAG) == 0 {
-                        return fakes::fall_back(c, fakes::prev_cell($fake));
+                        return fakes::fall_back(c);
                     }
                     fold_real(c, $old);
                 }
             )*
 
             fn install_folds() {
-                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, fakes::prev_cell($fake));)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $fake);)*
             }
         };
     }
@@ -4059,7 +4055,7 @@ mod tests {
 
     fn fake_hash(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(fake_hash));
+            return fakes::fall_back(c);
         }
         if stacky(c.g[A0][0]) {
             // The hash of the old body's private `sprintf` text: the real leaf runs; the typed
@@ -4084,7 +4080,7 @@ mod tests {
     /// `sprintf` for the `%d`, `%02d` and `%c` templates of the old bodies.
     fn fake_sprintf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(fake_sprintf));
+            return fakes::fall_back(c);
         }
         let buffer = c.g[A0][0] as u32;
         let format = read_text(c, c.g[A1][0] as u32);

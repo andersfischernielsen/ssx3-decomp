@@ -42,7 +42,8 @@
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::buddyapi_4::{Request, answer_at};
 use crate::buddyapi_5::received;
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::gcall;
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::tags::write_text;
@@ -382,6 +383,7 @@ fn copy_packet(c: &mut Cpu, link: u32, read: u32, dest: u32, size: u32) -> R<u32
     let head = read_u32_unaligned(c, packet);
     write_u32_unaligned(c, dest, head);
     let len = c.lh(dest) as u32;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     gcall(c, MEMCPY, [dest, packet, len.min(size), UNCACHED_BASE])?;
     Ok(len)
 }
@@ -791,7 +793,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -828,7 +830,7 @@ mod tests {
 
     fn fake_dirty_rpc_init_request(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_dirty_rpc_init_request));
+            return fall_back(c);
         }
         for (i, reg) in [A0, A1, A2].into_iter().enumerate() {
             let v = c.g[reg][0];
@@ -839,7 +841,7 @@ mod tests {
 
     fn fake_dirty_rpc_call(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_dirty_rpc_call));
+            return fall_back(c);
         }
         for (i, reg) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().enumerate() {
             c.bus.write64(JOURNAL + J_CALL + 8 * i as u32, c.g[reg][0]);
@@ -854,7 +856,7 @@ mod tests {
 
     fn fake_net_rpc_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_net_rpc_free));
+            return fall_back(c);
         }
         c.bus.write64(JOURNAL + J_FREE, c.g[A0][0]);
         answer(c, 0x1357_9bdf);
@@ -862,7 +864,7 @@ mod tests {
 
     fn fake_memcpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_memcpy));
+            return fall_back(c);
         }
         for (i, reg) in [A0, A1, A2, A3].into_iter().enumerate() {
             c.bus
@@ -874,18 +876,10 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x003f_4c98,
-                fake_dirty_rpc_init_request,
-                prev_cell(fake_dirty_rpc_init_request),
-            );
-            hook(
-                0x003f_4c68,
-                fake_dirty_rpc_call,
-                prev_cell(fake_dirty_rpc_call),
-            );
-            hook(0x0025_6bd8, fake_net_rpc_free, prev_cell(fake_net_rpc_free));
-            hook(0x0041_605c, fake_memcpy, prev_cell(fake_memcpy));
+            hook(0x003f_4c98, fake_dirty_rpc_init_request);
+            hook(0x003f_4c68, fake_dirty_rpc_call);
+            hook(0x0025_6bd8, fake_net_rpc_free);
+            hook(0x0041_605c, fake_memcpy);
         });
         c.bus.write32(GATE, MAGIC);
     }

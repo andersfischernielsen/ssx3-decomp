@@ -639,7 +639,7 @@ mod tests {
     const GAME_MODULE_AI: u32 = 0x0c;
     const AI_RIDERS: u32 = 0x28;
 
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, LiveQuads, Rng, fill, hold_live, maybe_stale};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
 
@@ -729,7 +729,7 @@ mod tests {
 
     fn fake_memcpy(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_memcpy));
+            return fall_back(c);
         }
         let dst = c.g[A0][0] as u32;
         let src = c.g[A1][0] as u32;
@@ -744,7 +744,7 @@ mod tests {
 
     fn fake_attach(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_attach));
+            return fall_back(c);
         }
         let ty = c.g[A1][0] as u32;
         let buf = c.g[A2][0] as u32;
@@ -765,7 +765,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_alloc));
+            return fall_back(c);
         }
         let ret = c.bus.read32(CTRL_ALLOC_RET);
         c.g[V0][0] = sx(ret);
@@ -781,7 +781,7 @@ mod tests {
 
     fn fake_counter_ctor(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_counter_ctor));
+            return fall_back(c);
         }
         let buf = c.g[A3][0] as u32;
         journal_words(c, buf, JOURNAL_CTOR, 3);
@@ -791,7 +791,7 @@ mod tests {
 
     fn fake_floating_ctor(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_floating_ctor));
+            return fall_back(c);
         }
         let buf = c.g[A3][0] as u32;
         journal_words(c, buf, JOURNAL_CTOR, 8);
@@ -801,7 +801,7 @@ mod tests {
 
     fn fake_boost_ctor(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_boost_ctor));
+            return fall_back(c);
         }
         let buf = c.g[T0][0] as u32;
         journal_words(c, buf, JOURNAL_CTOR, 9);
@@ -815,7 +815,7 @@ mod tests {
 
     fn fake_modpos(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_modpos));
+            return fall_back(c);
         }
         let pos = c.g[A1][0] as u32;
         journal_words(c, pos, JOURNAL_POS, 4);
@@ -825,7 +825,7 @@ mod tests {
 
     fn fake_query(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_query));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CTRL_QUERY);
         c.pc = c.g[RA][0] as u32;
@@ -833,7 +833,7 @@ mod tests {
 
     fn fake_pos(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_pos));
+            return fall_back(c);
         }
         let ptr = c.bus.read32(CTRL_POS_PTR);
         c.g[V0][0] = ptr as u64;
@@ -842,7 +842,7 @@ mod tests {
 
     fn fake_xform(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_xform));
+            return fall_back(c);
         }
         let ptr = c.bus.read32(CTRL_XFORM_PTR);
         c.g[V0][0] = ptr as u64;
@@ -852,20 +852,16 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x003e_6574, fake_memcpy, prev_cell(fake_memcpy));
-            hook(0x002f_ae38, fake_attach, prev_cell(fake_attach));
-            hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
-            hook(0x0034_3768, fake_counter_ctor, prev_cell(fake_counter_ctor));
-            hook(
-                0x0034_ec58,
-                fake_floating_ctor,
-                prev_cell(fake_floating_ctor),
-            );
-            hook(0x0034_1388, fake_boost_ctor, prev_cell(fake_boost_ctor));
-            hook(0x0035_58b8, fake_modpos, prev_cell(fake_modpos));
-            hook(0x002f_b8d0, fake_query, prev_cell(fake_query));
-            hook(0x002f_bab0, fake_pos, prev_cell(fake_pos));
-            hook(0x002f_bec8, fake_xform, prev_cell(fake_xform));
+            hook(0x003e_6574, fake_memcpy);
+            hook(0x002f_ae38, fake_attach);
+            hook(0x0031_7d70, fake_alloc);
+            hook(0x0034_3768, fake_counter_ctor);
+            hook(0x0034_ec58, fake_floating_ctor);
+            hook(0x0034_1388, fake_boost_ctor);
+            hook(0x0035_58b8, fake_modpos);
+            hook(0x002f_b8d0, fake_query);
+            hook(0x002f_bab0, fake_pos);
+            hook(0x002f_bec8, fake_xform);
         });
         c.bus.write32(GATE, MAGIC);
     }

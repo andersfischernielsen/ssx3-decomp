@@ -32,7 +32,7 @@
 //! Uncertain: whether `Rider_AddBoost` reads its `a2`/`a3` (the old body leaves stale values
 //! there); the decompiler shows it taking the float, the rider and the constant 1.
 
-use crate::abi::{arg, set_ret};
+use crate::abi::{arg, farg, set_ret};
 use crate::ai::{RiderList, list_count, list_get};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
@@ -52,13 +52,7 @@ type R<T> = Result<T, Unwound>;
 /// `BELibrary_GetInstance()` and `BELibrary_GetInterface(library, id)`.
 const BE_GET_INSTANCE: u32 = 0x0014_dc80;
 const BE_GET_INTERFACE: u32 = 0x0014_dd58;
-/// `AI_GetSyncChecksum(ai)`, `AI_AllPlayersFinished(ai)` and `Rider_OnFinishRace(rider)`.
-const AI_GET_SYNC_CHECKSUM: u32 = 0x0012_b420;
 const AI_ALL_PLAYERS_FINISHED: u32 = 0x0012_a250;
-const RIDER_ON_FINISH_RACE: u32 = 0x0012_5108;
-/// `Replay_StopRecording(replay)` and `cGameComm_SendSyncCheck(comm, tick, checksum)`.
-const REPLAY_STOP_RECORDING: u32 = 0x0026_fa50;
-const GAME_COMM_SEND_SYNC_CHECK: u32 = 0x0025_8f20;
 
 /// `Rider_GetTrickSkillFactor(rider)` (answers a float in `f0`).
 const RIDER_GET_TRICK_SKILL_FACTOR: u32 = 0x0012_0038;
@@ -183,7 +177,7 @@ fn force_finish_all(c: &mut Cpu, this: u32) -> R<()> {
         let time = FpuF32::from_f32(read_rider(c, rider, |r| r.finish_time));
         if !FpuF32(0).le(time) {
             with_rider(c, rider, |r| r.did_not_finish = 1);
-            gcall(c, RIDER_ON_FINISH_RACE, [rider])?;
+            crate::rider_28::call_rider_on_finish_race(c, rider)?;
         }
         let count = list_count(c, this, RiderList::Players);
         i = i.wrapping_add(1);
@@ -276,15 +270,15 @@ fn time_limit_step(c: &mut Cpu, this: u32) -> R<Limit> {
 pub fn ai_update_race_time_limit(c: &mut Cpu, this: u32) -> R<()> {
     let gp = c.g[GP][0] as u32;
     let world = rd32(c, gp.wrapping_sub(GP_WORLD));
-    let library = rd32(c, world + WORLD_BE);
-    gcall(c, BE_GET_INTERFACE, [library, 7])?;
+    let _library = rd32(c, world + WORLD_BE);
+    ssx3_game_be::library::call_be_library_get_interface(c, 7)?;
     if rd32(c, RACE_ACTIVE) == 0 {
         return Ok(());
     }
     let timer = c.read_object::<Ai, _>(this, |a| a.tick);
     let mut checksum = 0u32;
     if timer % SYNC_PERIOD == 0 {
-        checksum = gcall(c, AI_GET_SYNC_CHECKSUM, [this])?;
+        checksum = crate::ai_2::call_ai_get_sync_checksum(c, this)?;
     }
     let state = c.read_object::<Ai, _>(this, |a| a.state as u32);
     if state != 5 {
@@ -297,8 +291,8 @@ pub fn ai_update_race_time_limit(c: &mut Cpu, this: u32) -> R<()> {
             return Ok(());
         }
     }
-    let instance = gcall(c, BE_GET_INSTANCE, [0u32; 0])?;
-    gcall(c, BE_GET_INTERFACE, [instance, 0])?;
+    let _instance = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+    ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
     let mode = c.lb(RACE_MODE) as u8;
     let limit = if mode == 0 || mode == 4 {
         let countdown = c.read_object::<Ai, _>(this, |a| a.end_of_race_timer);
@@ -315,7 +309,7 @@ pub fn ai_update_race_time_limit(c: &mut Cpu, this: u32) -> R<()> {
         let world = rd32(c, gp.wrapping_sub(GP_WORLD));
         let session = rd32(c, world + WORLD_SESSION);
         let replay = c.read_object::<GameModule, _>(session, |g| g.replay);
-        gcall(c, REPLAY_STOP_RECORDING, [replay])?;
+        ssx3_game_replay::snapshot_control::call_stop_recording(c, replay)?;
         c.object::<Ai>(this).end_of_race_timer = -1;
     }
     // Send the sync check every second unless the replay is busy (states 1-9).
@@ -330,7 +324,7 @@ pub fn ai_update_race_time_limit(c: &mut Cpu, this: u32) -> R<()> {
         return Ok(());
     }
     let comm = rd32(c, gp.wrapping_sub(GP_GAME_COMM));
-    gcall(c, GAME_COMM_SEND_SYNC_CHECK, [comm, timer, checksum])?;
+    ssx3_game_dirtysock::gamecomm_4::call_c_game_comm_send_sync_check(c, comm, timer, checksum)?;
     Ok(())
 }
 
@@ -468,7 +462,13 @@ impl Trk {
 ///   chains (3), else back to 0 with no trick.
 ///
 /// Returns whether layer 2 plays a trick animation (kind 0x12..0x14).
-pub fn rider_spin_sub_update_trick(c: &mut Cpu, this: u32, trick: i32, held: bool) -> R<bool> {
+pub fn rider_spin_sub_update_trick(
+    c: &mut Cpu,
+    this: u32,
+    trick: i32,
+    held: bool,
+    f12: FpuF32,
+) -> R<bool> {
     let gp = c.g[GP][0] as u32;
     let rider = vbase(c, this + SPIN_RIDER);
     let mut u = Trk {
@@ -477,7 +477,7 @@ pub fn rider_spin_sub_update_trick(c: &mut Cpu, this: u32, trick: i32, held: boo
         iface: 0,
         skill: 0,
         hi: 0,
-        f12: c.f[12],
+        f12: f12.0,
     };
     u.call(c, RIDER_GET_TRICK_SKILL_FACTOR, &[rider])?;
     u.skill = c.f[0];
@@ -696,8 +696,9 @@ fn a_rider_spin_sub_update_trick(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let this = arg(c, 0);
     let trick = arg(c, 1) as i32;
-    let held = c.g[A2][0] != 0;
-    if let Ok(v) = rider_spin_sub_update_trick(c, this, trick, held) {
+    let held = ssx3_game_base::abi::arg64(c, 2) != 0;
+    let f12 = farg(c, 0);
+    if let Ok(v) = rider_spin_sub_update_trick(c, this, trick, held, f12) {
         set_ret(c, v as u32);
         c.g[RA][0] = ra;
         c.pc = ra as u32;
@@ -705,6 +706,87 @@ fn a_rider_spin_sub_update_trick(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// AI_UpdateRaceTimeLimit called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ai_update_race_time_limit(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0012bb20;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ai_update_race_time_limit)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let this = x0;
+        let r = ai_update_race_time_limit(c, this);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// RiderSpinSub_UpdateTrick called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_spin_sub_update_trick(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    f0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x001352a8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_spin_sub_update_trick)
+    {
+        c.f[12] = f0;
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter_f(
+        AT,
+        [x0 as u64, x1 as u64, ssx3_ee_rt::cpu::sx(x2), 0, 0, 0, 0, 0],
+        [f0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.f[12] = f0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let this = x0;
+        let trick = x1 as i32;
+        let held = ssx3_ee_rt::cpu::sx(x2) != 0;
+        let f12 = ssx3_game_base::ps2f::FpuF32(f0);
+        if let Ok(v) = rider_spin_sub_update_trick(c, this, trick, held, f12) {
+            set_ret(c, v as u32);
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0012_bb20,
@@ -724,7 +806,7 @@ mod tests {
 
     const SPIN_STATE: u32 = 0x4;
     const SPIN_TRICK: u32 = 0x8;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::replay::adopt_replay;
@@ -822,7 +904,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     if unwinds(c) {
                         return;
@@ -836,7 +918,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

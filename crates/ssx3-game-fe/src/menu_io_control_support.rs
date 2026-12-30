@@ -229,7 +229,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
-    use std::sync::atomic::AtomicUsize;
 
     const GATE: u32 = DATA + 0x3f200;
     const MAGIC: u32 = 0x6e13_0011;
@@ -460,10 +459,9 @@ mod tests {
 
     macro_rules! fake_callee {
         ($fake:ident, $previous:ident, $target:expr, $generated:path) => {
-            static $previous: AtomicUsize = AtomicUsize::new(0);
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back(c, &$previous);
+                    return fakes::fall_back(c);
                 }
                 file_callback(c, $target);
             }
@@ -543,11 +541,9 @@ mod tests {
         ssx3_game_base::difftest::fakes::deleted_body
     );
 
-    static PREV_FILE_SIZE: AtomicUsize = AtomicUsize::new(0);
-
     fn composed_file_size(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_FILE_SIZE);
+            return fakes::fall_back(c);
         }
         let path = abi::arg(c, 0);
         let ra = c.g[RA][0];
@@ -614,19 +610,19 @@ mod tests {
             difftest::adopt_stale::<bolt_file::BoltSlot>(c, slot);
             difftest::adopt_stale::<bolt_file::BoltTotals>(c, COUNTERS);
         }
-        fakes::hook(0x0031_7f60, composed_file_size, &PREV_FILE_SIZE);
-        fakes::hook(0x0041_6404, fake_strchr, &PREV_STRCHR);
-        fakes::hook(0x0041_66f4, fake_strcpy, &PREV_STRCPY);
-        fakes::hook(0x003e_3208, fake_open, &PREV_OPEN);
-        fakes::hook(0x003e_34e8, fake_size, &PREV_SIZE);
-        fakes::hook(0x003e_32f8, fake_close, &PREV_CLOSE);
-        fakes::hook(0x0019_d578, fake_ensure, &PREV_ENSURE);
-        fakes::hook(0x0019_d738, fake_evict, &PREV_EVICT);
-        fakes::hook(0x0031_7e30, fake_allocate, &PREV_ALLOCATE);
-        fakes::hook(0x003e_5700, fake_mutex_lock, &PREV_MUTEX_LOCK);
-        fakes::hook(0x003e_5760, fake_mutex_unlock, &PREV_MUTEX_UNLOCK);
-        fakes::hook(0x003d_f748, fake_async_load, &PREV_ASYNC_LOAD);
-        fakes::hook(0x003e_1bb8, fake_sync_load, &PREV_SYNC_LOAD);
+        fakes::hook(0x0031_7f60, composed_file_size);
+        fakes::hook(0x0041_6404, fake_strchr);
+        fakes::hook(0x0041_66f4, fake_strcpy);
+        fakes::hook(0x003e_3208, fake_open);
+        fakes::hook(0x003e_34e8, fake_size);
+        fakes::hook(0x003e_32f8, fake_close);
+        fakes::hook(0x0019_d578, fake_ensure);
+        fakes::hook(0x0019_d738, fake_evict);
+        fakes::hook(0x0031_7e30, fake_allocate);
+        fakes::hook(0x003e_5700, fake_mutex_lock);
+        fakes::hook(0x003e_5760, fake_mutex_unlock);
+        fakes::hook(0x003d_f748, fake_async_load);
+        fakes::hook(0x003e_1bb8, fake_sync_load);
     }
 
     fn run(c: &mut Cpu, body: GuestFn, returns_value: bool) {
@@ -733,10 +729,9 @@ mod tests {
 
     macro_rules! fake_movie_callee {
         ($fake:ident, $previous:ident, $target:expr, $generated:path) => {
-            static $previous: AtomicUsize = AtomicUsize::new(0);
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back(c, &$previous);
+                    return fakes::fall_back(c);
                 }
                 movie_callback(c, $target);
             }
@@ -768,11 +763,9 @@ mod tests {
         ssx3_game_base::difftest::fakes::deleted_body
     );
 
-    static PREV_AUDIO_PITCH: AtomicUsize = AtomicUsize::new(0);
-
     fn composed_audio_pitch(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_AUDIO_PITCH);
+            return fakes::fall_back(c);
         }
         ssx3_game_base::difftest::fakes::deleted_body(c);
     }
@@ -809,11 +802,11 @@ mod tests {
         if seed >= 64 {
             c.bus.write32(UNWIND_AT, (seed - 64) / 8);
         }
-        fakes::hook(0x003b_58a0, fake_sound_lock, &PREV_SOUND_LOCK);
-        fakes::hook(0x003b_58d8, fake_sound_unlock, &PREV_SOUND_UNLOCK);
-        fakes::hook(0x003b_7fb8, fake_pitch, &PREV_PITCH);
-        fakes::hook(0x003e_4e98, fake_ticks, &PREV_TICKS);
-        fakes::hook(0x003a_ee98, composed_audio_pitch, &PREV_AUDIO_PITCH);
+        fakes::hook(0x003b_58a0, fake_sound_lock);
+        fakes::hook(0x003b_58d8, fake_sound_unlock);
+        fakes::hook(0x003b_7fb8, fake_pitch);
+        fakes::hook(0x003e_4e98, fake_ticks);
+        fakes::hook(0x003a_ee98, composed_audio_pitch);
     }
 
     fn new_set_rate(c: &mut Cpu) {

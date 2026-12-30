@@ -38,11 +38,11 @@ const NO_ARGS: [u32; 0] = [];
 
 /// `Math_Atan(f12)` (the result in `f0`).
 const MATH_ATAN: u32 = 0x0031_c228;
-/// `Rider_ResetBoostMeter(rider, mode)`.
-const RESET_BOOST_METER: u32 = 0x0012_0d58;
 /// `Rider_dtor(rider, flags)`.
+#[cfg(test)]
 const RIDER_DTOR: u32 = 0x0011_b978;
 /// `__builtin_delete(ptr)`.
+#[cfg(test)]
 const BUILTIN_DELETE: u32 = 0x0031_7e50;
 
 // --- Rider_GetHeading and Rider_SetBoostMode. --------------------------------------------------
@@ -85,7 +85,7 @@ pub fn rider_get_heading(c: &mut Cpu, rider: u32) -> R<FpuF32> {
 /// resets the boost meter (the mode stays in `a1`).
 pub fn rider_set_boost_mode(c: &mut Cpu, rider: u32, mode: u32) -> R<()> {
     with_rider(c, rider, |r| r.boost_mode = mode as i32);
-    gcall(c, RESET_BOOST_METER, [rider, mode])?;
+    crate::rider_accessors::call_reset_boost_meter(c, rider)?;
     Ok(())
 }
 
@@ -173,10 +173,10 @@ fn state_dtor(c: &mut Cpu, this: u32, flags: u32, l: &DtorLayout) -> R<()> {
     }
     if flags & 2 != 0 {
         let rider = rd32(c, this.wrapping_add(l.rider_ptr));
-        gcall(c, RIDER_DTOR, [rider, 0])?;
+        crate::rider_25::call_rider_dtor(c, rider, 0)?;
     }
     if flags & 1 != 0 {
-        gcall(c, BUILTIN_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -323,7 +323,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::hold_live;
     use ssx3_ee_rt::cpu::sx;
 
@@ -374,7 +374,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     record($addr);
                     $body
@@ -384,7 +384,7 @@ mod tests {
             // Hook the fakes into the override slots (once per process) and open the gate for
             // this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

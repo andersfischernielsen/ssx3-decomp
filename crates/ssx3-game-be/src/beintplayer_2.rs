@@ -723,6 +723,89 @@ fn a_be_char_int_get_overall_rating(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// BECharInt_SetAllAttribs called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_be_char_int_set_all_attribs(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00148aa8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_be_char_int_set_all_attribs)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            ssx3_ee_rt::cpu::sx(x2),
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let this = ssx3_ee_rt::cpu::sx(x0);
+        let rider = ssx3_ee_rt::cpu::sx(x1);
+        let value = ssx3_ee_rt::cpu::sx(x2);
+        let r = be_char_int_set_all_attribs(c, this, rider, value);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// BENewPlayerInt_GetDifficulty called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_be_new_player_int_get_difficulty(
+    c: &mut Cpu,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00147cb8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_be_new_player_int_get_difficulty)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [0, x1]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [0, ssx3_ee_rt::cpu::sx(x1), 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let which = ssx3_ee_rt::cpu::sx(x1);
+        let r = be_new_player_int_get_difficulty(c, which);
+        done_u32(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0014_7908,
@@ -851,7 +934,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -956,7 +1039,7 @@ mod tests {
 
     fn fake_profile(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_profile));
+            return fall_back(c);
         }
         if check_unwind(c) {
             return;
@@ -967,7 +1050,7 @@ mod tests {
 
     fn fake_character(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_character));
+            return fall_back(c);
         }
         if check_unwind(c) {
             return;
@@ -978,7 +1061,7 @@ mod tests {
 
     fn fake_slot(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_slot));
+            return fall_back(c);
         }
         if check_unwind(c) {
             return;
@@ -989,7 +1072,7 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_delete));
+            return fall_back(c);
         }
         if check_unwind(c) {
             return;
@@ -1006,7 +1089,7 @@ mod tests {
         ($name:ident, $value:expr, $gen:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 if check_unwind(c) {
                     return;
@@ -1057,7 +1140,7 @@ mod tests {
         ($name:ident, $slot:expr, $gen:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 if check_unwind(c) {
                     return;
@@ -1106,24 +1189,24 @@ mod tests {
     );
 
     fn arm() {
-        hook(0x0014_a0e0, fake_profile, prev_cell(fake_profile));
-        hook(0x0014_a080, fake_character, prev_cell(fake_character));
-        hook(0x0014_7798, fake_slot, prev_cell(fake_slot));
-        hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
-        hook(0x0014_83a0, fake_set_attrib0, prev_cell(fake_set_attrib0));
-        hook(0x0014_8470, fake_set_attrib1, prev_cell(fake_set_attrib1));
-        hook(0x0014_8540, fake_set_attrib2, prev_cell(fake_set_attrib2));
-        hook(0x0014_8610, fake_set_attrib3, prev_cell(fake_set_attrib3));
-        hook(0x0014_86e0, fake_set_attrib4, prev_cell(fake_set_attrib4));
-        hook(0x0014_87b0, fake_set_attrib5, prev_cell(fake_set_attrib5));
-        hook(0x0014_8880, fake_set_attrib6, prev_cell(fake_set_attrib6));
-        hook(0x0014_84e0, fake_get_attrib1, prev_cell(fake_get_attrib1));
-        hook(0x0014_8680, fake_get_attrib3, prev_cell(fake_get_attrib3));
-        hook(0x0014_8410, fake_get_attrib0, prev_cell(fake_get_attrib0));
-        hook(0x0014_8750, fake_get_attrib4, prev_cell(fake_get_attrib4));
-        hook(0x0014_8820, fake_get_attrib5, prev_cell(fake_get_attrib5));
-        hook(0x0014_88f0, fake_get_attrib6, prev_cell(fake_get_attrib6));
-        hook(0x0014_85b0, fake_get_attrib2, prev_cell(fake_get_attrib2));
+        hook(0x0014_a0e0, fake_profile);
+        hook(0x0014_a080, fake_character);
+        hook(0x0014_7798, fake_slot);
+        hook(0x0031_7e50, fake_delete);
+        hook(0x0014_83a0, fake_set_attrib0);
+        hook(0x0014_8470, fake_set_attrib1);
+        hook(0x0014_8540, fake_set_attrib2);
+        hook(0x0014_8610, fake_set_attrib3);
+        hook(0x0014_86e0, fake_set_attrib4);
+        hook(0x0014_87b0, fake_set_attrib5);
+        hook(0x0014_8880, fake_set_attrib6);
+        hook(0x0014_84e0, fake_get_attrib1);
+        hook(0x0014_8680, fake_get_attrib3);
+        hook(0x0014_8410, fake_get_attrib0);
+        hook(0x0014_8750, fake_get_attrib4);
+        hook(0x0014_8820, fake_get_attrib5);
+        hook(0x0014_88f0, fake_get_attrib6);
+        hook(0x0014_85b0, fake_get_attrib2);
     }
 
     macro_rules! pair_v0 {

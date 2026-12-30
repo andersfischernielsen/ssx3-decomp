@@ -24,7 +24,7 @@
 //! and the other FPU register leftovers. Kernel services: none.
 
 use crate::abi::{arg64, ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -35,10 +35,6 @@ type R<T> = Result<T, Unwound>;
 
 const PAGE_CTOR: u32 = 0x002c_aa58;
 const PAGE_ADD_ITEM: u32 = 0x002c_bcc8;
-const LABEL_ITEM_CTOR: u32 = 0x002c_d2a0;
-const SPACER_ITEM_CTOR: u32 = 0x002c_d350;
-const INT_ITEM_CTOR: u32 = 0x002c_d8f8;
-const FLOAT_ITEM_CTOR: u32 = 0x002c_dce8;
 
 // --- Guest data and constants. -----------------------------------------------------------------
 
@@ -167,7 +163,7 @@ fn item_at(me: u32, off: u32) -> u32 {
 /// `cIntMenuItem(item, index, &gp[var], min, max, name)`.
 fn int_item(c: &mut Cpu, item: u32, index: u32, var: u32, min: u32, max: u32, name: u32) -> R<()> {
     let var = (c.g[GP][0] as u32).wrapping_add(var);
-    gcall(c, INT_ITEM_CTOR, [item, index, var, min, max, name])?;
+    ssx3_game_util::menu::call_int_item_ctor_3(c, item, index, var, min, max, name)?;
     Ok(())
 }
 
@@ -184,7 +180,7 @@ fn float_item(
     c.f[12] = min;
     c.f[13] = max;
     let var = (c.g[GP][0] as u32).wrapping_add(var);
-    gcall(c, FLOAT_ITEM_CTOR, [item, index, var, name])?;
+    ssx3_game_util::menu::call_float_item_ctor_2(c, item, index, var, name, c.f[12], c.f[13])?;
     Ok(())
 }
 
@@ -220,8 +216,8 @@ pub fn detail_system_menu_ctor(c: &mut Cpu, this: u64) -> R<u64> {
 
     call_full(c, PAGE_CTOR, [this, 0, 0, 0, 0, 0, 0, 0])?;
     c.sw(me.wrapping_add(DETAIL_VTABLE), DETAIL_VTABLE_VALUE as u64);
-    gcall(c, LABEL_ITEM_CTOR, [title, DETAIL_TITLE_TEXT])?;
-    gcall(c, SPACER_ITEM_CTOR, [space, SPACER_HEIGHT])?;
+    ssx3_game_util::menu::call_label_item_ctor(c, title, DETAIL_TITLE_TEXT)?;
+    ssx3_game_util::menu::call_spacer_item_ctor(c, space, SPACER_HEIGHT)?;
 
     int_item(c, enable, 0, DETAIL_VAR_ENABLE, 0, 1, DETAIL_NAME_ENABLE)?;
     float_item(
@@ -347,8 +343,8 @@ pub fn shell_renderer_menu_ctor(c: &mut Cpu, this: u64) -> R<u64> {
 
     call_full(c, PAGE_CTOR, [this, 0, 0, 0, 0, 0, 0, 0])?;
     c.sw(me.wrapping_add(SHELL_VTABLE), SHELL_VTABLE_VALUE as u64);
-    gcall(c, LABEL_ITEM_CTOR, [title, SHELL_TITLE_TEXT])?;
-    gcall(c, SPACER_ITEM_CTOR, [space, SPACER_HEIGHT])?;
+    ssx3_game_util::menu::call_label_item_ctor(c, title, SHELL_TITLE_TEXT)?;
+    ssx3_game_util::menu::call_spacer_item_ctor(c, space, SPACER_HEIGHT)?;
 
     int_item(c, enable, 0, SHELL_VAR_ENABLE, 0, 1, SHELL_NAME_ENABLE)?;
     int_item(
@@ -520,7 +516,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
@@ -596,7 +592,7 @@ mod tests {
 
     fn fake_page_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_page_ctor));
+            return fall_back(c);
         }
         let n = next_call(c);
         record(c, n, &[(REC_A0, c.g[A0][0])]);
@@ -608,7 +604,7 @@ mod tests {
 
     fn fake_label_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_label_ctor));
+            return fall_back(c);
         }
         let n = next_call(c);
         record(c, n, &[(REC_A0, c.g[A0][0]), (REC_A1, c.g[A1][0])]);
@@ -620,7 +616,7 @@ mod tests {
 
     fn fake_spacer_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_spacer_ctor));
+            return fall_back(c);
         }
         let n = next_call(c);
         record(c, n, &[(REC_A0, c.g[A0][0]), (REC_A1, c.g[A1][0])]);
@@ -632,7 +628,7 @@ mod tests {
 
     fn fake_int_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_int_ctor));
+            return fall_back(c);
         }
         let n = next_call(c);
         record(
@@ -655,7 +651,7 @@ mod tests {
 
     fn fake_float_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_float_ctor));
+            return fall_back(c);
         }
         let n = next_call(c);
         record(
@@ -678,7 +674,7 @@ mod tests {
 
     fn fake_add_item(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_add_item));
+            return fall_back(c);
         }
         let n = next_call(c);
         record(
@@ -699,12 +695,12 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x002c_aa58, fake_page_ctor, prev_cell(fake_page_ctor));
-            hook(0x002c_d2a0, fake_label_ctor, prev_cell(fake_label_ctor));
-            hook(0x002c_d350, fake_spacer_ctor, prev_cell(fake_spacer_ctor));
-            hook(0x002c_d8f8, fake_int_ctor, prev_cell(fake_int_ctor));
-            hook(0x002c_dce8, fake_float_ctor, prev_cell(fake_float_ctor));
-            hook(0x002c_bcc8, fake_add_item, prev_cell(fake_add_item));
+            hook(0x002c_aa58, fake_page_ctor);
+            hook(0x002c_d2a0, fake_label_ctor);
+            hook(0x002c_d350, fake_spacer_ctor);
+            hook(0x002c_d8f8, fake_int_ctor);
+            hook(0x002c_dce8, fake_float_ctor);
+            hook(0x002c_bcc8, fake_add_item);
         });
         c.bus.write32(GATE, MAGIC);
     }

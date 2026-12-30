@@ -78,19 +78,8 @@ const ENOMEM: u64 = 12;
 /// Bit 16 of cop0 Status: interrupts enabled (`EIE`).
 const EIE: u32 = 0x1_0000;
 
-/// Guest functions called by address.
-const MALLOC_LOCK: u32 = 0x0041_8ca8;
-const MALLOC_UNLOCK: u32 = 0x0041_8d08;
-const MALLOC_R: u32 = 0x0041_dbf8;
-const FREE_R: u32 = 0x0041_e340;
-const EXTEND_TOP: u32 = 0x0041_d990;
-const MALLOC_TRIM: u32 = 0x0041_e638;
-const SBRK_R: u32 = 0x0041_fd70;
-const SBRK: u32 = 0x0042_44a0;
 const END_OF_HEAP: u32 = 0x0042_3d80;
 const GETREENT: u32 = 0x0041_5fb8;
-const MEMSET: u32 = 0x0041_6210;
-const MEMCPY: u32 = 0x0041_605c;
 const UDIVDI3: u32 = 0x0041_1538;
 const MULDI3: u32 = 0x0041_14d0;
 
@@ -242,8 +231,8 @@ fn mark_next_in_use(c: &mut Cpu, victim: u64, size: u64) {
 }
 
 /// `MALLOC_UNLOCK; return chunk2mem(victim)`.
-fn finish(c: &mut Cpu, reent: u32, victim: u64) -> R<u32> {
-    gcall(c, MALLOC_UNLOCK, [reent])?;
+fn finish(c: &mut Cpu, _reent: u32, victim: u64) -> R<u32> {
+    crate::fs::call_malloc_unlock(c)?;
     Ok(addu(victim, MEM as u64) as u32)
 }
 
@@ -288,7 +277,7 @@ pub fn malloc_r(c: &mut Cpu, reent: u32, bytes: u32) -> R<u32> {
     } else {
         padded & !ALIGN_MASK
     };
-    gcall(c, MALLOC_LOCK, [reent])?;
+    crate::fs::call_malloc_lock(c)?;
     let av = AV as u64;
 
     // The request's own bin.
@@ -461,13 +450,13 @@ pub fn malloc_r(c: &mut Cpu, reent: u32, bytes: u32) -> R<u32> {
     let top = lw(c, av, FD);
     let mut short = (lw(c, top, SIZE) & SIZE_MASK) < nb;
     if short || spare < MINSIZE as i64 {
-        gcall(c, EXTEND_TOP, [reent, nb as u32])?;
+        call_malloc_extend_top(c, reent, nb as u32)?;
         let top = lw(c, av, FD);
         spare = remainder(lw(c, top, SIZE) & SIZE_MASK, nb);
         let top = lw(c, av, FD);
         short = (lw(c, top, SIZE) & SIZE_MASK) < nb;
         if short || spare < MINSIZE as i64 {
-            gcall(c, MALLOC_UNLOCK, [reent])?;
+            crate::fs::call_malloc_unlock(c)?;
             return Ok(0);
         }
     }
@@ -496,7 +485,7 @@ pub fn free_r(c: &mut Cpu, reent: u32, mem: u32) -> R<()> {
     if mem == 0 {
         return Ok(());
     }
-    gcall(c, MALLOC_LOCK, [reent])?;
+    crate::fs::call_malloc_lock(c)?;
     let av = AV as u64;
     let lr = addu(av, BIN_STRIDE);
     let mem = sx(mem);
@@ -521,9 +510,9 @@ pub fn free_r(c: &mut Cpu, reent: u32, mem: u32) -> R<()> {
         sw(c, av, FD, p);
         if trim {
             let pad = c.lw(TOP_PAD) as u32;
-            gcall(c, MALLOC_TRIM, [reent, pad])?;
+            call_malloc_trim(c, reent, pad)?;
         }
-        gcall(c, MALLOC_UNLOCK, [reent])?;
+        crate::fs::call_malloc_unlock(c)?;
         return Ok(());
     }
     // Clear the next chunk's PREV_INUSE and consolidate backward.
@@ -561,7 +550,7 @@ pub fn free_r(c: &mut Cpu, reent: u32, mem: u32) -> R<()> {
     if !islr {
         frontlink(c, p, sz);
     }
-    gcall(c, MALLOC_UNLOCK, [reent])?;
+    crate::fs::call_malloc_unlock(c)?;
     Ok(())
 }
 
@@ -611,9 +600,9 @@ fn split(c: &mut Cpu, reent: u32, newp: u64, newsize: u64, nb: u64) -> R<u32> {
         sw(c, rest, SIZE, spare | PREV_INUSE);
         let after_head = lw(c, after, SIZE) | PREV_INUSE;
         sw(c, after, SIZE, after_head);
-        gcall(c, FREE_R, [reent, addu(rest, MEM as u64) as u32])?;
+        call_free_r(c, reent, addu(rest, MEM as u64) as u32)?;
     }
-    gcall(c, MALLOC_UNLOCK, [reent])?;
+    crate::fs::call_malloc_unlock(c)?;
     Ok(addu(newp, MEM as u64) as u32)
 }
 
@@ -632,7 +621,7 @@ fn move_contents(c: &mut Cpu, dst: u64, src: u64, oldsize: u64) -> R<()> {
     if nbytes <= 9 * 4 {
         copy_words(c, dst, src, nbytes);
     } else {
-        gcall(c, MEMCPY, [dst as u32, src as u32, nbytes as u32])?;
+        ssx3_game_lib::memory::call_memcpy_a(c, dst as u32, src as u32, nbytes as u32)?;
     }
     Ok(())
 }
@@ -649,11 +638,11 @@ fn move_contents(c: &mut Cpu, dst: u64, src: u64, oldsize: u64) -> R<()> {
 /// when malloc fails (the old block is left alone).
 pub fn realloc_r(c: &mut Cpu, reent: u32, oldmem: u32, bytes: u32) -> R<u32> {
     if oldmem == 0 {
-        return gcall(c, MALLOC_R, [reent, bytes]);
+        return call_malloc_r(c, reent, bytes);
     }
     let oldmem = sx(oldmem);
     let oldp = subu(oldmem, MEM as u64);
-    gcall(c, MALLOC_LOCK, [reent])?;
+    crate::fs::call_malloc_lock(c)?;
     let oldsize = lw(c, oldp, SIZE) & SIZE_MASK;
     let padded = addu(bytes as u64, REQUEST_PAD);
     let nb = if padded < MINSIZE + ALIGN_MASK {
@@ -678,7 +667,14 @@ pub fn realloc_r(c: &mut Cpu, reent: u32, oldmem: u32, bytes: u32) -> R<u32> {
 
 /// The grow phases: forward into the top or a free next chunk, then backward into a free
 /// previous chunk. `None` when nothing next to the chunk helps (go and malloc).
-fn grow(c: &mut Cpu, reent: u32, oldmem: u64, oldp: u64, oldsize: u64, nb: u64) -> R<Option<Step>> {
+fn grow(
+    c: &mut Cpu,
+    _reent: u32,
+    oldmem: u64,
+    oldp: u64,
+    oldsize: u64,
+    nb: u64,
+) -> R<Option<Step>> {
     let av = AV as u64;
     let mut next = addu(oldp, oldsize);
     let mut nextsize = 0;
@@ -707,7 +703,7 @@ fn grow(c: &mut Cpu, reent: u32, oldmem: u64, oldp: u64, oldsize: u64, nb: u64) 
             sw(c, av, FD, new_top);
             sw(c, new_top, SIZE, subu(newsize, nb) | PREV_INUSE);
             set_head_size(c, oldp, nb);
-            gcall(c, MALLOC_UNLOCK, [reent])?;
+            crate::fs::call_malloc_unlock(c)?;
             return Ok(Some(Step::Done(addu(oldp, MEM as u64) as u32)));
         }
     }
@@ -740,7 +736,7 @@ fn grow(c: &mut Cpu, reent: u32, oldmem: u64, oldp: u64, oldsize: u64, nb: u64) 
             sw(c, av, FD, new_top);
             sw(c, new_top, SIZE, subu(newsize, nb) | PREV_INUSE);
             set_head_size(c, prev, nb);
-            gcall(c, MALLOC_UNLOCK, [reent])?;
+            crate::fs::call_malloc_unlock(c)?;
             return Ok(Some(Step::Done(newmem as u32)));
         }
     }
@@ -764,9 +760,9 @@ fn malloc_copy(
     oldsize: u64,
     bytes: u32,
 ) -> R<Step> {
-    let newmem = sx(gcall(c, MALLOC_R, [reent, bytes])?);
+    let newmem = sx(call_malloc_r(c, reent, bytes)?);
     if newmem == 0 {
-        gcall(c, MALLOC_UNLOCK, [reent])?;
+        crate::fs::call_malloc_unlock(c)?;
         return Ok(Step::Done(0));
     }
     let old_head = lw(c, oldp, SIZE);
@@ -777,8 +773,8 @@ fn malloc_copy(
         return Ok(Step::Split(oldp, addu(oldsize, size)));
     }
     move_contents(c, newmem, oldmem, oldsize)?;
-    gcall(c, FREE_R, [reent, oldmem as u32])?;
-    gcall(c, MALLOC_UNLOCK, [reent])?;
+    call_free_r(c, reent, oldmem as u32)?;
+    crate::fs::call_malloc_unlock(c)?;
     Ok(Step::Done(newmem as u32))
 }
 
@@ -797,7 +793,7 @@ fn a_realloc_r(c: &mut Cpu) {
 /// allocation fails.
 pub fn calloc_r(c: &mut Cpu, reent: u32, n: u32, size: u32) -> R<u32> {
     let bytes = n.wrapping_mul(size);
-    let mem = gcall(c, MALLOC_R, [reent, bytes])?;
+    let mem = call_malloc_r(c, reent, bytes)?;
     if mem == 0 {
         return Ok(0);
     }
@@ -805,7 +801,7 @@ pub fn calloc_r(c: &mut Cpu, reent: u32, n: u32, size: u32) -> R<u32> {
     let csz = lw(c, mem64, 0u32.wrapping_sub(4)) & SIZE_MASK;
     let clear = subu(csz, 4);
     if clear >= 0x25 {
-        gcall(c, MEMSET, [mem, 0, clear as u32])?;
+        ssx3_game_libc::mem::call_memset(c, mem, 0, clear as u32)?;
     } else {
         let pairs = [0x14u64, 0x1c, 0x24]
             .iter()
@@ -829,12 +825,12 @@ fn a_calloc_r(c: &mut Cpu) {
 
 /// `void *malloc(size_t n)` (0x4188c0): lock the global heap, `_malloc_r`, unlock.
 pub fn malloc(c: &mut Cpu, n: u32) -> R<u32> {
+    let _reent = c.lw(IMPURE_PTR) as u32;
+    crate::fs::call_malloc_lock(c)?;
     let reent = c.lw(IMPURE_PTR) as u32;
-    gcall(c, MALLOC_LOCK, [reent])?;
-    let reent = c.lw(IMPURE_PTR) as u32;
-    let mem = gcall(c, MALLOC_R, [reent, n])?;
-    let reent = c.lw(IMPURE_PTR) as u32;
-    gcall(c, MALLOC_UNLOCK, [reent])?;
+    let mem = call_malloc_r(c, reent, n)?;
+    let _reent = c.lw(IMPURE_PTR) as u32;
+    crate::fs::call_malloc_unlock(c)?;
     Ok(mem)
 }
 
@@ -846,12 +842,12 @@ fn a_malloc(c: &mut Cpu) {
 
 /// `void free(void *p)` (0x418910): lock the global heap, `_free_r`, unlock.
 pub fn free(c: &mut Cpu, p: u32) -> R<()> {
+    let _reent = c.lw(IMPURE_PTR) as u32;
+    crate::fs::call_malloc_lock(c)?;
     let reent = c.lw(IMPURE_PTR) as u32;
-    gcall(c, MALLOC_LOCK, [reent])?;
-    let reent = c.lw(IMPURE_PTR) as u32;
-    gcall(c, FREE_R, [reent, p])?;
-    let reent = c.lw(IMPURE_PTR) as u32;
-    gcall(c, MALLOC_UNLOCK, [reent])?;
+    call_free_r(c, reent, p)?;
+    let _reent = c.lw(IMPURE_PTR) as u32;
+    crate::fs::call_malloc_unlock(c)?;
     Ok(())
 }
 
@@ -883,7 +879,7 @@ pub fn malloc_extend_top(c: &mut Cpu, reent: u32, nb: u32) -> R<()> {
         let rounded = ((sbrk_size as u32 as u64) + 0xfff) & 0xffff_ffff_ffff_f000;
         sbrk_size = sx(rounded as u32);
     }
-    let brk = sx(gcall(c, SBRK_R, [reent, sbrk_size as u32])?);
+    let brk = sx(call_sbrk_r(c, reent, sbrk_size as u32)?);
     if brk == none {
         return Ok(());
     }
@@ -913,7 +909,7 @@ pub fn malloc_extend_top(c: &mut Cpu, reent: u32, nb: u32) -> R<()> {
         };
         let page_gap = 0x1000u64.wrapping_sub(addu(brk, sbrk_size) & 0xfff);
         let correction = addu(correction, sx(page_gap as u32));
-        let new_brk = sx(gcall(c, SBRK_R, [reent, correction as u32])?);
+        let new_brk = sx(call_sbrk_r(c, reent, correction as u32)?);
         if new_brk == none {
             return Ok(());
         }
@@ -937,7 +933,7 @@ pub fn malloc_extend_top(c: &mut Cpu, reent: u32, nb: u32) -> R<()> {
             sw(c, fence, 8, 5);
             sw(c, fence, 4, 5);
             if kept >= MINSIZE {
-                gcall(c, FREE_R, [reent, addu(old_top, MEM as u64) as u32])?;
+                call_free_r(c, reent, addu(old_top, MEM as u64) as u32)?;
             }
         }
     }
@@ -962,7 +958,7 @@ fn a_malloc_extend_top(c: &mut Cpu) {
 /// `int malloc_trim(struct _reent *r, size_t pad)` (0x41e638): give the free top memory
 /// beyond `pad` back to the system, in whole pages. Returns 1 when memory was released.
 pub fn malloc_trim(c: &mut Cpu, reent: u32, pad: u32) -> R<u32> {
-    gcall(c, MALLOC_LOCK, [reent])?;
+    crate::fs::call_malloc_lock(c)?;
     let av = AV as u64;
     let top = lw(c, av, FD);
     let top_size = (lw(c, top, SIZE) & SIZE_MASK) & 0xffff_ffff;
@@ -970,33 +966,29 @@ pub fn malloc_trim(c: &mut Cpu, reent: u32, pad: u32) -> R<u32> {
     let pages = call64(c, UDIVDI3, excess.wrapping_add(0xfef), 0x1000)?;
     let extra = call64(c, MULDI3, pages.wrapping_sub(1), 0x1000)?;
     if (extra as i64) < 4096 {
-        gcall(c, MALLOC_UNLOCK, [reent])?;
+        crate::fs::call_malloc_unlock(c)?;
         return Ok(0);
     }
     // Make sure the break is at the end of the top.
-    let cur = sx(gcall(c, SBRK_R, [reent, 0])?);
+    let cur = sx(call_sbrk_r(c, reent, 0)?);
     let top_end = addu(lw(c, av, FD), sx(top_size as u32));
     if cur != top_end {
-        gcall(c, MALLOC_UNLOCK, [reent])?;
+        crate::fs::call_malloc_unlock(c)?;
         return Ok(0);
     }
     let released = sx(extra as u32);
-    let back = sx(gcall(
-        c,
-        SBRK_R,
-        [reent, 0u32.wrapping_sub(released as u32)],
-    )?);
+    let back = sx(call_sbrk_r(c, reent, 0u32.wrapping_sub(released as u32))?);
     if back != u64::MAX {
         let head = sx((top_size.wrapping_sub(extra) | PREV_INUSE) as u32);
         let top = lw(c, av, FD);
         sw(c, top, SIZE, head);
         let sbrked = c.lw(SBRKED_MEM);
         c.sw(SBRKED_MEM, subu(sbrked, released));
-        gcall(c, MALLOC_UNLOCK, [reent])?;
+        crate::fs::call_malloc_unlock(c)?;
         return Ok(1);
     }
     // The break would not move back: record where it is.
-    let cur = sx(gcall(c, SBRK_R, [reent, 0])?);
+    let cur = sx(call_sbrk_r(c, reent, 0)?);
     let top = lw(c, av, FD);
     let size = subu(cur, top);
     if (size as i64) >= MINSIZE as i64 {
@@ -1005,7 +997,7 @@ pub fn malloc_trim(c: &mut Cpu, reent: u32, pad: u32) -> R<u32> {
         c.sw(SBRKED_MEM, subu(cur, base));
         sw(c, top, SIZE, head);
     }
-    gcall(c, MALLOC_UNLOCK, [reent])?;
+    crate::fs::call_malloc_unlock(c)?;
     Ok(0)
 }
 
@@ -1045,7 +1037,7 @@ fn a_bfree(c: &mut Cpu) {
 /// a failure copies the global `errno` into `r`.
 pub fn sbrk_r(c: &mut Cpu, reent: u32, incr: u32) -> R<u32> {
     c.sw(REENT_ERRNO, 0);
-    let v = gcall(c, SBRK, [incr])?;
+    let v = call_sbrk(c, incr)?;
     if v == u32::MAX {
         let errno = c.lw(REENT_ERRNO);
         if errno != 0 {
@@ -1094,6 +1086,344 @@ fn a_sbrk(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, register adapter, name).
+/// malloc called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_malloc(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x004188c0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_malloc)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = malloc(c, x0);
+        fin(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// free called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_free(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00418910;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_free)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = free(c, x0);
+        fin0(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// malloc_extend_top called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_malloc_extend_top(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0041d990;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_malloc_extend_top)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = malloc_extend_top(c, x0, x1);
+        fin0(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// _malloc_r called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_malloc_r(c: &mut Cpu, x0: u32, x1: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0041dbf8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_malloc_r)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = malloc_r(c, x0, x1);
+        fin(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// _free_r called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_free_r(c: &mut Cpu, x0: u32, x1: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0041e340;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_free_r)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = free_r(c, x0, x1);
+        fin0(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// malloc_trim called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_malloc_trim(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0041e638;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_malloc_trim)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = malloc_trim(c, x0, x1);
+        fin(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// _sbrk_r called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_sbrk_r(c: &mut Cpu, x0: u32, x1: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0041fd70;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_sbrk_r)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = sbrk_r(c, x0, x1);
+        fin(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// _Bfree called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_bfree(c: &mut Cpu, x0: u32, x1: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x004205b8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_bfree)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        bfree(c, x0, x1);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// _realloc_r called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_realloc_r(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00421f20;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_realloc_r)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = realloc_r(c, x0, x1, x2);
+        fin(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// _calloc_r called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_calloc_r(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x004224a0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_calloc_r)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = calloc_r(c, x0, x1, x2);
+        fin(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// _sbrk called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_sbrk(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x004244a0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_sbrk)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = sbrk(c, x0);
+        fin(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0041_dbf8, a_malloc_r, "_malloc_r"),
     (0x0042_1f20, a_realloc_r, "_realloc_r"),
@@ -1111,9 +1441,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{
-        boundary_mapped, fake, fall_back, hook, kernel_map, machine, prev_cell,
-    };
+    use crate::difftest::fakes::{boundary_mapped, fake, fall_back, hook, kernel_map, machine};
     use crate::difftest::{DATA, Rng};
 
     const GATE: u32 = DATA + 0x1f_0000;
@@ -1160,7 +1488,7 @@ mod tests {
         ($name:ident, $old:path, $target:expr, $post:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let ra = c.g[RA][0] as u32;
                 fake(c, $target, ra);
@@ -1177,13 +1505,13 @@ mod tests {
     gated!(f_sbrk_r, g::f_0041fd70__generated, 0x0041_fd70, post_sbrk_r);
 
     fn install() {
-        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 3] = [
-            (0x0041_d990, f_extend, prev_cell(f_extend)),
-            (0x0042_44a0, f_sbrk, prev_cell(f_sbrk)),
-            (0x0041_fd70, f_sbrk_r, prev_cell(f_sbrk_r)),
+        let slots: [(u32, fn(&mut Cpu)); 3] = [
+            (0x0041_d990, f_extend),
+            (0x0042_44a0, f_sbrk),
+            (0x0041_fd70, f_sbrk_r),
         ];
-        for (slot, f, prev) in slots {
-            hook(slot, f, prev);
+        for (slot, f) in slots {
+            hook(slot, f);
         }
     }
 

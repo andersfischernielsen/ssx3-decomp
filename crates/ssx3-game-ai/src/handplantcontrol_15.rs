@@ -47,24 +47,6 @@ type V4 = [VuF32; 4];
 
 /// `Math_SinCos(&sin, &cos)` with the angle in `f12`.
 const SINCOS: u32 = 0x0031_be50;
-/// `Rider_BuildWorldMatrix(rider)`.
-const RIDER_BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
-/// `RiderHandplantState_UpdateVelocity(state)`.
-const UPDATE_VELOCITY: u32 = 0x0013_9548;
-/// `AirPredictor_Prime(ap, &pos, &vel, time)` (time in `f12`) and `AirPredictor_Update(ap, &pos,
-/// &vel, dt)` (dt in `f12`).
-const AP_START_LAUNCH: u32 = 0x0011_35b8;
-const AP_UPDATE: u32 = 0x0011_3648;
-/// `Rider_UpdateOrientation(rider, &a, &b, x, y)` (`f12`, `f13`).
-const RIDER_UPDATE_ORIENTATION: u32 = 0x0012_1aa0;
-/// `Avalanche_GetProximityInfo(&out, &position)`: the nearest distance at `out + 0x14`.
-const AVALANCHE_INFO: u32 = 0x002d_a1c0;
-/// `Player_dtor(this, 0)`, `Rider_dtor(rider, 0)`, `__builtin_delete(this)`.
-const PLAYER_DTOR: u32 = 0x0012_5eb8;
-const RIDER_DTOR: u32 = 0x0011_b978;
-const DELETE: u32 = 0x0031_7e50;
-/// `cGameComm_OnRaceStart(comm)`.
-const GAME_COMM_ON_RACE_START: u32 = 0x0025_8988;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -427,7 +409,7 @@ pub fn rider_handplant_state_update(c: &mut Cpu, hp: u32) -> R<()> {
         }
         if vel_zero {
             // The velocity step reads and fills the part through the pointer.
-            let moved = c.lend_whole(&[hp], |c| gcall(c, UPDATE_VELOCITY, [hp]))? != 0;
+            let moved = c.lend_whole(&[hp], |c| call_update_velocity(c, hp))? != 0;
             if moved {
                 let up = rdq(c, UP_VEC);
                 let up5 = vscale(up, VuF32(F_5_0));
@@ -440,7 +422,13 @@ pub fn rider_handplant_state_update(c: &mut Cpu, hp: u32) -> R<()> {
                 });
                 let ap = read_rider(c, rider, |x| x.air_predictor);
                 c.lend_at(&[hp + HP_LPOS, hp + HP_LVEL], |c| {
-                    gcall(c, AP_START_LAUNCH, [ap, hp + HP_LPOS, hp + HP_LVEL])
+                    crate::airpredictor::call_air_predictor_prime(
+                        c,
+                        ap,
+                        hp + HP_LPOS,
+                        hp + HP_LVEL,
+                        c.f[12],
+                    )
                 })?;
                 let mut i = 0u32;
                 loop {
@@ -450,7 +438,13 @@ pub fn rider_handplant_state_update(c: &mut Cpu, hp: u32) -> R<()> {
                     }
                     c.f[12] = lit(c, LIT_AP_DT_LAUNCH).0;
                     c.lend_at(&[hp + HP_LPOS, hp + HP_LVEL], |c| {
-                        gcall(c, AP_UPDATE, [ap, hp + HP_LPOS, hp + HP_LVEL])
+                        crate::airpredictor::call_air_predictor_update(
+                            c,
+                            ap,
+                            hp + HP_LPOS,
+                            hp + HP_LVEL,
+                            c.f[12],
+                        )
                     })?;
                     i += 1;
                 }
@@ -462,7 +456,13 @@ pub fn rider_handplant_state_update(c: &mut Cpu, hp: u32) -> R<()> {
                 c.f[12] = lit(c, LIT_AP_DT_STEP).0;
                 // The old body leaves the rider in `a3`.
                 c.lend_at(&[hp + HP_LPOS, hp + HP_LVEL], |c| {
-                    gcall(c, AP_UPDATE, [ap, hp + HP_LPOS, hp + HP_LVEL, rider])
+                    crate::airpredictor::call_air_predictor_update(
+                        c,
+                        ap,
+                        hp + HP_LPOS,
+                        hp + HP_LVEL,
+                        c.f[12],
+                    )
                 })?;
             } else {
                 let ap = read_rider(c, rider, |x| x.air_predictor);
@@ -477,17 +477,20 @@ pub fn rider_handplant_state_update(c: &mut Cpu, hp: u32) -> R<()> {
                     c.f[13] = (s * k).0;
                     // The landing normal and velocity are fields of the typed predictor.
                     c.peek_at(&[ap + AP_VEC20, ap + AP_VEC10], |c| {
-                        gcall(
+                        crate::rider_14::call_rider_update_orientation(
                             c,
-                            RIDER_UPDATE_ORIENTATION,
-                            [rider, ap + AP_VEC20, ap + AP_VEC10, rider],
+                            rider,
+                            ap + AP_VEC20,
+                            ap + AP_VEC10,
+                            c.f[12],
+                            c.f[13],
                         )
                     })?;
                 }
             }
         }
     }
-    gcall(c, RIDER_BUILD_WORLD_MATRIX, [rider])?;
+    crate::rider_orientation::call_rider_build_world_matrix(c, rider)?;
     Ok(())
 }
 
@@ -518,7 +521,11 @@ pub fn danger_man_get_rider_danger_level(c: &mut Cpu, man: u32, player: u32) -> 
             for (i, w) in p.into_iter().enumerate() {
                 wr32(c, buf + DANGER_POS + 4 * i as u32, w);
             }
-            gcall(c, AVALANCHE_INFO, [buf, buf + DANGER_POS])?;
+            ssx3_game_visualfx::avalanche_6::call_avalanche_get_proximity_info(
+                c,
+                buf,
+                buf + DANGER_POS,
+            )?;
             Ok(rdf(c, buf + AV_DISTANCE))
         })?;
         let near = lit(c, LIT_BAND_NEAR);
@@ -627,16 +634,16 @@ pub fn mission_rider_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
                 let d = c.lhu(rider_vt.wrapping_add(off)) as u32;
                 c.sh(copy.wrapping_add(off), d.wrapping_add(delta) as u64);
             }
-            gcall(c, PLAYER_DTOR, [this, 0])?;
+            crate::rider_27::call_player_dtor(c, this, 0)?;
             Ok(())
         });
     }
-    gcall(c, PLAYER_DTOR, [this, 0])?;
+    crate::rider_27::call_player_dtor(c, this, 0)?;
     if flags & 2 != 0 {
-        gcall(c, RIDER_DTOR, [rider, 0])?;
+        crate::rider_25::call_rider_dtor(c, rider, 0)?;
     }
     if flags & 1 != 0 {
-        gcall(c, DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -652,7 +659,7 @@ pub fn race_state_race_enter(c: &mut Cpu) -> R<()> {
     let gp = c.g[GP][0] as u32;
     let comm = rd32(c, gp.wrapping_sub(GP_GAME_COMM));
     if comm != 0 {
-        gcall(c, GAME_COMM_ON_RACE_START, [comm])?;
+        ssx3_game_dirtysock::gamecomm_4::call_c_game_comm_on_race_start(c, comm)?;
     }
     Ok(())
 }
@@ -785,6 +792,68 @@ fn a_reset_at_matrix(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// RiderHandplantState_UpdateVelocity called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_update_velocity(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00139548;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_update_velocity)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = rider_handplant_state_update_velocity(c, x0);
+        set_ret(c, v as u32);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// DangerMan_GetRiderDangerLevel called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_danger_level(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x001441b8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_danger_level)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = danger_man_get_rider_danger_level(c, x0, x1);
+        done(c, ra, r.map(Some));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0013_9548,
@@ -812,7 +881,7 @@ mod tests {
     /// The air predictor's word at this offset (the fixtures write it raw).
     const AP_STATE: u32 = 0xac;
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, elf_image, maybe_stale};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::vbase::VbPtr;
@@ -866,7 +935,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE_WORD) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
@@ -875,7 +944,7 @@ mod tests {
             // Hook the fakes into the override slots (once per process) and open the gate for
             // this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE_WORD, MAGIC);
             }
         };

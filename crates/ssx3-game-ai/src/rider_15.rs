@@ -18,7 +18,7 @@
 //! services: none.
 
 use crate::abi::arg;
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -29,21 +29,6 @@ use ssx3_game_base::vbase::vbase;
 type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ------------------------------------------------
-
-/// `void* EA_MemSet(void* dst, int value, unsigned size)`.
-const MEMSET: u32 = 0x003e_6448;
-/// `int Rider_GetSubState(Rider*)`.
-const GET_SUB_STATE: u32 = 0x0011_fee8;
-/// `int InputBinding_EvalBool(InputBinding*, int id)`.
-const EVAL_BOOL: u32 = 0x0032_0c48;
-/// `float InputBinding_EvalFloat(InputBinding*, int id)` (the result in `f0`).
-const EVAL_FLOAT: u32 = 0x0032_0bf0;
-/// `int Player_GetTrickButton(Player*)`.
-const GET_TRICK_BUTTON: u32 = 0x0012_76f0;
-/// `int Player_GetUberGrindButton(Player*)`.
-const GET_UBER_GRIND_BUTTON: u32 = 0x0012_7848;
-/// `int ReplayCache_Update(ReplayCache*, Input*)`: records or plays back the input.
-const REPLAY_CACHE_UPDATE: u32 = 0x0026_d178;
 
 // --- Guest struct offsets. ----------------------------------------------------------------------
 
@@ -77,13 +62,13 @@ fn put_field(c: &mut Cpu, at: u32, bits: u32, shift: u32, v: u32) {
 /// `InputBinding_EvalBool(player->binding, id)`.
 fn eval_bool(c: &mut Cpu, player: u32, id: u32) -> R<u32> {
     let binding = read_player_fields(c, player.wrapping_add(OWN_FIELDS), |p| p.input);
-    gcall(c, EVAL_BOOL, [binding, id])
+    ssx3_game_fe::menu_input_async_support::call_binding_bool_adapter(c, binding, id)
 }
 
 /// `InputBinding_EvalFloat(player->binding, id)`: the stick value (the callee's `f0`).
 fn eval_float(c: &mut Cpu, player: u32, id: u32) -> R<FpuF32> {
     let binding = read_player_fields(c, player.wrapping_add(OWN_FIELDS), |p| p.input);
-    gcall(c, EVAL_FLOAT, [binding, id])?;
+    ssx3_game_camera::camera::call_input_binding_eval_float(c, binding, id)?;
     Ok(FpuF32(c.f[0]))
 }
 
@@ -132,9 +117,9 @@ fn dead_zone(v: FpuF32) -> u32 {
 /// `(int)(value * 31)`) that the rider's current substate uses into it; the replay cache
 /// (`player+0xdf8`), if any, then records or plays back the record.
 pub fn player_get_control_input(c: &mut Cpu, player: u32, input: u32) -> R<()> {
-    gcall(c, MEMSET, [input, 0, 8])?;
+    ssx3_game_libc::mem::call_ea_mem_set(c, input, 0, 8)?;
     let rider = vbase(c, player.wrapping_add(P_RIDER));
-    let substate = gcall(c, GET_SUB_STATE, [rider])?;
+    let substate = crate::rider_accessors::call_get_sub_state(c, rider)?;
     let second = input.wrapping_add(4);
     match substate {
         0 => {
@@ -198,7 +183,7 @@ pub fn player_get_control_input(c: &mut Cpu, player: u32, input: u32) -> R<()> {
                 button(c, player, input, id, n)?;
             }
             // The held trick button (-1 for none) is the third byte of the record.
-            let trick = gcall(c, GET_TRICK_BUTTON, [player])?;
+            let trick = crate::rider_12::call_player_get_trick_button(c, player)?;
             c.sb(input.wrapping_add(2), trick as u64);
             stick(c, player, input, if five { 0xe } else { 0 }, 24)?;
             if !five {
@@ -216,7 +201,7 @@ pub fn player_get_control_input(c: &mut Cpu, player: u32, input: u32) -> R<()> {
             for (id, n) in [(0x2e, 12), (0x11, 13), (0x12, 14), (0x13, 15), (0x14, 16)] {
                 button(c, player, input, id, n)?;
             }
-            let uber = gcall(c, GET_UBER_GRIND_BUTTON, [player])?;
+            let uber = crate::rider_12::call_player_get_uber_grind_button(c, player)?;
             put_field(c, input, 0xff, 17, uber);
             stick(c, player, input, 0x17, 25)?;
             let v = eval_float(c, player, 0xd)?;
@@ -236,7 +221,7 @@ pub fn player_get_control_input(c: &mut Cpu, player: u32, input: u32) -> R<()> {
             for (id, n) in [(0x2e, 12), (0x13, 13), (0x14, 14)] {
                 button(c, player, input, id, n)?;
             }
-            let uber = gcall(c, GET_UBER_GRIND_BUTTON, [player])?;
+            let uber = crate::rider_12::call_player_get_uber_grind_button(c, player)?;
             put_field(c, input, 0xff, 15, uber);
             stick(c, player, input, 0x17, 23)?;
         }
@@ -246,7 +231,7 @@ pub fn player_get_control_input(c: &mut Cpu, player: u32, input: u32) -> R<()> {
     // Let the replay cache record or play back the input.
     let replay = read_player_fields(c, player.wrapping_add(OWN_FIELDS), |p| p.replay_cache);
     if replay != 0 {
-        gcall(c, REPLAY_CACHE_UPDATE, [replay, input])?;
+        ssx3_game_replay::playbackman::call_cache_update(c, replay, input)?;
     }
     Ok(())
 }
@@ -273,7 +258,7 @@ mod tests {
 
     const P_BINDING: u32 = 0xdf0;
     const P_REPLAY: u32 = 0xdf8;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, adopt_stale, elf_image};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::vbase::VbPtr;
@@ -321,7 +306,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     let v: u32 = $body;
                     $c.g[V0][0] = sx(v);
@@ -330,7 +315,7 @@ mod tests {
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

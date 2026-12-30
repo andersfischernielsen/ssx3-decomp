@@ -14,6 +14,7 @@ ssx3-core = { path = "../ssx3-core" }
 ssx3-game-base = { path = "../ssx3-game-base" }
 ssx3-game-sys = { path = "../ssx3-game-sys" }
 ssx3-game-path = { path = "../ssx3-game-path" }
+ssx3-game-libc = { path = "../ssx3-game-libc" }
 ssx3-game-misc = { path = "../ssx3-game-misc" }
 ssx3-game-seg = { path = "../ssx3-game-seg" }
 ssx3-game-world = { path = "../ssx3-game-world" }

@@ -44,8 +44,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-/// `MEM_copy` / `EA_MemCopy` (`0x003e6574`).
-const MEM_COPY: u32 = 0x003e_6574;
 /// `sceSifBindRpc` (`0x00426b48`).
 const BIND_RPC: u32 = 0x0042_6b48;
 /// `scePadGetModVersion` (`0x00400740`).
@@ -54,7 +52,6 @@ const PAD_GET_MOD_VERSION: u32 = 0x0040_0740;
 const LIBPAD_INIT_RPC: u32 = 0x003f_f5e8;
 /// `scePrintf` (`0x00425c60`) and `libkernl_vprintf` (`0x00425638`).
 const SCE_PRINTF: u32 = 0x0042_5c60;
-const VPRINTF: u32 = 0x0042_5638;
 /// `__ieee754_fmodf` (`0x0040e300`), `isnanf` (`0x0040f9d0`), `__extendsfdf2` (`0x00413af8`),
 /// `matherr` (`0x0040f878`), `__getreent` (`0x00415fb8`), `__truncdfsf2` (`0x004127a8`).
 const IEEE754_FMODF: u32 = 0x0040_e300;
@@ -63,15 +60,8 @@ const EXTENDSFDF2: u32 = 0x0041_3af8;
 const MATHERR: u32 = 0x0040_f878;
 const GETREENT: u32 = 0x0041_5fb8;
 const TRUNCDFSF2: u32 = 0x0041_27a8;
-/// `copysignf` (`0x0040fb58`).
-const COPYSIGNF: u32 = 0x0040_fb58;
 /// `__cmpdf2` (`0x00412500`).
 const CMPDF2: u32 = 0x0041_2500;
-/// `strcmp` (`0x004165a8`), `strlen` (`0x00416810`), `decode_sleb128` (`0x00413b80`) and
-/// `decode_uleb128` (`0x00413b38`, folded below).
-const STRCMP: u32 = 0x0041_65a8;
-const STRLEN: u32 = 0x0041_6810;
-const DECODE_SLEB128: u32 = 0x0041_3b80;
 #[cfg(test)]
 const DECODE_ULEB128: u32 = 0x0041_3b38;
 
@@ -232,7 +222,7 @@ pub fn dma_chain_split_at_ref_tags(
             1 => {
                 let size = qwc.wrapping_shl(4);
                 src = src.wrapping_add(0x10);
-                gcall(c, MEM_COPY, [dst, src, size])?;
+                ssx3_game_libc::mem::call_ea_mem_copy(c, dst, src, size)?;
                 count = sx((count as u32).wrapping_add(qwc));
                 dst = dst.wrapping_add(size);
                 src = src.wrapping_add(size);
@@ -277,7 +267,7 @@ pub fn dma_chain_split_at_ref_tags(
                     c.sd(hdr, v0);
                 }
                 let size = qwc.wrapping_add(1).wrapping_shl(4);
-                gcall(c, MEM_COPY, [dst, src, size])?;
+                ssx3_game_libc::mem::call_ea_mem_copy(c, dst, src, size)?;
                 return Ok(sx(qwc.wrapping_shl(4)));
             }
             _ => {
@@ -324,9 +314,11 @@ pub fn sce_pad_init(c: &mut Cpu, arg0: u32) -> R<u32> {
         );
         return Ok(0);
     }
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let version = gcall(c, PAD_GET_MOD_VERSION, [0u32; 0])?;
     let model = (version as i32) >> 8;
     if model == PAD_MODEL_VERSION {
+        // Stays on `gcall`: a test's fake records the argument a direct call would drop.
         gcall(c, LIBPAD_INIT_RPC, [arg0])
     } else {
         if rd32(c, PAD_DEBUG) != 0 {
@@ -465,7 +457,7 @@ pub fn sce_printf(c: &mut Cpu, fmt: u32, varargs: [u64; 7]) -> R<u64> {
         for (i, v) in varargs.iter().enumerate() {
             c.sd(va.wrapping_add(8 * i as u32), *v);
         }
-        gcall(c, VPRINTF, [fmt, va])
+        ssx3_game_sys::kernel::call_libkernl_vprintf_a(c, fmt, va)
     })?;
     let result = c.g[V0][0];
     wr32(c, LIBM_PUTC_HOOK, old_hook);
@@ -768,9 +760,7 @@ pub fn scalbnf(c: &mut Cpu, x: FpuF32, n: u64) -> R<FpuF32> {
 
 /// `copysignf(k, x) * k` with `f12 = k`, `f13 = x` as the old tail passes them.
 fn copysign_mul(c: &mut Cpu, xbits: u32, k: u32) -> R<FpuF32> {
-    c.f[12] = k;
-    c.f[13] = xbits;
-    gcall(c, COPYSIGNF, [0u32; 0])?;
+    ssx3_game_sys::float_bits::call_copysignf(c, k, xbits)?;
     let signed = FpuF32(c.f[0]);
     Ok(signed * FpuF32(k))
 }
@@ -871,10 +861,10 @@ pub fn extract_cie_info(c: &mut Cpu, cie: u32, info: u32) -> R<u64> {
     let aug = cie.wrapping_sub(offset).wrapping_add(0xd);
     c.sw(info, aug as u64);
 
-    let r1 = gcall(c, STRCMP, [aug, CIE_AUG_EMPTY])?;
+    let r1 = ssx3_game_libc::mem::call_strcmp(c, aug, CIE_AUG_EMPTY)?;
     if r1 != 0 {
         let aug_now = c.lw(info) as u32;
-        let r2 = gcall(c, STRCMP, [aug_now, CIE_AUG_EH])?;
+        let r2 = ssx3_game_libc::mem::call_strcmp(c, aug_now, CIE_AUG_EH)?;
         if r2 != 0 {
             let aug_now = c.lw(info) as u32;
             if (c.lb(aug_now) as i32) != 0x7a {
@@ -884,10 +874,10 @@ pub fn extract_cie_info(c: &mut Cpu, cie: u32, info: u32) -> R<u64> {
     }
 
     let aug_ptr = c.lw(info) as u32;
-    let len = gcall(c, STRLEN, [aug_ptr])?;
+    let len = ssx3_game_lib::memory::call_strlen_a(c, aug_ptr)?;
     let s2 = aug_ptr.wrapping_add(len);
     let mut p = s2.wrapping_add(1);
-    let r3 = gcall(c, STRCMP, [aug_ptr, CIE_AUG_EH])?;
+    let r3 = ssx3_game_libc::mem::call_strcmp(c, aug_ptr, CIE_AUG_EH)?;
     if r3 != 0 {
         c.sw(info.wrapping_add(4), 0);
     } else {
@@ -897,7 +887,7 @@ pub fn extract_cie_info(c: &mut Cpu, cie: u32, info: u32) -> R<u64> {
     }
     let (f8, next) = decode_uleb128_value(c, p);
     c.sw(info.wrapping_add(8), f8 as u64);
-    let next2 = gcall(c, DECODE_SLEB128, [next, info.wrapping_add(0xc)])?;
+    let next2 = ssx3_game_sys::eh::call_decode_sleb128_a(c, next, info.wrapping_add(0xc))?;
     let mut p = next2;
     let aug_now = c.lw(info) as u32;
     let f10 = c.lbu(p) as u32;
@@ -1223,7 +1213,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, Map, boundary_mapped, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, Map, boundary_mapped, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, SP, elf_image};
 
     /// This module's gate word and magic (`target/gate/native/n32/gates.tsv` row `misc_17`).
@@ -1303,7 +1293,7 @@ mod tests {
 
     fn fake_mem_copy(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_mem_copy));
+            return fall_back(c);
         }
         let n = c.bus.read32(DMA_JOURNAL);
         c.bus.write32(DMA_JOURNAL, n.wrapping_add(1));
@@ -1322,7 +1312,7 @@ mod tests {
 
     fn fake_bind_rpc(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_bind_rpc));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1330,7 +1320,7 @@ mod tests {
 
     fn fake_mod_version(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_mod_version));
+            return fall_back(c);
         }
         c.g[V0][0] = sx(c.bus.read32(PAD_MODVER));
         c.pc = c.g[RA][0] as u32;
@@ -1338,7 +1328,7 @@ mod tests {
 
     fn fake_init_rpc(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_init_rpc));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0] as u32;
         let v = c.bus.read32(PAD_INIT_RESULT) ^ a0;
@@ -1349,7 +1339,7 @@ mod tests {
 
     fn fake_sce_printf(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_sce_printf));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0] as u32;
         if a0 == PAD_PRINTF_DETAIL {
@@ -1373,7 +1363,7 @@ mod tests {
 
     fn fake_vprintf(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_vprintf));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0] as u32;
         let a1 = c.g[A1][0] as u32;
@@ -1390,7 +1380,7 @@ mod tests {
 
     fn fake_ieee754_fmodf(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_ieee754_fmodf));
+            return fall_back(c);
         }
         c.f[0] = (c.f[12] ^ c.f[13]).wrapping_add(0x3f80_0000);
         if c.bus.read32(FMOD_UNWIND) != 0 {
@@ -1402,7 +1392,7 @@ mod tests {
 
     fn fake_isnanf(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_isnanf));
+            return fall_back(c);
         }
         let mag = c.f[12] & 0x7fff_ffff;
         c.g[V0][0] = sx((mag > 0x7f80_0000) as u32);
@@ -1411,7 +1401,7 @@ mod tests {
 
     fn fake_extendsfdf2(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_extendsfdf2));
+            return fall_back(c);
         }
         let x = c.f[12] as u64;
         c.g[V0][0] = (x << 32) ^ (x.wrapping_mul(0x9e37_79b9_7f4a_7c15) & !1);
@@ -1420,7 +1410,7 @@ mod tests {
 
     fn fake_matherr(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_matherr));
+            return fall_back(c);
         }
         c.g[V0][0] = sx(c.bus.read32(FMOD_HANDLED) & 1);
         c.pc = c.g[RA][0] as u32;
@@ -1428,7 +1418,7 @@ mod tests {
 
     fn fake_getreent(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_getreent));
+            return fall_back(c);
         }
         c.g[V0][0] = sx(c.bus.read32(FMOD_REENT));
         c.pc = c.g[RA][0] as u32;
@@ -1436,7 +1426,7 @@ mod tests {
 
     fn fake_truncdfsf2(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_truncdfsf2));
+            return fall_back(c);
         }
         let d = c.g[A0][0];
         c.f[0] = (d as u32) ^ ((d >> 32) as u32) ^ 0x3f80_0000;
@@ -1445,7 +1435,7 @@ mod tests {
 
     fn fake_cmpdf2(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_cmpdf2));
+            return fall_back(c);
         }
         let (a, b) = (c.g[A0][0], c.g[A1][0]);
         c.g[V0][0] = sx(if a == b { 0u32 } else { 1u32 });
@@ -1453,23 +1443,19 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x003e_6574, fake_mem_copy, prev_cell(fake_mem_copy));
-        hook(0x0042_6b48, fake_bind_rpc, prev_cell(fake_bind_rpc));
-        hook(0x0040_0740, fake_mod_version, prev_cell(fake_mod_version));
-        hook(0x003f_f5e8, fake_init_rpc, prev_cell(fake_init_rpc));
-        hook(0x0042_5c60, fake_sce_printf, prev_cell(fake_sce_printf));
-        hook(0x0042_5638, fake_vprintf, prev_cell(fake_vprintf));
-        hook(
-            0x0040_e300,
-            fake_ieee754_fmodf,
-            prev_cell(fake_ieee754_fmodf),
-        );
-        hook(0x0040_f9d0, fake_isnanf, prev_cell(fake_isnanf));
-        hook(0x0041_3af8, fake_extendsfdf2, prev_cell(fake_extendsfdf2));
-        hook(0x0040_f878, fake_matherr, prev_cell(fake_matherr));
-        hook(0x0041_5fb8, fake_getreent, prev_cell(fake_getreent));
-        hook(0x0041_27a8, fake_truncdfsf2, prev_cell(fake_truncdfsf2));
-        hook(0x0041_2500, fake_cmpdf2, prev_cell(fake_cmpdf2));
+        hook(0x003e_6574, fake_mem_copy);
+        hook(0x0042_6b48, fake_bind_rpc);
+        hook(0x0040_0740, fake_mod_version);
+        hook(0x003f_f5e8, fake_init_rpc);
+        hook(0x0042_5c60, fake_sce_printf);
+        hook(0x0042_5638, fake_vprintf);
+        hook(0x0040_e300, fake_ieee754_fmodf);
+        hook(0x0040_f9d0, fake_isnanf);
+        hook(0x0041_3af8, fake_extendsfdf2);
+        hook(0x0040_f878, fake_matherr);
+        hook(0x0041_5fb8, fake_getreent);
+        hook(0x0041_27a8, fake_truncdfsf2);
+        hook(0x0041_2500, fake_cmpdf2);
         c.bus.write32(GATE, MAGIC);
     }
 

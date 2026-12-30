@@ -156,7 +156,7 @@ fn composite(c: &mut Cpu, this: u32, flags: u32, members: &[(u32, u32)]) -> R<u3
     for &(off, dtor) in members {
         gcall(c, dtor, [at(this, off), MEMBER_FLAGS])?;
     }
-    gcall(c, ITEM_DTOR, [this, flags])
+    crate::menu::call_item_dtor(c, this, flags)
 }
 
 /// `MenuSysGroupItem_dtor` (0x2d3db0): the page member at `+0x18`, then the item.
@@ -284,7 +284,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, SP as TEST_SP};
 
     const SEEDS: u32 = 200;
@@ -318,7 +318,7 @@ mod tests {
         ($(($name:ident, $m:ident, $gen:ident)),* $(,)?) => {
             $(fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let n = c.bus.read32(CNT);
                 c.bus.write32(CNT, n + 1);
@@ -333,8 +333,8 @@ mod tests {
     );
 
     fn arm(c: &mut Cpu) {
-        hook(0x002c_a280, f_item_dtor, prev_cell(f_item_dtor));
-        hook(0x002c_aa80, f_page_dtor, prev_cell(f_page_dtor));
+        hook(0x002c_a280, f_item_dtor);
+        hook(0x002c_aa80, f_page_dtor);
         c.bus.write32(GATE, MAGIC);
     }
 

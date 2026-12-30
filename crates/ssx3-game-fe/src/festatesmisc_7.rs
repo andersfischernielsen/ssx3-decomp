@@ -2766,6 +2766,43 @@ value_adapter!(
 // Candidates.
 
 /// The installed adapters (address, adapter, name).
+/// SSXAudioSystem_ResumeGameAudio called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_audio_system_resume_game_audio_a(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00289bb8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(audio_system_resume_game_audio_a)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [ssx3_ee_rt::cpu::sx(x0), 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let this = ssx3_ee_rt::cpu::sx(x0);
+        if let Ok(value) = audio_system_resume_game_audio(c, this) {
+            c.g[V0][0] = value;
+            c.g[RA][0] = ra;
+            abi::ret(c);
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0018_6b50, mem_card_init_a, "cFEStateMemCard_Init"),
     (
@@ -3479,7 +3516,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name));
+                        return fakes::fall_back(c);
                     }
                     fake(c, $target);
                 }
@@ -3487,8 +3524,7 @@ mod tests {
 
             fn install_fakes() {
                 $(fakes::hook(
-                    ssx3_game_base::ports::named(stringify!(ee::$module::$slot)), $name, fakes::prev_cell($name),
-                );)*
+                    ssx3_game_base::ports::named(stringify!(ee::$module::$slot)), $name);)*
             }
         };
     }
@@ -4394,7 +4430,7 @@ mod tests {
             difftest::put_c_str(c, la(0x0046_0000, 0x7a10), "TextOption%d");
         }
         install_fakes();
-        fakes::hook(0x002c_26d0, fake_002c26d0, fakes::prev_cell(fake_002c26d0));
+        fakes::hook(0x002c_26d0, fake_002c26d0);
         c.hooks.miss = fake_miss;
         c.bus.write32(GATE, MAGIC);
         c.bus.write32(PDA_REAL, 0);
@@ -4954,7 +4990,7 @@ mod tests {
     /// aside while it runs, so every callee inside is real code.
     fn fake_002c26d0(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(fake_002c26d0));
+            return fakes::fall_back(c);
         }
         c.bus.write32(GATE, 0);
         fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);

@@ -1,6 +1,7 @@
 //! The port slots by address: one entry per function of the game, holding the port that runs
-//! when a guest call reaches its address. `ssx3_game::install` fills them at boot; tests put
-//! fakes in them ([`crate::difftest::fakes::hook`]).
+//! when a guest call reaches its address. `ssx3_game::install` fills them at boot. Tests
+//! intercept calls with fakes ([`intercept`], [`crate::difftest::fakes::hook`]); the slots keep
+//! their ports.
 //!
 //! Everything outside this module names a function by its address, so the slot storage can
 //! change without touching the callers.
@@ -20,6 +21,19 @@ pub fn set(addr: u32, port: Port) -> bool {
 /// panics with "no port" while the slot is empty).
 pub fn get(addr: u32) -> Option<Port> {
     funcs::port(addr)
+}
+
+/// Put the test fake `fake` on top of the interceptions of the function at `addr`: a guest call
+/// to it runs `fake`, which may hand it on with [`fall_back`]. The slot keeps its port. False
+/// when no function starts there.
+pub fn intercept(addr: u32, fake: Port) -> bool {
+    funcs::intercept(addr, fake)
+}
+
+/// Hand the call the running interception got on: to the interception below it, else to the
+/// port in the slot.
+pub fn fall_back(c: &mut Cpu) {
+    funcs::fall_back(c)
 }
 
 /// Every function's `[start, end)` and its entry (which runs the slot).
@@ -73,5 +87,40 @@ mod tests {
         assert_eq!(named("OVERRIDE_00100008"), 0x0010_0008);
         const A: u32 = named("OVERRIDE_0042C0C0");
         assert_eq!(A, 0x0042_c0c0);
+    }
+}
+
+/// The slot of the port at `addr` ([`funcs::PortSlot`]); panics when no function with a slot
+/// starts there.
+pub fn slot(addr: u32) -> funcs::PortSlot {
+    funcs::port_slot(addr).unwrap_or_else(|| panic!("no function with a slot starts at {addr:#x}"))
+}
+
+/// A direct call of the port at `start` (the `call_*` functions of `tools/direct_calls.py`),
+/// recorded as the slot's entry records it (the call with its declared argument lanes, then the
+/// census) until it is dropped.
+pub struct Direct(());
+
+impl Direct {
+    #[inline]
+    pub fn enter(start: u32, ints: [u64; 8]) -> Self {
+        ssx3_ee_rt::prof::enter_direct(start, ints, [0; 4]);
+        ssx3_ee_rt::census::enter(start);
+        Direct(())
+    }
+
+    /// [`Direct::enter`] for a callee with float lanes (f12..f15, as bits).
+    #[inline]
+    pub fn enter_f(start: u32, ints: [u64; 8], floats: [u32; 4]) -> Self {
+        ssx3_ee_rt::prof::enter_direct(start, ints, floats);
+        ssx3_ee_rt::census::enter(start);
+        Direct(())
+    }
+}
+
+impl Drop for Direct {
+    #[inline]
+    fn drop(&mut self) {
+        ssx3_ee_rt::census::exit();
     }
 }

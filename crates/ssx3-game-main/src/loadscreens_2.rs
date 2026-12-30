@@ -650,7 +650,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, GP, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -728,7 +728,7 @@ mod tests {
         ($name:ident, $modu:ident, $gen:ident, $addr:expr, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name));
+                    return fall_back($c);
                 }
                 $body
             }
@@ -1027,68 +1027,36 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x003e_1908, fake_file_load, prev_cell(fake_file_load));
-            hook(0x0031_7e30, fake_operator_new, prev_cell(fake_operator_new));
-            hook(
-                0x0031_7e98,
-                fake_operator_delete,
-                prev_cell(fake_operator_delete),
-            );
-            hook(0x003b_3578, fake_shape_unpack, prev_cell(fake_shape_unpack));
-            hook(0x0017_abc8, fake_init_bg, prev_cell(fake_init_bg));
-            hook(0x0017_a638, fake_init_world, prev_cell(fake_init_world));
-            hook(0x0017_acc8, fake_load_bg, prev_cell(fake_load_bg));
-            hook(0x0014_dc80, fake_be_instance, prev_cell(fake_be_instance));
-            hook(0x0014_dd58, fake_be_iface, prev_cell(fake_be_iface));
-            hook(0x0014_4aa8, fake_set_humans, prev_cell(fake_set_humans));
-            hook(0x0014_5108, fake_iface_mode0, prev_cell(fake_iface_mode0));
-            hook(
-                0x0014_4df0,
-                fake_set_game_mode,
-                prev_cell(fake_set_game_mode),
-            );
-            hook(
-                0x0014_51e8,
-                fake_set_game_event,
-                prev_cell(fake_set_game_event),
-            );
-            hook(0x0026_6cd8, fake_online_cd8, prev_cell(fake_online_cd8));
-            hook(0x0026_1008, fake_online_1008, prev_cell(fake_online_1008));
-            hook(0x0025_b688, fake_online_b688, prev_cell(fake_online_b688));
-            hook(0x0025_5898, fake_online_5898, prev_cell(fake_online_5898));
-            hook(0x0025_5860, fake_online_5860, prev_cell(fake_online_5860));
-            hook(0x0025_5f20, fake_online_5f20, prev_cell(fake_online_5f20));
-            hook(0x0025_b650, fake_online_b650, prev_cell(fake_online_b650));
-            hook(0x0026_0f80, fake_online_0f80, prev_cell(fake_online_0f80));
-            hook(0x0026_6ca0, fake_online_6ca0, prev_cell(fake_online_6ca0));
-            hook(0x0017_a028, fake_next_item, prev_cell(fake_next_item));
-            hook(0x0017_d008, fake_set_path, prev_cell(fake_set_path));
-            hook(
-                0x0014_4b20,
-                fake_set_debug_loc,
-                prev_cell(fake_set_debug_loc),
-            );
-            hook(
-                0x0014_72c8,
-                fake_player_ctrl_a,
-                prev_cell(fake_player_ctrl_a),
-            );
-            hook(
-                0x0014_7448,
-                fake_player_ctrl_b,
-                prev_cell(fake_player_ctrl_b),
-            );
-            hook(
-                0x0014_7618,
-                fake_player_mapping,
-                prev_cell(fake_player_mapping),
-            );
-            hook(0x0028_b180, fake_audio_get, prev_cell(fake_audio_get));
-            hook(
-                0x0028_9520,
-                fake_audio_playlist,
-                prev_cell(fake_audio_playlist),
-            );
+            hook(0x003e_1908, fake_file_load);
+            hook(0x0031_7e30, fake_operator_new);
+            hook(0x0031_7e98, fake_operator_delete);
+            hook(0x003b_3578, fake_shape_unpack);
+            hook(0x0017_abc8, fake_init_bg);
+            hook(0x0017_a638, fake_init_world);
+            hook(0x0017_acc8, fake_load_bg);
+            hook(0x0014_dc80, fake_be_instance);
+            hook(0x0014_dd58, fake_be_iface);
+            hook(0x0014_4aa8, fake_set_humans);
+            hook(0x0014_5108, fake_iface_mode0);
+            hook(0x0014_4df0, fake_set_game_mode);
+            hook(0x0014_51e8, fake_set_game_event);
+            hook(0x0026_6cd8, fake_online_cd8);
+            hook(0x0026_1008, fake_online_1008);
+            hook(0x0025_b688, fake_online_b688);
+            hook(0x0025_5898, fake_online_5898);
+            hook(0x0025_5860, fake_online_5860);
+            hook(0x0025_5f20, fake_online_5f20);
+            hook(0x0025_b650, fake_online_b650);
+            hook(0x0026_0f80, fake_online_0f80);
+            hook(0x0026_6ca0, fake_online_6ca0);
+            hook(0x0017_a028, fake_next_item);
+            hook(0x0017_d008, fake_set_path);
+            hook(0x0014_4b20, fake_set_debug_loc);
+            hook(0x0014_72c8, fake_player_ctrl_a);
+            hook(0x0014_7448, fake_player_ctrl_b);
+            hook(0x0014_7618, fake_player_mapping);
+            hook(0x0028_b180, fake_audio_get);
+            hook(0x0028_9520, fake_audio_playlist);
         });
         c.bus.write32(GATE, MAGIC);
     }

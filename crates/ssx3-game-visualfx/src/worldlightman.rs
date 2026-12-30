@@ -18,8 +18,11 @@
 //! indexes its score array at `max - 1` outside the array (undefined stack read). Kernel
 //! services: none.
 
+/// `operator new(size, type, flags, alignment)` at `0x0031_7d70`.
+#[cfg(test)]
+const OPERATOR_NEW: u32 = 0x0031_7d70;
 use crate::abi::{arg, arg64, ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::ps2f::{FpuF32, Vec4};
 use crate::worldlightman_2::light_contribution_at;
 use ssx3_ee_rt::Cpu;
@@ -41,16 +44,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest data, constants and field offsets. --------------------------------------------------
 
-/// `operator new(size, type, flags, alignment)` at `0x0031_7d70`.
-const OPERATOR_NEW: u32 = 0x0031_7d70;
-/// `__builtin_delete(ptr)` at `0x0031_7e50`.
-const OPERATOR_DELETE: u32 = 0x0031_7e50;
-/// `Avalanche_FreeHistories()` at `0x002d_9a80`.
-const AVALANCHE_FREE_HISTORIES: u32 = 0x002d_9a80;
-/// The byte-fill routine at `0x0041_6210`.
-const BYTE_FILL: u32 = 0x0041_6210;
-/// `EA_MemFree(ptr)` at `0x0031_7e98`.
-const EA_MEM_FREE: u32 = 0x0031_7e98;
 /// `WorldLightMan_LightContribution(self, point, light)` at `0x002f_5d30`.
 const LIGHT_CONTRIBUTION: u32 = 0x002f_5d30;
 
@@ -157,10 +150,12 @@ pub fn world_light_man_alloc_overlap_list(c: &mut Cpu, this: u32) -> R<()> {
             n.rid = u32::MAX;
             n.tick = 0;
         });
-        let buf = gcall(
+        let buf = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
             c,
-            OPERATOR_NEW,
-            [OverlapList::SIZE, 0x0048_7cd8, 0x2000_0000, 0],
+            OverlapList::SIZE,
+            0x0048_7cd8,
+            0x2000_0000,
+            0,
         )?;
         // The owner word is read after the allocation call, as the old body does.
         let owner = read_world_light_man(c, this, |w| w.nash);
@@ -194,7 +189,7 @@ pub fn world_light_man_alloc_overlap_list(c: &mut Cpu, this: u32) -> R<()> {
 pub fn world_light_man_free_overlap_lists(c: &mut Cpu, this: u32) -> R<()> {
     for k in 0..NODES {
         let buf = read_overlap_node(c, node_addr(this, k), |n| n.overlap_list);
-        let _ = gcall(c, OPERATOR_DELETE, [buf])?;
+        let _ = ssx3_game_mem::delete::call_builtin_delete_a(c, buf)?;
     }
     Ok(())
 }
@@ -248,7 +243,7 @@ pub fn world_light_man_evict_oldest_instance(c: &mut Cpu, this: u32, threshold: 
 /// clear the manager tables and release the optional buffer pair at `gp+0x9c4`/`gp+0x9c8`.
 pub fn avalanche_destroy_all(c: &mut Cpu) -> R<()> {
     let gp = c.g[GP][0] as u32;
-    let _ = gcall(c, AVALANCHE_FREE_HISTORIES, [0u32; 0])?;
+    let _ = crate::avalanche::call_avalanche_free_histories(c)?;
 
     let mut head = c.lw(gp.wrapping_add(GP_AVALANCHE_LIST)) as u32;
     if head != 0 {
@@ -257,11 +252,11 @@ pub fn avalanche_destroy_all(c: &mut Cpu) -> R<()> {
             let list = head;
             while node != 0 {
                 let next = c.lw(node.wrapping_add(0xf4)) as u32;
-                let _ = gcall(c, OPERATOR_DELETE, [node])?;
+                let _ = ssx3_game_mem::delete::call_builtin_delete_a(c, node)?;
                 node = next;
             }
             head = c.lw(list.wrapping_add(8)) as u32;
-            let _ = gcall(c, OPERATOR_DELETE, [list])?;
+            let _ = ssx3_game_mem::delete::call_builtin_delete_a(c, list)?;
             if head != 0 {
                 node = c.lw(head.wrapping_add(4)) as u32;
             } else {
@@ -272,11 +267,11 @@ pub fn avalanche_destroy_all(c: &mut Cpu) -> R<()> {
 
     c.sw(gp.wrapping_add(GP_AVALANCHE_LIST), 0);
     c.sw(gp.wrapping_add(GP_AVALANCHE_CLEAR), 0);
-    let _ = gcall(c, BYTE_FILL, [AVALANCHE_FILL_BASE, 0, AVALANCHE_FILL_BYTES])?;
+    let _ = ssx3_game_libc::mem::call_memset(c, AVALANCHE_FILL_BASE, 0, AVALANCHE_FILL_BYTES)?;
     let ptr = c.lw(gp.wrapping_add(GP_AVALANCHE_PTR)) as u32;
     let flag = c.lw(gp.wrapping_add(GP_AVALANCHE_FLAG)) as u32;
     if ptr != 0 && flag != 0 {
-        let _ = gcall(c, EA_MEM_FREE, [ptr])?;
+        let _ = ssx3_game_mem::delete::call_ea_mem_free_a(c, ptr)?;
         c.sw(gp.wrapping_add(GP_AVALANCHE_PTR), 0);
         c.sw(gp.wrapping_add(GP_AVALANCHE_FLAG), 0);
     }
@@ -664,6 +659,132 @@ fn a_world_light_man_find_strongest_lights(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// RiderBase_GetSubStateName called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_base_get_sub_state_name(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00111860;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_base_get_sub_state_name)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let v = rider_base_get_sub_state_name(c, x0);
+        done_u32(c, ra, v);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// Avalanche_DestroyAll called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_avalanche_destroy_all(c: &mut Cpu) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002d9b40;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_avalanche_destroy_all)
+    {
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = avalanche_destroy_all(c);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// cPS2FogParticleMan_BaseCtor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_c_ps2_fog_particle_man_base_ctor(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002dbf80;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_c_ps2_fog_particle_man_base_ctor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [ssx3_ee_rt::cpu::sx(x0), 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let v = c_ps2_fog_particle_man_base_ctor(c, ssx3_ee_rt::cpu::sx(x0));
+        done_u64(c, ra, v);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// RiderBase_GetMainStateName called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_base_get_main_state_name(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00111830;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_base_get_main_state_name)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let v = rider_base_get_main_state_name(c, x0);
+        done_u32(c, ra, v);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x002f_5298,
@@ -716,7 +837,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     const TRAIL_FIELDS: [u32; 6] = [0x10, 0x14, 0x18, 0x1c, 0x20, 0x24];
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, hold_live};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -769,7 +890,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     let ra = c.g[RA][0] as u32;
                     fakes::fake(c, $addr, ra);
@@ -779,17 +900,13 @@ mod tests {
             fn arm(c: &mut Cpu) {
                 static ONCE: std::sync::Once = std::sync::Once::new();
                 ONCE.call_once(|| {
-                    $( hook(ssx3_game_base::ports::named(stringify!($slot)), $name, prev_cell($name)); )*
+                    $( hook(ssx3_game_base::ports::named(stringify!($slot)), $name); )*
                     hook(
                         0x0031_7d70,
-                        fake_00317d70,
-                        prev_cell(fake_00317d70),
-                    );
+                        fake_00317d70);
                     hook(
                         0x002f_5d30,
-                        fake_002f5d30,
-                        prev_cell(fake_002f5d30),
-                    );
+                        fake_002f5d30);
                 });
                 c.bus.write32(GATE, MAGIC);
             }
@@ -806,7 +923,7 @@ mod tests {
     /// `operator new` fake: returns distinct buffers in the fixture arena, one per call.
     fn fake_00317d70(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_00317d70));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, OPERATOR_NEW, ra);
@@ -818,7 +935,7 @@ mod tests {
     /// `WorldLightMan_LightContribution` fake: answers the fixture's score table.
     fn fake_002f5d30(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_002f5d30));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, LIGHT_CONTRIBUTION, ra);

@@ -62,22 +62,8 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-/// `operator_new_named(size, tag, 0, 0)`.
-const OPERATOR_NEW_TAG: u32 = 0x0031_7e30;
-/// `Rand_NextMain()`.
-const RAND_NEXT: u32 = 0x0031_77f0;
-/// `memset(dst, value, size)`.
-const MEMSET: u32 = 0x0041_6210;
 /// `qsort(base, count, size, compare)`.
 const QSORT: u32 = 0x0041_8ef8;
-/// `CollSphere_ctor(this, centre*, flag, radius /*f12*/)`.
-const COLL_SPHERE_CTOR: u32 = 0x0032_fb48;
-/// `float Nash_FindClosestObjectContact(world, sweep, hit*, full)`.
-const NASH_FIND_CLOSEST_OBJECT_CONTACT: u32 = 0x0033_78c0;
-/// `float Nash_FindClosestContact(world, sweep, hit*, ignore)`.
-const NASH_FIND_CLOSEST_CONTACT: u32 = 0x0033_6850;
-/// `bool Instance_HasAnimNodes(Instance*)`.
-const INSTANCE_HAS_ANIM_NODES: u32 = 0x0035_0698;
 /// `Avalanche_CompareFloat` / `Avalanche_CompareU16`: the sort orders.
 const COMPARE_FLOAT: u32 = 0x002d_5718;
 const COMPARE_U16: u32 = 0x002d_5750;
@@ -293,7 +279,7 @@ fn lane(v: V4, i: usize) -> FpuF32 {
 
 /// `randf()`: the next random number's mantissa as a float in `[0, 1)`.
 fn randf(c: &mut Cpu) -> R<FpuF32> {
-    let bits = (gcall(c, RAND_NEXT, [0u32; 0])? & 0x007f_ffff) | 0x3f80_0000;
+    let bits = (ssx3_game_bx::bxrandom::call_rand_next_main(c)? & 0x007f_ffff) | 0x3f80_0000;
     Ok(FpuF32(bits) - FpuF32::ONE)
 }
 
@@ -360,10 +346,10 @@ pub fn avalanche_bake_node_history(c: &mut Cpu, node_full: u64, av_full: u64) ->
     wrq(c, node.wrapping_add(NODE_POS), start);
     c.bus.write32(node.wrapping_add(NODE_POS_W), FpuF32::ONE.0);
     let size = length.to_i32().wrapping_mul(FRAME_SIZE) as u32;
-    let frames = gcall(c, OPERATOR_NEW_TAG, [size, ALLOC_TAG, 0, 0])?;
+    let frames = ssx3_game_mem::allocate::call_operator_new_named_a(c, size, ALLOC_TAG, 0, 0)?;
     c.bus.write8(node.wrapping_add(NODE_BAKED), 1);
     c.bus.write32(node.wrapping_add(NODE_FRAMES), frames);
-    gcall(c, MEMSET, [frames, 0, 4])?;
+    ssx3_game_libc::mem::call_memset(c, frames, 0, 4)?;
 
     let mut out: V4 = [VuF32::ZERO, VuF32::ZERO, VuF32::ZERO, VuF32::ONE];
     let mut side = rdq(c, SIDE_INIT);
@@ -415,20 +401,22 @@ pub fn avalanche_bake_node_history(c: &mut Cpu, node_full: u64, av_full: u64) ->
 
                     // The first sweep: the closest object contact.
                     wrq(c, pos_at, pos);
-                    c.f[12] = radius.0;
-                    gcall(c, COLL_SPHERE_CTOR, [sweep1, pos_at, 0])?;
+                    ssx3_game_intersect::riderspheretree_4::call_coll_sphere_ctor(
+                        c, sweep1, pos_at, 0, radius.0,
+                    )?;
                     put_hit(c, hit_at, &hit);
-                    gcall(
-                        c,
-                        NASH_FIND_CLOSEST_OBJECT_CONTACT,
-                        [ctx, sweep1, hit_at, 1],
+                    ssx3_game_intersect::worldsphtree_25::call_nash_find_closest_object_contact(
+                        c, ctx, sweep1, hit_at, 1,
                     )?;
                     let contact = FpuF32(c.f[0]).to_i32() > 0;
                     hit = get_hit(c, hit_at);
                     if contact && hit.object() != 0 {
                         let object = hit.object();
                         let count = u32::from(c.bus.read16(av.wrapping_add(AV_COUNT)));
-                        if count < AV_ROWS_MAX && gcall(c, INSTANCE_HAS_ANIM_NODES, [object])? != 0
+                        if count < AV_ROWS_MAX
+                            && ssx3_game_object::instancenode::call_instance_has_anim_nodes(
+                                c, object,
+                            )? != 0
                         {
                             let count = u32::from(c.bus.read16(av.wrapping_add(AV_COUNT)));
                             let row = |k: u32| av.wrapping_add(AV_ROWS).wrapping_add(8 * k);
@@ -475,10 +463,13 @@ pub fn avalanche_bake_node_history(c: &mut Cpu, node_full: u64, av_full: u64) ->
 
                     // The second sweep: the surface contact.
                     wrq(c, pos_at, pos);
-                    c.f[12] = radius.0;
-                    gcall(c, COLL_SPHERE_CTOR, [sweep2, pos_at, 0])?;
+                    ssx3_game_intersect::riderspheretree_4::call_coll_sphere_ctor(
+                        c, sweep2, pos_at, 0, radius.0,
+                    )?;
                     put_hit(c, hit_at, &hit);
-                    gcall(c, NASH_FIND_CLOSEST_CONTACT, [ctx, sweep2, hit_at, 0])?;
+                    ssx3_game_intersect::worldsphtree_10::call_nash_find_closest_contact(
+                        c, ctx, sweep2, hit_at, 0,
+                    )?;
                     sd = FpuF32(c.f[0]);
                     hit = get_hit(c, hit_at);
                     if FpuF32::ZERO.le(sd) && hit.index() != 0xffff_ffff {
@@ -676,7 +667,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, put_floats};
     use ssx3_ee_rt::cpu::sx;
 
@@ -778,7 +769,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     let hit_at = c.g[A2][0] as u32;
                     fakes::fake_call(c, $addr);
@@ -786,7 +777,7 @@ mod tests {
                 }
             )*
             fn hook_logged() {
-                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $name, prev_cell($name)); )*
+                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $name); )*
             }
         };
     }
@@ -810,13 +801,13 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     fakes::fold(c, $gen);
                 }
             )*
             fn hook_folded() {
-                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $name, prev_cell($name)); )*
+                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $name); )*
             }
         };
     }

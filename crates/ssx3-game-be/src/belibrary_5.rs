@@ -1091,7 +1091,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1194,7 +1194,7 @@ mod tests {
         ($fake:ident, $shard:ident, $slot:ident, $gen:ident, |$c:ident| $body:block) => {
             fn $fake($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($fake));
+                    return fall_back($c);
                 }
                 $body
             }
@@ -1446,33 +1446,17 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x0014_ac50,
-                fake_rider_profile,
-                prev_cell(fake_rider_profile),
-            );
-            hook(
-                0x0014_ac30,
-                fake_rider_character,
-                prev_cell(fake_rider_character),
-            );
-            hook(
-                0x0014_b7a8,
-                fake_collect_textures,
-                prev_cell(fake_collect_textures),
-            );
-            hook(0x0014_b988, fake_texture_name, prev_cell(fake_texture_name));
-            hook(0x0014_bdb8, fake_db, prev_cell(fake_db));
-            hook(0x0014_ad28, fake_profile, prev_cell(fake_profile));
-            hook(0x0014_d988, fake_count, prev_cell(fake_count));
-            hook(0x0014_d998, fake_bolts, prev_cell(fake_bolts));
-            hook(
-                0x0014_d558,
-                fake_find_first_child,
-                prev_cell(fake_find_first_child),
-            );
-            hook(0x0041_65a8, fake_strcmp, prev_cell(fake_strcmp));
-            hook(0x0041_66f4, fake_strcpy, prev_cell(fake_strcpy));
+            hook(0x0014_ac50, fake_rider_profile);
+            hook(0x0014_ac30, fake_rider_character);
+            hook(0x0014_b7a8, fake_collect_textures);
+            hook(0x0014_b988, fake_texture_name);
+            hook(0x0014_bdb8, fake_db);
+            hook(0x0014_ad28, fake_profile);
+            hook(0x0014_d988, fake_count);
+            hook(0x0014_d998, fake_bolts);
+            hook(0x0014_d558, fake_find_first_child);
+            hook(0x0041_65a8, fake_strcmp);
+            hook(0x0041_66f4, fake_strcpy);
         });
         c.bus.write32(GATE, MAGIC);
     }

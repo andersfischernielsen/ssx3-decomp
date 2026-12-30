@@ -29,6 +29,10 @@
 //! functions and the stack-local key copy of `StartAmbienceLoop` (the same unaligned 8-byte copy
 //! goes straight from `.data` to the queue slot). Kernel services: none (all calls are game functions).
 
+#[cfg(test)]
+const CROWD_UPDATE_PITCH_BEND: u32 = 0x002a_68b0;
+#[cfg(test)]
+const FIND_VIEW_IN_RANGE: u32 = 0x0028_8b40;
 use crate::abi::{arg, arg64, mult, ret, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::guest::Addr;
@@ -48,30 +52,7 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const CROWD_UPDATE_PITCH_BEND: u32 = 0x002a_68b0;
-const GET_LISTENER_COUNT: u32 = 0x0028_8ce8;
-const GET_VIEW_POS: u32 = 0x0028_8ac0;
-const MEMSET: u32 = 0x0041_6210;
-const PLAY_PUSHED_SOUND: u32 = 0x0029_06b8;
-const IS_SPEECH_VOLUME_ON: u32 = 0x0029_f0a0;
-const IS_REPLAY_PLAYING: u32 = 0x0028_8ae0;
-const FIND_RIDER: u32 = 0x0028_5d98;
-const SPEECH_IS_INSTANCE_READY: u32 = 0x002b_0e28;
-const GET_RIDER_SPEECH_MASK: u32 = 0x0029_f330;
-const IS_TRACK_GROUP5: u32 = 0x002a_3f90;
-const IS_EVENT_MODE4: u32 = 0x002a_4040;
-const FIND_VIEW_IN_RANGE: u32 = 0x0028_8b40;
-const GET_BE_LIBRARY: u32 = 0x0028_b1e8;
-const BE_GET_INTERFACE: u32 = 0x0014_dd58;
-const RACE_GET_TRACK: u32 = 0x0014_4bc0;
-const TRACK_TO_CATEGORY: u32 = 0x002a_1e20;
-const RIDER_GET_CHARACTER: u32 = 0x0012_3128;
 const SET_EVENT_CONTEXT: u32 = 0x002b_1458;
-const SPCH_MAKE_ID: u32 = 0x003d_8008;
-const RIDER_GET_STATE: u32 = 0x0012_3168;
-const GET_RACE_CLOCK_OWNER: u32 = 0x0028_b1c8;
-const GET_RIDER_VOICE_MASK: u32 = 0x002a_1d48;
-const GET_RIDER_RIVALRY: u32 = 0x002a_1820;
 
 // --- Guest state. ------------------------------------------------------------------------------
 
@@ -199,7 +180,7 @@ pub fn crowd_audio_instance_set_source_param(c: &mut Cpu, inst: u32, source: u64
 /// `f12` are not read beyond the forwarded voice and float.
 pub fn crowd_audio_pitch_bend_callback(c: &mut Cpu, voice: u32) -> R<()> {
     let owner = c.read_object::<BankMonitorInstance, _>(voice, |i| i.owner);
-    let _ = gcall(c, CROWD_UPDATE_PITCH_BEND, [owner, voice])?;
+    let _ = crate::soundsys_14::call_crowd_audio_update_pitch_bend(c, owner, voice, c.f[12])?;
     Ok(())
 }
 
@@ -213,17 +194,17 @@ pub fn crowd_audio_pitch_bend_callback(c: &mut Cpu, voice: u32) -> R<()> {
 /// eye, `vf4` the vector at `pos` and `vf5` their difference; at the end `vf3`/`vf5` hold view
 /// 1's difference and `vf4`, `vf6.x` and `ACC.x` the steps of its squared length.
 pub fn ssx_audio_is_closer_to_second_view(c: &mut Cpu, this: u32, pos: u32) -> R<u32> {
-    let _ = gcall(c, GET_LISTENER_COUNT, [this])?;
+    let _ = crate::ssxaudio_2::call_get_listener_count(c, this)?;
     if (c.g[V0][0] as i64) < 2 {
         return Ok(0);
     }
-    let _ = gcall(c, GET_VIEW_POS, [this, 0])?;
+    let _ = crate::ssxaudio_3::call_ssx_audio_get_view_pos(c, 0)?;
     let p0 = c.g[V0][0] as u32;
     let first = eye_offset(c, p0, pos);
     vu0_scratch::set_vf(c, 3, 0b1111, vec4(first.eye));
     vu0_scratch::set_vf(c, 4, 0b1111, vec4(first.pos));
     vu0_scratch::set_vf(c, 5, 0b1111, vec4(first.diff));
-    let _ = gcall(c, GET_VIEW_POS, [this, 1])?;
+    let _ = crate::ssxaudio_3::call_ssx_audio_get_view_pos(c, 1)?;
     let p1 = c.g[V0][0] as u32;
     let second = eye_offset(c, p1, pos);
     let dot0 = squared_length(first.diff);
@@ -360,7 +341,7 @@ pub fn ssx_audio_system_start_ambience_loop(c: &mut Cpu, sys: u32) -> R<()> {
         .wrapping_add(MON_QUEUE)
         .wrapping_add(MON_PUSH_SLOTS)
         .wrapping_add(count.wrapping_shl(3));
-    c.lend_at(&[slot], |c| gcall(c, MEMSET, [slot, 0, 8]))?;
+    c.lend_at(&[slot], |c| ssx3_game_libc::mem::call_memset(c, slot, 0, 8))?;
     // The remaining entry parameters.
     table_set(c, mon, |a| a.opts_ptr, 4, 0, 0);
     table_set(c, mon, |a| a.opts_viewport, 4, 0, 0);
@@ -408,7 +389,7 @@ pub fn ssx_audio_system_start_ambience_loop(c: &mut Cpu, sys: u32) -> R<()> {
     let key = Addr(AMBIENCE_LOOP_KEY).read_u64_unaligned(c);
     let count = bm(c, root_mon, |a| a.opts_inst as u32);
     set_callback(c, root_mon, count, key);
-    let _ = gcall(c, PLAY_PUSHED_SOUND, [sys])?;
+    let _ = crate::soundsys_15::call_audio_play_pushed_sound(c, sys)?;
     with_audio(c, sys, |a| a.wind_playing = 1);
     Ok(())
 }
@@ -418,7 +399,7 @@ pub fn ssx_audio_system_start_ambience_loop(c: &mut Cpu, sys: u32) -> R<()> {
 /// Register a speech event context for `line`: `SetEventContext(speech, 0, line, rider,
 /// Rider_GetCharacter(rider), 0, 0, f12 = 0.0f)`; whether it was accepted.
 fn speech_set_context(c: &mut Cpu, speech: u32, rider: u32, line: u32) -> R<bool> {
-    let _ = gcall(c, RIDER_GET_CHARACTER, [rider])?;
+    let _ = ssx3_game_ai::rider_16::call_rider_get_character(c, rider)?;
     let character = c.g[V0][0];
     c.f[12] = 0;
     c.g[A0][0] = sx(speech);
@@ -434,7 +415,7 @@ fn speech_set_context(c: &mut Cpu, speech: u32, rider: u32, line: u32) -> R<bool
 
 /// Post a line through the speech post hook (`gp+0x173c`) with speech mask and priority.
 fn speech_post_line(c: &mut Cpu, line: u32, mask: u64, priority: u64) -> R<()> {
-    let _ = gcall(c, SPCH_MAKE_ID, [1, 0, line])?;
+    let _ = ssx3_game_sys::snd_lookup::call_make_id(c, 1, 0, line)?;
     let id = c.g[V0][0];
     let hook = c.lw(gp(c).wrapping_add(GP_SPEECH_POST_HOOK)) as u32;
     c.g[A0][0] = id;
@@ -452,11 +433,11 @@ fn speech_post_line(c: &mut Cpu, line: u32, mask: u64, priority: u64) -> R<()> {
 /// category (1: 0x2088, 2: 0x20a0, else 0x20a1) with priority 1 (track group 5 or event mode 4)
 /// or 3.
 pub fn ssx_audio_speech_wipeout_recover(c: &mut Cpu, sys: u32, rider: u32) -> R<()> {
-    let _ = gcall(c, IS_SPEECH_VOLUME_ON, [sys])?;
+    let _ = crate::soundsys_12::call_ssx_audio_system_is_speech_volume_on(c, sys)?;
     if c.g[V0][0] == 0 {
         return Ok(());
     }
-    let _ = gcall(c, IS_REPLAY_PLAYING, [sys])?;
+    let _ = crate::audio_update::call_is_replay_playing(c)?;
     if c.g[V0][0] != 0 {
         return Ok(());
     }
@@ -477,22 +458,22 @@ pub fn ssx_audio_speech_wipeout_recover(c: &mut Cpu, sys: u32, rider: u32) -> R<
         }
     }
     if ai_or_nonlocal {
-        let _ = gcall(c, FIND_RIDER, [sys, u32::MAX])?;
+        let _ = crate::audio_update::call_find_rider(c, u32::MAX)?;
         if c.g[V0][0] != sx(rider) {
             return Ok(());
         }
     }
     let speech = sys.wrapping_add(AUDIO_SPEECH_SYS);
-    let _ = gcall(c, SPEECH_IS_INSTANCE_READY, [speech, 0])?;
+    let _ = crate::bankmonitor_5::call_speech_system_is_instance_ready(c, speech, 0)?;
     if c.g[V0][0] == 0 {
         return Ok(());
     }
-    let _ = gcall(c, GET_RIDER_SPEECH_MASK, [rider])?;
+    let _ = crate::soundsys_15::call_ssx_audio_system_get_rider_speech_mask(c, rider)?;
     let mask = c.g[V0][0];
-    let _ = gcall(c, IS_TRACK_GROUP5, [sys])?;
+    let _ = crate::bankmanager_2::call_ssx_audio_system_is_track_group5(c, sys)?;
     let mut priority = 1u64;
     if c.g[V0][0] == 0 {
-        let _ = gcall(c, IS_EVENT_MODE4, [sys])?;
+        let _ = crate::soundsys_4::call_ssx_audio_system_is_event_mode4(c)?;
         if c.g[V0][0] == 0 {
             priority = 3;
         }
@@ -503,20 +484,20 @@ pub fn ssx_audio_speech_wipeout_recover(c: &mut Cpu, sys: u32, rider: u32) -> R<
     let target = rd32(c, vt.wrapping_add(VT_POSITION).wrapping_add(4));
     let _ = gcall(c, target, [obj.wrapping_add(delta)])?;
     let pos = c.g[V0][0] as u32;
-    c.lwc1(12, gp(c).wrapping_add(GP_LISTENER_RADIUS));
-    let _ = gcall(c, FIND_VIEW_IN_RANGE, [sys, pos])?;
+    let radius = c.bus.read32(gp(c).wrapping_add(GP_LISTENER_RADIUS));
+    let _ = crate::ssxaudio_3::call_ssx_audio_find_view_in_range(c, sys, pos, radius)?;
     if (c.g[V0][0] as i64) < 0 {
         return Ok(());
     }
     // Track category picks the line.
-    let _ = gcall(c, GET_BE_LIBRARY, [])?;
-    let lib = c.g[V0][0] as u32;
-    let _ = gcall(c, BE_GET_INTERFACE, [lib, 0])?;
-    let iface = c.g[V0][0] as u32;
-    let _ = gcall(c, RACE_GET_TRACK, [iface])?;
+    let _ = crate::asyncsys::call_ssx_audio_system_get_be_library(c)?;
+    let _lib = c.g[V0][0] as u32;
+    let _ = ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
+    let _iface = c.g[V0][0] as u32;
+    let _ = ssx3_game_fe::profile_support::call_get_track_info_adapter(c)?;
     let track_ptr = c.g[V0][0] as u32;
     let track_id = rd32(c, track_ptr);
-    let _ = gcall(c, TRACK_TO_CATEGORY, [sys, track_id])?;
+    let _ = crate::soundsys_25::call_ssx_audio_system_track_to_category(c, track_id)?;
     let category = c.g[V0][0];
     if category == 1 {
         if !speech_set_context(c, speech, rider, LINE_CAT1)? {
@@ -584,7 +565,7 @@ fn speech_post_say(
     priority: u64,
     extra: Option<u64>,
 ) -> R<()> {
-    let _ = gcall(c, SPCH_MAKE_ID, [1, 0, line])?;
+    let _ = ssx3_game_sys::snd_lookup::call_make_id(c, 1, 0, line)?;
     let id = c.g[V0][0];
     let hook = c.lw(gp(c).wrapping_add(GP_SPEECH_POST_HOOK)) as u32;
     c.g[A0][0] = id;
@@ -616,7 +597,7 @@ fn speech_post_say(
 /// dot product's steps) as the old body leaves them at each later call. The `t0` word of the
 /// two-argument posts is not set (the hook reads it only for `argc == 3`).
 pub fn ssx_audio_system_rider_say_207d(c: &mut Cpu, sys: u32, a: u32, b: u32) -> R<()> {
-    let _ = gcall(c, IS_SPEECH_VOLUME_ON, [sys])?;
+    let _ = crate::soundsys_12::call_ssx_audio_system_is_speech_volume_on(c, sys)?;
     if c.g[V0][0] == 0 {
         return Ok(());
     }
@@ -624,19 +605,19 @@ pub fn ssx_audio_system_rider_say_207d(c: &mut Cpu, sys: u32, a: u32, b: u32) ->
     if read_script_engine(c, engine, |e| e.playing_nis_list) != 2 {
         return Ok(());
     }
-    let _ = gcall(c, IS_REPLAY_PLAYING, [sys])?;
+    let _ = crate::audio_update::call_is_replay_playing(c)?;
     if c.g[V0][0] != 0 {
         return Ok(());
     }
-    let _ = gcall(c, RIDER_GET_STATE, [a])?;
+    let _ = ssx3_game_ai::rider_16::call_rider_get_player_character_info(c, a)?;
     if c.g[V0][0] != 0 {
         return Ok(());
     }
-    let _ = gcall(c, RIDER_GET_STATE, [b])?;
+    let _ = ssx3_game_ai::rider_16::call_rider_get_player_character_info(c, b)?;
     if c.g[V0][0] != 0 {
         return Ok(());
     }
-    let _ = gcall(c, GET_RACE_CLOCK_OWNER, [b])?;
+    let _ = crate::audio_update::call_get_game_module(c)?;
     let clock = c.g[V0][0] as u32;
     let time_ptr = c.read_object::<GameModule, _>(clock, |g| g.ai);
     let last = read_audio(c, sys, |a| a.grunt_cycle) as u32;
@@ -653,27 +634,27 @@ pub fn ssx_audio_system_rider_say_207d(c: &mut Cpu, sys: u32, a: u32, b: u32) ->
     }
     let a_self = is_ai_or_nonlocal(c, a)?;
     let b_self = is_ai_or_nonlocal(c, b)?;
-    let _ = gcall(c, FIND_RIDER, [sys, u32::MAX])?;
+    let _ = crate::audio_update::call_find_rider(c, u32::MAX)?;
     let followed = c.g[V0][0];
     if a_self && b_self && sx(a) != followed && sx(b) != followed {
         return Ok(());
     }
     let speech = sys.wrapping_add(AUDIO_SPEECH_SYS);
-    let _ = gcall(c, SPEECH_IS_INSTANCE_READY, [speech, 0])?;
+    let _ = crate::bankmonitor_5::call_speech_system_is_instance_ready(c, speech, 0)?;
     if c.g[V0][0] == 0 {
         return Ok(());
     }
     // Both riders must be heard by the same listener view.
     let pos_a = script_vcall(c, a, VT_POSITION)? as u32;
-    c.lwc1(12, gp(c).wrapping_add(GP_LISTENER_RADIUS));
-    let _ = gcall(c, FIND_VIEW_IN_RANGE, [sys, pos_a])?;
+    let radius = c.bus.read32(gp(c).wrapping_add(GP_LISTENER_RADIUS));
+    let _ = crate::ssxaudio_3::call_ssx_audio_find_view_in_range(c, sys, pos_a, radius)?;
     let view_a = c.g[V0][0];
     if (view_a as i64) < 0 {
         return Ok(());
     }
     let pos_b = script_vcall(c, b, VT_POSITION)? as u32;
-    c.lwc1(12, gp(c).wrapping_add(GP_LISTENER_RADIUS));
-    let _ = gcall(c, FIND_VIEW_IN_RANGE, [sys, pos_b])?;
+    let radius = c.bus.read32(gp(c).wrapping_add(GP_LISTENER_RADIUS));
+    let _ = crate::ssxaudio_3::call_ssx_audio_find_view_in_range(c, sys, pos_b, radius)?;
     if view_a != c.g[V0][0] {
         return Ok(());
     }
@@ -702,15 +683,15 @@ pub fn ssx_audio_system_rider_say_207d(c: &mut Cpu, sys: u32, a: u32, b: u32) ->
     if !diff.lt(far) {
         return Ok(());
     }
-    let _ = gcall(c, GET_RIDER_SPEECH_MASK, [a])?;
+    let _ = crate::soundsys_15::call_ssx_audio_system_get_rider_speech_mask(c, a)?;
     let mask_a = c.g[V0][0];
-    let _ = gcall(c, GET_RIDER_VOICE_MASK, [sys, b])?;
+    let _ = crate::soundsys_15::call_ssx_audio_system_get_rider_voice_mask(c, sys, b)?;
     let voice_b = c.g[V0][0];
-    let _ = gcall(c, GET_RIDER_SPEECH_MASK, [b])?;
+    let _ = crate::soundsys_15::call_ssx_audio_system_get_rider_speech_mask(c, b)?;
     let mask_b = c.g[V0][0];
     let close = FpuF32(c.lw(gp(c).wrapping_sub(GP_SAY_CLOSE)) as u32);
     let priority = if close.le(diff) { 2u64 } else { 1 };
-    let _ = gcall(c, GET_RIDER_RIVALRY, [sys, a, b])?;
+    let _ = crate::soundsys_15::call_ssx_audio_system_get_rider_rivalry(c, sys, a, b)?;
     let rivalry = c.g[V0][0];
     if rivalry == 2 {
         if speech_set_context(c, speech, a, LINE_PASSED_ENEMY)? {
@@ -807,6 +788,156 @@ fn a_ssx_audio_system_rider_say_207d(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// SSXAudioSystem_StartAmbienceLoop called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ssx_audio_system_start_ambience_loop(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002910e0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ssx_audio_system_start_ambience_loop)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = ssx_audio_system_start_ambience_loop(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SSXAudioSystem_RiderSay207D called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ssx_audio_system_rider_say_207d(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002a0560;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ssx_audio_system_rider_say_207d)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = ssx_audio_system_rider_say_207d(c, x0, x1, x2);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// CrowdAudio_InstanceSetSourceParam called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_crowd_audio_instance_set_source_param(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002a5cd8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_crowd_audio_instance_set_source_param)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            x0 as u64,
+            ssx3_ee_rt::cpu::sx(x1),
+            ssx3_ee_rt::cpu::sx(x2),
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        crowd_audio_instance_set_source_param(
+            c,
+            x0,
+            ssx3_ee_rt::cpu::sx(x1),
+            ssx3_ee_rt::cpu::sx(x2),
+        );
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SSXAudioSystem_IsCloserToSecondView called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ssx_audio_is_closer_to_second_view(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00288940;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ssx_audio_is_closer_to_second_view)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = ssx_audio_is_closer_to_second_view(c, x0, x1);
+        done_u32(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x002a_0560,
@@ -848,7 +979,7 @@ mod tests {
     const RIDER_PROGRESS: u32 = 0x470;
     const RIDER_LOCAL: u32 = 0x87c;
     const RIDER_HEADING: u32 = 0x4cc;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill, store32};
     use ssx3_game_base::race::Rider;
     use ssx3_game_base::vbase::VbPtr;
@@ -944,7 +1075,7 @@ mod tests {
         ($name:ident, $shard:ident, $slot:ident, $gen:ident, $cfg:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let v = c.bus.read32(CFG + $cfg);
                 answer(c, v);
@@ -953,7 +1084,7 @@ mod tests {
         ($name:ident, $shard:ident, $slot:ident, $gen:ident |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name));
+                    return fall_back($c);
                 }
                 $body
             }
@@ -1238,43 +1369,31 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x002a_68b0, fake_crowd_update, prev_cell(fake_crowd_update));
-            hook(
-                0x0028_8ce8,
-                fake_listener_count,
-                prev_cell(fake_listener_count),
-            );
-            hook(0x0028_8ac0, fake_view_pos, prev_cell(fake_view_pos));
-            hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
-            hook(0x0029_06b8, fake_play_pushed, prev_cell(fake_play_pushed));
-            hook(0x0029_f0a0, fake_volume_on, prev_cell(fake_volume_on));
-            hook(0x0028_8ae0, fake_replay, prev_cell(fake_replay));
-            hook(0x0028_5d98, fake_find_rider, prev_cell(fake_find_rider));
-            hook(
-                0x002b_0e28,
-                fake_instance_ready,
-                prev_cell(fake_instance_ready),
-            );
-            hook(0x0029_f330, fake_speech_mask, prev_cell(fake_speech_mask));
-            hook(0x002a_3f90, fake_group5, prev_cell(fake_group5));
-            hook(0x002a_4040, fake_mode4, prev_cell(fake_mode4));
-            hook(0x0028_8b40, fake_view_result, prev_cell(fake_view_result));
-            hook(0x0028_b1e8, fake_be_library, prev_cell(fake_be_library));
-            hook(0x0014_dd58, fake_iface, prev_cell(fake_iface));
-            hook(0x0014_4bc0, fake_track, prev_cell(fake_track));
-            hook(0x002a_1e20, fake_category, prev_cell(fake_category));
-            hook(0x0012_3128, fake_character, prev_cell(fake_character));
-            hook(
-                0x002b_1458,
-                fake_set_event_context,
-                prev_cell(fake_set_event_context),
-            );
-            hook(0x003d_8008, fake_make_id, prev_cell(fake_make_id));
-            hook(0x0012_3168, fake_rider_state, prev_cell(fake_rider_state));
-            hook(0x0028_b1c8, fake_clock_owner, prev_cell(fake_clock_owner));
-            hook(0x002a_1d48, fake_voice_mask, prev_cell(fake_voice_mask));
-            hook(0x002a_1820, fake_rivalry, prev_cell(fake_rivalry));
-            hook(0x002b_49e0, fake_post_hook, prev_cell(fake_post_hook));
+            hook(0x002a_68b0, fake_crowd_update);
+            hook(0x0028_8ce8, fake_listener_count);
+            hook(0x0028_8ac0, fake_view_pos);
+            hook(0x0041_6210, fake_memset);
+            hook(0x0029_06b8, fake_play_pushed);
+            hook(0x0029_f0a0, fake_volume_on);
+            hook(0x0028_8ae0, fake_replay);
+            hook(0x0028_5d98, fake_find_rider);
+            hook(0x002b_0e28, fake_instance_ready);
+            hook(0x0029_f330, fake_speech_mask);
+            hook(0x002a_3f90, fake_group5);
+            hook(0x002a_4040, fake_mode4);
+            hook(0x0028_8b40, fake_view_result);
+            hook(0x0028_b1e8, fake_be_library);
+            hook(0x0014_dd58, fake_iface);
+            hook(0x0014_4bc0, fake_track);
+            hook(0x002a_1e20, fake_category);
+            hook(0x0012_3128, fake_character);
+            hook(0x002b_1458, fake_set_event_context);
+            hook(0x003d_8008, fake_make_id);
+            hook(0x0012_3168, fake_rider_state);
+            hook(0x0028_b1c8, fake_clock_owner);
+            hook(0x002a_1d48, fake_voice_mask);
+            hook(0x002a_1820, fake_rivalry);
+            hook(0x002b_49e0, fake_post_hook);
         });
         c.bus.write32(GATE, MAGIC);
     }

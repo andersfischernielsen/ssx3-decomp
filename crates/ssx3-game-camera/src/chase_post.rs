@@ -26,7 +26,7 @@
 //! virtual call (the steps after it overwrite both), cycle charges. Kernel services: none.
 
 use crate::abi::arg;
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::RA;
@@ -60,12 +60,16 @@ pub fn store_tuning(c: &mut Cpu, out: u32, tuning: ChaseTuning) {
 
 const POST_UPDATE: u32 = 0x0016_6228;
 /// `ChaseCameraAlgorithm_ComputeAngles(this, flag)`.
+#[cfg(test)]
 const COMPUTE_ANGLES: u32 = 0x0016_6640;
 /// `ChaseCameraAlgorithm_SmoothPitch(this, x, y, z, w)` (floats in `f12`..`f15`).
+#[cfg(test)]
 const SMOOTH_PITCH: u32 = 0x0016_62a0;
 /// `ChaseCameraAlgorithm_CheckDistanceReset_Wrapper(this)`.
+#[cfg(test)]
 const CHECK_DISTANCE: u32 = 0x0016_6530;
 /// `ChaseCameraAlgorithm_BuildOutputView(this)`.
+#[cfg(test)]
 const BUILD_OUTPUT_VIEW: u32 = 0x0016_6f90;
 
 // --- The algorithm and its vtable. ---------------------------------------------------------------
@@ -153,16 +157,12 @@ fn tuning(c: &mut Cpu, algorithm: u32) -> R<ChaseTuning> {
 /// tuning, then `CheckDistanceReset_Wrapper(this)` and `BuildOutputView(this)`.
 pub fn chase_camera_algorithm_post_update(c: &mut Cpu, algorithm: u32) -> R<()> {
     let tuning = tuning(c, algorithm)?;
-    gcall(c, COMPUTE_ANGLES, [algorithm, 0])?;
+    crate::chase_view::call_compute_angles(c, algorithm)?;
     if let Some([x, y, z, w]) = tuning {
-        c.f[12] = x.0;
-        c.f[13] = y.0;
-        c.f[14] = z.0;
-        c.f[15] = w.0;
-        gcall(c, SMOOTH_PITCH, [algorithm])?;
+        crate::camera::call_chase_camera_algorithm_smooth_pitch(c, algorithm, x.0, y.0, z.0, w.0)?;
     }
-    gcall(c, CHECK_DISTANCE, [algorithm])?;
-    gcall(c, BUILD_OUTPUT_VIEW, [algorithm])?;
+    crate::camera::call_chase_camera_check_distance_reset_wrapper(c, algorithm)?;
+    crate::camera::call_chase_camera_build_output_view(c, algorithm)?;
     Ok(())
 }
 
@@ -280,7 +280,7 @@ mod tests {
 #[cfg(test)]
 mod boundary {
     use super::*;
-    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, RA as CALLER, Rng, fill};
     use ssx3_ee_rt::cpu::reg::*;
 
@@ -362,14 +362,14 @@ mod boundary {
         ($($name:ident $slot:ident $gen:ident $target:expr;)*) => {
             $(fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 step(c, $target);
             })*
 
             /// Hook the steps into their override slots (once per process) and open the gate.
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(s02::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(s02::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

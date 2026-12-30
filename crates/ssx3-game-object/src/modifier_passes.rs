@@ -268,7 +268,7 @@ fn a_spline_owner_call(c: &mut Cpu) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{FAKE, fall_back, hook};
     use crate::difftest::maybe_stale;
     use crate::difftest::{Rng, fresh};
     use ssx3_game_base::obj_node::ModLink;
@@ -604,32 +604,28 @@ mod tests {
 
     /// A generated method of the object in `a0`: it reads the blocks, so what is live there is
     /// written back while it runs.
-    fn on_the_blocks(c: &mut Cpu, fake: impl Fn(&mut Cpu) + Copy + 'static) {
+    fn on_the_blocks(c: &mut Cpu) {
         let object = c.g[A0][0] as u32;
         let block = block_of(c, object) as u32;
-        c.lend_whole(&[object, block], |c| fall_back(c, prev_cell(fake)));
+        c.lend_whole(&[object, block], |c| fall_back(c));
     }
 
     fn has_focus_count(c: &mut Cpu) {
-        on_the_blocks(c, has_focus_count);
+        on_the_blocks(c);
     }
 
     fn focus_count(c: &mut Cpu) {
-        on_the_blocks(c, focus_count);
+        on_the_blocks(c);
     }
 
     /// With the three methods most moving objects have, which ask the transform modifier.
     #[test]
     fn mod_obj_update_with_real_methods() {
-        for (slot, method, prev) in [
-            (
-                0x0035_6bf0,
-                has_focus_count as fn(&mut Cpu),
-                prev_cell(has_focus_count),
-            ),
-            (0x0035_6d48, focus_count, prev_cell(focus_count)),
+        for (slot, method) in [
+            (0x0035_6bf0, has_focus_count as fn(&mut Cpu)),
+            (0x0035_6d48, focus_count),
         ] {
-            hook(slot, method, prev);
+            hook(slot, method);
         }
         compare(new_object, 200, (0, 0), &[], &|c, seed| {
             let mut r = setup(c, seed, 0x0035_6198, 0);

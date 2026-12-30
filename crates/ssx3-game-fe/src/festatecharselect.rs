@@ -1008,7 +1008,7 @@ mod tests {
     use super::*;
     use crate::difftest;
     use crate::difftest::DATA;
-    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, Map, fall_back, hook};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T3};
 
     const GATE: u32 = DATA + 0x3f170;
@@ -1164,7 +1164,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     let ($args, $at) = record($c, $target, $argc);
                     let _ = (&$args, $at);
@@ -1172,7 +1172,7 @@ mod tests {
                 }
             )*
             fn install_fakes() {
-                $(hook(ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)), $name);)*
             }
         };
     }
@@ -1522,7 +1522,7 @@ mod tests {
 
     fn ascii_f(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(ascii_f));
+            return fall_back(c);
         }
         if c.bus.read32(ENTRY) == UPDATE_ATTRIBUTES {
             return ssx3_game_base::difftest::fakes::deleted_body(c);
@@ -1536,7 +1536,7 @@ mod tests {
     /// call subtree folded out of the comparison; its output stays in the RAM diff.
     fn old_sprintf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(old_sprintf));
+            return fall_back(c);
         }
         fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
@@ -1546,18 +1546,16 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     ssx3_game_base::difftest::fakes::deleted_body(c);
                 }
             )*
             fn install_producers() {
-                $(hook(ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)), $name);)*
                 hook(
                     0x0041_7828,
-                    old_sprintf,
-                    prev_cell(old_sprintf),
-                );
+                    old_sprintf);
             }
         };
     }
@@ -1578,14 +1576,14 @@ mod tests {
 
     fn camera_old(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(camera_old));
+            return fall_back(c);
         }
         ssx3_game_base::difftest::fakes::deleted_body(c);
     }
 
     fn size_old(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(size_old));
+            return fall_back(c);
         }
         ssx3_game_base::difftest::fakes::deleted_body(c);
     }
@@ -1679,9 +1677,9 @@ mod tests {
         }
         install_fakes();
         install_producers();
-        hook(0x003a_0c50, ascii_f, prev_cell(ascii_f));
-        hook(0x0015_e050, camera_old, prev_cell(camera_old));
-        hook(0x003a_4cb0, size_old, prev_cell(size_old));
+        hook(0x003a_0c50, ascii_f);
+        hook(0x0015_e050, camera_old);
+        hook(0x003a_4cb0, size_old);
     }
 
     fn capture(c: &mut Cpu, body: GuestFn, returns_value: bool) {

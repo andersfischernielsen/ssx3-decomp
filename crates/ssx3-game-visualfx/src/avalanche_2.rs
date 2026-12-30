@@ -702,6 +702,37 @@ fn a_avalanche_render_active(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// Avalanche_ApplyHistoryData called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_avalanche_apply_history_data(
+    c: &mut Cpu,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002da028;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_avalanche_apply_history_data)
+    {
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = avalanche_apply_history_data(c);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x002d_9130, a_vfx_avalanche_render, "VfxAvalanche_Render"),
     (
@@ -723,7 +754,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, LiveQuads, Rng, fill, hold_live};
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -813,14 +844,14 @@ mod tests {
 
     fn fake_render_active(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_render_active));
+            return fall_back(c);
         }
         c.pc = c.g[RA][0] as u32;
     }
 
     fn fake_bake_all(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_bake_all));
+            return fall_back(c);
         }
         c.pc = if c.bus.read32(CFG + CFG_UNWIND) != 0 {
             0xdead_0000
@@ -831,7 +862,7 @@ mod tests {
 
     fn fake_apply_history_data(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_apply_history_data));
+            return fall_back(c);
         }
         c.pc = if c.bus.read32(CFG + CFG_UNWIND) != 0 {
             0xdead_0000
@@ -842,7 +873,7 @@ mod tests {
 
     fn fake_start(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_start));
+            return fall_back(c);
         }
         if c.bus.read32(CFG + CFG_START_MUTATE) != 0 {
             let gp = c.g[GP][0] as u32;
@@ -862,7 +893,7 @@ mod tests {
 
     fn fake_update_active(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_update_active));
+            return fall_back(c);
         }
         if c.bus.read32(CFG + CFG_UPDATE_MUTATE) != 0 {
             let gp = c.g[GP][0] as u32;
@@ -879,21 +910,21 @@ mod tests {
 
     fn fake_mem_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mem_free));
+            return fall_back(c);
         }
         c.pc = c.g[RA][0] as u32;
     }
 
     fn fake_debug_draw(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_debug_draw));
+            return fall_back(c);
         }
         c.pc = c.g[RA][0] as u32;
     }
 
     fn fake_emitter_render(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_emitter_render));
+            return fall_back(c);
         }
         c.pc = c.g[RA][0] as u32;
     }
@@ -901,30 +932,14 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x002d_8ea8,
-                fake_render_active,
-                prev_cell(fake_render_active),
-            );
-            hook(0x002d_96e0, fake_bake_all, prev_cell(fake_bake_all));
-            hook(
-                0x002d_a028,
-                fake_apply_history_data,
-                prev_cell(fake_apply_history_data),
-            );
-            hook(0x002d_97a8, fake_start, prev_cell(fake_start));
-            hook(
-                0x002d_7ef8,
-                fake_update_active,
-                prev_cell(fake_update_active),
-            );
-            hook(0x0031_7e98, fake_mem_free, prev_cell(fake_mem_free));
-            hook(0x002d_8a00, fake_debug_draw, prev_cell(fake_debug_draw));
-            hook(
-                0x0037_1688,
-                fake_emitter_render,
-                prev_cell(fake_emitter_render),
-            );
+            hook(0x002d_8ea8, fake_render_active);
+            hook(0x002d_96e0, fake_bake_all);
+            hook(0x002d_a028, fake_apply_history_data);
+            hook(0x002d_97a8, fake_start);
+            hook(0x002d_7ef8, fake_update_active);
+            hook(0x0031_7e98, fake_mem_free);
+            hook(0x002d_8a00, fake_debug_draw);
+            hook(0x0037_1688, fake_emitter_render);
         });
         c.bus.write32(GATE, MAGIC);
     }

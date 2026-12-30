@@ -34,36 +34,12 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const BUDDY_MAN_CONNECT: u32 = 0x0026_1248;
-const BUDDY_MAN_SET_PRESENCE: u32 = 0x0026_2768;
-const BUDDY_MAN_DESTROY_API: u32 = 0x0026_1530;
-const BUDDY_MAN_DISCONNECT: u32 = 0x0026_1408;
 const BUDDY_MAN_GET_ROSTER_COUNT: u32 = 0x0026_2598;
 const BUDDY_MAN_GET_ROSTER_ENTRY: u32 = 0x0026_25c8;
-const BUDDY_MAN_FIND_ROSTER_ENTRY: u32 = 0x0026_2468;
-const BUDDY_MAN_IS_BUDDY_AT: u32 = 0x0026_2390;
-const BUDDY_MAN_IS_BLOCKED_AT: u32 = 0x0026_23e0;
-const BUDDY_MAN_IS_TEMP_AT: u32 = 0x0026_2400;
-const BUDDY_MAN_COUNT_MESSAGES_FROM_AT: u32 = 0x0026_2950;
-const BUDDY_MAN_IS_ONLINE_AT: u32 = 0x0026_3338;
-const BUDDY_MAN_IS_SAME_PRODUCT_AT: u32 = 0x0026_33f8;
-const BUDDY_API_PROCESS: u32 = 0x003f_17d8;
-const BUDDY_API_CREATE: u32 = 0x003f_0710;
-const BUDDY_API_SET_CALLBACK: u32 = 0x003f_17c8;
-const BUDDY_API_DESTROY: u32 = 0x003f_07a0;
-const BUDDY_API_FLUSH_ROSTER: u32 = 0x003f_0be0;
-const LOBBY_MAN_SEND_DECLINE: u32 = 0x0025_fc28;
-const LOBBY_LIST_GET_COUNT: u32 = 0x003e_e550;
 const LOBBY_LIST_GET_AT: u32 = 0x003e_e560;
 const STRCMP: u32 = 0x0041_65a8;
 const STRCASECMP: u32 = 0x0041_aa88;
-const MEM_MOVE: u32 = 0x0041_610c;
 const COMM_SYSTEM_CONNECT: u32 = 0x0025_5f50;
-const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
-const BUILTIN_DELETE: u32 = 0x0031_7e50;
-const EA_MEMSET: u32 = 0x003e_6448;
-const C_SETUP_MAN_CTOR: u32 = 0x0026_40c0;
-const C_SETUP_MAN_DTOR: u32 = 0x0026_4138;
 
 // --- Guest state and offsets. ------------------------------------------------------------------
 
@@ -182,17 +158,14 @@ pub fn buddy_man_reconnect(c: &mut Cpu, this: u32) -> R<()> {
         return Ok(());
     }
     let resource = rd32(c, this.wrapping_add(BM_M_RESOURCE));
-    gcall(
+    crate::tagsunk_22::call_buddy_man_connect(
         c,
-        BUDDY_MAN_CONNECT,
-        [
-            this,
-            this,
-            port,
-            this.wrapping_add(BM_M_USER_NAME),
-            this.wrapping_add(BM_M_PASSWORD),
-            resource,
-        ],
+        this,
+        this,
+        port,
+        this.wrapping_add(BM_M_USER_NAME),
+        this.wrapping_add(BM_M_PASSWORD),
+        resource,
     )?;
     Ok(())
 }
@@ -200,8 +173,8 @@ pub fn buddy_man_reconnect(c: &mut Cpu, this: u32) -> R<()> {
 /// `void BuddyMan::disconnect()` (0x261408): clear the presence, destroy the buddy API and clear
 /// the state/error/roster words.
 pub fn buddy_man_disconnect(c: &mut Cpu, this: u32) -> R<()> {
-    gcall(c, BUDDY_MAN_SET_PRESENCE, [this, 0, 1, 0, 0, 0])?;
-    gcall(c, BUDDY_MAN_DESTROY_API, [this])?;
+    crate::tagsunk_23::call_buddy_man_set_presence(c, this, 0, 1, 0, 0, 0)?;
+    call_buddy_man_destroy_api(c, this)?;
     wr32(c, this.wrapping_add(BM_MB_ROSTER_DONE), 0);
     wr32(c, this.wrapping_add(BM_M_STATE), 0);
     wr32(c, this.wrapping_add(BM_MI_ERROR), 0);
@@ -229,9 +202,9 @@ pub fn buddy_man_update(c: &mut Cpu, this: u32) -> R<()> {
     if api == 0 {
         return Ok(());
     }
-    gcall(c, BUDDY_API_PROCESS, [api])?;
+    crate::buddyapi_4::call_buddy_api_process(c, api)?;
     if rd32(c, this.wrapping_add(BM_MB_DISCONNECTED)) != 0 {
-        gcall(c, BUDDY_MAN_DISCONNECT, [this])?;
+        call_buddy_man_disconnect(c, this)?;
         wr32(c, this.wrapping_add(BM_MB_DISCONNECTED), 0);
     }
     Ok(())
@@ -240,9 +213,9 @@ pub fn buddy_man_update(c: &mut Cpu, this: u32) -> R<()> {
 /// `void BuddyMan::createBuddyApi(void* resourceName)` (0x2614e8): create the buddy API from the
 /// resource name and version string, store it and install the callbacks.
 pub fn buddy_man_create_api(c: &mut Cpu, this: u32, resource: u32) -> R<()> {
-    let api = gcall(c, BUDDY_API_CREATE, [resource, BUDDY_API_VERSION_STRING])?;
+    let api = crate::buddyapi::call_buddy_api_create(c, resource, BUDDY_API_VERSION_STRING)?;
     wr32(c, this.wrapping_add(BM_MP_BUDDY_API), api);
-    gcall(c, BUDDY_API_SET_CALLBACK, [api, BUDDY_API_CALLBACK, this])?;
+    crate::buddyapi_3::call_buddy_api_set_callback(c, api, BUDDY_API_CALLBACK, this)?;
     Ok(())
 }
 
@@ -266,7 +239,7 @@ pub fn buddy_man_destroy_api(c: &mut Cpu, this: u32) -> R<()> {
         let lobby_at = gp_sub(c, GP_LOBBY_MAN);
         let lobby = rd32(c, lobby_at);
         let id = rd32(c, element);
-        gcall(c, LOBBY_MAN_SEND_DECLINE, [lobby, id])?;
+        crate::tagsunk_6::call_lobby_man_send_decline(c, lobby, id)?;
         let new_end = rd32(c, this.wrapping_add(BM_M_CHALLENGERS_FINISH)).wrapping_sub(4);
         wr32(c, this.wrapping_add(BM_M_CHALLENGERS_FINISH), new_end);
         if element != 0 {
@@ -278,9 +251,9 @@ pub fn buddy_man_destroy_api(c: &mut Cpu, this: u32) -> R<()> {
         }
     }
     let api = rd32(c, this.wrapping_add(BM_MP_BUDDY_API));
-    gcall(c, BUDDY_API_FLUSH_ROSTER, [api])?;
+    crate::buddyapi_2::call_buddy_api_flush_roster(c, api)?;
     let api = rd32(c, this.wrapping_add(BM_MP_BUDDY_API));
-    gcall(c, BUDDY_API_DESTROY, [api])?;
+    crate::buddyapi::call_buddy_api_destroy(c, api)?;
     wr32(c, this.wrapping_add(BM_MP_ROSTER), 0);
     wr32(c, this.wrapping_add(BM_MP_BUDDY_API), 0);
     Ok(())
@@ -294,14 +267,14 @@ pub fn buddy_man_count_permanent_entries(c: &mut Cpu, this: u32) -> R<u32> {
     let mut index = 0u32;
     let mut count = 0u32;
     loop {
-        let total = gcall(c, BUDDY_MAN_GET_ROSTER_COUNT, [this])? as i32 as i64;
+        let total = call_buddy_man_get_roster_count(c, this)? as i32 as i64;
         if !((index as i32 as i64) < total) {
             return Ok(count);
         }
         if event_due(c) {
             deliver_event_here(c, 0x0026_22a8);
         }
-        let temp = gcall(c, BUDDY_MAN_IS_TEMP_AT, [this, index])?;
+        let temp = call_buddy_man_is_temp_at(c, this, index)?;
         index = index.wrapping_add(1);
         if temp == 0 {
             count = count.wrapping_add(1);
@@ -315,14 +288,14 @@ pub fn buddy_man_count_temp_entries(c: &mut Cpu, this: u32) -> R<u32> {
     let mut index = 0u32;
     let mut count = 0u32;
     loop {
-        let total = gcall(c, BUDDY_MAN_GET_ROSTER_COUNT, [this])? as i32 as i64;
+        let total = call_buddy_man_get_roster_count(c, this)? as i32 as i64;
         if !((index as i32 as i64) < total) {
             return Ok(count);
         }
         if event_due(c) {
             deliver_event_here(c, 0x0026_2318);
         }
-        let temp = gcall(c, BUDDY_MAN_IS_TEMP_AT, [this, index])?;
+        let temp = call_buddy_man_is_temp_at(c, this, index)?;
         index = index.wrapping_add(1);
         if temp != 0 {
             count = count.wrapping_add(1);
@@ -333,21 +306,21 @@ pub fn buddy_man_count_temp_entries(c: &mut Cpu, this: u32) -> R<u32> {
 /// `int BuddyMan::isBuddyByName(const char* name)` (0x262360): the roster entry index for `name`
 /// tested with `isBuddyAt`.
 pub fn buddy_man_is_buddy(c: &mut Cpu, this: u32, name: u32) -> R<u32> {
-    let index = gcall(c, BUDDY_MAN_FIND_ROSTER_ENTRY, [this, name])?;
-    gcall(c, BUDDY_MAN_IS_BUDDY_AT, [this, index])
+    let index = call_buddy_man_find_roster_entry(c, this, name)?;
+    crate::tagsunk_6::call_buddy_man_is_buddy_at(c, this, index)
 }
 
 /// `int BuddyMan::isBlockedByName(const char* name)` (0x2623b0): the roster entry index for
 /// `name` tested with `isBlockedAt`.
 pub fn buddy_man_is_blocked(c: &mut Cpu, this: u32, name: u32) -> R<u32> {
-    let index = gcall(c, BUDDY_MAN_FIND_ROSTER_ENTRY, [this, name])?;
-    gcall(c, BUDDY_MAN_IS_BLOCKED_AT, [this, index])
+    let index = call_buddy_man_find_roster_entry(c, this, name)?;
+    crate::tagsunk_6::call_buddy_man_is_blocked_at(c, this, index)
 }
 
 /// `int BuddyMan::isTempEntry(int rosterIndex)` (0x262400): bit 20 of the roster entry word at
 /// `+0xa8` when the entry exists, else 0.
 pub fn buddy_man_is_temp_at(c: &mut Cpu, this: u32, index: u32) -> R<u32> {
-    let entry = gcall(c, BUDDY_MAN_GET_ROSTER_ENTRY, [this, index])?;
+    let entry = call_buddy_man_get_roster_entry(c, this, index)?;
     if entry == 0 {
         return Ok(0);
     }
@@ -358,8 +331,8 @@ pub fn buddy_man_is_temp_at(c: &mut Cpu, this: u32, index: u32) -> R<u32> {
 /// `int BuddyMan::isTempEntryByName(const char* name)` (0x262438): find the roster entry and test
 /// it with `isTempEntry`.
 pub fn buddy_man_is_temp(c: &mut Cpu, this: u32, name: u32) -> R<u32> {
-    let index = gcall(c, BUDDY_MAN_FIND_ROSTER_ENTRY, [this, name])?;
-    gcall(c, BUDDY_MAN_IS_TEMP_AT, [this, index])
+    let index = call_buddy_man_find_roster_entry(c, this, name)?;
+    call_buddy_man_is_temp_at(c, this, index)
 }
 
 /// `int BuddyMan::findRosterEntry(const char* name)` (0x262468): the index whose roster entry
@@ -367,14 +340,14 @@ pub fn buddy_man_is_temp(c: &mut Cpu, this: u32, name: u32) -> R<u32> {
 /// iteration.
 pub fn buddy_man_find_roster_entry(c: &mut Cpu, this: u32, name: u32) -> R<u32> {
     let mut index = 0u32;
-    let total = gcall(c, BUDDY_MAN_GET_ROSTER_COUNT, [this])? as i32 as i64;
+    let total = call_buddy_man_get_roster_count(c, this)? as i32 as i64;
     if total <= 0 {
         return Ok(0xffff_ffff);
     }
     loop {
-        let entry = gcall(c, BUDDY_MAN_GET_ROSTER_ENTRY, [this, index])?;
+        let entry = call_buddy_man_get_roster_entry(c, this, index)?;
         if entry != 0 {
-            let same = gcall(c, STRCMP, [entry, name])?;
+            let same = ssx3_game_libc::mem::call_strcmp(c, entry, name)?;
             if same == 0 {
                 return Ok(index);
             }
@@ -397,7 +370,7 @@ pub fn buddy_man_get_roster_count(c: &mut Cpu, this: u32) -> R<u32> {
     if roster == 0 {
         return Ok(0);
     }
-    gcall(c, LOBBY_LIST_GET_COUNT, [roster])
+    crate::lobbyutil::call_lobby_list_get_count(c, roster)
 }
 
 /// `void* BuddyMan::getRosterEntry(int idx)` (0x2625c8): the roster entry at `idx` when `idx` is
@@ -406,7 +379,7 @@ pub fn buddy_man_get_roster_entry(c: &mut Cpu, this: u32, index: i64) -> R<u32> 
     if index < 0 {
         return Ok(0);
     }
-    let count = gcall(c, BUDDY_MAN_GET_ROSTER_COUNT, [this])? as i32 as i64;
+    let count = call_buddy_man_get_roster_count(c, this)? as i32 as i64;
     if count < index {
         return Ok(0);
     }
@@ -447,8 +420,8 @@ pub fn buddy_man_get_message_count(c: &mut Cpu, this: u32) -> R<u32> {
 /// `int BuddyMan::countMessagesFromName(const char* name)` (0x262a08): find the roster entry and
 /// count its messages.
 pub fn buddy_man_count_messages_from(c: &mut Cpu, this: u32, name: u32) -> R<u32> {
-    let index = gcall(c, BUDDY_MAN_FIND_ROSTER_ENTRY, [this, name])?;
-    gcall(c, BUDDY_MAN_COUNT_MESSAGES_FROM_AT, [this, index])
+    let index = call_buddy_man_find_roster_entry(c, this, name)?;
+    crate::tagsunk_24::call_buddy_man_count_messages_from_at(c, this, index)
 }
 
 /// `bool BuddyMan::hasMessageFrom(const char* name)` (0x262a38): walk the message vector and
@@ -462,7 +435,7 @@ pub fn buddy_man_has_message_from(c: &mut Cpu, this: u32, name: u32) -> R<u32> {
     let mut message = rd32(c, slot);
     loop {
         let sender = rd32(c, message);
-        let same = gcall(c, STRCMP, [sender, name])?;
+        let same = ssx3_game_libc::mem::call_strcmp(c, sender, name)?;
         if same == 0 {
             return Ok(1);
         }
@@ -570,7 +543,7 @@ pub fn buddy_man_is_online_at(c: &mut Cpu, this: u32, index: i64) -> R<u32> {
     if index < 0 {
         return Ok(0);
     }
-    let count = gcall(c, BUDDY_MAN_GET_ROSTER_COUNT, [this])? as i32 as i64;
+    let count = call_buddy_man_get_roster_count(c, this)? as i32 as i64;
     if count < index {
         return Ok(0);
     }
@@ -593,8 +566,8 @@ pub fn buddy_man_is_online_at(c: &mut Cpu, this: u32, index: i64) -> R<u32> {
 /// `int BuddyMan::func_002633c8(const char* name)` (0x2633c8): find the roster entry and test
 /// `isOnlineAt`.
 pub fn buddy_man_is_online(c: &mut Cpu, this: u32, name: u32) -> R<u32> {
-    let index = gcall(c, BUDDY_MAN_FIND_ROSTER_ENTRY, [this, name])?;
-    gcall(c, BUDDY_MAN_IS_ONLINE_AT, [this, index])
+    let index = call_buddy_man_find_roster_entry(c, this, name)?;
+    call_buddy_man_is_online_at(c, this, index)
 }
 
 /// `int BuddyMan_IsSameProductAt(BuddyMan* self, int index)` (0x2633f8): whether a player's
@@ -624,8 +597,8 @@ pub fn buddy_man_is_same_product_at(c: &mut Cpu, this: u64, index: u64) -> R<u64
 /// `int BuddyMan::isInSameGameByName(const char* name)` (0x263490): find the roster entry and
 /// test `isSameProductAt`.
 pub fn buddy_man_is_same_product(c: &mut Cpu, this: u32, name: u32) -> R<u32> {
-    let index = gcall(c, BUDDY_MAN_FIND_ROSTER_ENTRY, [this, name])?;
-    gcall(c, BUDDY_MAN_IS_SAME_PRODUCT_AT, [this, index])
+    let index = call_buddy_man_find_roster_entry(c, this, name)?;
+    call_buddy_man_is_same_product_at(c, this, index)
 }
 
 /// `int BuddyMan::rosterCompare(void* key, void* value, char* a, char* b)` (0x2634c0): order two
@@ -655,7 +628,7 @@ pub fn buddy_man_delete_message_at(c: &mut Cpu, this: u32, index: u32) -> R<()> 
         let end_now = rd32(c, this.wrapping_add(BM_MESSAGES_FINISH));
         let count = ((end_now.wrapping_sub(next)) as i32 >> 2) as u32;
         let bytes = count.wrapping_shl(2);
-        gcall(c, MEM_MOVE, [slot, next, bytes])?;
+        ssx3_game_sys::string::call_memmove(c, slot, next, bytes)?;
     }
     let end_now = rd32(c, this.wrapping_add(BM_MESSAGES_FINISH));
     let new_end = end_now.wrapping_sub(4);
@@ -713,12 +686,14 @@ pub fn net_start_connect(c: &mut Cpu, this: u32, a1: u64) -> R<u32> {
 /// `cSetupMan* cSetupMan_createInstance(int channel, int isHost, int ranked)` (0x264030):
 /// allocate the object, construct it and store the singleton pointer at `gp+0x2dc`; returns it.
 pub fn c_setup_man_create(c: &mut Cpu, a0: u32, a1: u32, a2: u32) -> R<u32> {
-    let mem = gcall(
+    let mem = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
         c,
-        EA_MEM_ALLOC_NAMED,
-        [SM_CTOR_SIZE, SETUP_MAN_ALLOC_TAG, ALLOC_FLAGS, 0],
+        SM_CTOR_SIZE,
+        SETUP_MAN_ALLOC_TAG,
+        ALLOC_FLAGS,
+        0,
     )?;
-    let this = gcall(c, C_SETUP_MAN_CTOR, [mem, a0, a1, a2])?;
+    let this = call_c_setup_man_ctor(c, mem, a0, a1, a2)?;
     let slot = gp_add(c, GP_SETUP_MAN);
     wr32(c, slot, this);
     Ok(this)
@@ -732,7 +707,7 @@ pub fn c_setup_man_destroy(c: &mut Cpu) -> R<()> {
     if this == 0 {
         return Ok(());
     }
-    gcall(c, C_SETUP_MAN_DTOR, [this, 3])?;
+    crate::tagsunk_9::call_c_setup_man_dtor(c, this, 3)?;
     let slot = gp_add(c, GP_SETUP_MAN);
     wr32(c, slot, 0);
     Ok(())
@@ -750,47 +725,38 @@ pub fn c_setup_man_ctor(c: &mut Cpu, this: u32, a1: u32, a2: u32, a3: u32) -> R<
     wr32(c, this.wrapping_add(SM_READ_TAIL), 0);
     wr32(c, this.wrapping_add(SM_M_RANKED), a3);
     wr32(c, this.wrapping_add(SM_M_STATE), 1);
-    gcall(
+    ssx3_game_libc::mem::call_ea_mem_set(
         c,
-        EA_MEMSET,
-        [
-            this.wrapping_add(SM_QUEUE_CLEAR_DST0),
-            0,
-            SM_QUEUE_CLEAR_BYTES,
-        ],
+        this.wrapping_add(SM_QUEUE_CLEAR_DST0),
+        0,
+        SM_QUEUE_CLEAR_BYTES,
     )?;
     wr32(c, this.wrapping_add(SM_WRITE_HEAD), 0);
     wr32(c, this.wrapping_add(SM_WRITE_TAIL), 0);
-    gcall(
+    ssx3_game_libc::mem::call_ea_mem_set(
         c,
-        EA_MEMSET,
-        [
-            this.wrapping_add(SM_QUEUE_CLEAR_DST1),
-            0,
-            SM_QUEUE_CLEAR_BYTES,
-        ],
+        this.wrapping_add(SM_QUEUE_CLEAR_DST1),
+        0,
+        SM_QUEUE_CLEAR_BYTES,
     )?;
     Ok(this)
 }
 
 /// `tGameCommPacket* cSetupMan_allocPacket()` (0x264960): allocate one 0xf0-byte packet.
 pub fn c_setup_man_alloc_packet(c: &mut Cpu) -> R<u32> {
-    gcall(
+    ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
         c,
-        EA_MEM_ALLOC_NAMED,
-        [
-            SETUP_MAN_PACKET_SIZE,
-            SETUP_MAN_PACKET_ALLOC_TAG,
-            ALLOC_FLAGS,
-            0,
-        ],
+        SETUP_MAN_PACKET_SIZE,
+        SETUP_MAN_PACKET_ALLOC_TAG,
+        ALLOC_FLAGS,
+        0,
     )
 }
 
 /// `void cSetupMan_freePacket(tGameCommPacket* packet)` (0x264990): free the packet passed in
 /// the second argument lane (`a1`, as the old wrapper moves `a1` into `a0`).
 pub fn c_setup_man_free_packet(c: &mut Cpu, packet: u32) -> R<()> {
-    gcall(c, BUILTIN_DELETE, [packet, packet])?;
+    ssx3_game_mem::delete::call_builtin_delete_a(c, packet)?;
     Ok(())
 }
 
@@ -1030,6 +996,387 @@ fn a_c_setup_man_free_packet(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// BuddyMan_GetRosterEntry called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_buddy_man_get_roster_entry(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002625c8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_buddy_man_get_roster_entry)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, ssx3_ee_rt::cpu::sx(x1), 0, 0, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = buddy_man_get_roster_entry(c, x0, ssx3_ee_rt::cpu::sx(x1) as i64);
+        done_u32(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// BuddyMan_Reconnect called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_buddy_man_reconnect(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002613c8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_buddy_man_reconnect)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = buddy_man_reconnect(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// BuddyMan_Disconnect called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_buddy_man_disconnect(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00261408;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_buddy_man_disconnect)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = buddy_man_disconnect(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// BuddyMan_IsConnected called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_buddy_man_is_connected(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00261460;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_buddy_man_is_connected)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = buddy_man_is_connected(c, x0);
+        done_u32(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// BuddyMan_DestroyApi called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_buddy_man_destroy_api(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00261530;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_buddy_man_destroy_api)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = buddy_man_destroy_api(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// BuddyMan_IsTempAt called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_buddy_man_is_temp_at(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00262400;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_buddy_man_is_temp_at)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = buddy_man_is_temp_at(c, x0, x1);
+        done_u32(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// BuddyMan_FindRosterEntry called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_buddy_man_find_roster_entry(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00262468;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_buddy_man_find_roster_entry)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = buddy_man_find_roster_entry(c, x0, x1);
+        done_u32(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// BuddyMan_GetRosterCount called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_buddy_man_get_roster_count(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00262598;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_buddy_man_get_roster_count)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = buddy_man_get_roster_count(c, x0);
+        done_u32(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// BuddyMan_IsOnlineAt called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_buddy_man_is_online_at(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00263338;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_buddy_man_is_online_at)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, ssx3_ee_rt::cpu::sx(x1), 0, 0, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = buddy_man_is_online_at(c, x0, ssx3_ee_rt::cpu::sx(x1) as i64);
+        done_u32(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// BuddyMan_IsSameProductAt called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_buddy_man_is_same_product_at(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002633f8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_buddy_man_is_same_product_at)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = buddy_man_is_same_product_at(c, ssx3_ee_rt::cpu::sx(x0), ssx3_ee_rt::cpu::sx(x1));
+        done_u64(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// cSetupMan_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_c_setup_man_ctor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002640c0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_c_setup_man_ctor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = c_setup_man_ctor(c, x0, x1, x2, x3);
+        done_u32(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0026_13c8, a_buddy_man_reconnect, "BuddyMan_Reconnect"),
     (0x0026_1408, a_buddy_man_disconnect, "BuddyMan_Disconnect"),
@@ -1149,7 +1496,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
 
     /// This module's gate word and magic (`target/gate/native/n21/gates.tsv` row `tagsunk_3`).
@@ -1239,14 +1586,14 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

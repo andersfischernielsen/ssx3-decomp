@@ -899,6 +899,97 @@ fn a_font_load(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// Font_dtor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_font_dtor(c: &mut Cpu, x0: u32, x1: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003916c0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_font_dtor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = font_dtor(c, ssx3_ee_rt::cpu::sx(x0), ssx3_ee_rt::cpu::sx(x1));
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SprStream_SetMode called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_spr_stream_set_mode(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0038f300;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_spr_stream_set_mode)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        // Only the entry: the typed body opens no frame, so nothing resumes inside it.
+        if c.pc != SPR_STREAM_ENTRY {
+            c.jump_out(c.pc, SPR_STREAM_ENTRY, SPR_STREAM_END);
+            return;
+        }
+        let ra = c.g[RA][0];
+        let r = spr_stream_set_mode(c, ssx3_ee_rt::cpu::sx(x0), ssx3_ee_rt::cpu::sx(x1));
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0038_dee8, a_light_man_v09, "LightMan_v09"),
     (0x0038_df38, a_light_man_v10, "LightMan_v10"),
@@ -965,7 +1056,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, FAKE, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1031,7 +1122,7 @@ mod tests {
 
     fn fake_rand_next(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_rand_next));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, RAND_NEXT_MAIN, ra);
@@ -1043,7 +1134,7 @@ mod tests {
 
     fn fake_trigger_flash(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_trigger_flash));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, VFX_SCREEN_TINT_TRIGGER_FLASH, ra);
@@ -1051,7 +1142,7 @@ mod tests {
 
     fn fake_dma_from_scratchpad(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_dma_from_scratchpad));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         finish_fake(c, DMA_FROM_SCRATCHPAD, ra);
@@ -1059,14 +1150,14 @@ mod tests {
 
     fn fake_flush_cache(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_flush_cache));
+            return fall_back(c);
         }
         c.pc = c.g[RA][0] as u32;
     }
 
     fn fake_sprintf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_sprintf));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         finish_fake(c, SPRINTF, ra);
@@ -1074,7 +1165,7 @@ mod tests {
 
     fn fake_file_load(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_file_load));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, FILE_LOAD, ra);
@@ -1094,7 +1185,7 @@ mod tests {
 
     fn fake_font_parse(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_font_parse));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         finish_fake(c, FONT_PARSE_GLYPHS, ra);
@@ -1102,7 +1193,7 @@ mod tests {
 
     fn fake_mem_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mem_free));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         finish_fake(c, MEM_FREE, ra);
@@ -1110,7 +1201,7 @@ mod tests {
 
     fn fake_font_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_font_free));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         finish_fake(c, FONT_FREE, ra);
@@ -1118,7 +1209,7 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_delete));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         finish_fake(c, OPERATOR_DELETE, ra);
@@ -1126,7 +1217,7 @@ mod tests {
 
     fn fake_hook_a(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_hook_a));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, LIGHT_MAN_EMPTY_HOOK_A, ra);
@@ -1137,7 +1228,7 @@ mod tests {
 
     fn fake_hook_b(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_hook_b));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, LIGHT_MAN_EMPTY_HOOK_B, ra);
@@ -1148,7 +1239,7 @@ mod tests {
 
     fn fake_hook_c(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_hook_c));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, LIGHT_MAN_EMPTY_HOOK_C, ra);
@@ -1159,7 +1250,7 @@ mod tests {
 
     fn fake_hook_d(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_hook_d));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         c.bus.write64(CTRL + 0x48, c.g[T0][0]);
@@ -1180,28 +1271,20 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0031_77f0, fake_rand_next, prev_cell(fake_rand_next));
-            hook(
-                0x0039_0ec8,
-                fake_trigger_flash,
-                prev_cell(fake_trigger_flash),
-            );
-            hook(
-                0x0037_1dd8,
-                fake_dma_from_scratchpad,
-                prev_cell(fake_dma_from_scratchpad),
-            );
-            hook(0x0042_4020, fake_flush_cache, prev_cell(fake_flush_cache));
-            hook(0x0041_7828, fake_sprintf, prev_cell(fake_sprintf));
-            hook(0x003e_18c8, fake_file_load, prev_cell(fake_file_load));
-            hook(0x0039_1788, fake_font_parse, prev_cell(fake_font_parse));
-            hook(0x0031_7e98, fake_mem_free, prev_cell(fake_mem_free));
-            hook(0x0039_19e8, fake_font_free, prev_cell(fake_font_free));
-            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
-            hook(0x0038_dc50, fake_hook_a, prev_cell(fake_hook_a));
-            hook(0x0038_dc58, fake_hook_b, prev_cell(fake_hook_b));
-            hook(0x0038_dc60, fake_hook_c, prev_cell(fake_hook_c));
-            hook(0x0038_dc68, fake_hook_d, prev_cell(fake_hook_d));
+            hook(0x0031_77f0, fake_rand_next);
+            hook(0x0039_0ec8, fake_trigger_flash);
+            hook(0x0037_1dd8, fake_dma_from_scratchpad);
+            hook(0x0042_4020, fake_flush_cache);
+            hook(0x0041_7828, fake_sprintf);
+            hook(0x003e_18c8, fake_file_load);
+            hook(0x0039_1788, fake_font_parse);
+            hook(0x0031_7e98, fake_mem_free);
+            hook(0x0039_19e8, fake_font_free);
+            hook(0x0031_7e50, fake_delete);
+            hook(0x0038_dc50, fake_hook_a);
+            hook(0x0038_dc58, fake_hook_b);
+            hook(0x0038_dc60, fake_hook_c);
+            hook(0x0038_dc68, fake_hook_d);
         });
     }
 

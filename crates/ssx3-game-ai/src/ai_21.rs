@@ -39,29 +39,7 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// The rail slide's checks and setters, in call order: `(rider, bit, 0)`, `(self, in)`,
-/// `(rider, bit, bit)`, `(self, id)`, `(rider, bit, bit)`, `(rider, f12 = pad scalar)`,
-/// `(rider, f12 = 0, f13 = 0)`, `(rider)`, `(rider)`.
-const RIDER_FN_116120: u32 = 0x0011_6120;
-const RAIL_FN_132770: u32 = 0x0013_2770;
-const RIDER_FN_1162C8: u32 = 0x0011_62c8;
-const RAIL_FN_132620: u32 = 0x0013_2620;
-const RIDER_FN_114130: u32 = 0x0011_4130;
-const RIDER_FN_113F38: u32 = 0x0011_3f38;
-const RIDER_FN_113F88: u32 = 0x0011_3f88;
-const RIDER_FN_115B58: u32 = 0x0011_5b58;
-const RIDER_FN_115D48: u32 = 0x0011_5d48;
-/// `cRiderAnimBase_GetState(anim, 2)`, its object lookup `(anim, 2)`, the bit test on that
-/// object's flags `(flags + 0xb0, 0)`, `Rider_*(rider, f12)` (answers nonzero to stop),
-/// `RailslideSub_Turn(self, left)`, `cRiderAnimBase_GetCurrent(anim, 2)` and
-/// `cRiderAnimBase_play(anim, id, 0)` (`f12 = -1.0`).
-const ANIM_GET_STATE: u32 = 0x0031_1ae8;
-const ANIM_GET_OBJECT: u32 = 0x0031_1b20;
-const FLAGS_TEST_BIT: u32 = 0x0014_46a0;
 const RIDER_FN_1161D0: u32 = 0x0011_61d0;
-const RAIL_TURN: u32 = 0x0013_2060;
-const ANIM_GET_CURRENT: u32 = 0x0031_2aa0;
-const ANIM_PLAY: u32 = 0x0031_28e8;
 /// The wipeout: `Singleton_Get()` (0x28b180), `Singleton_Notify(obj, rider)` (0x2a1560) and
 /// `Rider_StartEffect(rider, id, 0, tag, &info)` (0x10eb30, the info pointer in `t0`).
 const SINGLETON_GET: u32 = 0x0028_b180;
@@ -379,40 +357,53 @@ pub fn rider_board_press_sub_update_balance(c: &mut Cpu, this: u32, input: u32) 
 pub fn rider_railslide_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> R<()> {
     let word = rd32(c, input);
     let rider = vbase(c, this + RAIL_RIDER);
-    if gcall(c, RIDER_FN_116120, [rider, bit(word, 12), 0])? != 0 {
+    if crate::race_state::call_rider_check_reset_path(c, rider, bit(word, 12), 0)? != 0 {
         return Ok(());
     }
-    if c.lend_at(&[this], |c| gcall(c, RAIL_FN_132770, [this, input]))? != 0 {
+    if c.lend_at(&[this], |c| {
+        crate::ai_14::call_rider_railslide_sub_check_airborne(c, this, input)
+    })? != 0
+    {
         return Ok(());
     }
     let word = rd32(c, input);
-    if gcall(c, RIDER_FN_1162C8, [rider, bit(word, 14), bit(word, 13)])? != 0 {
+    if crate::rider_transitions::call_rider_try_enter_prewind(
+        c,
+        rider,
+        bit(word, 14),
+        bit(word, 13),
+    )? != 0
+    {
         return Ok(());
     }
     let word = rd32(c, input);
     let id = (((word << 7) as i32) >> 24) as u32;
-    if c.lend_at(&[this], |c| gcall(c, RAIL_FN_132620, [this, id]))? != 0 {
+    if c.lend_at(&[this], |c| {
+        crate::ai_3::call_rider_railslide_sub_set_rail(c, this, id)
+    })? != 0
+    {
         return Ok(());
     }
     let word = rd32(c, input);
     let scale = gp_f(c, GP_PAD_SCALE);
-    gcall(c, RIDER_FN_114130, [rider, bit(word, 16), bit(word, 15)])?;
+    crate::rider_13::call_rider_handle_boost_input(c, rider, bit(word, 16), bit(word, 15))?;
     let word = rd32(c, input);
-    c.f[12] = (FpuF32::from_i32(pad_field(word, 1)) * scale).0;
-    gcall(c, RIDER_FN_113F38, [rider])?;
-    c.f[13] = 0;
-    c.f[12] = 0;
-    gcall(c, RIDER_FN_113F88, [rider])?;
-    gcall(c, RIDER_FN_115B58, [rider])?;
-    gcall(c, RIDER_FN_115D48, [rider])?;
+    crate::rider_4::call_rider_set_slew5_target(
+        c,
+        rider,
+        (FpuF32::from_i32(pad_field(word, 1)) * scale).0,
+    )?;
+    crate::rider_13::call_rider_set_slew3_and4_targets(c, rider, 0, 0)?;
+    crate::rider_4::call_rider_update_timed_event_anim(c, rider)?;
+    crate::rider_5::call_rider_update_idle_look_anim(c, rider)?;
     let anim = read_rider(c, rider, |r| r.rider_anim);
-    let state = gcall(c, ANIM_GET_STATE, [anim, 2])?;
+    let state = ssx3_game_animation::root_rotation::call_layer_anim_entry(c, anim, 2)?;
     let zero = FpuF32::ZERO;
     if state == STATE_BALANCE {
         // The balance state: the step is done when the animation's flag says so.
         let anim = read_rider(c, rider, |r| r.rider_anim);
-        let object = gcall(c, ANIM_GET_OBJECT, [anim, 2])?;
-        if gcall(c, FLAGS_TEST_BIT, [object.wrapping_add(0xb0), 0])? == 0 {
+        let object = ssx3_game_animation::anim_layers::call_anim_get_layer_sequence(c, anim, 2)?;
+        if crate::handplantcontrol_6::call_flags64_test(c, object.wrapping_add(0xb0), 0)? == 0 {
             return Ok(());
         }
         let stick = rd32(c, input + 4);
@@ -425,7 +416,9 @@ pub fn rider_railslide_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> R
         if x.eq_s(zero) {
             return Ok(());
         }
-        c.lend_at(&[this], |c| gcall(c, RAIL_TURN, [this, x.lt(zero) as u32]))?;
+        c.lend_at(&[this], |c| {
+            crate::ai_14::call_rider_railslide_sub_rotate_stance(c, this, x.lt(zero) as u32)
+        })?;
         return Ok(());
     }
 
@@ -445,11 +438,13 @@ pub fn rider_railslide_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> R
     if !v.eq_s(zero) {
         let rate = gp_word(c, GP_RAIL_RATE_A);
         set_steer(c, rider, 0, rate);
-        c.lend_at(&[this], |c| gcall(c, RAIL_TURN, [this, v.lt(zero) as u32]))?;
+        c.lend_at(&[this], |c| {
+            crate::ai_14::call_rider_railslide_sub_rotate_stance(c, this, v.lt(zero) as u32)
+        })?;
         return Ok(());
     }
     let anim = read_rider(c, rider, |r| r.rider_anim);
-    if gcall(c, ANIM_GET_STATE, [anim, 2])? == STATE_HOLD {
+    if ssx3_game_animation::root_rotation::call_layer_anim_entry(c, anim, 2)? == STATE_HOLD {
         let rate = gp_word(c, GP_RAIL_RATE_B);
         set_steer(c, rider, 0, rate);
         return Ok(());
@@ -467,7 +462,7 @@ pub fn rider_railslide_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> R
     let rate = gp_word(c, GP_RAIL_RATE_C);
     set_steer(c, rider, steer.0, rate);
     let anim = read_rider(c, rider, |r| r.rider_anim);
-    let current = gcall(c, ANIM_GET_CURRENT, [anim, 2])?;
+    let current = ssx3_game_animation::track_blend::call_get_layer_anim_id(c, anim, 2)?;
     let slide = read_rider(c, rider, |r| r.railslide_mode) as u32;
     let wanted = if slide == 4 {
         ANIM_SLIDE_4
@@ -479,7 +474,9 @@ pub fn rider_railslide_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> R
     c.f[12] = MINUS_ONE.0;
     if current != wanted {
         let anim = read_rider(c, rider, |r| r.rider_anim);
-        gcall(c, ANIM_PLAY, [anim, wanted, 0])?;
+        ssx3_game_animation::anim_play::call_anim_controller_play_anim(
+            c, anim, wanted, 0, c.f[12],
+        )?;
     }
     Ok(())
 }
@@ -547,7 +544,7 @@ mod tests {
     const RIDER_EFFECT_TAG: u32 = 0x438;
     const RIDER_LEAN_INFO: u32 = 0x77c;
 
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{
         DATA, GAME_GP, Rng, SP as STACK_TOP, adopt_stale, elf_image, fill, put_floats,
     };
@@ -657,7 +654,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     $body(c)
                 }
@@ -666,7 +663,7 @@ mod tests {
             // Hook the fakes into the override slots (once per process) and open the gate for
             // this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

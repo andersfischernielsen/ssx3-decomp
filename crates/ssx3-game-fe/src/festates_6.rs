@@ -5207,6 +5207,39 @@ flow_adapter!(fs_pre_init_a, fs_pre_init, this = 0);
 // Installation.
 
 /// Installed replacements.
+/// BoltFile_CacheInit called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_bolt_cache_init_a(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0019ce68;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(bolt_cache_init_a)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [ssx3_ee_rt::cpu::sx(x0), 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let this = ssx3_ee_rt::cpu::sx(x0);
+        if bolt_cache_init(c, this).is_ok() {
+            c.g[RA][0] = ra;
+            abi::ret(c);
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0018_8ee8, opt_game_ctor_a, "cFEStateOptionsGame_ctor"),
     (
@@ -5710,14 +5743,14 @@ mod tests {
                     // Faked only while a fixture of this module runs, and only for the callees the
                     // entry under test lists (`//@callees`); otherwise the real body runs.
                     if c.bus.read32(GATE) != MAGIC || !faked_for(c.bus.read32(ENTRY), $address) {
-                        return fakes::fall_back(c, fakes::prev_cell($fake));
+                        return fakes::fall_back(c);
                     }
                     fake(c, $address);
                 }
             )*
 
             fn install_fakes() {
-                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, fakes::prev_cell($fake));)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $fake);)*
             }
         };
     }
@@ -11576,7 +11609,7 @@ mod tests {
                     if FS_MENU_FRAGMENTS.with(|on| on.get()) {
                         ssx3_game_base::difftest::fakes::deleted_body(c)
                     } else {
-                        fakes::fall_back(c, fakes::prev_cell($name))
+                        fakes::fall_back(c)
                     }
                 }
             )*
@@ -11584,9 +11617,7 @@ mod tests {
             fn install_fs_menu_fragments() {
                 $(fakes::hook(
                     ssx3_game_base::ports::named(stringify!(ssx3_ee::s05::$slot)),
-                    $name,
-                    fakes::prev_cell($name),
-                );)*
+                    $name);)*
                 FS_MENU_FRAGMENTS.with(|on| on.set(true));
             }
         };

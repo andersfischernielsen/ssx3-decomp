@@ -25,6 +25,13 @@
 //! keep the address (the chunked transfer's job, an open's handle word) and the fixtures address
 //! the buffers there (the `side` effects at `SP - frame`, offsets from the callee's `sp`).
 
+/// `sceOpen`, `sceClose`, `sceRead` (the host file calls), libc `memcpy`, `qsort`, `bsearch`.
+#[cfg(test)]
+const SCE_OPEN: u32 = 0x0042_7d60;
+#[cfg(test)]
+const SCE_CLOSE: u32 = 0x0042_7fe8;
+#[cfg(test)]
+const SCE_READ: u32 = 0x0042_83a0;
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::waits::{pass_scanlines, wait_round};
@@ -37,6 +44,1863 @@ use ssx3_ee_rt::{TickTimer, Time};
 use ssx3_game_base::scratch::lend;
 
 /// The replacements of this unit: (address, register adapter, name).
+/// EAFile_PathExists called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_path_exists(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00317f38;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_path_exists)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let a = x0;
+        guest_ret(c, |c| ea_file_path_exists(c, a).map(Some));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAFile_GetPathSize called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_get_path_size(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00317f98;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_get_path_size)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let a = x0;
+        guest_ret(c, |c| ea_file_get_path_size(c, a).map(Some));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAFile_GetRequestStatus called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_get_request_status(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003dce90;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_get_request_status)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let req = x0;
+        let v = ea_file_get_request_status(c, req);
+        set_ret(c, v);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAFile_SetRequestPriority called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_set_request_priority(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003dcfc0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_set_request_priority)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let (req, priority) = (x0, x1);
+        guest_ret(c, |c| {
+            ea_file_set_request_priority(c, req, priority).map(|_| None)
+        });
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAFile_WaitRequest called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_wait_request(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003dd1d8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_wait_request)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let req = x0;
+        guest_ret(c, |c| ea_file_wait_request(c, req).map(Some));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAFile_ReleaseRequest called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_release_request(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003dd310;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_release_request)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let req = x0;
+        guest_ret(c, |c| ea_file_release_request(c, req).map(Some));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAFile_ServiceQueue called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_service_queue(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003ddfa8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_service_queue)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let req = x0;
+        guest_ret(c, |c| eafile_service_queue(c, req).map(|_| None));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAFile_CompleteRequest called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_complete_request(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003de420;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_complete_request)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let a = x0;
+        guest_ret(c, |c| ea_file_complete_request(c, a).map(|_| None));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAFile_AllocRequest called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_alloc_request(c: &mut Cpu) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003de670;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_alloc_request)
+    {
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        guest_ret(c, |c| ea_file_alloc_request(c).map(Some));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAFile_AllocFileHandle called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_alloc_file_handle(c: &mut Cpu) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003de800;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_alloc_file_handle)
+    {
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        guest_ret(c, |c| ea_file_alloc_file_handle(c).map(Some));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAFile_FreeFileHandle called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_free_file_handle(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003de8c0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_free_file_handle)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let handle = x0;
+        guest_ret(c, |c| ea_file_free_file_handle(c, handle).map(|_| None));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAFile_StrICmp called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_str_icmp(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003e2490;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_str_icmp)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let (a, b) = (x0, x1);
+        let v = eafile_str_icmp(c, a, b);
+        set_ret(c, v);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAFile_PlatformClose called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_platform_close(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003e32f8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_platform_close)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let a = x0;
+        guest_ret(c, |c| ea_file_platform_close(c, a).map(Some));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAFile_PlatformGetSize called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_platform_get_size(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003e34e8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_platform_get_size)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let a = x0;
+        guest_ret(c, |c| ea_file_platform_get_size(c, a).map(Some));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAFile_PlatformGetLsn called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_platform_get_lsn(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003e3538;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_platform_get_lsn)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let a = x0;
+        guest_ret(c, |c| ea_file_platform_get_lsn(c, a).map(Some));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAFile_DelayTicks called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_delay_ticks(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003e35b0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_delay_ticks)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ticks = x0;
+        ea_file_delay_ticks(c, ticks);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAFile_CdReset called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_cd_reset(c: &mut Cpu) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003e3618;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_cd_reset)
+    {
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        guest_ret(c, |c| ea_file_cd_reset(c).map(Some));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAFile_CdInit called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_cd_init(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003e4040;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_cd_init)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let (n, files) = (x0, x1);
+        guest_ret(c, |c| ea_file_cd_init(c, n, files).map(Some));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// THREAD_yieldticks called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_yieldticks(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003e52b0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_yieldticks)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ticks = x0 as i32;
+        guest_ret(c, |c| thread_yieldticks(c, ticks).map(|_| None));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAThread_Yield called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_thread_yield(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003e5398;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_thread_yield)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ms = x0 as i32;
+        guest_ret(c, |c| ea_thread_yield(c, ms).map(|_| None));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAThread_IsCurrent called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_thread_is_current(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003e5440;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_thread_is_current)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let t = x0;
+        let v = ea_thread_is_current(c, t);
+        set_ret(c, v);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAMutex_Init called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_mutex_init(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003e5698;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_mutex_init)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let m = x0;
+        let v = ea_mutex_init(c, m);
+        set_ret(c, v);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAMutex_Destroy called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_mutex_destroy(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003e56e0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_mutex_destroy)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let m = x0;
+        ea_mutex_destroy(c, m);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAFile_EmptyStub called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_empty_stub(c: &mut Cpu) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00317fc0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_empty_stub)
+    {
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        ea_file_empty_stub();
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAFile_CdMountDisc called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_cd_mount_disc(c: &mut Cpu) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003e3d78;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_cd_mount_disc)
+    {
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        guest_ret(c, |c| ea_file_cd_mount_disc(c).map(Some));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAFile_CdShutdown called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_cd_shutdown(c: &mut Cpu) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003e44b0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_cd_shutdown)
+    {
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        guest_ret(c, |c| ea_file_cd_shutdown(c).map(|_| None));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAFile_QueueSignalStub called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_queue_signal_stub(c: &mut Cpu) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003de668;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_queue_signal_stub)
+    {
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        ea_file_queue_signal_stub(c);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAFile_Init called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_init(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003dcc88;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_init)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let a: [u32; 4] = [x0, x1, x2, x3];
+        guest_ret(c, |c| ea_file_init(c, a[0], a[1], a[2], a[3]).map(Some));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAFile_CalcMemSize called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_calc_mem_size(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003dcd98;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_calc_mem_size)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let a: [u32; 3] = [x0, x1, x2];
+        let v = ea_file_calc_mem_size(c, a[0], a[1], a[2]);
+        set_ret(c, v);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAFile_QueueOpen called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_queue_open(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003dd4e8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_queue_open)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let a: [u32; 4] = [x0, x1, x2, x3];
+        guest_ret(c, |c| {
+            ea_file_queue_open(c, a[0], a[1], a[2], a[3]).map(Some)
+        });
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAFile_QueueClose called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_queue_close(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003dd5a0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_queue_close)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let a: [u32; 3] = [x0, x1, x2];
+        guest_ret(c, |c| ea_file_queue_close(c, a[0], a[1], a[2]).map(Some));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAFile_CallWithPriority called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_call_with_priority(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003dddf0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_call_with_priority)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let a: [u32; 4] = [x0, x1, x2, x3];
+        guest_ret(c, |c| {
+            ea_file_call_with_priority(c, a[0], a[2], a[3]).map(Some)
+        });
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAFile_Open called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_open(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003debf0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_open)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let a: [u32; 4] = [x0, x1, x2, x3];
+        guest_ret(c, |c| ea_file_open(c, a[0], a[1], a[2], a[3]).map(Some));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAFile_Close called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_close(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003deca0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_close)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let a: [u32; 2] = [x0, x1];
+        guest_ret(c, |c| ea_file_close(c, a[0], a[1]).map(Some));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAFile_GetSize called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_get_size(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003decf8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_get_size)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let a: [u32; 2] = [x0, x1];
+        guest_ret(c, |c| ea_file_get_size(c, a[0], a[1]).map(Some));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAFile_MountBig called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_mount_big(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003ded50;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_mount_big)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let a: [u32; 4] = [x0, x1, x2, x3];
+        guest_ret(c, |c| {
+            ea_file_mount_big(c, a[0], a[1], a[2], a[3]).map(Some)
+        });
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAFile_UnmountBig called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_unmount_big(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003dedc0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_unmount_big)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let a: [u32; 2] = [x0, x1];
+        guest_ret(c, |c| ea_file_unmount_big(c, a[0], a[1]).map(Some));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAFile_Exists called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_exists(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003dee18;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_exists)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let a: [u32; 2] = [x0, x1];
+        guest_ret(c, |c| ea_file_exists(c, a[0], a[1]).map(Some));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAFile_LoadFileEx called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_load_file_ex(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003e18c8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_load_file_ex)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let a: [u32; 2] = [x0, x1];
+        guest_ret(c, |c| ea_file_load_file_ex(c, a[0], a[1]).map(Some));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAFile_LoadFile called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_load_file(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003e1908;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_load_file)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let a: [u32; 2] = [x0, x1];
+        guest_ret(c, |c| ea_file_load_file(c, a[0], a[1]).map(Some));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAFile_LoadFileGetSize called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_load_file_get_size(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003e1a70;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_load_file_get_size)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let a: [u32; 3] = [x0, x1, x2];
+        guest_ret(c, |c| {
+            ea_file_load_file_get_size(c, a[0], a[1], a[2]).map(Some)
+        });
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAFile_LoadFileIntoEx called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_load_file_into_ex(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003e1b68;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_load_file_into_ex)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let a: [u32; 3] = [x0, x1, x2];
+        guest_ret(c, |c| {
+            ea_file_load_file_into_ex(c, a[0], a[1], a[2]).map(Some)
+        });
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAFile_LoadFileInto called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_load_file_into(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003e1bb8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_load_file_into)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let a: [u32; 3] = [x0, x1, x2];
+        guest_ret(c, |c| ea_file_load_file_into(c, a[0], a[1], a[2]).map(Some));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAFile_LoadBigHeaderEx called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_load_big_header_ex(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003e1ec8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_load_big_header_ex)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let a: [u32; 2] = [x0, x1];
+        guest_ret(c, |c| ea_file_load_big_header_ex(c, a[0], a[1]).map(Some));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAFile_LoadDecompressed called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_load_decompressed(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003e2190;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_load_decompressed)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let a: [u32; 2] = [x0, x1];
+        guest_ret(c, |c| ea_file_load_decompressed(c, a[0], a[1]).map(Some));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAFile_LoadDecompressedInto called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_load_decompressed_into(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003e2310;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_load_decompressed_into)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let a: [u32; 3] = [x0, x1, x2];
+        guest_ret(c, |c| {
+            ea_file_load_decompressed_into(c, a[0], a[1], a[2]).map(Some)
+        });
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAFile_LoadDecompressedIntoThunk called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_load_decompressed_into_thunk(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003e2470;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_load_decompressed_into_thunk)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let a: [u32; 3] = [x0, x1, x2];
+        guest_ret(c, |c| {
+            ea_file_load_decompressed_into_thunk(c, a[0], a[1], a[2]).map(Some)
+        });
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAFile_PlatformInit called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_platform_init(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003e3020;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_platform_init)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let a: [u32; 2] = [x0, x1];
+        guest_ret(c, |c| ea_file_platform_init(c, a[0], a[1]).map(|_| None));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAFile_ResolvePath called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_resolve_path(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003e3098;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_resolve_path)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let a: [u32; 3] = [x0, x1, x2];
+        guest_ret(c, |c| {
+            ea_file_resolve_path(c, a[0], a[1], a[2]).map(|_| None)
+        });
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAFile_PlatformOpen called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_platform_open(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003e3208;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_platform_open)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let a: [u32; 3] = [x0, x1, x2];
+        guest_ret(c, |c| ea_file_platform_open(c, a[0], a[1], a[2]).map(Some));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAFile_PlatformWrite called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_platform_write(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003e3478;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_platform_write)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let a: [u32; 4] = [x0, x1, x2, x3];
+        guest_ret(c, |c| {
+            ea_file_platform_write(c, a[0], a[1], a[2], a[3]).map(Some)
+        });
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAFile_HashName called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_hash_name(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003e36f8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_hash_name)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let a: [u32; 2] = [x0, x1];
+        guest_ret(c, |c| ea_file_hash_name(c, a[0], a[1]).map(Some));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAFile_CdScanDir called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_cd_scan_dir(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003e3758;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_cd_scan_dir)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let a: [u32; 2] = [x0, x1];
+        guest_ret(c, |c| ea_file_cd_scan_dir(c, a[0], a[1]).map(|_| None));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAFile_CdBuildHashTable called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_cd_build_hash_table(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003e39a8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_cd_build_hash_table)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let a: [u32; 4] = [x0, x1, x2, x3];
+        guest_ret(c, |c| {
+            ea_file_cd_build_hash_table(c, a[0], a[1], a[2], a[3]).map(Some)
+        });
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAFile_CdLookup called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_cd_lookup(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003e4508;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_cd_lookup)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let a: [u32; 3] = [x0, x1, x2];
+        guest_ret(c, |c| ea_file_cd_lookup(c, a[0], a[1], a[2]).map(Some));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAFile_CdGetEntry called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_cd_get_entry(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003e48d8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_cd_get_entry)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let a: [u32; 4] = [x0, x1, x2, x3];
+        guest_ret(c, |c| {
+            ea_file_cd_get_entry(c, a[0], a[1], a[2], a[3]).map(Some)
+        });
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAThread_Destroy called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_thread_destroy(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003e51a0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_thread_destroy)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [ssx3_ee_rt::cpu::sx(x0), 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let thread = ThreadRef::from_reg(ssx3_ee_rt::cpu::sx(x0));
+        let ended = ea_thread_destroy(c, thread);
+        set_ret(c, ended.result());
+        match ended {
+            Ended::Caller(_) => unwind_ended(c, EA_THREAD_DESTROY),
+            _ => ret(c),
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x003e_4040, adapt_cd_init, "EAFile_CdInit"),
     (0x003e_3ad8, adapt_cd_signal, "EAFile_CdSignal"),
@@ -341,7 +2205,6 @@ const CD_SECTOR: u32 = CD + 0x3c;
 
 /// The sector buffer (0x800 bytes) and the callback thread's stack word the library takes.
 const SECTOR_BUFFER: u32 = 0x0051_9c80;
-const CB_STACK: u32 = 0x0051_a480;
 /// The directory path under construction.
 const DIR_PATH: u32 = 0x0051_ec80;
 
@@ -381,36 +2244,40 @@ const LIBRARY_MUTEX: u32 = 0x0051_ed88;
 const THREAD_SIGNATURE: u32 = 0x5053_3254;
 
 // Register-level callees.
+#[cfg(test)]
 const SCE_CD_INIT: u32 = 0x0040_1718;
-const SCE_CD_MMODE: u32 = 0x0040_2450;
-const SCE_CD_DISK_READY: u32 = 0x0040_1bf0;
+#[cfg(test)]
 const SCE_CD_GET_DISK_TYPE: u32 = 0x0040_2268;
-const SCE_CD_GET_TOC: u32 = 0x0040_1fd8;
-const SCE_CD_INIT_EE_CB: u32 = 0x0040_0a78;
-const SCE_CD_CALLBACK: u32 = 0x0040_08a0;
+#[cfg(test)]
 const SCE_CD_READ: u32 = 0x0040_1df8;
+#[cfg(test)]
 const SCE_CD_SYNC: u32 = 0x0040_13e8;
+#[cfg(test)]
 const SCE_CD_GET_ERROR: u32 = 0x0040_2300;
+#[cfg(test)]
 const STRCPY: u32 = 0x0041_66f4;
+#[cfg(test)]
 const STRLEN: u32 = 0x0041_6810;
+#[cfg(test)]
 const STRCAT: u32 = 0x0041_62d0;
 const STRNCMP: u32 = 0x0041_6b18;
-const EA_MEM_SET: u32 = 0x003e_6448;
+#[cfg(test)]
 const EA_MEM_ZERO: u32 = 0x003e_6220;
+#[cfg(test)]
 const EA_MEM_COPY: u32 = 0x003e_6574;
+#[cfg(test)]
 const EA_FILE_CD_RESET: u32 = 0x003e_3618;
-const EA_FILE_CD_SCAN_DIR: u32 = 0x003e_3758;
-const EA_FILE_CD_BUILD_HASH_TABLE: u32 = 0x003e_39a8;
+#[cfg(test)]
 const EA_FILE_COMPLETE_REQUEST: u32 = 0x003d_e420;
+#[cfg(test)]
 const EA_FILE_DELAY_TICKS: u32 = 0x003e_35b0;
+#[cfg(test)]
 const EA_TIMER_ADD_CALLBACK: u32 = 0x003e_57f8;
-const EA_TIMER_REMOVE_CALLBACK: u32 = 0x003e_58c8;
+#[cfg(test)]
 const EA_TIMER_GET_TICK_RATE: u32 = 0x003e_5008;
+#[cfg(test)]
 const EA_TIMER_SET_VIDEO_MODE: u32 = 0x003e_6690;
 const EA_ADD_SHUTDOWN_HANDLER: u32 = 0x003e_4a30;
-const EA_MUTEX_INIT: u32 = 0x003e_5698;
-const EA_MUTEX_DESTROY: u32 = 0x003e_56e0;
-const THREAD_YIELD_TICKS: u32 = 0x003e_52b0;
 /// `EATimer_GetTicks` (0x3e4e98, `TIMER_gettick`): the library tick count.
 const EA_TIMER_GET_TICKS: u32 = 0x003e_4e98;
 /// `EAThread_Destroy` (0x3e51a0), `EAThread_Exit` (0x3e5678): where an ended caller's
@@ -486,7 +2353,7 @@ fn mips_div(n: i32, d: i32) -> i32 {
 
 /// A delay of `ticks` hsyncs (`EAFile_DelayTicks`: advances the clock, delivers due events).
 fn delay(c: &mut Cpu, ticks: u32) -> Result<u32, Unwound> {
-    gcall(c, EA_FILE_DELAY_TICKS, [ticks & 0xffff])
+    call_adapt_delay_ticks(c, ticks & 0xffff)
 }
 
 /// Where a yield without a sleep lands: a place where due events are delivered (one job runs at
@@ -508,25 +2375,25 @@ fn deliver_events(c: &mut Cpu) {
 /// Returns the number of files, or 0 when the drive or disc is wrong or there are more files
 /// than `n`. The semaphore, the read thread and their id words are gone.
 pub fn ea_file_cd_init(c: &mut Cpu, n: u32, files: u32) -> Result<u32, Unwound> {
-    gcall(c, EA_MEM_SET, [CD, 0, 0x40])?;
+    ssx3_game_libc::mem::call_ea_mem_set(c, CD, 0, 0x40)?;
     let entry_size = rw(c, SET_NAMELEN).wrapping_add(0xc);
-    gcall(c, EA_MEM_SET, [files, 0, entry_size.wrapping_mul(n)])?;
-    if gcall(c, SCE_CD_INIT, [0])? == 0 {
+    ssx3_game_libc::mem::call_ea_mem_set(c, files, 0, entry_size.wrapping_mul(n))?;
+    if crate::cdvd::call_cd_init(c, 0)? == 0 {
         return Ok(0);
     }
     let mmode = rw(c, SET_MMODE);
-    gcall(c, SCE_CD_MMODE, [mmode])?;
-    gcall(c, SCE_CD_DISK_READY, [0])?;
-    let mut data_disc = gcall(c, SCE_CD_GET_DISK_TYPE, [])? == 0x12;
+    crate::cdvd::call_cd_mmode(c, mmode)?;
+    crate::cdvd::call_cd_disk_ready(c, 0)?;
+    let mut data_disc = crate::cdvd::call_cd_get_disk_type(c)? == 0x12;
     if !data_disc {
-        data_disc = gcall(c, SCE_CD_GET_DISK_TYPE, [])? == 0x14;
+        data_disc = crate::cdvd::call_cd_get_disk_type(c)? == 0x14;
     }
     if !data_disc {
         return Ok(0);
     }
-    gcall(c, SCE_CD_DISK_READY, [0])?;
+    crate::cdvd::call_cd_disk_ready(c, 0)?;
     // The TOC (0x1000 bytes), lent where the old frame had it (offset 0x50 of 0x1210 bytes).
-    lend(c, 0x11c0, |c, toc| gcall(c, SCE_CD_GET_TOC, [toc]))?;
+    lend(c, 0x11c0, crate::cdvd::call_cd_get_toc)?;
     // The read mode (0, 1, 0) and the first sector to read (the primary volume descriptor).
     ww(c, CD_LBA, 0x10);
     c.sb(CD_MODE + 1, 1);
@@ -536,7 +2403,7 @@ pub fn ea_file_cd_init(c: &mut Cpu, n: u32, files: u32) -> Result<u32, Unwound> 
     let malloc = rw(c, OPT_MALLOC);
     let entries = gcall(c, malloc, [STR_NAMED_DIR, table_size, 0])?;
     ww(c, DIR_ENTRIES, entries);
-    gcall(c, EA_MEM_ZERO, [entries, table_size])?;
+    crate::ea_mem_zero::call_mem_zero(c, entries, table_size)?;
     let builtin = rw(c, OPT_BUILTIN);
     if builtin != 0 {
         // A path and a file name (0x100 and 0xc0 bytes), lent where the old frame had them
@@ -560,11 +2427,7 @@ pub fn ea_file_cd_init(c: &mut Cpu, n: u32, files: u32) -> Result<u32, Unwound> 
     ww(c, CD_COUNT, count);
     let entries = rw(c, DIR_ENTRIES);
     let seed = rw(c, DIR_SEED);
-    let sorted = gcall(
-        c,
-        EA_FILE_CD_BUILD_HASH_TABLE,
-        [entries, files, count, seed],
-    )?;
+    let sorted = call_adapt_cd_build_hash_table(c, entries, files, count, seed)?;
     ww(c, CD_SORTED, sorted);
     let free = rw(c, OPT_FREE);
     let entries = rw(c, DIR_ENTRIES);
@@ -572,10 +2435,10 @@ pub fn ea_file_cd_init(c: &mut Cpu, n: u32, files: u32) -> Result<u32, Unwound> 
     ww(c, DIR_COUNT, 0);
     ww(c, DIR_ENTRIES, 0);
     // (the semaphore, the read thread and their ids: gone)
-    gcall(c, SCE_CD_INIT_EE_CB, [11, CB_STACK, 0x800])?;
-    gcall(c, SCE_CD_CALLBACK, [EA_FILE_CD_SIGNAL])?;
+    crate::cdvd::call_init_ee_cb(c)?;
+    crate::cdvd::call_cd_callback(c, EA_FILE_CD_SIGNAL)?;
     ww(c, CD_SECTOR, SECTOR_BUFFER);
-    gcall(c, EA_TIMER_ADD_CALLBACK, [EA_FILE_CD_REMOUNT, 0, 0])?;
+    crate::ealib::call_adapt_timer_add_callback(c, EA_FILE_CD_REMOUNT, 0, 0)?;
     Ok(rw(c, CD_COUNT))
 }
 
@@ -591,7 +2454,7 @@ fn read_builtin_files(c: &mut Cpu, list: u32, path: u32, name: u32) -> Result<()
     let mut entry = rw(c, DIR_ENTRIES);
     loop {
         let src = rw(c, file + 0xc).wrapping_add(7);
-        gcall(c, STRCPY, [path, src])?;
+        ssx3_game_libc::mem::call_strcpy(c, path, src)?;
         if c.lb(path) != 0 {
             let mut p = path;
             loop {
@@ -605,11 +2468,11 @@ fn read_builtin_files(c: &mut Cpu, list: u32, path: u32, name: u32) -> Result<()
             }
         }
         let file_name = rw(c, file);
-        gcall(c, STRCPY, [name, file_name])?;
-        let len = gcall(c, STRLEN, [file_name])?;
+        ssx3_game_libc::mem::call_strcpy(c, name, file_name)?;
+        let len = ssx3_game_lib::memory::call_strlen_a(c, file_name)?;
         c.sb(len.wrapping_add(name).wrapping_sub(2), 0);
-        gcall(c, STRCAT, [path, name])?;
-        gcall(c, STRCPY, [entry, path])?;
+        crate::string::call_strcat(c, path, name)?;
+        ssx3_game_libc::mem::call_strcpy(c, entry, path)?;
         let lba = rw(c, file + 4);
         let size = rw(c, file + 8);
         let count = rw(c, DIR_COUNT);
@@ -628,7 +2491,7 @@ fn read_builtin_files(c: &mut Cpu, list: u32, path: u32, name: u32) -> Result<()
 /// Read the disc's directory tree: the primary volume descriptor's root record, or the record of
 /// the configured root directory.
 fn read_disc_files(c: &mut Cpu) -> Result<(), Unwound> {
-    let pvd = gcall(c, EA_FILE_CD_RESET, [])?;
+    let pvd = call_adapt_cd_reset(c)?;
     c.sb(DIR_PATH + 1, 0);
     c.sb(DIR_PATH, 0x2f);
     let root = rw(c, SET_ROOT);
@@ -636,16 +2499,12 @@ fn read_disc_files(c: &mut Cpu) -> Result<(), Unwound> {
         // The root record of the volume descriptor: sector at +0x9e, size at +0xa6.
         let lba = ulw(c, pvd.wrapping_add(0x9e));
         let size = ulw(c, pvd.wrapping_add(0xa6));
-        gcall(
-            c,
-            EA_FILE_CD_SCAN_DIR,
-            [lba, size.wrapping_add(0x7ff) >> 11],
-        )?;
+        call_adapt_cd_scan_dir(c, lba, size.wrapping_add(0x7ff) >> 11)?;
         return Ok(());
     }
     let lba = ulw(c, pvd.wrapping_add(0x9e));
     ww(c, CD_LBA, lba);
-    let mut record = gcall(c, EA_FILE_CD_RESET, [])?;
+    let mut record = call_adapt_cd_reset(c)?;
     let end = SECTOR_BUFFER + 0x800;
     if end < record {
         return Ok(());
@@ -655,15 +2514,11 @@ fn read_disc_files(c: &mut Cpu) -> Result<(), Unwound> {
         let name_len = c.lb(record.wrapping_add(0x20)) as u32;
         let found = gcall(c, STRNCMP, [record.wrapping_add(0x21), root, name_len])? == 0;
         if found {
-            gcall(c, STRCAT, [DIR_PATH, root])?;
-            gcall(c, STRCAT, [DIR_PATH, STR_SLASH])?;
+            crate::string::call_strcat(c, DIR_PATH, root)?;
+            crate::string::call_strcat(c, DIR_PATH, STR_SLASH)?;
             let lba = ulw(c, record.wrapping_add(2));
             let size = ulw(c, record.wrapping_add(0xa));
-            gcall(
-                c,
-                EA_FILE_CD_SCAN_DIR,
-                [lba, size.wrapping_add(0x7ff) >> 11],
-            )?;
+            call_adapt_cd_scan_dir(c, lba, size.wrapping_add(0x7ff) >> 11)?;
             return Ok(());
         }
         let len = c.lb(record) as i8 as i32 as u32;
@@ -759,16 +2614,12 @@ pub fn ea_file_cd_read(
         let sector = rw(c, CD_SECTOR);
         let part = rw(c, R_PART);
         let dst = rw(c, R_BUF);
-        gcall(
-            c,
-            EA_MEM_COPY,
-            [dst, sector.wrapping_add(part), step as u32],
-        )?;
+        ssx3_game_libc::mem::call_ea_mem_copy(c, dst, sector.wrapping_add(part), step as u32)?;
         let rest = rw(c, R_REST) as i32;
         if rest <= 0 {
             let flags = rw(c, CD_FLAGS);
             ww(c, CD_FLAGS, flags & !2);
-            gcall(c, EA_FILE_COMPLETE_REQUEST, [1])?;
+            call_adapt_complete_request(c, 1)?;
             return Ok(total);
         }
         // More to read: the next sector, from its start.
@@ -795,11 +2646,11 @@ pub fn ea_file_cd_read(
 /// read the rest of the request again, sector by sector, with longer delays on every round
 /// until a read gives no error; then restore the CD callback. Returns 0.
 pub fn ea_file_cd_mount_disc(c: &mut Cpu) -> Result<u32, Unwound> {
-    gcall(c, SCE_CD_CALLBACK, [0])?;
+    crate::cdvd::call_cd_callback(c, 0)?;
     // A copy of the read in progress (0x18 bytes, lent at the bottom of the old 0xd0-byte frame,
     // where the fixtures fill it), read back at once.
     let (mut lba, mut nsect, mut buf) = lend(c, 0xd0, |c, copy| -> Result<_, Unwound> {
-        gcall(c, EA_MEM_COPY, [copy, CD_READ, 0x18])?;
+        ssx3_game_libc::mem::call_ea_mem_copy(c, copy, CD_READ, 0x18)?;
         Ok((
             rw(c, copy + 0xc),
             rw(c, copy + 0x10) as i32,
@@ -810,53 +2661,53 @@ pub fn ea_file_cd_mount_disc(c: &mut Cpu) -> Result<u32, Unwound> {
     let mut wait = 0u32;
     loop {
         wait = wait.wrapping_add(0x1e0);
-        while gcall(c, SCE_CD_INIT, [0])? == 0 {
+        while crate::cdvd::call_cd_init(c, 0)? == 0 {
             loop {
                 delay(c, 0x1c20)?;
-                if gcall(c, SCE_CD_INIT, [5])? != 0 {
+                if crate::cdvd::call_cd_init(c, 5)? != 0 {
                     break;
                 }
             }
         }
         let mmode = rw(c, SET_MMODE);
-        gcall(c, SCE_CD_MMODE, [mmode])?;
+        crate::cdvd::call_cd_mmode(c, mmode)?;
         delay(c, wait)?;
         loop {
             let sector = rw(c, CD_SECTOR);
-            if gcall(c, SCE_CD_READ, [0x10, 1, sector, CD_MODE])? != 0 {
+            if crate::cdvd::call_cd_read(c, 0x10, 1, sector, CD_MODE)? != 0 {
                 break;
             }
             delay(c, wait)?;
         }
         loop {
-            let busy = gcall(c, SCE_CD_SYNC, [1])?;
+            let busy = crate::cdvd::call_cd_sync(c, 1)?;
             delay(c, wait)?;
             if busy == 0 {
                 break;
             }
         }
-        if gcall(c, SCE_CD_GET_ERROR, [])? == 0 && nsect > 0 {
+        if crate::cdvd::call_cd_get_error(c)? == 0 && nsect > 0 {
             loop {
-                gcall(c, SCE_CD_DISK_READY, [0])?;
+                crate::cdvd::call_cd_disk_ready(c, 0)?;
                 loop {
                     let dst = if rw(c, CD_FLAGS) & 1 != 0 {
                         rw(c, CD_SECTOR)
                     } else {
                         buf
                     };
-                    if gcall(c, SCE_CD_READ, [lba, 1, dst, CD_MODE])? != 0 {
+                    if crate::cdvd::call_cd_read(c, lba, 1, dst, CD_MODE)? != 0 {
                         break;
                     }
                     delay(c, wait)?;
                 }
                 loop {
-                    let busy = gcall(c, SCE_CD_SYNC, [1])?;
+                    let busy = crate::cdvd::call_cd_sync(c, 1)?;
                     delay(c, wait)?;
                     if busy == 0 {
                         break;
                     }
                 }
-                if gcall(c, SCE_CD_GET_ERROR, [])? != 0 {
+                if crate::cdvd::call_cd_get_error(c)? != 0 {
                     delay(c, 0x1c20)?;
                     break;
                 }
@@ -868,12 +2719,12 @@ pub fn ea_file_cd_mount_disc(c: &mut Cpu) -> Result<u32, Unwound> {
                 }
             }
         }
-        if gcall(c, SCE_CD_GET_ERROR, [])? == 0 {
+        if crate::cdvd::call_cd_get_error(c)? == 0 {
             break;
         }
     }
-    gcall(c, SCE_CD_INIT_EE_CB, [11, CB_STACK, 0x800])?;
-    gcall(c, SCE_CD_CALLBACK, [EA_FILE_CD_SIGNAL])?;
+    crate::cdvd::call_init_ee_cb(c)?;
+    crate::cdvd::call_cd_callback(c, EA_FILE_CD_SIGNAL)?;
     // (the reader's semaphore was signalled here)
     Ok(0)
 }
@@ -884,9 +2735,9 @@ pub fn ea_file_cd_mount_disc(c: &mut Cpu) -> Result<u32, Unwound> {
 /// `void EAFile_CdShutdown(void)`: remove the remount sync task and the CD callback, shut the CD
 /// down. (The read thread and its semaphore are not there to delete.)
 pub fn ea_file_cd_shutdown(c: &mut Cpu) -> Result<(), Unwound> {
-    gcall(c, EA_TIMER_REMOVE_CALLBACK, [EA_FILE_CD_REMOUNT])?;
-    gcall(c, SCE_CD_CALLBACK, [0])?;
-    gcall(c, SCE_CD_INIT, [5])?;
+    crate::ealib::call_adapt_timer_remove_callback(c, EA_FILE_CD_REMOUNT)?;
+    crate::cdvd::call_cd_callback(c, 0)?;
+    crate::cdvd::call_cd_init(c, 5)?;
     Ok(())
 }
 
@@ -908,7 +2759,7 @@ pub fn ea_file_cd_issue_read(c: &mut Cpu) -> Result<(), Unwound> {
     while tries < 3 {
         let lba = rw(c, R_LBA);
         let nsect = rw(c, R_NSECT);
-        if gcall(c, SCE_CD_READ, [lba, nsect, dst, CD_MODE])? != 0 {
+        if crate::cdvd::call_cd_read(c, lba, nsect, dst, CD_MODE)? != 0 {
             let flags = rw(c, CD_FLAGS);
             ww(c, CD_FLAGS, flags | 2);
             issued = true;
@@ -916,7 +2767,7 @@ pub fn ea_file_cd_issue_read(c: &mut Cpu) -> Result<(), Unwound> {
         }
         tries += 1;
         delay(c, tries)?;
-        gcall(c, SCE_CD_SYNC, [0])?;
+        crate::cdvd::call_cd_sync(c, 0)?;
     }
     if !issued {
         let flags = rw(c, CD_FLAGS);
@@ -947,15 +2798,15 @@ pub fn ea_mutex_destroy(_c: &mut Cpu, _m: u32) {}
 pub fn ea_thread_init_main(c: &mut Cpu) -> Result<(), Unwound> {
     ww(c, MAIN_THREAD, THREAD_SIGNATURE);
     ww(c, MAIN_THREAD + 4, 1);
-    gcall(c, EA_MUTEX_INIT, [LIBRARY_MUTEX])?;
+    call_adapt_mutex_init(c, LIBRARY_MUTEX)?;
     Ok(())
 }
 
 /// `void EAThread_Shutdown()` (`THREAD_restore`): destroy the library mutex, clear the main
 /// thread record.
 pub fn ea_thread_shutdown(c: &mut Cpu) -> Result<(), Unwound> {
-    gcall(c, EA_MUTEX_DESTROY, [LIBRARY_MUTEX])?;
-    gcall(c, EA_MEM_ZERO, [MAIN_THREAD, 8])?;
+    call_adapt_mutex_destroy(c, LIBRARY_MUTEX)?;
+    crate::ea_mem_zero::call_mem_zero(c, MAIN_THREAD, 8)?;
     Ok(())
 }
 
@@ -1072,7 +2923,7 @@ fn thread_exited(c: &mut Cpu, id: i32) -> Option<u32> {
 /// after about a second of rounds the wait halts with a message. Typed job code awaits
 /// [`ea_thread_wait_for_exit_job`], which lets the other jobs run between polls.
 pub fn ea_thread_wait_for_exit(c: &mut Cpu, thread: u32, timeout: u32) -> Result<u32, Unwound> {
-    let deadline = gcall(c, EA_TIMER_GET_TICKS, [])?.wrapping_add(timeout) as i32;
+    let deadline = crate::ea_stream_file::call_get_ticks(c)?.wrapping_add(timeout) as i32;
     let id = rw(c, thread.wrapping_add(4)) as i32;
     let mut rounds = 0;
     loop {
@@ -1087,7 +2938,7 @@ pub fn ea_thread_wait_for_exit(c: &mut Cpu, thread: u32, timeout: u32) -> Result
         ) {
             return Err(Unwound);
         }
-        if timeout != 0 && deadline >= gcall(c, EA_TIMER_GET_TICKS, [])? as i32 {
+        if timeout != 0 && deadline >= crate::ea_stream_file::call_get_ticks(c)? as i32 {
             return Ok(0);
         }
     }
@@ -1102,7 +2953,7 @@ pub async fn ea_thread_wait_for_exit_job(
     timeout: u32,
 ) -> Result<u32, Unwound> {
     let c = cx.cpu();
-    let deadline = gcall(c, EA_TIMER_GET_TICKS, [])?.wrapping_add(timeout) as i32;
+    let deadline = crate::ea_stream_file::call_get_ticks(c)?.wrapping_add(timeout) as i32;
     let id = rw(c, thread.wrapping_add(4)) as i32;
     loop {
         if let Some(r) = thread_exited(cx.cpu(), id) {
@@ -1143,7 +2994,7 @@ pub fn ea_thread_wakeup_alarm(_c: &mut Cpu) {}
 /// rotated the thread's ready queue: a place where due events are delivered.
 pub fn thread_yieldticks(c: &mut Cpu, ticks: i32) -> Result<(), Unwound> {
     if ticks > 0 {
-        let tick_rate = gcall(c, EA_TIMER_GET_TICK_RATE, [])? as i32;
+        let tick_rate = crate::ealib::call_adapt_timer_get_tick_rate(c)? as i32;
         let hblank_rate = rw(c, TIMER_HBLANK_RATE) as i32;
         let hsyncs = (mips_div(ticks.wrapping_mul(hblank_rate), tick_rate) as u32) & 0xffff;
         delay(c, hsyncs)?;
@@ -1160,7 +3011,7 @@ pub fn ea_thread_yield(c: &mut Cpu, ms: i32) -> Result<(), Unwound> {
         let rate = rw(c, TIMER_TICK_RATE) as i32;
         let ticks = mips_div(ms.wrapping_mul(rate), 1000);
         let ticks = if ticks > 0 { ticks } else { 1 };
-        gcall(c, THREAD_YIELD_TICKS, [ticks as u32])?;
+        call_adapt_yieldticks(c, ticks as u32)?;
     } else {
         deliver_events(c);
     }
@@ -1253,7 +3104,7 @@ pub fn eatimer_init(c: &mut Cpu, hz: i32) -> Result<u32, Unwound> {
             0
         };
         if let Some(mode) = video_mode(measured_hblanks(waited, period)) {
-            gcall(c, EA_TIMER_SET_VIDEO_MODE, [mode])?;
+            crate::ealib::call_adapt_timer_set_video_mode(c, mode)?;
         }
     }
     gcall(c, EA_ADD_SHUTDOWN_HANDLER, [EA_TIMER_SHUTDOWN])?;
@@ -1381,7 +3232,14 @@ fn adapt_thread_shutdown(c: &mut Cpu) {
 }
 
 fn adapt_thread_create(c: &mut Cpu) {
-    let a: [u32; 6] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 6] = [
+        arg(c, 0),
+        arg(c, 1),
+        arg(c, 2),
+        arg(c, 3),
+        arg(c, 4),
+        arg(c, 5),
+    ];
     let v = ea_thread_create(c, a[0], a[1], a[2], a[3], a[4], a[5]);
     set_ret(c, v);
     ret(c);
@@ -1389,7 +3247,7 @@ fn adapt_thread_create(c: &mut Cpu) {
 
 /// Ending the caller's own job unwinds instead of returning.
 fn adapt_thread_destroy(c: &mut Cpu) {
-    let thread = ThreadRef::from_reg(c.g[A0][0]);
+    let thread = ThreadRef::from_reg(crate::abi::arg64(c, 0));
     let ended = ea_thread_destroy(c, thread);
     set_ret(c, ended.result());
     match ended {
@@ -1556,32 +3414,26 @@ const STR_BIGFILE_BUF: u32 = 0x0049_5d68;
 const EA_FILE_ON_BIG_HEADER_READ: u32 = 0x003d_d8e8;
 
 // Register-level callees of the layer.
-const EA_MUTEX_LOCK: u32 = 0x003e_5700;
-const EA_MUTEX_UNLOCK: u32 = 0x003e_5760;
-const EA_FILE_ALLOC_REQUEST: u32 = 0x003d_e670;
-const EA_FILE_FREE_REQUEST: u32 = 0x003d_e7b0;
-const EA_FILE_QUEUE_SIGNAL_STUB: u32 = 0x003d_e668;
-const EA_FILE_SERVICE_QUEUE: u32 = 0x003d_dfa8;
+#[cfg(test)]
 const EA_FILE_ALLOC_FILE_HANDLE: u32 = 0x003d_e800;
-const EA_FILE_FREE_FILE_HANDLE: u32 = 0x003d_e8c0;
+#[cfg(test)]
 const EA_FILE_RELEASE_REQUEST: u32 = 0x003d_d310;
 const EA_FILE_QUEUE_READ: u32 = 0x003d_d648;
 const EA_FILE_SET_REQUEST_CALLBACK: u32 = 0x003d_cf70;
-const EA_FILE_CALC_MEM_SIZE: u32 = 0x003d_cd98;
-const EA_FILE_INIT: u32 = 0x003d_cc88;
-const EA_FILE_CD_INIT: u32 = 0x003e_4040;
-const EA_FILE_PLATFORM_INIT: u32 = 0x003e_3020;
 const EA_FILE_PLATFORM_OPEN: u32 = 0x003e_3208;
+#[cfg(test)]
 const EA_FILE_PLATFORM_CLOSE: u32 = 0x003e_32f8;
+#[cfg(test)]
 const EA_FILE_PLATFORM_GET_SIZE: u32 = 0x003e_34e8;
-const EA_FILE_PLATFORM_GET_LSN: u32 = 0x003e_3538;
-const EA_FILE_PLATFORM_READ: u32 = 0x003e_3350;
-const EA_FILE_PLATFORM_WRITE: u32 = 0x003e_3478;
 const BIG_FILE_FIND_ENTRY: u32 = 0x003e_2768;
+#[cfg(test)]
 const BIG_FILE_GET_TYPE: u32 = 0x003e_2500;
 const BIG_FILE_GET_HEADER_SIZE: u32 = 0x003e_2580;
+#[cfg(test)]
 const EA_THREAD_IS_CURRENT: u32 = 0x003e_5440;
+#[cfg(test)]
 const EA_THREAD_YIELD: u32 = 0x003e_5398;
+#[cfg(test)]
 const EA_TIMER_SERVICE_CALLBACKS: u32 = 0x003e_5928;
 const STRCHR: u32 = 0x0041_6404;
 const STRNCPY: u32 = 0x0041_6ce0;
@@ -1615,7 +3467,7 @@ fn set_type(c: &mut Cpu, req: u32, ty: u32) {
 /// `EAFile_QueueSignalStub` marks a request that cannot run.
 fn fail_request(c: &mut Cpu, req: u32, error: u32) -> Result<(), Unwound> {
     ww(c, req + OP_ERROR, error);
-    gcall(c, EA_FILE_QUEUE_SIGNAL_STUB, [req])?;
+    call_adapt_queue_signal_stub(c)?;
     Ok(())
 }
 
@@ -1662,10 +3514,10 @@ pub fn ea_file_release_request(c: &mut Cpu, req: u32) -> Result<u32, Unwound> {
         let ty = op_type(rw(c, slot + OP_ID));
         if ty == T_OPEN || ty == T_ADDBIG {
             let handle = rw(c, slot + OP_HANDLE);
-            gcall(c, EA_FILE_FREE_FILE_HANDLE, [handle])?;
+            call_adapt_free_file_handle(c, handle)?;
         }
     }
-    gcall(c, EA_FILE_FREE_REQUEST, [slot])?;
+    crate::ealib::call_adapt_file_free_request(c, slot)?;
     Ok(result)
 }
 
@@ -1707,7 +3559,7 @@ pub fn ea_file_queue_read(
     priority: u32,
     userdata: u32,
 ) -> Result<u32, Unwound> {
-    let req = gcall(c, EA_FILE_ALLOC_REQUEST, [])?;
+    let req = call_adapt_alloc_request(c)?;
     ww(c, req + OP_USERDATA, userdata);
     ww(c, req + OP_PRIORITY, priority);
     set_type(c, req, T_READ);
@@ -1723,7 +3575,7 @@ pub fn ea_file_queue_read(
         bytes = length.wrapping_sub(offset as i32);
     }
     ww(c, req + OP_AMOUNT, bytes as u32);
-    gcall(c, EA_FILE_SERVICE_QUEUE, [req])?;
+    call_adapt_service_queue(c, req)?;
     Ok(rw(c, req + OP_ID))
 }
 
@@ -1735,7 +3587,7 @@ pub fn ea_file_queue_read(
 /// and the next serial (1..0xfffff) in the low 20 bits. With every slot taken the compiled body
 /// spun forever: this halts.
 pub fn ea_file_alloc_request(c: &mut Cpu) -> Result<u32, Unwound> {
-    gcall(c, EA_MUTEX_LOCK, [FS_MUTEX])?;
+    crate::ea_mutex::call_lock(c, FS_MUTEX)?;
     let count = rw(c, FS_MAXOPS) as i32;
     let mut index = 0i32;
     if count > 0 {
@@ -1767,7 +3619,7 @@ pub fn ea_file_alloc_request(c: &mut Cpu) -> Result<u32, Unwound> {
             }
         }
     }
-    gcall(c, EA_MUTEX_UNLOCK, [FS_MUTEX])?;
+    crate::ea_mutex::call_unlock(c, FS_MUTEX)?;
     if index == rw(c, FS_MAXOPS) as i32 {
         halt(c, "EAFile_AllocRequest: no free request slot");
         return Ok(0);
@@ -1788,19 +3640,19 @@ pub fn ea_file_queue_open(
     priority: u32,
     userdata: u32,
 ) -> Result<u32, Unwound> {
-    let req = gcall(c, EA_FILE_ALLOC_REQUEST, [])?;
+    let req = call_adapt_alloc_request(c)?;
     ww(c, req + OP_USERDATA, userdata);
     ww(c, req + OP_VALUE, flags);
     ww(c, req + OP_PRIORITY, priority);
     set_type(c, req, T_OPEN);
-    let handle = gcall(c, EA_FILE_ALLOC_FILE_HANDLE, [])?;
+    let handle = call_adapt_alloc_file_handle(c)?;
     ww(c, req + OP_HANDLE, handle);
     if handle == 0 {
         fail_request(c, req, FERR_NO_HANDLES)?;
     }
     let dst = rw(c, req + OP_HANDLE).wrapping_add(H_NAME);
     gcall(c, STRNCPY, [dst, name, 0x100])?;
-    gcall(c, EA_FILE_SERVICE_QUEUE, [req])?;
+    call_adapt_service_queue(c, req)?;
     Ok(rw(c, req + OP_ID))
 }
 
@@ -1815,7 +3667,7 @@ pub fn ea_file_queue_close(
     priority: u32,
     userdata: u32,
 ) -> Result<u32, Unwound> {
-    let req = gcall(c, EA_FILE_ALLOC_REQUEST, [])?;
+    let req = call_adapt_alloc_request(c)?;
     let mut node = rw(c, FS_BIGLIST);
     set_type(c, req, T_CLOSE);
     ww(c, req + OP_PRIORITY, priority);
@@ -1828,7 +3680,7 @@ pub fn ea_file_queue_close(
         }
         node = rw(c, node + BIG_NEXT);
     }
-    gcall(c, EA_FILE_SERVICE_QUEUE, [req])?;
+    call_adapt_service_queue(c, req)?;
     Ok(rw(c, req + OP_ID))
 }
 
@@ -1839,7 +3691,7 @@ pub fn ea_file_queue_close(
 /// record (first word 0), mark it used and return it. With every handle taken the compiled body
 /// spun forever: this halts.
 pub fn ea_file_alloc_file_handle(c: &mut Cpu) -> Result<u32, Unwound> {
-    gcall(c, EA_MUTEX_LOCK, [FS_MUTEX])?;
+    crate::ea_mutex::call_lock(c, FS_MUTEX)?;
     let mut index = 0i32;
     while index < rw(c, FS_MAXOPEN) as i32 {
         let handle = rw(c, FS_HANDLES).wrapping_add((index as u32).wrapping_mul(H_SIZE));
@@ -1849,7 +3701,7 @@ pub fn ea_file_alloc_file_handle(c: &mut Cpu) -> Result<u32, Unwound> {
         }
         index += 1;
     }
-    gcall(c, EA_MUTEX_UNLOCK, [FS_MUTEX])?;
+    crate::ea_mutex::call_unlock(c, FS_MUTEX)?;
     if index == rw(c, FS_MAXOPEN) as i32 {
         halt(c, "EAFile_AllocFileHandle: no free file handle");
         return Ok(0);
@@ -1860,9 +3712,9 @@ pub fn ea_file_alloc_file_handle(c: &mut Cpu) -> Result<u32, Unwound> {
 /// `void EAFile_FreeFileHandle(handle)`: under the mutex, clear the handle record (a free handle
 /// is all zero).
 pub fn ea_file_free_file_handle(c: &mut Cpu, handle: u32) -> Result<(), Unwound> {
-    gcall(c, EA_MUTEX_LOCK, [FS_MUTEX])?;
-    gcall(c, EA_MEM_SET, [handle, 0, H_SIZE])?;
-    gcall(c, EA_MUTEX_UNLOCK, [FS_MUTEX])?;
+    crate::ea_mutex::call_lock(c, FS_MUTEX)?;
+    ssx3_game_libc::mem::call_ea_mem_set(c, handle, 0, H_SIZE)?;
+    crate::ea_mutex::call_unlock(c, FS_MUTEX)?;
     Ok(())
 }
 
@@ -1874,7 +3726,7 @@ pub fn ea_file_free_file_handle(c: &mut Cpu, handle: u32) -> Result<(), Unwound>
 /// is not paused, take the head (when its priority is allowed) and run it: open / exists (2, 8),
 /// close (3), read (4), write (5), size (6); the others complete with their error word.
 pub fn eafile_service_queue(c: &mut Cpu, req: u32) -> Result<(), Unwound> {
-    gcall(c, EA_MUTEX_LOCK, [FS_MUTEX])?;
+    crate::ea_mutex::call_lock(c, FS_MUTEX)?;
     if req != 0 {
         let head = rw(c, FS_QHEAD);
         ww(c, req + OP_NEXT, head);
@@ -1903,7 +3755,7 @@ pub fn eafile_service_queue(c: &mut Cpu, req: u32) -> Result<(), Unwound> {
         ww(c, FS_QUEUED, queued.wrapping_add(1));
     }
     if rw(c, FS_EXEC) != 0 || rw(c, FS_PAUSED) != 0 {
-        gcall(c, EA_MUTEX_UNLOCK, [FS_MUTEX])?;
+        crate::ea_mutex::call_unlock(c, FS_MUTEX)?;
         return Ok(());
     }
     let mut run = rw(c, FS_QHEAD);
@@ -1918,12 +3770,12 @@ pub fn eafile_service_queue(c: &mut Cpu, req: u32) -> Result<(), Unwound> {
         }
     }
     ww(c, FS_EXEC, run);
-    gcall(c, EA_MUTEX_UNLOCK, [FS_MUTEX])?;
+    crate::ea_mutex::call_unlock(c, FS_MUTEX)?;
     if run == 0 {
         return Ok(());
     }
     if rw(c, run + OP_CANCELLED) != 0 {
-        gcall(c, EA_FILE_COMPLETE_REQUEST, [0])?;
+        call_adapt_complete_request(c, 0)?;
         return Ok(());
     }
     match op_type(rw(c, run + OP_ID)) {
@@ -1936,21 +3788,21 @@ pub fn eafile_service_queue(c: &mut Cpu, req: u32) -> Result<(), Unwound> {
                     ww(c, run + OP_ERROR, 0);
                 } else {
                     let file = rw(c, handle + H_INFO);
-                    let result = gcall(c, EA_FILE_PLATFORM_CLOSE, [file])?;
+                    let result = call_adapt_platform_close(c, file)?;
                     ww(c, run + OP_ERROR, result);
                 }
                 let handle = rw(c, run + OP_HANDLE);
-                gcall(c, EA_FILE_FREE_FILE_HANDLE, [handle])?;
+                call_adapt_free_file_handle(c, handle)?;
                 ww(c, run + OP_HANDLE, 0);
             }
             let error = rw(c, run + OP_ERROR);
-            gcall(c, EA_FILE_COMPLETE_REQUEST, [(error == 0) as u32])?;
+            call_adapt_complete_request(c, (error == 0) as u32)?;
             Ok(())
         }
         T_READ => {
             let amount = rw(c, run + OP_AMOUNT);
             if (amount as i32) <= 0 {
-                gcall(c, EA_FILE_COMPLETE_REQUEST, [1])?;
+                call_adapt_complete_request(c, 1)?;
             } else {
                 let handle = rw(c, run + OP_HANDLE);
                 let bigoffset = rw(c, handle + H_BIGOFFSET);
@@ -1958,14 +3810,18 @@ pub fn eafile_service_queue(c: &mut Cpu, req: u32) -> Result<(), Unwound> {
                     let file = rw(c, handle + H_INFO);
                     let offset = rw(c, run + OP_VALUE);
                     let data = rw(c, run + OP_DATA);
-                    gcall(c, EA_FILE_PLATFORM_READ, [file, data, offset, amount])?;
+                    crate::ea_stream_file::call_platform_read_adapter(
+                        c, file, data, offset, amount,
+                    )?;
                 } else {
                     let big = rw(c, handle + H_INFO);
                     let offset = bigoffset.wrapping_add(rw(c, run + OP_VALUE));
                     let data = rw(c, run + OP_DATA);
                     let archive = rw(c, big + BIG_HANDLE);
                     let file = rw(c, archive + H_INFO);
-                    gcall(c, EA_FILE_PLATFORM_READ, [file, data, offset, amount])?;
+                    crate::ea_stream_file::call_platform_read_adapter(
+                        c, file, data, offset, amount,
+                    )?;
                 }
             }
             Ok(())
@@ -1976,19 +3832,19 @@ pub fn eafile_service_queue(c: &mut Cpu, req: u32) -> Result<(), Unwound> {
             let data = rw(c, run + OP_DATA);
             let offset = rw(c, run + OP_VALUE);
             let amount = rw(c, run + OP_AMOUNT);
-            gcall(c, EA_FILE_PLATFORM_WRITE, [file, data, offset, amount])?;
+            call_adapt_platform_write(c, file, data, offset, amount)?;
             Ok(())
         }
         T_SIZE => {
             let handle = rw(c, run + OP_HANDLE);
             let length = rw(c, handle + H_LENGTH);
             ww(c, run + OP_VALUE, length);
-            gcall(c, EA_FILE_COMPLETE_REQUEST, [1])?;
+            call_adapt_complete_request(c, 1)?;
             Ok(())
         }
         T_NULL | T_ADDBIG | T_DELBIG => {
             let error = rw(c, run + OP_ERROR);
-            gcall(c, EA_FILE_COMPLETE_REQUEST, [(error == 0) as u32])?;
+            call_adapt_complete_request(c, (error == 0) as u32)?;
             Ok(())
         }
         _ => Ok(()),
@@ -2009,17 +3865,17 @@ fn service_open(c: &mut Cpu, run: u32) -> Result<(), Unwound> {
         let mut how = 1;
         c.sb(entry_name, 0);
         let handle = rw(c, run + OP_HANDLE);
-        let bar = gcall(c, STRCHR, [handle + H_NAME, b'|' as u32])?;
+        let bar = crate::ealib::call_adapt_strchr(c, handle + H_NAME, b'|' as u32)?;
         if bar == 0 {
             if rw(c, run + OP_VALUE) & 1 != 0 {
                 how = 3;
                 let name = rw(c, run + OP_HANDLE).wrapping_add(H_NAME);
-                gcall(c, STRCPY, [entry_name, name])?;
+                ssx3_game_libc::mem::call_strcpy(c, entry_name, name)?;
             }
         } else {
             if c.lb(handle + H_NAME) as i8 != b'|' as i8 {
                 // `archive|name`: the archive's name into its buffer.
-                let bar = gcall(c, STRCHR, [handle + H_NAME, b'|' as u32])?;
+                let bar = crate::ealib::call_adapt_strchr(c, handle + H_NAME, b'|' as u32)?;
                 how = 4;
                 let handle = rw(c, run + OP_HANDLE);
                 let length = bar.wrapping_sub(H_NAME).wrapping_sub(handle);
@@ -2032,32 +3888,28 @@ fn service_open(c: &mut Cpu, run: u32) -> Result<(), Unwound> {
             }
             // The entry name after the bar.
             let name = rw(c, run + OP_HANDLE).wrapping_add(H_NAME);
-            let bar = gcall(c, STRCHR, [name, b'|' as u32])?;
-            gcall(c, STRCPY, [entry_name, bar.wrapping_add(1)])?;
+            let bar = crate::ealib::call_adapt_strchr(c, name, b'|' as u32)?;
+            ssx3_game_libc::mem::call_strcpy(c, entry_name, bar.wrapping_add(1))?;
         }
         let mut found = false;
         if how & 1 != 0 {
             let handle = rw(c, run + OP_HANDLE);
             let flags = rw(c, run + OP_VALUE);
-            let opened = gcall(
-                c,
-                EA_FILE_PLATFORM_OPEN,
-                [handle.wrapping_add(H_NAME), flags, handle],
-            )?;
+            let opened = call_adapt_platform_open(c, handle.wrapping_add(H_NAME), flags, handle)?;
             if opened != 0 {
                 found = true;
                 if op_type(rw(c, run + OP_ID)) == T_EXIST {
                     let handle = rw(c, run + OP_HANDLE);
                     let file = rw(c, handle + H_INFO);
-                    gcall(c, EA_FILE_PLATFORM_CLOSE, [file])?;
+                    call_adapt_platform_close(c, file)?;
                 } else {
                     let handle = rw(c, run + OP_HANDLE);
                     let file = rw(c, handle + H_INFO);
-                    let size = gcall(c, EA_FILE_PLATFORM_GET_SIZE, [file])?;
+                    let size = call_adapt_platform_get_size(c, file)?;
                     let handle = rw(c, run + OP_HANDLE);
                     ww(c, handle + H_LENGTH, size);
                     let file = rw(c, handle + H_INFO);
-                    let sector = gcall(c, EA_FILE_PLATFORM_GET_LSN, [file])?;
+                    let sector = call_adapt_platform_get_lsn(c, file)?;
                     let handle = rw(c, run + OP_HANDLE);
                     ww(c, handle + H_STARTSECTOR, sector);
                 }
@@ -2070,7 +3922,8 @@ fn service_open(c: &mut Cpu, run: u32) -> Result<(), Unwound> {
             while big != 0 {
                 let try_it = if named {
                     let archive = rw(c, big + BIG_HANDLE);
-                    gcall(c, STRCMP, [archive.wrapping_add(H_NAME), big_name])? == 0
+                    ssx3_game_libc::mem::call_strcmp(c, archive.wrapping_add(H_NAME), big_name)?
+                        == 0
                 } else {
                     true
                 };
@@ -2104,10 +3957,10 @@ fn service_open(c: &mut Cpu, run: u32) -> Result<(), Unwound> {
         }
         if op_type(rw(c, run + OP_ID)) == T_EXIST {
             let handle = rw(c, run + OP_HANDLE);
-            gcall(c, EA_FILE_FREE_FILE_HANDLE, [handle])?;
+            call_adapt_free_file_handle(c, handle)?;
             ww(c, run + OP_VALUE, found as u32);
         }
-        gcall(c, EA_FILE_COMPLETE_REQUEST, [found as u32])?;
+        call_adapt_complete_request(c, found as u32)?;
         Ok(())
     })
 }
@@ -2127,11 +3980,11 @@ pub fn ea_file_startup(
     if rw(c, FS_MAXOPS) != 0 {
         return Ok(0);
     }
-    let size = gcall(c, EA_FILE_CALC_MEM_SIZE, [open_files, dir_files, requests])?;
+    let size = call_adapt_calc_mem_size(c, open_files, dir_files, requests)?;
     let alloc = rw(c, OPT_ALLOC);
     let mem = gcall(c, alloc, [STR_FILE_SYS, size, 0x100])?;
     ww(c, FS_MEM, mem);
-    gcall(c, EA_FILE_INIT, [open_files, dir_files, requests, mem])
+    call_adapt_init(c, open_files, dir_files, requests, mem)
 }
 
 /// `int EAFile_Init(openFiles, dirFiles, requests, memory)` (`FILESYS_initadr`): zero counts take
@@ -2155,20 +4008,20 @@ pub fn ea_file_init(
     ww(c, FS_MINPRIO, 0xff);
     ww(c, FS_MAXOPS, requests);
     ww(c, FS_MAXOPEN, open_files);
-    gcall(c, EA_MUTEX_INIT, [FS_MUTEX])?;
+    call_adapt_mutex_init(c, FS_MUTEX)?;
     ww(c, FS_OPLIST, memory);
-    let size = gcall(c, EA_FILE_CALC_MEM_SIZE, [open_files, dir_files, requests])?;
+    let size = call_adapt_calc_mem_size(c, open_files, dir_files, requests)?;
     let oplist = rw(c, FS_OPLIST);
-    gcall(c, EA_MEM_SET, [oplist, 0, size])?;
+    ssx3_game_libc::mem::call_ea_mem_set(c, oplist, 0, size)?;
     let oplist = rw(c, FS_OPLIST);
     let handles = oplist.wrapping_add(rw(c, FS_MAXOPS).wrapping_mul(OP_SIZE));
     ww(c, FS_HANDLES, handles);
     let mut dir = 0;
     if rw(c, SET_CD_ENABLED) != 0 {
         let area = handles.wrapping_add(rw(c, FS_MAXOPEN).wrapping_mul(H_SIZE));
-        dir = gcall(c, EA_FILE_CD_INIT, [dir_files, area])?;
+        dir = call_adapt_cd_init(c, dir_files, area)?;
     }
-    gcall(c, EA_FILE_PLATFORM_INIT, [open_files, dir])?;
+    call_adapt_platform_init(c, open_files, dir)?;
     Ok(1)
 }
 
@@ -2223,7 +4076,7 @@ pub fn ea_file_set_request_priority(c: &mut Cpu, req: u32, priority: u32) -> Res
     if !op_valid(c, req) {
         return Ok(());
     }
-    gcall(c, EA_MUTEX_LOCK, [FS_MUTEX])?;
+    crate::ea_mutex::call_lock(c, FS_MUTEX)?;
     let old = rw(c, slot + OP_PRIORITY);
     ww(c, slot + OP_PRIORITY, priority);
     if (rw(c, FS_QUEUED) as i32) >= 2
@@ -2274,7 +4127,7 @@ pub fn ea_file_set_request_priority(c: &mut Cpu, req: u32, priority: u32) -> Res
             ww(c, FS_QHEAD, slot);
         }
     }
-    gcall(c, EA_MUTEX_UNLOCK, [FS_MUTEX])?;
+    crate::ea_mutex::call_unlock(c, FS_MUTEX)?;
     Ok(())
 }
 
@@ -2309,10 +4162,10 @@ pub fn ea_file_wait_request(c: &mut Cpu, req: u32) -> Result<u32, Unwound> {
     let slot = op_slot(c, req);
     let mut rounds = 0u32;
     while rw(c, slot + OP_STATUS) == 0 {
-        if gcall(c, EA_THREAD_IS_CURRENT, [0])? != 0 {
-            gcall(c, EA_TIMER_SERVICE_CALLBACKS, [0])?;
+        if call_adapt_thread_is_current(c, 0)? != 0 {
+            crate::ealib::call_adapt_timer_service_callbacks(c, 0)?;
         } else {
-            gcall(c, EA_THREAD_YIELD, [1])?;
+            call_adapt_thread_yield(c, 1)?;
         }
         if !op_valid(c, req) {
             return Ok(-3i32 as u32);
@@ -2341,19 +4194,19 @@ pub fn ea_file_queue_exists(
     priority: u32,
     userdata: u32,
 ) -> Result<u32, Unwound> {
-    let req = gcall(c, EA_FILE_ALLOC_REQUEST, [])?;
+    let req = call_adapt_alloc_request(c)?;
     ww(c, req + OP_USERDATA, userdata);
     ww(c, req + OP_PRIORITY, priority);
     set_type(c, req, T_EXIST);
     ww(c, req + OP_VALUE, 1);
-    let handle = gcall(c, EA_FILE_ALLOC_FILE_HANDLE, [])?;
+    let handle = call_adapt_alloc_file_handle(c)?;
     ww(c, req + OP_HANDLE, handle);
     if handle == 0 {
         fail_request(c, req, FERR_NO_HANDLES)?;
     }
     let dst = rw(c, req + OP_HANDLE).wrapping_add(H_NAME);
     gcall(c, STRNCPY, [dst, name, 0x100])?;
-    gcall(c, EA_FILE_SERVICE_QUEUE, [req])?;
+    call_adapt_service_queue(c, req)?;
     Ok(rw(c, req + OP_ID))
 }
 
@@ -2368,7 +4221,7 @@ pub fn ea_file_queue_write(
     priority: u32,
     userdata: u32,
 ) -> Result<u32, Unwound> {
-    let req = gcall(c, EA_FILE_ALLOC_REQUEST, [])?;
+    let req = call_adapt_alloc_request(c)?;
     ww(c, req + OP_USERDATA, userdata);
     set_type(c, req, T_WRITE);
     if file == 0 {
@@ -2379,7 +4232,7 @@ pub fn ea_file_queue_write(
     ww(c, req + OP_AMOUNT, size);
     ww(c, req + OP_VALUE, offset);
     ww(c, req + OP_DATA, buffer);
-    gcall(c, EA_FILE_SERVICE_QUEUE, [req])?;
+    call_adapt_service_queue(c, req)?;
     Ok(rw(c, req + OP_ID))
 }
 
@@ -2392,7 +4245,7 @@ pub fn ea_file_queue_get_size(
     priority: u32,
     userdata: u32,
 ) -> Result<u32, Unwound> {
-    let req = gcall(c, EA_FILE_ALLOC_REQUEST, [])?;
+    let req = call_adapt_alloc_request(c)?;
     ww(c, req + OP_USERDATA, userdata);
     ww(c, req + OP_PRIORITY, priority);
     set_type(c, req, T_SIZE);
@@ -2414,11 +4267,11 @@ pub fn ea_file_queue_nop(
     priority: u32,
     userdata: u32,
 ) -> Result<u32, Unwound> {
-    let req = gcall(c, EA_FILE_ALLOC_REQUEST, [])?;
+    let req = call_adapt_alloc_request(c)?;
     ww(c, req + OP_USERDATA, userdata);
     ww(c, req + OP_PRIORITY, priority);
     set_type(c, req, T_NULL);
-    gcall(c, EA_FILE_SERVICE_QUEUE, [req])?;
+    call_adapt_service_queue(c, req)?;
     Ok(rw(c, req + OP_ID))
 }
 
@@ -2442,9 +4295,9 @@ pub fn ea_file_on_big_header_read(
     let fop = rw(c, big + BIG_FOP);
     ww(c, big + BIG_HANDLE, handle);
     ww(c, fop + OP_HANDLE, handle);
-    gcall(c, EA_FILE_RELEASE_REQUEST, [op])?;
+    call_adapt_release_request(c, op)?;
     let header = rw(c, big + BIG_HEADER);
-    if gcall(c, BIG_FILE_GET_TYPE, [header])? == 0 {
+    if crate::ea_stream_file::call_get_type(c, header)? == 0 {
         let free = rw(c, OPT_FREE);
         let header = rw(c, big + BIG_HEADER);
         gcall(c, free, [header])?;
@@ -2456,7 +4309,7 @@ pub fn ea_file_on_big_header_read(
         ww(c, big + BIG_NEXT, head);
         ww(c, FS_BIGLIST, big);
         let fop = rw(c, big + BIG_FOP);
-        gcall(c, EA_FILE_SERVICE_QUEUE, [fop])?;
+        call_adapt_service_queue(c, fop)?;
     } else {
         let free = rw(c, OPT_FREE);
         let header = rw(c, big + BIG_HEADER);
@@ -2490,7 +4343,7 @@ pub fn ea_file_on_big_header_read(
 pub fn ea_file_on_big_opened(c: &mut Cpu, op: u32, status: u32, big: u32) -> Result<(), Unwound> {
     let slot = op_slot(c, op);
     let priority = rw(c, slot + OP_PRIORITY);
-    let file = gcall(c, EA_FILE_RELEASE_REQUEST, [op])?;
+    let file = call_adapt_release_request(c, op)?;
     if status == 1 {
         let header = rw(c, big + BIG_HEADER);
         let read = gcall6(
@@ -2509,7 +4362,7 @@ pub fn ea_file_on_big_opened(c: &mut Cpu, op: u32, status: u32, big: u32) -> Res
         let fop = rw(c, big + BIG_FOP);
         ww(c, fop + OP_ERROR, FERR_BIG_OPEN);
         let fop = rw(c, big + BIG_FOP);
-        gcall(c, EA_FILE_SERVICE_QUEUE, [fop])?;
+        call_adapt_service_queue(c, fop)?;
     }
     Ok(())
 }
@@ -2530,7 +4383,14 @@ fn adapt_str_icmp(c: &mut Cpu) {
 }
 
 fn adapt_queue_read(c: &mut Cpu) {
-    let a: [u32; 6] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 6] = [
+        arg(c, 0),
+        arg(c, 1),
+        arg(c, 2),
+        arg(c, 3),
+        arg(c, 4),
+        arg(c, 5),
+    ];
     guest_ret(c, |c| {
         ea_file_queue_read(c, a[0], a[1], a[2], a[3], a[4], a[5]).map(Some)
     });
@@ -2541,14 +4401,14 @@ fn adapt_alloc_request(c: &mut Cpu) {
 }
 
 fn adapt_queue_open(c: &mut Cpu) {
-    let a: [u32; 4] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 4] = [arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3)];
     guest_ret(c, |c| {
         ea_file_queue_open(c, a[0], a[1], a[2], a[3]).map(Some)
     });
 }
 
 fn adapt_queue_close(c: &mut Cpu) {
-    let a: [u32; 3] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 3] = [arg(c, 0), arg(c, 1), arg(c, 2)];
     guest_ret(c, |c| ea_file_queue_close(c, a[0], a[1], a[2]).map(Some));
 }
 
@@ -2567,17 +4427,17 @@ fn adapt_service_queue(c: &mut Cpu) {
 }
 
 fn adapt_startup(c: &mut Cpu) {
-    let a: [u32; 3] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 3] = [arg(c, 0), arg(c, 1), arg(c, 2)];
     guest_ret(c, |c| ea_file_startup(c, a[0], a[1], a[2]).map(Some));
 }
 
 fn adapt_init(c: &mut Cpu) {
-    let a: [u32; 4] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 4] = [arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3)];
     guest_ret(c, |c| ea_file_init(c, a[0], a[1], a[2], a[3]).map(Some));
 }
 
 fn adapt_calc_mem_size(c: &mut Cpu) {
-    let a: [u32; 3] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 3] = [arg(c, 0), arg(c, 1), arg(c, 2)];
     let v = ea_file_calc_mem_size(c, a[0], a[1], a[2]);
     set_ret(c, v);
     ret(c);
@@ -2624,36 +4484,43 @@ fn adapt_wait_request(c: &mut Cpu) {
 }
 
 fn adapt_queue_exists(c: &mut Cpu) {
-    let a: [u32; 3] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 3] = [arg(c, 0), arg(c, 1), arg(c, 2)];
     guest_ret(c, |c| ea_file_queue_exists(c, a[0], a[1], a[2]).map(Some));
 }
 
 fn adapt_queue_write(c: &mut Cpu) {
-    let a: [u32; 6] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 6] = [
+        arg(c, 0),
+        arg(c, 1),
+        arg(c, 2),
+        arg(c, 3),
+        arg(c, 4),
+        arg(c, 5),
+    ];
     guest_ret(c, |c| {
         ea_file_queue_write(c, a[0], a[1], a[2], a[3], a[4], a[5]).map(Some)
     });
 }
 
 fn adapt_queue_get_size(c: &mut Cpu) {
-    let a: [u32; 3] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 3] = [arg(c, 0), arg(c, 1), arg(c, 2)];
     guest_ret(c, |c| ea_file_queue_get_size(c, a[0], a[1], a[2]).map(Some));
 }
 
 fn adapt_queue_nop(c: &mut Cpu) {
-    let a: [u32; 3] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 3] = [arg(c, 0), arg(c, 1), arg(c, 2)];
     guest_ret(c, |c| ea_file_queue_nop(c, a[0], a[1], a[2]).map(Some));
 }
 
 fn adapt_on_big_header_read(c: &mut Cpu) {
-    let a: [u32; 3] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 3] = [arg(c, 0), arg(c, 1), arg(c, 2)];
     guest_ret(c, |c| {
         ea_file_on_big_header_read(c, a[0], a[1], a[2]).map(|_| None)
     });
 }
 
 fn adapt_on_big_opened(c: &mut Cpu) {
-    let a: [u32; 3] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 3] = [arg(c, 0), arg(c, 1), arg(c, 2)];
     guest_ret(c, |c| {
         ea_file_on_big_opened(c, a[0], a[1], a[2]).map(|_| None)
     });
@@ -2670,13 +4537,18 @@ const EA_FILE_QUEUE_EXISTS: u32 = 0x003d_d438;
 const EA_FILE_QUEUE_GET_SIZE: u32 = 0x003d_d7e0;
 const EA_FILE_QUEUE_MOUNT_BIG: u32 = 0x003d_dac0;
 const EA_FILE_QUEUE_UNMOUNT_BIG: u32 = 0x003d_dc30;
+#[cfg(test)]
 const EA_FILE_WAIT_REQUEST: u32 = 0x003d_d1d8;
+#[cfg(test)]
 const EA_FILE_GET_REQUEST_STATUS: u32 = 0x003d_ce90;
 const EA_FILE_TRANSFER_CHUNKED: u32 = 0x003d_eb50;
+#[cfg(test)]
 const EA_FILE_OPEN: u32 = 0x003d_ebf0;
+#[cfg(test)]
 const EA_FILE_GET_SIZE: u32 = 0x003d_ecf8;
+#[cfg(test)]
 const EA_FILE_CLOSE: u32 = 0x003d_eca0;
-const EA_FILE_EXISTS: u32 = 0x003d_ee18;
+#[cfg(test)]
 const EA_FILE_CALL_WITH_PRIORITY: u32 = 0x003d_ddf0;
 const EA_FILE_GET_FILE_SIZE_WORKER: u32 = 0x003e_1728;
 /// Request completion callbacks.
@@ -2741,7 +4613,7 @@ pub fn ea_file_queue_mount_big(
     userdata: u32,
 ) -> Result<u32, Unwound> {
     let mut node = rw(c, FS_BIGLIST);
-    let req = gcall(c, EA_FILE_ALLOC_REQUEST, [])?;
+    let req = call_adapt_alloc_request(c)?;
     ww(c, req + OP_USERDATA, userdata);
     ww(c, req + OP_PRIORITY, priority);
     set_type(c, req, T_ADDBIG);
@@ -2749,7 +4621,7 @@ pub fn ea_file_queue_mount_big(
         let big = rw(c, node + BIG_HANDLE);
         if gcall(c, STRNCMP, [name, big + H_NAME, 0x100])? == 0 {
             ww(c, req + OP_HANDLE, big);
-            gcall(c, EA_FILE_SERVICE_QUEUE, [req])?;
+            call_adapt_service_queue(c, req)?;
             return Ok(req);
         }
         node = rw(c, node + BIG_NEXT);
@@ -2762,7 +4634,7 @@ pub fn ea_file_queue_mount_big(
     let alloc = rw(c, OPT_MALLOC);
     let header = gcall(c, alloc, [STR_BIGFILE_BUF, 0x800, mem_flags])?;
     ww(c, big + BIG_HEADER, header);
-    let opened = gcall(c, EA_FILE_QUEUE_OPEN, [name, 1, priority, big])?;
+    let opened = call_adapt_queue_open(c, name, 1, priority, big)?;
     gcall(
         c,
         EA_FILE_SET_REQUEST_CALLBACK,
@@ -2782,8 +4654,8 @@ pub fn ea_file_on_big_unmounted(
     _status: u32,
     remove: u32,
 ) -> Result<(), Unwound> {
-    gcall(c, EA_FILE_RELEASE_REQUEST, [request])?;
-    gcall(c, EA_FILE_SERVICE_QUEUE, [remove])?;
+    call_adapt_release_request(c, request)?;
+    call_adapt_service_queue(c, remove)?;
     Ok(())
 }
 
@@ -2804,7 +4676,7 @@ pub fn ea_file_queue_unmount_big(
 ) -> Result<u32, Unwound> {
     let mut prev = 0u32;
     let mut big = rw(c, FS_BIGLIST);
-    let req = gcall(c, EA_FILE_ALLOC_REQUEST, [])?;
+    let req = call_adapt_alloc_request(c)?;
     let files = rw(c, FS_HANDLES);
     ww(c, req + OP_USERDATA, userdata);
     ww(c, req + OP_PRIORITY, priority);
@@ -2845,7 +4717,7 @@ pub fn ea_file_queue_unmount_big(
     gcall(c, free, [header])?;
     let free = rw(c, OPT_FREE);
     gcall(c, free, [big])?;
-    let closed = gcall(c, EA_FILE_QUEUE_CLOSE, [big_handle, priority, req])?;
+    let closed = call_adapt_queue_close(c, big_handle, priority, req)?;
     gcall(
         c,
         EA_FILE_SET_REQUEST_CALLBACK,
@@ -2870,14 +4742,14 @@ pub fn ea_file_call_with_priority(
     ww(c, FS_MINPRIO, priority);
     let result = gcall(c, func, [priority, arg])?;
     ww(c, FS_MINPRIO, limit);
-    gcall(c, EA_FILE_SERVICE_QUEUE, [0])?;
+    call_adapt_service_queue(c, 0)?;
     Ok(result)
 }
 
 /// `void EAFile_SetPriority(priority)`: set the queue's priority limit and run the queue.
 pub fn ea_file_set_priority(c: &mut Cpu, priority: u32) -> Result<(), Unwound> {
     ww(c, FS_MINPRIO, priority);
-    gcall(c, EA_FILE_SERVICE_QUEUE, [0])?;
+    call_adapt_service_queue(c, 0)?;
     Ok(())
 }
 
@@ -2890,7 +4762,7 @@ pub fn ea_file_set_priority(c: &mut Cpu, priority: u32) -> Result<(), Unwound> {
 /// current directory, with a closing `/` added when it is not full and does not end in one.
 pub fn ea_file_set_root_path(c: &mut Cpu, path: u32) -> Result<(), Unwound> {
     let device = rw(c, SET_DEVICE);
-    let n = gcall(c, STRLEN, [device])?;
+    let n = ssx3_game_lib::memory::call_strlen_a(c, device)?;
     let str_i = rw(c, SET_STR_I);
     let mut path = path;
     if gcall(c, STRNCMP, [path, str_i, 3])? == 0 {
@@ -2909,13 +4781,13 @@ pub fn ea_file_set_root_path(c: &mut Cpu, path: u32) -> Result<(), Unwound> {
             path = path.wrapping_add(n);
         }
     }
-    gcall(c, STRCPY, [CURRENT_DIR, path])?;
+    ssx3_game_libc::mem::call_strcpy(c, CURRENT_DIR, path)?;
     if c.lb(CURRENT_DIR + 0xff) != 0 {
         return Ok(());
     }
-    let len = gcall(c, STRLEN, [CURRENT_DIR])? as i32;
+    let len = ssx3_game_lib::memory::call_strlen_a(c, CURRENT_DIR)? as i32;
     if len > 0 && c.lb(CURRENT_DIR.wrapping_add(len as u32).wrapping_sub(1)) as u8 != b'/' {
-        gcall(c, STRCAT, [CURRENT_DIR, STR_SLASH_E])?;
+        crate::string::call_strcat(c, CURRENT_DIR, STR_SLASH_E)?;
     }
     Ok(())
 }
@@ -2966,7 +4838,7 @@ fn parse_big_path_result(
         let how;
         if gcall_wide(c, STRCHR, [name, b'|' as u32])? != 0 {
             if c.lb(name) as i8 != b'|' as i8 {
-                let bar = gcall(c, STRCHR, [name, b'|' as u32])?;
+                let bar = crate::ealib::call_adapt_strchr(c, name, b'|' as u32)?;
                 how = 4;
                 let length = bar.wrapping_sub(name);
                 gcall(c, STRNCPY, [archive, name, length])?;
@@ -2974,22 +4846,22 @@ fn parse_big_path_result(
             } else {
                 how = 2;
             }
-            let bar = gcall(c, STRCHR, [name, b'|' as u32])?;
-            gcall(c, STRCPY, [entry, bar.wrapping_add(1)])?;
+            let bar = crate::ealib::call_adapt_strchr(c, name, b'|' as u32)?;
+            ssx3_game_libc::mem::call_strcpy(c, entry, bar.wrapping_add(1))?;
         } else if flags & 1 != 0 {
             how = 3;
-            gcall(c, STRCPY, [entry, name])?;
+            ssx3_game_libc::mem::call_strcpy(c, entry, name)?;
         } else {
             how = 1;
         }
         if how & 1 != 0 && gcall_wide(c, EA_FILE_PLATFORM_OPEN, [name, flags, handle_slot])? != 0 {
             let handle = rw(c, handle_slot);
-            let size = gcall(c, EA_FILE_PLATFORM_GET_SIZE, [handle])?;
+            let size = call_adapt_platform_get_size(c, handle)?;
             // Read again, as the game does: the open's callee may keep the word's address.
             let handle = rw(c, handle_slot);
             found = Some(size);
             write_size(c, size);
-            gcall(c, EA_FILE_PLATFORM_CLOSE, [handle])?;
+            call_adapt_platform_close(c, handle)?;
         }
         if found.is_none() && how & 6 != 0 {
             let mut node = rw(c, FS_BIGLIST);
@@ -3078,10 +4950,10 @@ pub fn ea_file_get_settings_value(c: &mut Cpu) -> FileSettings {
 pub fn ea_file_get_settings(c: &mut Cpu, out: u32) -> Result<u32, Unwound> {
     let size = rw(c, out);
     if size as i32 >= 37 {
-        gcall(c, EA_MEM_ZERO, [out, size])?;
+        crate::ea_mem_zero::call_mem_zero(c, out, size)?;
     }
     refresh_file_settings(c);
-    gcall(c, EA_MEM_COPY, [out, OPT_BASE, size])?;
+    ssx3_game_libc::mem::call_ea_mem_copy(c, out, OPT_BASE, size)?;
     Ok(1)
 }
 
@@ -3091,10 +4963,10 @@ pub fn ea_file_get_settings(c: &mut Cpu, out: u32) -> Result<u32, Unwound> {
 /// Always 1.
 pub fn ea_file_set_settings(c: &mut Cpu, settings: u32) -> Result<u32, Unwound> {
     if (rw(c, settings) as i32) < 36 {
-        gcall(c, EA_MEM_ZERO, [OPT_BASE, 0x24])?;
+        crate::ea_mem_zero::call_mem_zero(c, OPT_BASE, 0x24)?;
     }
     let size = rw(c, settings);
-    gcall(c, EA_MEM_COPY, [OPT_BASE, settings, size])?;
+    ssx3_game_libc::mem::call_ea_mem_copy(c, OPT_BASE, settings, size)?;
     let root = rw(c, OPT_BASE + OPT_ROOT);
     let device = rw(c, OPT_BASE + OPT_DEVICE);
     let namelen = rw(c, OPT_BASE + OPT_NAMELEN);
@@ -3122,7 +4994,7 @@ pub fn ea_file_on_chunk_transferred(
     status: u32,
     job: u32,
 ) -> Result<(), Unwound> {
-    let moved = gcall(c, EA_FILE_RELEASE_REQUEST, [request])?;
+    let moved = call_adapt_release_request(c, request)?;
     ww(c, job + J_REQUEST, 0);
     if status != 1 {
         ww(c, job + J_REMAINING, 0);
@@ -3204,7 +5076,7 @@ pub fn ea_file_transfer_chunked(
             let mut rounds = 0u32;
             loop {
                 let request = rw(c, job + J_REQUEST);
-                gcall(c, EA_FILE_WAIT_REQUEST, [request])?;
+                call_adapt_wait_request(c, request)?;
                 if rw(c, job + J_REMAINING) == 0 && rw(c, job + J_REQUEST) == 0 {
                     break;
                 }
@@ -3229,8 +5101,8 @@ fn queued_result(c: &mut Cpu, queue: u32, a: [u32; 3]) -> Result<Option<u32>, Un
     if req == 0 {
         return Ok(None);
     }
-    gcall(c, EA_FILE_WAIT_REQUEST, [req])?;
-    Ok(Some(gcall(c, EA_FILE_RELEASE_REQUEST, [req])?))
+    call_adapt_wait_request(c, req)?;
+    Ok(Some(call_adapt_release_request(c, req)?))
 }
 
 /// Queue a request with `queue(a)` and return its success flag and released result. Nothing
@@ -3240,9 +5112,9 @@ fn queued_status_value(c: &mut Cpu, queue: u32, a: [u32; 4]) -> Result<(bool, u3
     if req == 0 {
         return Ok((false, 0));
     }
-    gcall(c, EA_FILE_WAIT_REQUEST, [req])?;
-    let status = gcall(c, EA_FILE_GET_REQUEST_STATUS, [req])?;
-    let result = gcall(c, EA_FILE_RELEASE_REQUEST, [req])?;
+    call_adapt_wait_request(c, req)?;
+    let status = call_adapt_get_request_status(c, req)?;
+    let result = call_adapt_release_request(c, req)?;
     Ok((status == 1, result))
 }
 
@@ -3363,7 +5235,7 @@ pub fn ea_file_exists(c: &mut Cpu, name: u32, priority: u32) -> Result<u32, Unwo
 /// `int EAFile_ExistsDefault(name)`: [`ea_file_exists`] at the synchronous priority option.
 pub fn ea_file_exists_default(c: &mut Cpu, name: u32) -> Result<u32, Unwound> {
     let priority = rw(c, OPT_SYNC_PRIORITY);
-    gcall(c, EA_FILE_EXISTS, [name, priority])
+    call_adapt_exists(c, name, priority)
 }
 
 // ---------------------------------------------------------------------------
@@ -3382,8 +5254,8 @@ pub fn ea_file_get_file_size_worker(
         return Ok(0);
     };
     let inner = priority.wrapping_sub(1);
-    let size = gcall(c, EA_FILE_GET_SIZE, [file, inner])?;
-    gcall(c, EA_FILE_CLOSE, [file, inner])?;
+    let size = call_adapt_get_size(c, file, inner)?;
+    call_adapt_close(c, file, inner)?;
     Ok(size)
 }
 
@@ -3394,11 +5266,7 @@ fn file_size_request(c: &mut Cpu, path: u32, flag: u32) -> Result<u32, Unwound> 
         ww(c, sp, path);
         ww(c, sp + 0xc, flag);
         let priority = rw(c, OPT_SYNC_PRIORITY);
-        gcall(
-            c,
-            EA_FILE_CALL_WITH_PRIORITY,
-            [EA_FILE_GET_FILE_SIZE_WORKER, 0, priority, sp],
-        )
+        call_adapt_call_with_priority(c, EA_FILE_GET_FILE_SIZE_WORKER, 0, priority, sp)
     })
 }
 
@@ -3416,28 +5284,28 @@ pub fn ea_file_get_file_size(c: &mut Cpu, path: u32) -> Result<u32, Unwound> {
 // Register adapters of this list.
 
 fn adapt_queue_mount_big(c: &mut Cpu) {
-    let a: [u32; 4] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 4] = [arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3)];
     guest_ret(c, |c| {
         ea_file_queue_mount_big(c, a[0], a[1], a[2], a[3]).map(Some)
     });
 }
 
 fn adapt_on_big_unmounted(c: &mut Cpu) {
-    let a: [u32; 3] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 3] = [arg(c, 0), arg(c, 1), arg(c, 2)];
     guest_ret(c, |c| {
         ea_file_on_big_unmounted(c, a[0], a[1], a[2]).map(|_| None)
     });
 }
 
 fn adapt_queue_unmount_big(c: &mut Cpu) {
-    let a: [u32; 3] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 3] = [arg(c, 0), arg(c, 1), arg(c, 2)];
     guest_ret(c, |c| {
         ea_file_queue_unmount_big(c, a[0], a[1], a[2]).map(Some)
     });
 }
 
 fn adapt_call_with_priority(c: &mut Cpu) {
-    let a: [u32; 4] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 4] = [arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3)];
     guest_ret(c, |c| {
         ea_file_call_with_priority(c, a[0], a[2], a[3]).map(Some)
     });
@@ -3459,7 +5327,7 @@ fn adapt_get_root_path(c: &mut Cpu) {
 }
 
 fn adapt_parse_big_path(c: &mut Cpu) {
-    let a: [u32; 3] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 3] = [arg(c, 0), arg(c, 1), arg(c, 2)];
     guest_ret(c, |c| ea_file_parse_big_path(c, a[0], a[1], a[2]).map(Some));
 }
 
@@ -3479,55 +5347,62 @@ fn adapt_set_settings(c: &mut Cpu) {
 }
 
 fn adapt_on_chunk_transferred(c: &mut Cpu) {
-    let a: [u32; 3] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 3] = [arg(c, 0), arg(c, 1), arg(c, 2)];
     guest_ret(c, |c| {
         ea_file_on_chunk_transferred(c, a[0], a[1], a[2]).map(|_| None)
     });
 }
 
 fn adapt_transfer_chunked(c: &mut Cpu) {
-    let a: [u32; 6] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 6] = [
+        arg(c, 0),
+        arg(c, 1),
+        arg(c, 2),
+        arg(c, 3),
+        arg(c, 4),
+        arg(c, 5),
+    ];
     guest_ret(c, |c| {
         ea_file_transfer_chunked(c, a[0], a[1], a[2], a[3], a[4], a[5]).map(Some)
     });
 }
 
 fn adapt_open(c: &mut Cpu) {
-    let a: [u32; 4] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 4] = [arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3)];
     guest_ret(c, |c| ea_file_open(c, a[0], a[1], a[2], a[3]).map(Some));
 }
 
 fn adapt_read(c: &mut Cpu) {
-    let a: [u32; 5] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 5] = [arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4)];
     guest_ret(c, |c| {
         ea_file_read(c, a[0], a[1], a[2], a[3], a[4]).map(Some)
     });
 }
 
 fn adapt_close(c: &mut Cpu) {
-    let a: [u32; 2] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 2] = [arg(c, 0), arg(c, 1)];
     guest_ret(c, |c| ea_file_close(c, a[0], a[1]).map(Some));
 }
 
 fn adapt_get_size(c: &mut Cpu) {
-    let a: [u32; 2] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 2] = [arg(c, 0), arg(c, 1)];
     guest_ret(c, |c| ea_file_get_size(c, a[0], a[1]).map(Some));
 }
 
 fn adapt_mount_big(c: &mut Cpu) {
-    let a: [u32; 4] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 4] = [arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3)];
     guest_ret(c, |c| {
         ea_file_mount_big(c, a[0], a[1], a[2], a[3]).map(Some)
     });
 }
 
 fn adapt_unmount_big(c: &mut Cpu) {
-    let a: [u32; 2] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 2] = [arg(c, 0), arg(c, 1)];
     guest_ret(c, |c| ea_file_unmount_big(c, a[0], a[1]).map(Some));
 }
 
 fn adapt_exists(c: &mut Cpu) {
-    let a: [u32; 2] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 2] = [arg(c, 0), arg(c, 1)];
     guest_ret(c, |c| ea_file_exists(c, a[0], a[1]).map(Some));
 }
 
@@ -3537,7 +5412,7 @@ fn adapt_exists_default(c: &mut Cpu) {
 }
 
 fn adapt_get_file_size_worker(c: &mut Cpu) {
-    let a: [u32; 2] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 2] = [arg(c, 0), arg(c, 1)];
     guest_ret(c, |c| ea_file_get_file_size_worker(c, a[0], a[1]).map(Some));
 }
 
@@ -3558,19 +5433,26 @@ fn adapt_get_file_size(c: &mut Cpu) {
 // buffer is freed (`t0 += 0x40` to 4096) are not reproduced: native code charges no cycles.
 
 const EA_FILE_READ: u32 = 0x003d_ec60;
+#[cfg(test)]
 const EA_FILE_LOAD_FILE: u32 = 0x003e_1908;
+#[cfg(test)]
 const EA_FILE_LOAD_FILE_GET_SIZE: u32 = 0x003e_1a70;
+#[cfg(test)]
 const EA_FILE_LOAD_FILE_INTO: u32 = 0x003e_1bb8;
 const EA_FILE_LOAD_FILE_WORKER: u32 = 0x003e_1810;
 const EA_FILE_LOAD_FILE_GET_SIZE_WORKER: u32 = 0x003e_1948;
 const EA_FILE_LOAD_FILE_INTO_WORKER: u32 = 0x003e_1ad0;
 const EA_FILE_LOAD_FILES_WORKER: u32 = 0x003e_1c00;
 const EA_FILE_LOAD_BIG_HEADER_WORKER: u32 = 0x003e_1d68;
+#[cfg(test)]
 const EA_FILE_LOAD_DECOMPRESSED: u32 = 0x003e_2190;
+#[cfg(test)]
 const EA_FILE_LOAD_DECOMPRESSED_INTO: u32 = 0x003e_2310;
 const REFPACK_UNPACK: u32 = 0x003b_4740;
 const EAC_GET_UNPACKED_SIZE: u32 = 0x003b_4818;
+#[cfg(test)]
 const SCE_LSEEK: u32 = 0x0042_8168;
+#[cfg(test)]
 const SCE_WRITE: u32 = 0x0042_8600;
 
 /// `SET_BOOT_PREFIX` (0x450c3c): the pointer to the `boot` device prefix `EAFile_ResolvePath`
@@ -3592,7 +5474,7 @@ const LREQ_SIZE: u32 = 8;
 /// the call, or `None` when the open fails.
 fn open_file(c: &mut Cpu, path: u32, priority: u32, frame: u32) -> Result<Option<u32>, Unwound> {
     lend(c, frame, |c, out| {
-        if gcall(c, EA_FILE_OPEN, [path, 1, priority, out])? == 0 {
+        if call_adapt_open(c, path, 1, priority, out)? == 0 {
             return Ok(None);
         }
         Ok(Some(rw(c, out)))
@@ -3612,7 +5494,7 @@ fn run_with_priority(
             ww(c, sp + off, v);
         }
         let priority = rw(c, OPT_SYNC_PRIORITY);
-        gcall(c, EA_FILE_CALL_WITH_PRIORITY, [worker, 0, priority, sp])
+        call_adapt_call_with_priority(c, worker, 0, priority, sp)
     })
 }
 
@@ -3625,17 +5507,17 @@ pub fn ea_file_load_file_worker(c: &mut Cpu, priority: u32, request: u32) -> Res
         return Ok(0);
     };
     let inner = priority.wrapping_sub(1);
-    let size = gcall(c, EA_FILE_GET_SIZE, [file, inner])?;
+    let size = call_adapt_get_size(c, file, inner)?;
     let alloc = rw(c, OPT_ALLOC);
     let path = rw(c, request + LREQ_PATH);
     let tag = rw(c, request + LREQ_ARG);
     let buf = gcall(c, alloc, [path, size, tag])?;
     if buf == 0 {
-        gcall(c, EA_FILE_CLOSE, [file, inner])?;
+        call_adapt_close(c, file, inner)?;
         return Ok(0);
     }
     gcall6(c, EA_FILE_READ, [file, 0, buf, size], inner, 0)?;
-    gcall(c, EA_FILE_CLOSE, [file, inner])?;
+    call_adapt_close(c, file, inner)?;
     Ok(buf)
 }
 
@@ -3672,17 +5554,17 @@ pub fn ea_file_load_file_get_size_worker(
         return Ok(0);
     };
     let inner = priority.wrapping_sub(1);
-    let size = gcall(c, EA_FILE_GET_SIZE, [file, inner])?;
+    let size = call_adapt_get_size(c, file, inner)?;
     let alloc = rw(c, OPT_ALLOC);
     let path = rw(c, request + LREQ_PATH);
     let tag = rw(c, request + LREQ_ARG);
     let buf = gcall(c, alloc, [path, size, tag])?;
     if buf == 0 {
-        gcall(c, EA_FILE_CLOSE, [file, inner])?;
+        call_adapt_close(c, file, inner)?;
         return Ok(0);
     }
     gcall6(c, EA_FILE_READ, [file, 0, buf, size], inner, 0)?;
-    gcall(c, EA_FILE_CLOSE, [file, inner])?;
+    call_adapt_close(c, file, inner)?;
     ww(c, request + LREQ_SIZE, size);
     Ok(buf)
 }
@@ -3718,11 +5600,7 @@ fn load_with_size(c: &mut Cpu, path: u32, tag: u32, flag: u32) -> Result<LoadedF
         ww(c, sp + LREQ_ARG, tag);
         ww(c, sp + LREQ_FLAG, flag);
         let priority = rw(c, OPT_SYNC_PRIORITY);
-        gcall(
-            c,
-            EA_FILE_CALL_WITH_PRIORITY,
-            [EA_FILE_LOAD_FILE_GET_SIZE_WORKER, 0, priority, sp],
-        )?;
+        call_adapt_call_with_priority(c, EA_FILE_LOAD_FILE_GET_SIZE_WORKER, 0, priority, sp)?;
         let buffer = c.g[V0][0];
         let size = rw(c, sp + LREQ_SIZE);
         Ok(LoadedFile { buffer, size })
@@ -3777,7 +5655,7 @@ pub fn ea_file_load_file_into_worker(
     let inner = priority.wrapping_sub(1);
     let buffer = rw(c, request + 4);
     let read = gcall6(c, EA_FILE_READ, [file, 0, buffer, bytes], inner, 0)?;
-    gcall(c, EA_FILE_CLOSE, [file, inner])?;
+    call_adapt_close(c, file, inner)?;
     Ok(read)
 }
 
@@ -3840,7 +5718,7 @@ pub fn ea_file_load_files_worker(
         let tag = rw(c, request + 0xc);
         let paths = rw(c, request + 4);
         let path = rw(c, paths.wrapping_add(4 * i));
-        let buf = gcall(c, EA_FILE_LOAD_FILE, [path, tag])?;
+        let buf = call_adapt_load_file(c, path, tag)?;
         let results = rw(c, request + 8);
         ww(c, results.wrapping_add(4 * i), buf);
         let results = rw(c, request + 8);
@@ -3924,12 +5802,12 @@ pub fn ea_file_load_big_header_worker(
     let tag = rw(c, request + 8);
     let first = gcall(c, alloc, [path, FIRST, tag])?;
     if first == 0 {
-        gcall(c, EA_FILE_CLOSE, [file, inner])?;
+        call_adapt_close(c, file, inner)?;
         return Ok(0);
     }
     gcall6(c, EA_FILE_READ, [file, 0, first, FIRST], inner, 0)?;
     let mut header = 0;
-    if gcall(c, BIG_FILE_GET_TYPE, [first])? != 0 {
+    if crate::ea_stream_file::call_get_type(c, first)? != 0 {
         let size = gcall(c, BIG_FILE_GET_HEADER_SIZE, [first])?;
         if (size as i32) < 2705 {
             header = first;
@@ -3939,7 +5817,7 @@ pub fn ea_file_load_big_header_worker(
             let tag = rw(c, request + 8);
             let big = gcall(c, alloc, [path, size, tag])?;
             if big != 0 {
-                gcall(c, EA_MEM_COPY, [big, first, FIRST])?;
+                ssx3_game_libc::mem::call_ea_mem_copy(c, big, first, FIRST)?;
                 let free = rw(c, OPT_FREE);
                 gcall(c, free, [first])?;
                 gcall6(
@@ -3962,7 +5840,7 @@ pub fn ea_file_load_big_header_worker(
         let free = rw(c, OPT_FREE);
         gcall(c, free, [first])?;
     }
-    gcall(c, EA_FILE_CLOSE, [file, inner])?;
+    call_adapt_close(c, file, inner)?;
     Ok(header)
 }
 
@@ -3990,7 +5868,7 @@ pub fn ea_file_load_big_header(c: &mut Cpu, path: u32, tag: u32) -> Result<u32, 
 /// unpacked size from them; 0 when the load fails.
 pub fn ea_file_get_unpacked_size(c: &mut Cpu, path: u32) -> Result<u32, Unwound> {
     lend(c, 0x90, |c, sp| {
-        if gcall(c, EA_FILE_LOAD_FILE_INTO, [path, sp, 0x80])? == 0 {
+        if call_adapt_load_file_into(c, path, sp, 0x80)? == 0 {
             return Ok(0);
         }
         gcall(c, EAC_GET_UNPACKED_SIZE, [sp])
@@ -4000,7 +5878,7 @@ pub fn ea_file_get_unpacked_size(c: &mut Cpu, path: u32) -> Result<u32, Unwound>
 /// `u32 EAFile_ReadUnpackedSize(path)`: the same without the null check.
 pub fn ea_file_read_unpacked_size(c: &mut Cpu, path: u32) -> Result<u32, Unwound> {
     lend(c, 0x90, |c, sp| {
-        gcall(c, EA_FILE_LOAD_FILE_INTO, [path, sp, 0x80])?;
+        call_adapt_load_file_into(c, path, sp, 0x80)?;
         gcall(c, EAC_GET_UNPACKED_SIZE, [sp])
     })
 }
@@ -4025,7 +5903,7 @@ pub fn ea_file_load_decompressed(c: &mut Cpu, path: u32, tag: u32) -> Result<u32
         gcall(c, free, [packed])?;
         return Ok(0);
     }
-    gcall(c, EA_MEM_COPY, [copy, packed, size])?;
+    ssx3_game_libc::mem::call_ea_mem_copy(c, copy, packed, size)?;
     let free = rw(c, OPT_FREE);
     gcall(c, free, [packed])?;
     let alloc = rw(c, OPT_ALLOC);
@@ -4045,7 +5923,7 @@ pub fn ea_file_load_decompressed(c: &mut Cpu, path: u32, tag: u32) -> Result<u32
 /// size, read once right after the call (stale when the load failed).
 fn load_get_size_lent(c: &mut Cpu, path: u32, tag: u32) -> Result<(u32, u32), Unwound> {
     lend(c, 0x90, |c, out| {
-        let buf = gcall(c, EA_FILE_LOAD_FILE_GET_SIZE, [path, out, tag])?;
+        let buf = call_adapt_load_file_get_size(c, path, out, tag)?;
         Ok((buf, rw(c, out)))
     })
 }
@@ -4053,7 +5931,7 @@ fn load_get_size_lent(c: &mut Cpu, path: u32, tag: u32) -> Result<(u32, u32), Un
 /// `void *EAFile_LoadDecompressedThunk(path, tag)`: a forwarding wrapper (its registers pass
 /// through; `a2` and `a3` are not arguments of the callee).
 pub fn ea_file_load_decompressed_thunk(c: &mut Cpu, path: u32, tag: u32) -> Result<u32, Unwound> {
-    gcall(c, EA_FILE_LOAD_DECOMPRESSED, [path, tag])
+    call_adapt_load_decompressed(c, path, tag)
 }
 
 /// `u32 EAFile_LoadDecompressedInto(path, dst, max)`: [`ea_file_load_decompressed`] into the
@@ -4088,7 +5966,7 @@ pub fn ea_file_load_decompressed_into(
     if (max as i32) > 0 && (max as i32) < size as i32 {
         size = max;
     }
-    gcall(c, EA_MEM_COPY, [dst, buf, size])?;
+    ssx3_game_libc::mem::call_ea_mem_copy(c, dst, buf, size)?;
     let free = rw(c, OPT_FREE);
     gcall(c, free, [buf])?;
     Ok(size)
@@ -4101,7 +5979,7 @@ pub fn ea_file_load_decompressed_into_thunk(
     dst: u32,
     max: u32,
 ) -> Result<u32, Unwound> {
-    gcall(c, EA_FILE_LOAD_DECOMPRESSED_INTO, [path, dst, max])
+    call_adapt_load_decompressed_into(c, path, dst, max)
 }
 
 // ---------------------------------------------------------------------------
@@ -4112,7 +5990,7 @@ pub fn ea_file_load_decompressed_into_thunk(
 /// make the disc the file system in use (else the host).
 pub fn ea_file_platform_init(c: &mut Cpu, _unused: u32, use_disc: u32) -> Result<(), Unwound> {
     ww(c, SET_AVAILABLE, 0);
-    gcall(c, EA_TIMER_ADD_CALLBACK, [EA_FILE_HOST_READ_SERVICE, 0, 0])?;
+    crate::ealib::call_adapt_timer_add_callback(c, EA_FILE_HOST_READ_SERVICE, 0, 0)?;
     let available = rw(c, SET_AVAILABLE);
     if use_disc == 0 {
         ww(c, SET_AVAILABLE, available | 2);
@@ -4141,9 +6019,9 @@ pub fn ea_file_resolve_path(c: &mut Cpu, src: u32, dst: u32, kind_out: u32) -> R
     let mut src = src;
     c.sb(dst, 0);
     let mut kind = rw(c, SET_CURRENT);
-    if gcall(c, STRCHR, [src, 0x3a])? != 0 {
+    if crate::ealib::call_adapt_strchr(c, src, 0x3a)? != 0 {
         let device = rw(c, SET_DEVICE);
-        let n = gcall(c, STRLEN, [device])?;
+        let n = ssx3_game_lib::memory::call_strlen_a(c, device)?;
         let boot = rw(c, SET_BOOT_PREFIX);
         if gcall(c, STRNCMP, [src, boot, 3])? == 0 {
             kind = FS_DISC;
@@ -4165,12 +6043,12 @@ pub fn ea_file_resolve_path(c: &mut Cpu, src: u32, dst: u32, kind_out: u32) -> R
     }
     if kind == FS_HOST {
         let device = rw(c, SET_DEVICE);
-        gcall(c, STRCAT, [dst, device])?;
+        crate::string::call_strcat(c, dst, device)?;
     }
     if !matches!(byte(c, src), b'\\' | b'/' | b'~') {
-        gcall(c, STRCAT, [dst, CURRENT_DIR])?;
+        crate::string::call_strcat(c, dst, CURRENT_DIR)?;
     }
-    gcall(c, STRCAT, [dst, src])?;
+    crate::string::call_strcat(c, dst, src)?;
     let mut p = dst;
     while byte(c, p) != 0 {
         if byte(c, p) == b'\\' {
@@ -4195,9 +6073,9 @@ pub fn ea_file_platform_write(
     bytes: u32,
 ) -> Result<u32, Unwound> {
     let host = fd & 0x00ff_ffff;
-    gcall(c, SCE_LSEEK, [host, offset, 0])?;
-    gcall(c, SCE_WRITE, [host, buffer, bytes])?;
-    gcall(c, EA_FILE_COMPLETE_REQUEST, [1])?;
+    crate::fs::call_sce_lseek(c, host, offset, 0)?;
+    crate::fs::call_sce_write(c, host, buffer, bytes)?;
+    call_adapt_complete_request(c, 1)?;
     Ok(0)
 }
 
@@ -4205,93 +6083,93 @@ pub fn ea_file_platform_write(
 // Register adapters of this list.
 
 fn adapt_load_file_worker(c: &mut Cpu) {
-    let a: [u32; 2] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 2] = [arg(c, 0), arg(c, 1)];
     guest_ret(c, |c| ea_file_load_file_worker(c, a[0], a[1]).map(Some));
 }
 
 fn adapt_load_file_ex(c: &mut Cpu) {
-    let a: [u32; 2] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 2] = [arg(c, 0), arg(c, 1)];
     guest_ret(c, |c| ea_file_load_file_ex(c, a[0], a[1]).map(Some));
 }
 
 fn adapt_load_file(c: &mut Cpu) {
-    let a: [u32; 2] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 2] = [arg(c, 0), arg(c, 1)];
     guest_ret(c, |c| ea_file_load_file(c, a[0], a[1]).map(Some));
 }
 
 fn adapt_load_file_get_size_worker(c: &mut Cpu) {
-    let a: [u32; 2] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 2] = [arg(c, 0), arg(c, 1)];
     guest_ret(c, |c| {
         ea_file_load_file_get_size_worker(c, a[0], a[1]).map(Some)
     });
 }
 
 fn adapt_load_file_get_size_ex(c: &mut Cpu) {
-    let a: [u32; 3] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 3] = [arg(c, 0), arg(c, 1), arg(c, 2)];
     guest_ret(c, |c| {
         ea_file_load_file_get_size_ex(c, a[0], a[1], a[2]).map(Some)
     });
 }
 
 fn adapt_load_file_get_size(c: &mut Cpu) {
-    let a: [u32; 3] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 3] = [arg(c, 0), arg(c, 1), arg(c, 2)];
     guest_ret(c, |c| {
         ea_file_load_file_get_size(c, a[0], a[1], a[2]).map(Some)
     });
 }
 
 fn adapt_load_file_into_worker(c: &mut Cpu) {
-    let a: [u32; 2] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 2] = [arg(c, 0), arg(c, 1)];
     guest_ret(c, |c| {
         ea_file_load_file_into_worker(c, a[0], a[1]).map(Some)
     });
 }
 
 fn adapt_load_file_into_ex(c: &mut Cpu) {
-    let a: [u32; 3] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 3] = [arg(c, 0), arg(c, 1), arg(c, 2)];
     guest_ret(c, |c| {
         ea_file_load_file_into_ex(c, a[0], a[1], a[2]).map(Some)
     });
 }
 
 fn adapt_load_file_into(c: &mut Cpu) {
-    let a: [u32; 3] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 3] = [arg(c, 0), arg(c, 1), arg(c, 2)];
     guest_ret(c, |c| ea_file_load_file_into(c, a[0], a[1], a[2]).map(Some));
 }
 
 fn adapt_load_files_worker(c: &mut Cpu) {
-    let a: [u32; 2] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 2] = [arg(c, 0), arg(c, 1)];
     guest_ret(c, |c| ea_file_load_files_worker(c, a[0], a[1]).map(Some));
 }
 
 fn adapt_load_files_ex(c: &mut Cpu) {
-    let a: [u32; 4] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 4] = [arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3)];
     guest_ret(c, |c| {
         ea_file_load_files_ex(c, a[0], a[1], a[2], a[3]).map(Some)
     });
 }
 
 fn adapt_load_files(c: &mut Cpu) {
-    let a: [u32; 4] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 4] = [arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3)];
     guest_ret(c, |c| {
         ea_file_load_files(c, a[0], a[1], a[2], a[3]).map(Some)
     });
 }
 
 fn adapt_load_big_header_worker(c: &mut Cpu) {
-    let a: [u32; 2] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 2] = [arg(c, 0), arg(c, 1)];
     guest_ret(c, |c| {
         ea_file_load_big_header_worker(c, a[0], a[1]).map(Some)
     });
 }
 
 fn adapt_load_big_header_ex(c: &mut Cpu) {
-    let a: [u32; 2] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 2] = [arg(c, 0), arg(c, 1)];
     guest_ret(c, |c| ea_file_load_big_header_ex(c, a[0], a[1]).map(Some));
 }
 
 fn adapt_load_big_header(c: &mut Cpu) {
-    let a: [u32; 2] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 2] = [arg(c, 0), arg(c, 1)];
     guest_ret(c, |c| ea_file_load_big_header(c, a[0], a[1]).map(Some));
 }
 
@@ -4306,45 +6184,45 @@ fn adapt_read_unpacked_size(c: &mut Cpu) {
 }
 
 fn adapt_load_decompressed(c: &mut Cpu) {
-    let a: [u32; 2] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 2] = [arg(c, 0), arg(c, 1)];
     guest_ret(c, |c| ea_file_load_decompressed(c, a[0], a[1]).map(Some));
 }
 
 fn adapt_load_decompressed_thunk(c: &mut Cpu) {
-    let a: [u32; 2] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 2] = [arg(c, 0), arg(c, 1)];
     guest_ret(c, |c| {
         ea_file_load_decompressed_thunk(c, a[0], a[1]).map(Some)
     });
 }
 
 fn adapt_load_decompressed_into(c: &mut Cpu) {
-    let a: [u32; 3] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 3] = [arg(c, 0), arg(c, 1), arg(c, 2)];
     guest_ret(c, |c| {
         ea_file_load_decompressed_into(c, a[0], a[1], a[2]).map(Some)
     });
 }
 
 fn adapt_load_decompressed_into_thunk(c: &mut Cpu) {
-    let a: [u32; 3] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 3] = [arg(c, 0), arg(c, 1), arg(c, 2)];
     guest_ret(c, |c| {
         ea_file_load_decompressed_into_thunk(c, a[0], a[1], a[2]).map(Some)
     });
 }
 
 fn adapt_platform_init(c: &mut Cpu) {
-    let a: [u32; 2] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 2] = [arg(c, 0), arg(c, 1)];
     guest_ret(c, |c| ea_file_platform_init(c, a[0], a[1]).map(|_| None));
 }
 
 fn adapt_resolve_path(c: &mut Cpu) {
-    let a: [u32; 3] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 3] = [arg(c, 0), arg(c, 1), arg(c, 2)];
     guest_ret(c, |c| {
         ea_file_resolve_path(c, a[0], a[1], a[2]).map(|_| None)
     });
 }
 
 fn adapt_platform_write(c: &mut Cpu) {
-    let a: [u32; 4] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 4] = [arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3)];
     guest_ret(c, |c| {
         ea_file_platform_write(c, a[0], a[1], a[2], a[3]).map(Some)
     });
@@ -4354,23 +6232,19 @@ fn adapt_platform_write(c: &mut Cpu) {
 // The CD directory table, the host file service and the small platform functions
 // (`target/gate/native/n3/list-n3-w4-eafile.txt`).
 
-/// `sceOpen`, `sceClose`, `sceRead` (the host file calls), libc `memcpy`, `qsort`, `bsearch`.
-const SCE_OPEN: u32 = 0x0042_7d60;
-const SCE_CLOSE: u32 = 0x0042_7fe8;
-const SCE_READ: u32 = 0x0042_83a0;
-const MEMCPY: u32 = 0x0041_605c;
 const QSORT: u32 = 0x0041_8ef8;
 const BSEARCH: u32 = 0x0041_87e8;
+#[cfg(test)]
 const EA_FILE_HASH_NAME: u32 = 0x003e_36f8;
 const EA_FILE_CD_COMPARE_HASH: u32 = 0x003e_3968;
+#[cfg(test)]
 const EA_FILE_CD_LOOKUP: u32 = 0x003e_4508;
+#[cfg(test)]
 const EA_FILE_CD_GET_ENTRY: u32 = 0x003e_48d8;
-const EA_FILE_CD_SHUTDOWN: u32 = 0x003e_44b0;
-const EA_FILE_CD_MOUNT_DISC: u32 = 0x003e_3d78;
 #[cfg(test)]
 const EA_FILE_PARSE_BIG_PATH: u32 = 0x003d_e4d0;
+#[cfg(test)]
 const EA_FILE_RESOLVE_PATH: u32 = 0x003e_3098;
-const EA_FILE_EMPTY_STUB: u32 = 0x0031_7fc0;
 /// `EAFile_QueueWrite`, the chunk function of `EAFile_Write`.
 const EA_FILE_QUEUE_WRITE: u32 = 0x003d_d720;
 
@@ -4392,7 +6266,7 @@ pub fn ea_file_platform_get_lsn(c: &mut Cpu, drive_fd: u32) -> Result<u32, Unwou
     }
     // The `lba` word, lent at the bottom of the old 0x20-byte frame (where the fixtures fill it).
     lend(c, 0x20, |c, lba| {
-        gcall(c, EA_FILE_CD_GET_ENTRY, [drive_fd & 0x00ff_ffff, 0, 0, lba])?;
+        call_adapt_cd_get_entry(c, drive_fd & 0x00ff_ffff, 0, 0, lba)?;
         Ok(rw(c, lba))
     })
 }
@@ -4408,7 +6282,7 @@ pub fn ea_file_delay_ticks(c: &mut Cpu, ticks: u32) {
 /// last byte of `name` to the first, starting at `seed`. An empty name still takes the byte
 /// before it (the loop tests after its first round).
 pub fn ea_file_hash_name(c: &mut Cpu, name: u32, seed: u32) -> Result<u32, Unwound> {
-    let len = gcall(c, STRLEN, [name])?;
+    let len = ssx3_game_lib::memory::call_strlen_a(c, name)?;
     let mut p = name.wrapping_add(len).wrapping_sub(1);
     let mut h = seed;
     loop {
@@ -4438,14 +6312,14 @@ pub fn ea_file_cd_build_hash_table(
         let mut name = src;
         if (n as i32) > 0 {
             for _ in 0..n {
-                let hash = gcall(c, EA_FILE_HASH_NAME, [name, seed])?;
+                let hash = call_adapt_hash_name(c, name, seed)?;
                 ww(c, entry, hash);
                 let lba = rw(c, name + 0x100);
                 ww(c, entry + 4, lba);
                 let size = rw(c, name + 0x104);
                 ww(c, entry + 8, size);
                 if (rw(c, SET_NAMELEN) as i32) > 0 {
-                    gcall(c, STRCPY, [entry + 0xc, name])?;
+                    ssx3_game_libc::mem::call_strcpy(c, entry + 0xc, name)?;
                 }
                 let stride = rw(c, SET_NAMELEN).wrapping_add(0xc);
                 name = name.wrapping_add(0x108);
@@ -4469,7 +6343,7 @@ pub fn ea_file_cd_remount(c: &mut Cpu) -> Result<u32, Unwound> {
     let flags = rw(c, CD_FLAGS);
     if flags & 6 == 6 {
         ww(c, CD_FLAGS, flags & !6);
-        gcall(c, EA_FILE_CD_MOUNT_DISC, [])?;
+        call_adapt_cd_mount_disc(c)?;
     }
     Ok(0)
 }
@@ -4519,7 +6393,7 @@ fn cd_lookup_result(c: &mut Cpu, name: u32) -> Result<Option<u32>, Unwound> {
         }
         c.sb(dst, 0);
         let seed = rw(c, CD_SORTED);
-        let hash = gcall(c, EA_FILE_HASH_NAME, [sp, seed])?;
+        let hash = call_adapt_hash_name(c, sp, seed)?;
         ww(c, key, hash);
         let size = rw(c, SET_NAMELEN).wrapping_add(0xc);
         let base = rw(c, CD_FILES);
@@ -4608,7 +6482,7 @@ pub fn ea_file_empty_stub() {}
 
 /// `void EAFile_EmptyStub_Wrapper(void)` (0x317fc8): calls the empty stub.
 pub fn ea_file_empty_stub_wrapper(c: &mut Cpu) -> Result<(), Unwound> {
-    gcall(c, EA_FILE_EMPTY_STUB, [])?;
+    call_adapt_empty_stub(c)?;
     Ok(())
 }
 
@@ -4656,27 +6530,27 @@ pub fn ea_file_cd_reset(c: &mut Cpu) -> Result<u32, Unwound> {
     loop {
         if tries == 0 {
             tries = 10;
-            gcall(c, SCE_CD_INIT, [0])?;
+            crate::cdvd::call_cd_init(c, 0)?;
             let mmode = rw(c, SET_MMODE);
-            gcall(c, SCE_CD_MMODE, [mmode])?;
+            crate::cdvd::call_cd_mmode(c, mmode)?;
         }
-        gcall(c, SCE_CD_DISK_READY, [0])?;
+        crate::cdvd::call_cd_disk_ready(c, 0)?;
         let left = tries - 1;
         loop {
             let lba = rw(c, CD_LBA);
-            if gcall(c, SCE_CD_READ, [lba, 1, SECTOR_BUFFER, CD_MODE])? != 0 {
+            if crate::cdvd::call_cd_read(c, lba, 1, SECTOR_BUFFER, CD_MODE)? != 0 {
                 break;
             }
             delay(c, 0x1e0)?;
         }
         loop {
-            let busy = gcall(c, SCE_CD_SYNC, [1])?;
+            let busy = crate::cdvd::call_cd_sync(c, 1)?;
             delay(c, 0x1e0)?;
             if busy == 0 {
                 break;
             }
         }
-        if gcall(c, SCE_CD_GET_ERROR, [])? == 0 {
+        if crate::cdvd::call_cd_get_error(c)? == 0 {
             return Ok(SECTOR_BUFFER);
         }
         tries = left;
@@ -4695,7 +6569,7 @@ pub fn ea_file_cd_scan_dir(c: &mut Cpu, lba: u32, sectors: u32) -> Result<(), Un
         let mut left = sectors.wrapping_sub(1);
         let saved_lba = rw(c, CD_LBA);
         ww(c, CD_LBA, lba);
-        let sector = gcall(c, EA_FILE_CD_RESET, [])?;
+        let sector = call_adapt_cd_reset(c)?;
         // Skip the "." and ".." records.
         let mut rec = sector.wrapping_add(c.lb(sector) as u32);
         rec = rec.wrapping_add(c.lb(rec) as u32);
@@ -4705,24 +6579,25 @@ pub fn ea_file_cd_scan_dir(c: &mut Cpu, lba: u32, sectors: u32) -> Result<(), Un
                 let name_len = c.lb(rec + 0x20) as u32;
                 if flags & 2 != 0 {
                     // A directory: scan it with the path and the sector saved.
-                    gcall(c, MEMCPY, [sp, rec + 0x21, name_len])?;
+                    ssx3_game_lib::memory::call_memcpy_a(c, sp, rec + 0x21, name_len)?;
                     c.sb(sp.wrapping_add(name_len), b'/' as u64);
                     c.sb(sp.wrapping_add(name_len).wrapping_add(1), 0);
-                    gcall(c, STRCPY, [saved_path, DIR_PATH])?;
-                    gcall(c, STRCAT, [DIR_PATH, sp])?;
-                    gcall(c, EA_MEM_COPY, [saved_sector, SECTOR_BUFFER, 0x800])?;
+                    ssx3_game_libc::mem::call_strcpy(c, saved_path, DIR_PATH)?;
+                    crate::string::call_strcat(c, DIR_PATH, sp)?;
+                    ssx3_game_libc::mem::call_ea_mem_copy(c, saved_sector, SECTOR_BUFFER, 0x800)?;
                     let lba = ulw(c, rec + 2);
                     let size = ulw(c, rec + 0xa);
-                    gcall(
-                        c,
-                        EA_FILE_CD_SCAN_DIR,
-                        [lba, size.wrapping_add(0x7ff) >> 11],
-                    )?;
-                    gcall(c, EA_MEM_COPY, [SECTOR_BUFFER, saved_sector, 0x800])?;
-                    gcall(c, STRCPY, [DIR_PATH, saved_path])?;
+                    call_adapt_cd_scan_dir(c, lba, size.wrapping_add(0x7ff) >> 11)?;
+                    ssx3_game_libc::mem::call_ea_mem_copy(c, SECTOR_BUFFER, saved_sector, 0x800)?;
+                    ssx3_game_libc::mem::call_strcpy(c, DIR_PATH, saved_path)?;
                 } else {
                     // A file: its name without the ";1" (and a trailing dot) after the path.
-                    gcall(c, EA_MEM_COPY, [sp, rec + 0x21, name_len.wrapping_sub(2)])?;
+                    ssx3_game_libc::mem::call_ea_mem_copy(
+                        c,
+                        sp,
+                        rec + 0x21,
+                        name_len.wrapping_sub(2),
+                    )?;
                     c.sb(sp.wrapping_add(name_len).wrapping_sub(2), 0);
                     let dot = sp.wrapping_add(name_len).wrapping_sub(3);
                     if c.lb(dot) == b'.' as u64 {
@@ -4731,8 +6606,8 @@ pub fn ea_file_cd_scan_dir(c: &mut Cpu, lba: u32, sectors: u32) -> Result<(), Un
                     let count = rw(c, DIR_COUNT);
                     let entries = rw(c, DIR_ENTRIES);
                     let entry = entries.wrapping_add(count.wrapping_mul(0x108));
-                    gcall(c, STRCPY, [entry, DIR_PATH])?;
-                    gcall(c, STRCAT, [entry, sp])?;
+                    ssx3_game_libc::mem::call_strcpy(c, entry, DIR_PATH)?;
+                    crate::string::call_strcat(c, entry, sp)?;
                     let lba = ulw(c, rec + 2);
                     ww(c, entry + 0x100, lba);
                     let count = rw(c, DIR_COUNT).wrapping_add(1);
@@ -4748,7 +6623,7 @@ pub fn ea_file_cd_scan_dir(c: &mut Cpu, lba: u32, sectors: u32) -> Result<(), Un
             left = left.wrapping_sub(1);
             let next = rw(c, CD_LBA).wrapping_add(1);
             ww(c, CD_LBA, next);
-            rec = gcall(c, EA_FILE_CD_RESET, [])?;
+            rec = call_adapt_cd_reset(c)?;
         }
         ww(c, CD_LBA, saved_lba);
         Ok(())
@@ -4759,7 +6634,7 @@ pub fn ea_file_cd_scan_dir(c: &mut Cpu, lba: u32, sectors: u32) -> Result<(), Un
 /// down, free every mounted archive's header and close its file, destroy the request mutex
 /// and clear the manager, then free the manager's memory.
 pub fn ea_file_shutdown(c: &mut Cpu) -> Result<(), Unwound> {
-    gcall(c, EA_FILE_CD_SHUTDOWN, [])?;
+    call_adapt_cd_shutdown(c)?;
     let mut big = rw(c, FS_BIGLIST);
     if big != 0 {
         loop {
@@ -4768,15 +6643,15 @@ pub fn ea_file_shutdown(c: &mut Cpu) -> Result<(), Unwound> {
             gcall(c, free, [header])?;
             let handle = rw(c, big + BIG_HANDLE);
             let file = rw(c, handle);
-            gcall(c, EA_FILE_CLOSE, [file, 0])?;
+            call_adapt_close(c, file, 0)?;
             big = rw(c, big + BIG_NEXT);
             if big == 0 {
                 break;
             }
         }
     }
-    gcall(c, EA_MUTEX_DESTROY, [FS_MUTEX])?;
-    gcall(c, EA_MEM_ZERO, [FS, 0x38])?;
+    call_adapt_mutex_destroy(c, FS_MUTEX)?;
+    crate::ea_mem_zero::call_mem_zero(c, FS, 0x38)?;
     let memory = rw(c, FS_MEM);
     if memory != 0 {
         let free = rw(c, OPT_FREE);
@@ -4795,14 +6670,14 @@ fn host_write(c: &mut Cpu, path: u32, buf: u32, len: u32, check: bool) -> Result
     let fd = lend(c, 0x150, |c, full| {
         c.sb(full, 0);
         let device = rw(c, SET_DEVICE);
-        let n = gcall(c, STRLEN, [device])?;
+        let n = ssx3_game_lib::memory::call_strlen_a(c, device)?;
         let device = rw(c, SET_DEVICE);
         if gcall(c, STRNCMP, [path, device, n])? != 0 {
             let device = rw(c, SET_DEVICE);
-            gcall(c, STRCPY, [full, device])?;
+            ssx3_game_libc::mem::call_strcpy(c, full, device)?;
         }
-        gcall(c, STRCAT, [full, path])?;
-        gcall(c, SCE_OPEN, [full, 0x602])
+        crate::string::call_strcat(c, full, path)?;
+        crate::fs::call_sce_open(c, full, 0x602, 0)
     })?;
     if (fd as i32) < 0 {
         return Ok(0);
@@ -4811,11 +6686,11 @@ fn host_write(c: &mut Cpu, path: u32, buf: u32, len: u32, check: bool) -> Result
     let mut at = buf;
     loop {
         let written = if left < 0x1001 {
-            let r = gcall(c, SCE_WRITE, [fd, at, left as u32])?;
+            let r = crate::fs::call_sce_write(c, fd, at, left as u32)?;
             left = 0;
             r
         } else {
-            let r = gcall(c, SCE_WRITE, [fd, at, 0x1000])?;
+            let r = crate::fs::call_sce_write(c, fd, at, 0x1000)?;
             left = left.wrapping_sub(0x1000);
             r
         };
@@ -4827,7 +6702,7 @@ fn host_write(c: &mut Cpu, path: u32, buf: u32, len: u32, check: bool) -> Result
         }
         at = at.wrapping_add(0x1000);
     }
-    let closed = gcall(c, SCE_CLOSE, [fd])?;
+    let closed = crate::fs::call_sce_close(c, fd)?;
     if check && (closed as i32) < 0 {
         return Ok(0);
     }
@@ -4882,7 +6757,7 @@ pub fn ea_file_complete_request(c: &mut Cpu, ok: u32) -> Result<(), Unwound> {
     let count = rw(c, FS_PAUSED).wrapping_sub(1);
     ww(c, FS_PAUSED, count);
     if rw(c, FS_PAUSED) == 0 {
-        gcall(c, EA_FILE_SERVICE_QUEUE, [0])?;
+        call_adapt_service_queue(c, 0)?;
     }
     Ok(())
 }
@@ -4902,10 +6777,10 @@ pub fn ea_file_platform_open(
     // The lent block holds the resolved path (0x100 bytes) and the device word behind it.
     lend(c, 0x140, |c, sp| {
         let kind_at = sp + 0x100;
-        gcall(c, EA_FILE_RESOLVE_PATH, [path, sp, kind_at])?;
+        call_adapt_resolve_path(c, path, sp, kind_at)?;
         let kind = rw(c, kind_at);
         if kind == FS_DISC {
-            if gcall(c, EA_FILE_CD_LOOKUP, [sp, flags, handle])? == 0 {
+            if call_adapt_cd_lookup(c, sp, flags, handle)? == 0 {
                 return Ok(0);
             }
             let index = rw(c, handle);
@@ -4925,7 +6800,7 @@ pub fn ea_file_platform_open(
                 return Ok(0);
             }
         };
-        let fd = gcall(c, SCE_OPEN, [sp, mode])?;
+        let fd = crate::fs::call_sce_open(c, sp, mode, 0)?;
         ww(c, handle, fd);
         if (fd as i32) < 0 {
             ww(c, handle, 0);
@@ -4942,9 +6817,9 @@ pub fn ea_file_platform_get_size(c: &mut Cpu, handle: u32) -> Result<u32, Unwoun
     let device = (handle as i32) >> 24;
     let id = handle & 0x00ff_ffff;
     if device == 1 {
-        gcall(c, EA_FILE_CD_GET_ENTRY, [id, 0, 0, 0])
+        call_adapt_cd_get_entry(c, id, 0, 0, 0)
     } else {
-        gcall(c, SCE_LSEEK, [id, 0, 2])
+        crate::fs::call_sce_lseek(c, id, 0, 2)
     }
 }
 
@@ -4954,7 +6829,7 @@ pub fn ea_file_platform_close(c: &mut Cpu, handle: u32) -> Result<u32, Unwound> 
     let device = (handle as i32) >> 24;
     let fd = handle & 0x00ff_ffff;
     if device == 2 {
-        gcall(c, SCE_CLOSE, [fd])?;
+        crate::fs::call_sce_close(c, fd)?;
         if rw(c, HOST_FD) == fd {
             ww(c, HOST_FD, 0xffff_ffff);
         }
@@ -4977,12 +6852,12 @@ pub fn ea_file_host_read_service(c: &mut Cpu) -> Result<u32, Unwound> {
     if seek {
         let fd = rw(c, HOST_REQ + 4);
         let offset = rw(c, HOST_REQ + 0xc);
-        gcall(c, SCE_LSEEK, [fd, offset, 0])?;
+        crate::fs::call_sce_lseek(c, fd, offset, 0)?;
     }
     let fd = rw(c, HOST_REQ + 4);
     let buffer = rw(c, HOST_REQ + 8);
     let bytes = rw(c, HOST_REQ + 0x10);
-    let got = gcall(c, SCE_READ, [fd, buffer, bytes])?;
+    let got = crate::fs::call_sce_read(c, fd, buffer, bytes)?;
     let bytes = rw(c, HOST_REQ + 0x10);
     let fd = rw(c, HOST_REQ + 4);
     let offset = rw(c, HOST_REQ + 0xc);
@@ -4991,7 +6866,7 @@ pub fn ea_file_host_read_service(c: &mut Cpu) -> Result<u32, Unwound> {
     let bytes = rw(c, HOST_REQ + 0x10);
     ww(c, HOST_REQ, 0);
     ww(c, HOST_POS, offset.wrapping_add(bytes));
-    gcall(c, EA_FILE_COMPLETE_REQUEST, [ok])?;
+    call_adapt_complete_request(c, ok)?;
     Ok(0)
 }
 
@@ -5010,12 +6885,12 @@ fn adapt_delay_ticks(c: &mut Cpu) {
 }
 
 fn adapt_hash_name(c: &mut Cpu) {
-    let a: [u32; 2] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 2] = [arg(c, 0), arg(c, 1)];
     guest_ret(c, |c| ea_file_hash_name(c, a[0], a[1]).map(Some));
 }
 
 fn adapt_cd_build_hash_table(c: &mut Cpu) {
-    let a: [u32; 4] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 4] = [arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3)];
     guest_ret(c, |c| {
         ea_file_cd_build_hash_table(c, a[0], a[1], a[2], a[3]).map(Some)
     });
@@ -5026,12 +6901,12 @@ fn adapt_cd_remount(c: &mut Cpu) {
 }
 
 fn adapt_cd_lookup(c: &mut Cpu) {
-    let a: [u32; 3] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 3] = [arg(c, 0), arg(c, 1), arg(c, 2)];
     guest_ret(c, |c| ea_file_cd_lookup(c, a[0], a[1], a[2]).map(Some));
 }
 
 fn adapt_cd_get_entry(c: &mut Cpu) {
-    let a: [u32; 4] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 4] = [arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3)];
     guest_ret(c, |c| {
         ea_file_cd_get_entry(c, a[0], a[1], a[2], a[3]).map(Some)
     });
@@ -5067,7 +6942,7 @@ fn adapt_empty_stub_wrapper(c: &mut Cpu) {
 }
 
 fn adapt_write(c: &mut Cpu) {
-    let a: [u32; 5] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 5] = [arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4)];
     guest_ret(c, |c| {
         ea_file_write(c, a[0], a[1], a[2], a[3], a[4]).map(Some)
     });
@@ -5078,12 +6953,12 @@ fn adapt_cd_reset(c: &mut Cpu) {
 }
 
 fn adapt_cd_scan_dir(c: &mut Cpu) {
-    let a: [u32; 2] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 2] = [arg(c, 0), arg(c, 1)];
     guest_ret(c, |c| ea_file_cd_scan_dir(c, a[0], a[1]).map(|_| None));
 }
 
 fn adapt_cd_compare_hash(c: &mut Cpu) {
-    let a: [u32; 2] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 2] = [arg(c, 0), arg(c, 1)];
     let r = ea_file_cd_compare_hash(c, a[0], a[1]);
     set_ret(c, r);
     ret(c);
@@ -5094,14 +6969,14 @@ fn adapt_shutdown(c: &mut Cpu) {
 }
 
 fn adapt_host_write_file(c: &mut Cpu) {
-    let a: [u32; 3] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 3] = [arg(c, 0), arg(c, 1), arg(c, 2)];
     guest_ret(c, |c| {
         ea_file_host_write_file(c, a[0], a[1], a[2]).map(Some)
     });
 }
 
 fn adapt_host_write_file_checked(c: &mut Cpu) {
-    let a: [u32; 3] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 3] = [arg(c, 0), arg(c, 1), arg(c, 2)];
     guest_ret(c, |c| {
         ea_file_host_write_file_checked(c, a[0], a[1], a[2]).map(Some)
     });
@@ -5113,7 +6988,7 @@ fn adapt_complete_request(c: &mut Cpu) {
 }
 
 fn adapt_platform_open(c: &mut Cpu) {
-    let a: [u32; 3] = std::array::from_fn(|i| arg(c, i));
+    let a: [u32; 3] = [arg(c, 0), arg(c, 1), arg(c, 2)];
     guest_ret(c, |c| ea_file_platform_open(c, a[0], a[1], a[2]).map(Some));
 }
 
@@ -5207,7 +7082,7 @@ mod tests {
 
     fn gated<const A: u32>(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(gated::<A>));
+            return fakes::fall_back(c);
         }
         fake_call(c, A)
     }
@@ -5215,7 +7090,7 @@ mod tests {
     macro_rules! hook_all {
         ($(($addr:literal, $slot:path)),* $(,)?) => {
             fn hook_all() {
-                $( fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), gated::<$addr>, fakes::prev_cell(gated::<$addr>)); )*
+                $( fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), gated::<$addr>); )*
             }
         };
     }
@@ -6474,7 +8349,7 @@ mod tests {
 
     fn gated_fs<const A: u32>(c: &mut Cpu) {
         if c.bus.read32(GATE_FS) != FS_MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(gated_fs::<A>));
+            return fakes::fall_back(c);
         }
         fake_call_fs(c, A)
     }
@@ -6482,7 +8357,7 @@ mod tests {
     macro_rules! hook_fs {
         ($(($addr:literal, $slot:path)),* $(,)?) => {
             fn hook_fs() {
-                $( fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), gated_fs::<$addr>, fakes::prev_cell(gated_fs::<$addr>)); )*
+                $( fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), gated_fs::<$addr>); )*
             }
         };
     }
@@ -7470,7 +9345,7 @@ mod tests {
     macro_rules! hook_w2 {
         ($(($addr:literal, $slot:path)),* $(,)?) => {
             fn hook_w2() {
-                $( fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), gated_fs::<$addr>, fakes::prev_cell(gated_fs::<$addr>)); )*
+                $( fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), gated_fs::<$addr>); )*
             }
         };
     }
@@ -7728,7 +9603,7 @@ mod tests {
         /// The real clear and copy (their ports, as the slot held them), except that a copy of
         /// an unbounded size unwinds.
         fn real_memory<const A: u32>(c: &mut Cpu) {
-            let port = |c: &mut Cpu| fakes::fall_back(c, fakes::prev_cell(real_memory::<A>));
+            let port = |c: &mut Cpu| fakes::fall_back(c);
             if c.bus.read32(SETTINGS_GATE) != SETTINGS_MAGIC {
                 return port(c);
             }
@@ -7753,16 +9628,8 @@ mod tests {
 
         fn fixture(c: &mut Cpu, seed: u32) {
             let mut r = base_w2(c, seed, 0x003d_e928_0013, 0x003d_e928);
-            fakes::hook(
-                0x003e_6220,
-                real_memory::<EA_MEM_ZERO>,
-                fakes::prev_cell(real_memory::<EA_MEM_ZERO>),
-            );
-            fakes::hook(
-                0x003e_6574,
-                real_memory::<EA_MEM_COPY>,
-                fakes::prev_cell(real_memory::<EA_MEM_COPY>),
-            );
+            fakes::hook(0x003e_6220, real_memory::<EA_MEM_ZERO>);
+            fakes::hook(0x003e_6574, real_memory::<EA_MEM_COPY>);
             c.bus.write32(GATE, 0);
             c.bus.write32(GATE_FS, 0);
             c.bus.write32(SETTINGS_GATE, SETTINGS_MAGIC);
@@ -8509,7 +10376,7 @@ mod tests {
     macro_rules! hook_w3 {
         ($(($addr:literal, $slot:path)),* $(,)?) => {
             fn hook_w3() {
-                $( fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), gated_fs::<$addr>, fakes::prev_cell(gated_fs::<$addr>)); )*
+                $( fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), gated_fs::<$addr>); )*
             }
         };
     }
@@ -9297,7 +11164,7 @@ mod tests {
     macro_rules! hook_w4 {
         ($(($addr:literal, $slot:path)),* $(,)?) => {
             fn hook_w4() {
-                $( fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), gated_fs::<$addr>, fakes::prev_cell(gated_fs::<$addr>)); )*
+                $( fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), gated_fs::<$addr>); )*
             }
         };
     }
@@ -9769,7 +11636,7 @@ mod tests {
 
     fn gated_result<const A: u32>(c: &mut Cpu) {
         if c.bus.read32(RESULT_GATE) != RESULT_MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(gated_result::<A>));
+            return fakes::fall_back(c);
         }
         match A {
             EA_FILE_CD_LOOKUP => ssx3_game_base::difftest::fakes::deleted_body(c),
@@ -9781,7 +11648,7 @@ mod tests {
     macro_rules! hook_results {
         ($(($addr:literal, $slot:path)),* $(,)?) => {
             fn hook_results() {
-                $( fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), gated_result::<$addr>, fakes::prev_cell(gated_result::<$addr>)); )*
+                $( fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), gated_result::<$addr>); )*
             }
         };
     }

@@ -44,8 +44,8 @@ pub(crate) async fn rider_load(cx: &mut Ctx, rider: u32, immediate: bool) -> Flo
 pub(crate) async fn ai_init(cx: &mut Ctx, this: u32) -> Flow {
     let c = cx.cpu();
     let (focus_man, danger_man) = c.read_object::<Ai, _>(this, |a| (a.focus_man, a.danger_man));
-    gcall(c, 0x0010_3358, [focus_man])?;
-    gcall(c, 0x0010_1688, [danger_man])?;
+    ssx3_game_ui::focusman::call_focus_man_reset(c, focus_man)?;
+    ssx3_game_ai::dangerman::call_danger_man_reset(c, danger_man)?;
     {
         let a = c.object::<Ai>(this);
         a.ready_to_race = 0;
@@ -60,14 +60,14 @@ pub(crate) async fn ai_init(cx: &mut Ctx, this: u32) -> Flow {
         a.handler = 0;
         a.state = 0;
     }
-    gcall(c, 0x0011_3b10, [this, 1])?; // cAI_setAIState
+    ssx3_game_ai::race_state::call_ai_set_race_state(c, this, 1)?; // cAI_setAIState
     {
         let a = c.object::<Ai>(this);
         a.riders = [0; 6];
         a.mission_rider = 0;
         a.computers = [0; 5];
     }
-    gcall(c, 0x0012_b280, [this])?; // cAI_loadAnims
+    ssx3_game_ai::ai_15::call_ai_load_anim_data_sources(c)?; // cAI_loadAnims
     // `vt[6]`: cAI::initPlayers.
     let vt = c.lw(this + 0xcc) as u32;
     let delta = c.lh(vt + 0x30) as u32;
@@ -78,7 +78,7 @@ pub(crate) async fn ai_init(cx: &mut Ctx, this: u32) -> Flow {
         gcall(cx.cpu(), f, [this.wrapping_add(delta)])?;
     }
     let c = cx.cpu();
-    gcall(c, 0x0012_97c8, [this, 1])?; // AI_ResetRiders
+    ssx3_game_ai::ai::call_ai_reset_riders(c, this, 1)?; // AI_ResetRiders
     c.object::<Ai>(this).podium_actors = [0; 2];
     Ok(())
 }
@@ -89,25 +89,27 @@ pub(crate) async fn ai_init(cx: &mut Ctx, this: u32) -> Flow {
 pub(crate) async fn ai_create_players(cx: &mut Ctx, this: u32) -> Flow {
     let c = cx.cpu();
     c.object::<Ai>(this).players = [0; 2];
-    let be = gcall(c, 0x0014_dc80, [])?;
-    let rm = gcall(c, 0x0014_dd58, [be, 0])?; // the race manager (BE interface 0)
-    let be = gcall(c, 0x0014_dc80, [])?;
-    let iface = gcall(c, 0x0014_dd58, [be, 1])?; // BE interface 1: the player slots
+    let _be = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+    let rm = ssx3_game_be::library::call_be_library_get_interface(c, 0)?; // the race manager (BE interface 0)
+    let _be = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+    let _iface = ssx3_game_be::library::call_be_library_get_interface(c, 1)?; // BE interface 1: the player slots
     let gp = c.g[28][0] as u32;
     let app = c.lw(gp.wrapping_sub(0x848)) as u32;
-    let app_be = c.lw(app + 0x78) as u32;
-    gcall(c, 0x0014_dd58, [app_be, 7])?;
+    let _app_be = c.lw(app + 0x78) as u32;
+    ssx3_game_be::library::call_be_library_get_interface(c, 7)?;
     let humans = c.lw(RACE_SETTINGS + 0x34) as i32;
     let (mut id, mut num) = (0u32, 0u32);
     for i in 0..humans.max(0) as u32 {
         let c = cx.cpu();
-        let ch = gcall(c, 0x0014_7290, [iface, i])?;
-        let mem = gcall(
+        let ch = ssx3_game_be::player_queries::call_pad_index(c, i)?;
+        let mem = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
             c,
-            0x0031_7d70,
-            [0x1950, 0x004a_0000 + 0x1108, 0x8000_0000, 0],
+            0x1950,
+            0x004a_0000 + 0x1108,
+            0x8000_0000,
+            0,
         )?;
-        let obj = gcall(c, 0x0012_5c70, [mem, 1])?; // Player_ctor
+        let obj = ssx3_game_ai::rider_25::call_player_ctor(c, mem, 1)?; // Player_ctor
         let rider = if obj == 0 { 0 } else { vbase(c, obj + 0x18) };
         let slot = ai_slot(c, i as usize, 6)?;
         c.object::<Ai>(this).riders[slot] = rider;
@@ -115,7 +117,7 @@ pub(crate) async fn ai_create_players(cx: &mut Ctx, this: u32) -> Flow {
             r.ai_index = id as i32;
             r.view_index = id as i32;
         });
-        let t = gcall(c, 0x0014_7618, [iface, id])?;
+        let t = ssx3_game_be::beintplayer::call_be_new_player_int_get_control_map(c, id)?;
         let gp = c.g[28][0] as u32;
         let app = c.lw(gp.wrapping_sub(0x848)) as u32;
         let pads = c.lw(gp.wrapping_sub(0x850)) as u32;
@@ -139,7 +141,7 @@ pub(crate) async fn ai_create_players(cx: &mut Ctx, this: u32) -> Flow {
             with_input(c, input, |i| i.map = map);
             let game = c.lw(app + 0x84) as u32;
             let sync = c.read_object::<GameModule, _>(game, |g| g.input_sync);
-            let v = gcall(c, 0x0023_7140, [sync, input])?; // InputSync_AddLocalPad
+            let v = ssx3_game_main::gamestate_4::call_input_sync_add_local_pad(c, sync, input)?; // InputSync_AddLocalPad
             with_player_fields(c, obj + OWN_FIELDS, |p| {
                 p.input = v as u32;
                 p.pad = device;
@@ -148,17 +150,17 @@ pub(crate) async fn ai_create_players(cx: &mut Ctx, this: u32) -> Flow {
             with_rider(c, rider, |r| r.is_local = 0);
             let game = c.lw(app + 0x84) as u32;
             let sync = c.read_object::<GameModule, _>(game, |g| g.input_sync);
-            let v = gcall(c, 0x0023_7280, [sync, map])?; // InputSync_AddRemotePad
+            let v = ssx3_game_main::gamestate_3::call_input_sync_add_remote_pad(c, sync, map)?; // InputSync_AddRemotePad
             with_player_fields(c, obj + OWN_FIELDS, |p| {
                 p.input = v as u32;
                 p.pad = 0;
             });
         }
         let rider = vbase(c, obj + 0x18);
-        gcall(c, 0x0011_bb40, [rider])?; // Rider_CreateFocusBox
+        ssx3_game_ai::rider_5::call_rider_create_focus_box(c, rider)?; // Rider_CreateFocusBox
         let rider = vbase(c, obj + 0x18);
-        gcall(c, 0x0011_bb98, [rider])?; // Rider_CreateRiderMetrix
-        gcall(c, 0x0012_b498, [this, obj, i])?; // AI_ApplyPlayerRiderSettings
+        ssx3_game_ai::rider_25::call_rider_create_rider_metrix(c, rider)?; // Rider_CreateRiderMetrix
+        ssx3_game_ai::ai_15::call_ai_apply_player_rider_settings(c, this, obj, i)?; // AI_ApplyPlayerRiderSettings
         let rider = vbase(c, obj + 0x18);
         with_rider(c, rider, |r| r.boost_power_bar = 0.0);
         let slot_rider = c.read_object::<Ai, _>(this, |a| a.riders[slot]);
@@ -173,7 +175,7 @@ pub(crate) async fn ai_create_players(cx: &mut Ctx, this: u32) -> Flow {
         #[cfg(not(test))]
         rider_load(cx, slot_rider, false).await?;
         let c = cx.cpu();
-        gcall(c, 0x0014_4d70, [rm, id, id])?;
+        ssx3_game_be::beintnewrace::call_be_new_race_int_set_rider_slot(c, id, id)?;
         id += 1;
         let pslot = ai_slot(c, num as usize, 2)?;
         c.object::<Ai>(this).players[pslot] = obj;
@@ -284,7 +286,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(OC428_CTRL) != OC428_MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name));
+                        return fakes::fall_back(c);
                     }
                     let ra = c.g[RA][0] as u32;
                     oc428_fake_call(c, $addr, ra);
@@ -294,7 +296,7 @@ mod tests {
             /// Hooks the gated fakes into the callees' override slots (once
             /// per process; with the gate off they run what the slots held).
             pub(crate) fn oc428_install_fakes() {
-                $( fakes::hook(ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)), $name, fakes::prev_cell($name)); )*
+                $( fakes::hook(ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)), $name); )*
             }
         };
     }
@@ -378,8 +380,7 @@ mod tests {
     /// `with_player_fields`, which lands in guest memory either way.
     fn player_ctor_released(c: &mut Cpu) {
         let ra = c.g[RA][0] as u32;
-        let prev = fakes::prev_cell(player_ctor_released);
-        fakes::fall_back(c, prev);
+        fakes::fall_back(c);
         if c.bus.read32(OC428_CTRL) != OC428_MAGIC || c.pc != ra {
             return;
         }
@@ -515,11 +516,7 @@ mod tests {
             return;
         }
         oc428_install_fakes();
-        fakes::hook(
-            0x0012_5c70,
-            player_ctor_released,
-            fakes::prev_cell(player_ctor_released),
-        );
+        fakes::hook(0x0012_5c70, player_ctor_released);
         fakes::boundary(ai_create_players_typed, 96, &oc428_create_players_setup);
     }
 }

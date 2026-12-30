@@ -740,6 +740,66 @@ fn a_lens_fx_v04(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// LensFX_Create called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_lens_fx_create(c: &mut Cpu) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002ec3e0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_lens_fx_create)
+    {
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = lens_fx_create(c);
+        done_u64(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// WorldPainter_CreateViewQueries called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_world_painter_create_view_queries(
+    c: &mut Cpu,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002ed048;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_world_painter_create_view_queries)
+    {
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = world_painter_create_view_queries(c);
+        done_u32(c, ra, r.map(|v| v as u32));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x002e_ccb8,
@@ -772,7 +832,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ps2f::FpuF32;
@@ -905,7 +965,7 @@ mod tests {
         ($name:ident, $gen:path, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name));
+                    return fall_back($c);
                 }
                 $body
                 fakes::may_unwind($c);
@@ -1197,48 +1257,28 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0014_abe0, fake_bolt_this, prev_cell(fake_bolt_this));
-            hook(0x0014_ad50, fake_bolt_ad50, prev_cell(fake_bolt_ad50));
-            hook(0x0012_3168, fake_identity, prev_cell(fake_identity));
-            hook(0x0012_3128, fake_character, prev_cell(fake_character));
-            hook(0x0039_fa88, fake_ui_state, prev_cell(fake_ui_state));
-            hook(0x0014_ad28, fake_bolt_ad28, prev_cell(fake_bolt_ad28));
-            hook(0x0014_bdb8, fake_bolt_bdb8, prev_cell(fake_bolt_bdb8));
-            hook(0x0014_d988, fake_bolt_d988, prev_cell(fake_bolt_d988));
-            hook(0x0014_d998, fake_bolt_d998, prev_cell(fake_bolt_d998));
-            hook(0x002e_cbc0, fake_find_emitter, prev_cell(fake_find_emitter));
-            hook(
-                0x002f_2218,
-                fake_destroy_emitter,
-                prev_cell(fake_destroy_emitter),
-            );
-            hook(0x002e_c418, fake_lensfx_ctor, prev_cell(fake_lensfx_ctor));
-            hook(0x0031_7d70, fake_operator_new, prev_cell(fake_operator_new));
-            hook(
-                0x002e_2e18,
-                fake_lensfx_base_ctor,
-                prev_cell(fake_lensfx_base_ctor),
-            );
-            hook(
-                0x002e_3060,
-                fake_lensfx_base_dtor,
-                prev_cell(fake_lensfx_base_dtor),
-            );
-            hook(0x002c_0a58, fake_query_create, prev_cell(fake_query_create));
-            hook(
-                0x002e_f1f0,
-                fake_irradiance_name3,
-                prev_cell(fake_irradiance_name3),
-            );
-            hook(
-                0x002e_e010,
-                fake_irradiance_entry,
-                prev_cell(fake_irradiance_entry),
-            );
-            hook(0x0041_39f8, fake_fixunssfsi, prev_cell(fake_fixunssfsi));
-            hook(0x0042_4020, fake_flush_cache, prev_cell(fake_flush_cache));
-            hook(0x003f_db18, fake_sync_path, prev_cell(fake_sync_path));
-            hook(0x0037_1940, fake_send_gif, prev_cell(fake_send_gif));
+            hook(0x0014_abe0, fake_bolt_this);
+            hook(0x0014_ad50, fake_bolt_ad50);
+            hook(0x0012_3168, fake_identity);
+            hook(0x0012_3128, fake_character);
+            hook(0x0039_fa88, fake_ui_state);
+            hook(0x0014_ad28, fake_bolt_ad28);
+            hook(0x0014_bdb8, fake_bolt_bdb8);
+            hook(0x0014_d988, fake_bolt_d988);
+            hook(0x0014_d998, fake_bolt_d998);
+            hook(0x002e_cbc0, fake_find_emitter);
+            hook(0x002f_2218, fake_destroy_emitter);
+            hook(0x002e_c418, fake_lensfx_ctor);
+            hook(0x0031_7d70, fake_operator_new);
+            hook(0x002e_2e18, fake_lensfx_base_ctor);
+            hook(0x002e_3060, fake_lensfx_base_dtor);
+            hook(0x002c_0a58, fake_query_create);
+            hook(0x002e_f1f0, fake_irradiance_name3);
+            hook(0x002e_e010, fake_irradiance_entry);
+            hook(0x0041_39f8, fake_fixunssfsi);
+            hook(0x0042_4020, fake_flush_cache);
+            hook(0x003f_db18, fake_sync_path);
+            hook(0x0037_1940, fake_send_gif);
         });
         c.bus.write32(GATE, MAGIC);
     }

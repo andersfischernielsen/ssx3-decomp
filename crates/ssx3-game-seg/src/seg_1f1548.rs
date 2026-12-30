@@ -270,7 +270,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -356,7 +356,7 @@ mod tests {
     /// `DynamicEmitter_ctor` (0x370b60): fake call for the constructor boundary.
     fn fake_base_ctor(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_base_ctor));
+            return fall_back(c);
         }
         let step = take_step(c);
         c.g[V0][0] = 0x0037_0b60;
@@ -370,7 +370,7 @@ mod tests {
     /// `DynamicEmitter_dtor` (0x370c08): fake call for the deleting-destructor boundary.
     fn fake_dtor(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_dtor));
+            return fall_back(c);
         }
         let step = take_step(c);
         c.g[V0][0] = 0x1234_5678_9abc_def0;
@@ -385,7 +385,7 @@ mod tests {
     /// type-table global at the first post-alloc table base.
     fn fake_alloc(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_alloc));
+            return fall_back(c);
         }
         let step = take_step(c);
         let table = c.bus.read32(CFG_TABLE_1);
@@ -402,7 +402,7 @@ mod tests {
     /// point the type-table global at the second post-alloc table base.
     fn fake_create_ctor(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_create_ctor));
+            return fall_back(c);
         }
         let step = take_step(c);
         let table = c.bus.read32(CFG_TABLE_2);
@@ -428,10 +428,10 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0037_0b60, fake_base_ctor, prev_cell(fake_base_ctor));
-            hook(0x0037_0c08, fake_dtor, prev_cell(fake_dtor));
-            hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
-            hook(0x002f_1768, fake_create_ctor, prev_cell(fake_create_ctor));
+            hook(0x0037_0b60, fake_base_ctor);
+            hook(0x0037_0c08, fake_dtor);
+            hook(0x0031_7d70, fake_alloc);
+            hook(0x002f_1768, fake_create_ctor);
         });
         c.bus.write32(GATE, MAGIC);
     }

@@ -534,6 +534,10 @@ pub fn lobby_api_debug_packet(c: &mut Cpu, api: u32, packet: u32) -> R<()> {
 
 // --- LobbyApi_Send. ----------------------------------------------------------------------------
 
+/// Two whole-register arguments passed together (a packet's kind and text, a callback and its
+/// argument).
+pub type WordPair = [u64; 2];
+
 /// `int LobbyApi_Send(LobbyApi* api, int kind, const char* text, Callback* callback, void* arg)`
 /// (0x3e8b10): send a packet, whose answer goes to `callback`. The packets that log in also carry
 /// the client's own fields, and their password is encrypted. Returns the request's id, -1 when the
@@ -541,8 +545,8 @@ pub fn lobby_api_debug_packet(c: &mut Cpu, api: u32, packet: u32) -> R<()> {
 pub fn lobby_api_send(
     c: &mut Cpu,
     api: u64,
-    [kind, text]: [u64; 2],
-    [callback, arg]: [u64; 2],
+    [kind, text]: WordPair,
+    [callback, arg]: WordPair,
 ) -> R<u64> {
     const FRAME: u32 = 0x290;
     let at = |offset: u32| (api as u32).wrapping_add(offset);
@@ -753,7 +757,13 @@ fn a_lobby_api_has_list_entry(c: &mut Cpu) {
 
 fn a_lobby_api_send(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let [api, kind, text, callback, arg] = [0, 1, 2, 3, 4].map(|n| arg64(c, n));
+    let [api, kind, text, callback, arg] = [
+        arg64(c, 0),
+        arg64(c, 1),
+        arg64(c, 2),
+        arg64(c, 3),
+        arg64(c, 4),
+    ];
     let r = lobby_api_send(c, api, [kind, text], [callback, arg]);
     done_u64(c, ra, r);
 }
@@ -804,6 +814,133 @@ fn a_lobby_api_debug_packet(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// LobbyApi_CancelRequest called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_lobby_api_cancel_request(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003e8d70;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_lobby_api_cancel_request)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, ssx3_ee_rt::cpu::sx(x1), 0, 0, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let v = lobby_api_cancel_request(c, x0, ssx3_ee_rt::cpu::sx(x1));
+        set_ret(c, v);
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// LobbyApi_DebugPacket called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_lobby_api_debug_packet(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003e8fd0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_lobby_api_debug_packet)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = lobby_api_debug_packet(c, x0, x1);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// LobbyApi_Send called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_lobby_api_send(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+    x4: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003e8b10;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_lobby_api_send)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3, x4]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            ssx3_ee_rt::cpu::sx(x2),
+            ssx3_ee_rt::cpu::sx(x3),
+            ssx3_ee_rt::cpu::sx(x4),
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::T0][0] = ssx3_ee_rt::cpu::sx(x4);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let [api, kind, text, callback, arg] = [
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            ssx3_ee_rt::cpu::sx(x2),
+            ssx3_ee_rt::cpu::sx(x3),
+            ssx3_ee_rt::cpu::sx(x4),
+        ];
+        let r = lobby_api_send(c, api, [kind, text], [callback, arg]);
+        done_u64(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x003e_8778,
@@ -842,7 +979,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -924,7 +1061,7 @@ mod tests {
         ($name:ident, $shard:ident, $gen:ident, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name));
+                    return fall_back($c);
                 }
                 $body
             }
@@ -1007,16 +1144,16 @@ mod tests {
     });
 
     fn arm(c: &mut Cpu) {
-        hook(0x003e_ec88, fake_003eec88, prev_cell(fake_003eec88));
-        hook(0x003e_eb30, fake_003eeb30, prev_cell(fake_003eeb30));
-        hook(0x003e_ed08, fake_003eed08, prev_cell(fake_003eed08));
-        hook(0x003e_e320, fake_003ee320, prev_cell(fake_003ee320));
-        hook(0x003e_e480, fake_003ee480, prev_cell(fake_003ee480));
-        hook(0x0025_91e8, fake_002591e8, prev_cell(fake_002591e8));
-        hook(0x0025_9210, fake_00259210, prev_cell(fake_00259210));
-        hook(0x0041_6210, fake_00416210, prev_cell(fake_00416210));
-        hook(0x0041_66f4, fake_004166f4, prev_cell(fake_004166f4));
-        hook(0x003e_76a8, fake_003e76a8, prev_cell(fake_003e76a8));
+        hook(0x003e_ec88, fake_003eec88);
+        hook(0x003e_eb30, fake_003eeb30);
+        hook(0x003e_ed08, fake_003eed08);
+        hook(0x003e_e320, fake_003ee320);
+        hook(0x003e_e480, fake_003ee480);
+        hook(0x0025_91e8, fake_002591e8);
+        hook(0x0025_9210, fake_00259210);
+        hook(0x0041_6210, fake_00416210);
+        hook(0x0041_66f4, fake_004166f4);
+        hook(0x003e_76a8, fake_003e76a8);
         c.bus.write32(GATE, MAGIC);
     }
 

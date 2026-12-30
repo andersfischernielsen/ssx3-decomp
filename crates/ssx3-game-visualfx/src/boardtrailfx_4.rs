@@ -40,10 +40,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const TRANSITION_EFFECT_CTOR: u32 = 0x002e_4d70;
-const TRANSITION_EFFECT_DRAW_RECT: u32 = 0x002e_b938;
-const BXRAND: u32 = 0x0031_77f0;
-
 // --- Rider power-up trail layout. --------------------------------------------------------------
 
 #[cfg(test)]
@@ -386,11 +382,12 @@ pub fn transition_effect_draw_fade(c: &mut Cpu, this: u32) -> R<()> {
         for (i, v) in rect.into_iter().enumerate() {
             wr32(c, frame.wrapping_add(0x20 + 4 * i as u32), v);
         }
-        c.f[12] = 0;
-        gcall(
+        crate::boardtrailfx_5::call_transition_effect_draw_rect(
             c,
-            TRANSITION_EFFECT_DRAW_RECT,
-            [frame.wrapping_add(0x10), frame.wrapping_add(0x20), frame],
+            frame.wrapping_add(0x10),
+            frame.wrapping_add(0x20),
+            frame,
+            0,
         )?;
         Ok(())
     })
@@ -413,7 +410,7 @@ pub fn transition_wipe_ctor(
     for (i, b) in color.iter_mut().enumerate() {
         *b = c.bus.read8(color_ptr.wrapping_add(i as u32));
     }
-    gcall(c, TRANSITION_EFFECT_CTOR, [this])?;
+    crate::boardwakefx_4::call_transition_effect_ctor(c, this)?;
     c.sw(this, (WIPE_VTABLE as u64) & 0xffff_ffff);
     for (i, b) in color.into_iter().enumerate() {
         c.bus.write8(this.wrapping_add(EFFECT_COLOR + i as u32), b);
@@ -502,15 +499,12 @@ pub fn transition_wipe_draw(c: &mut Cpu, this: u32) -> R<()> {
         wr32(c, frame.wrapping_add(0x14), v0.0);
         wr32(c, frame.wrapping_add(0x18), uw.0);
         wr32(c, frame.wrapping_add(0x1c), vh.0);
-        c.f[12] = 0;
-        gcall(
+        crate::boardtrailfx_5::call_transition_effect_draw_rect(
             c,
-            TRANSITION_EFFECT_DRAW_RECT,
-            [
-                frame,
-                frame.wrapping_add(0x10),
-                this.wrapping_add(EFFECT_COLOR),
-            ],
+            frame,
+            frame.wrapping_add(0x10),
+            this.wrapping_add(EFFECT_COLOR),
+            0,
         )?;
         Ok(())
     })
@@ -528,18 +522,18 @@ pub fn transition_effect_ctor_random2(c: &mut Cpu, this_full: u64, vec_ptr: u32)
     for (i, b) in bytes.iter_mut().enumerate() {
         *b = c.bus.read8(vec_ptr.wrapping_add(i as u32));
     }
-    gcall(c, TRANSITION_EFFECT_CTOR, [this])?;
+    crate::boardwakefx_4::call_transition_effect_ctor(c, this)?;
     c.sw(this, (CIRCLE_VTABLE as u64) & 0xffff_ffff);
     for (i, b) in bytes.into_iter().enumerate() {
         c.bus.write8(this.wrapping_add(EFFECT_COLOR + i as u32), b);
     }
     let gp = c.g[GP][0] as u32;
-    let raw = gcall(c, BXRAND, [])?;
+    let raw = ssx3_game_bx::bxrandom::call_rand_next_main(c)?;
     let r = raw % 1000;
     let scale = FpuF32(c.bus.read32(gp.wrapping_sub(GP_DUR_X)));
     let value = FpuF32::from_i32(r as i32) * scale;
     wr32(c, this.wrapping_add(EFFECT_DX), value.0);
-    let raw = gcall(c, BXRAND, [])?;
+    let raw = ssx3_game_bx::bxrandom::call_rand_next_main(c)?;
     let r = raw % 1000;
     let scale = FpuF32(c.bus.read32(gp.wrapping_sub(GP_DUR_Y)));
     let value = FpuF32::from_i32(r as i32) * scale;
@@ -595,6 +589,89 @@ fn a_transition_effect_ctor_random2(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// TransitionWipe_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_transition_wipe_ctor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002ebba8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_transition_wipe_ctor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            ssx3_ee_rt::cpu::sx(x0),
+            x1 as u64,
+            x2 as u64,
+            x3 as u64,
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = transition_wipe_ctor(c, ssx3_ee_rt::cpu::sx(x0), x1, x2, x3);
+        done_u64(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// TransitionEffect_ctorRandom2 called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_transition_effect_ctor_random2(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002ebe20;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_transition_effect_ctor_random2)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [ssx3_ee_rt::cpu::sx(x0), x1 as u64, 0, 0, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = transition_effect_ctor_random2(c, ssx3_ee_rt::cpu::sx(x0), x1);
+        done_u64(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x002e_b198,
@@ -620,7 +697,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
@@ -700,7 +777,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body;
                     $c.pc = $c.g[RA][0] as u32;
@@ -716,9 +793,7 @@ mod tests {
                     $(
                         hook(
                             ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
-                            $name,
-                            prev_cell($name),
-                        );
+                            $name);
                     )*
                 });
                 c.bus.write32(GATE, MAGIC);

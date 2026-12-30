@@ -10,6 +10,7 @@ pub use ssx3_game_base::{abi, call, events, guest, ps2f};
 
 use ssx3_ee_rt::funcs::GuestFn;
 
+pub mod section_lookup;
 pub mod streamman;
 pub mod view_streaming;
 pub mod world;
@@ -66,6 +67,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         wscriptcache_11::TYPED,
         wscriptcache_12::TYPED,
         wscriptcache_13::TYPED,
+        section_lookup::TYPED,
     ]
     .concat()
 }

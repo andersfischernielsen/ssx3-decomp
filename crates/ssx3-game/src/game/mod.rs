@@ -12,13 +12,6 @@ pub mod hashvalue;
 pub mod lib;
 pub mod main;
 pub mod misc;
-pub mod native_audit_ai_early;
-pub mod native_audit_ai_rider;
-pub mod native_audit_animation;
-pub mod native_audit_core;
-pub mod native_audit_extra_1;
-pub mod native_audit_extra_3;
-pub mod native_audit_extra_4;
 pub mod seg;
 pub mod ui;
 

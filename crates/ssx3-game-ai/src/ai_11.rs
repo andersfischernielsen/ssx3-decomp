@@ -34,7 +34,7 @@
 //! ones passed here (the old bodies leave stale values there); `a3` of the replay call is
 //! passed (the rider), as the old body leaves it.
 
-use crate::abi::{arg, set_ret};
+use crate::abi::{arg, farg, set_ret};
 use crate::call::{Unwound, VSlot, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use crate::wipeoutmotion::{enable_root_pose_override_value, rdq};
@@ -58,12 +58,6 @@ type V4 = [VuF32; 4];
 /// `AnimController_GetLayerAnimEntry(ctrl, layer)` (a 64-bit answer),
 /// `GetLayerSequence(ctrl, layer)` and `FadeOutLayer(ctrl, layer)` (blend in `f12`).
 const ANIM_LAYER_ENTRY: u32 = 0x0031_1ae8;
-const ANIM_LAYER_SEQUENCE: u32 = 0x0031_1b20;
-const ANIM_FADE_OUT_LAYER: u32 = 0x0031_1e88;
-/// `AI_GetFrameCounter()`.
-const AI_GET_FRAME_COUNTER: u32 = 0x0012_98c8;
-/// `Rider_SetTimedEvent(rider, event)` (time in `f12`).
-const RIDER_SET_TIMED_EVENT: u32 = 0x0010_e028;
 /// `SSXAudioSystem_GetInstance()`, `SpeechWipeoutRecover(audio, rider)` and
 /// `ResetWipeoutSfx(audio, rider)`.
 const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
@@ -74,23 +68,10 @@ const AUDIO_RESET_WIPEOUT_SFX: u32 = 0x0029_e578;
 /// body's call.
 #[cfg(test)]
 const WIPEOUT_STATE_ROOT_OVERRIDE: u32 = 0x0013_6d40;
-/// `Replay_OnRiderWipeout(replay, a, b, rider)` and `WScriptMan_PostWipeoutEvent(event)`.
-const REPLAY_ON_RIDER_WIPEOUT: u32 = 0x0027_08f0;
 const POST_WIPEOUT_EVENT: u32 = 0x0030_9990;
-/// `RiderPrewindSub_PlayDirectionalAnim(sub, anim)`.
-const PREWIND_PLAY_DIRECTIONAL_ANIM: u32 = 0x0012_ee30;
-/// `RiderSpinSub_GetSpinFactor(sub)` (answers `f0`), `_SetSpinDirection(sub)` (axes in
-/// `f12`/`f13`) and `_ApplyPoseRotation(sub, matrix)`.
-const SPIN_GET_SPIN_FACTOR: u32 = 0x0013_5180;
-const SPIN_SET_SPIN_DIRECTION: u32 = 0x0013_5b30;
-const SPIN_APPLY_POSE_ROTATION: u32 = 0x0013_4dd0;
 /// `BELibrary_GetInstance()`, `BELibrary_GetInterface(lib, 3)` and
 /// `BECharInt_GetAttrib4Factor(iface, a, b)` (answers `f0`).
 const BELIBRARY_GET_INSTANCE: u32 = 0x0014_dc80;
-const BELIBRARY_GET_INTERFACE: u32 = 0x0014_dd58;
-const BECHARINT_GET_ATTRIB4_FACTOR: u32 = 0x0014_95a8;
-/// `Rider_BuildWorldMatrix(rider)`.
-const RIDER_BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
 /// `Math_Atan(x)` (argument in `f12`, answers `f0`).
 const MATH_ATAN: u32 = 0x0031_c228;
 
@@ -281,9 +262,10 @@ fn exit_fade(c: &mut Cpu, this: u32, rider_at: u32, blend: u32) -> R<()> {
     let blend = lit(c, blend);
     c.f[12] = blend.0;
     let anim = rider_anim(c, rider);
-    gcall(c, ANIM_FADE_OUT_LAYER, [anim, 0])?;
+    ssx3_game_animation::anim_layers::call_anim_fade_out_layer(c, anim, 0, c.f[12])?;
     let anim = rider_anim(c, rider);
-    let seq = gcall(c, ANIM_LAYER_SEQUENCE, [anim, LAYER_CRUISE])?;
+    let seq =
+        ssx3_game_animation::anim_layers::call_anim_get_layer_sequence(c, anim, LAYER_CRUISE)?;
     set_seq_scale(c, seq, FpuF32::ONE);
     Ok(())
 }
@@ -368,7 +350,7 @@ pub fn rider_prewind_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
         r.slewed[1].rate = rate.to_f32();
         r.slewed[1].target = 0.0;
     });
-    gcall(c, PREWIND_PLAY_DIRECTIONAL_ANIM, [this, PREWIND_ANIM_ARG])?;
+    crate::ai_9::call_rider_prewind_sub_play_directional_anim(c, this, PREWIND_ANIM_ARG)?;
     Ok(())
 }
 
@@ -484,24 +466,23 @@ pub fn rider_spin_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
         with_spin_control(c, this, |s| s.max_flip_ang_vel = v.to_f32());
         with_rider(c, rider, |r| r.flip_rate = v.to_f32());
     }
-    gcall(c, SPIN_GET_SPIN_FACTOR, [this])?;
+    crate::ai_9::call_rider_spin_sub_get_spin_factor(c, this)?;
     let factor = c.f[0];
     with_spin_control(c, this, |s| s.flip_axis_weight = f32::from_bits(factor));
     let (axis_a, axis_b) = read_rider(c, rider, |r| (fl(r.slewed[15].cur), fl(r.slewed[16].cur)));
-    c.f[13] = axis_a.0;
-    c.f[12] = axis_b.0;
-    gcall(c, SPIN_SET_SPIN_DIRECTION, [this])?;
-    let lib = gcall(c, BELIBRARY_GET_INSTANCE, NO_ARGS)?;
-    let iface = gcall(c, BELIBRARY_GET_INTERFACE, [lib, 3])?;
+    call_rider_spin_sub_set_spin_direction(c, this, axis_b.0, axis_a.0)?;
+    let _lib = gcall(c, BELIBRARY_GET_INSTANCE, NO_ARGS)?;
+    let _iface = ssx3_game_be::library::call_be_library_get_interface(c, 3)?;
     let (p1, p2) = read_rider(c, rider, |r| (r.ai_index as u32, r.stats_index as u32));
-    gcall(c, BECHARINT_GET_ATTRIB4_FACTOR, [iface, p1, p2])?;
+    ssx3_game_be::rider_attributes::call_attrib4_factor(c, p1, p2)?;
     let attrib = FpuF32(c.f[0]);
     let k4 = lit(c, LIT_SPIN_K4);
     let (scale_b, scale_a) = read_rider(c, rider, |r| (fl(r.flip_rate), fl(r.spin_rate)));
     let k5 = lit(c, LIT_SPIN_K5);
     let s = (attrib * k4 + FpuF32::ONE) * scale_b.max(scale_a) * k5;
     let anim = rider_anim(c, rider);
-    let seq = gcall(c, ANIM_LAYER_SEQUENCE, [anim, LAYER_WIPEOUT])?;
+    let seq =
+        ssx3_game_animation::anim_layers::call_anim_get_layer_sequence(c, anim, LAYER_WIPEOUT)?;
     set_seq_scale(c, seq, s);
     with_spin_control(c, this, |s| s.air_adj_state = 1);
     Ok(())
@@ -519,7 +500,7 @@ pub fn rider_spin_sub_exit(c: &mut Cpu, this: u32) -> R<()> {
     c.f[12] = fade.0;
     let rider = vbase(c, this + SPIN_RIDER);
     let anim = rider_anim(c, rider);
-    gcall(c, ANIM_FADE_OUT_LAYER, [anim, 1])?;
+    ssx3_game_animation::anim_layers::call_anim_fade_out_layer(c, anim, 1, c.f[12])?;
     let init = lit(c, LIT_EXIT_INIT).to_f32();
     with_rider(c, rider, |r| {
         for i in [15, 16] {
@@ -534,12 +515,8 @@ pub fn rider_spin_sub_exit(c: &mut Cpu, this: u32) -> R<()> {
     });
     // The pose rotation takes the rider's pose (`+0x110`) by pointer; its typed port reads the
     // rider's position and rotation and the spin control through the helpers.
-    gcall(
-        c,
-        SPIN_APPLY_POSE_ROTATION,
-        [this, rider.wrapping_add(0x110)],
-    )?;
-    gcall(c, RIDER_BUILD_WORLD_MATRIX, [rider])?;
+    crate::ai_6::call_rider_spin_sub_apply_pose_rotation(c, this, rider.wrapping_add(0x110))?;
+    crate::rider_orientation::call_rider_build_world_matrix(c, rider)?;
     let decay = lit(c, LIT_EXIT_DECAY);
     let hi = lit(c, LIT_EXIT_HI);
     let x = fl(read_rider(c, rider, |r| r.spin_rate)) * decay;
@@ -637,11 +614,7 @@ pub fn rider_wipeout_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
     let (metrix, replay_arg) = read_rider(c, rider, |r| (r.metrix, r.ai_index as u32));
     let metrix = metrix.wrapping_add(0xfc);
     let replay = c.read_object::<GameModule, _>(block, |g| g.replay);
-    gcall(
-        c,
-        REPLAY_ON_RIDER_WIPEOUT,
-        [replay, replay_arg, metrix, rider],
-    )?;
+    ssx3_game_replay::replaycache::call_a5_on_rider_wipeout(c, replay, replay_arg, metrix)?;
     let event = rd(c, gp.wrapping_add(GP_WIPEOUT_EVENT), 0);
     gcall(c, POST_WIPEOUT_EVENT, [event])?;
     Ok(())
@@ -652,7 +625,7 @@ pub fn rider_wipeout_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
 /// also in `a1`); when it answers nonzero start timed event 4 (time 0), then tell the audio
 /// system the rider recovers.
 pub fn rider_wipeout_sub_exit(c: &mut Cpu, this: u32) -> R<()> {
-    let frame = gcall(c, AI_GET_FRAME_COUNTER, [this])?;
+    let frame = crate::rider_roster::call_frame_counter(c)?;
     if frame & 1 != 0 {
         return Ok(());
     }
@@ -664,8 +637,7 @@ pub fn rider_wipeout_sub_exit(c: &mut Cpu, this: u32) -> R<()> {
     let adjusted = slot.this(sub as u64) as u32;
     let answer = gcall64(c, target, &[adjusted, slot.delta as u32])?;
     if answer != 0 {
-        c.f[12] = 0;
-        gcall(c, RIDER_SET_TIMED_EVENT, [rider, 4])?;
+        crate::computer_2::call_rider_set_timed_event(c, rider, 4, 0)?;
     }
     let audio = gcall(c, AUDIO_GET_INSTANCE, NO_ARGS)?;
     gcall(c, AUDIO_SPEECH_WIPEOUT_RECOVER, [audio, rider])?;
@@ -782,12 +754,58 @@ void_adapter!(a_rider_wipeout_sub_exit, rider_wipeout_sub_exit, 0);
 /// `SetSpinDirection` calls nothing: the axes come in `f12`/`f13`.
 fn a_rider_spin_sub_set_spin_direction(c: &mut Cpu) {
     let this = arg(c, 0);
-    let (a, b) = (FpuF32(c.f[12]), FpuF32(c.f[13]));
+    let (a, b) = (farg(c, 0), farg(c, 1));
     rider_spin_sub_set_spin_direction(c, this, a, b);
     crate::abi::ret(c);
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// RiderSpinSub_SetSpinDirection called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_spin_sub_set_spin_direction(
+    c: &mut Cpu,
+    x0: u32,
+    f0: u32,
+    f1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00135b30;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_spin_sub_set_spin_direction)
+    {
+        c.f[12] = f0;
+        c.f[13] = f1;
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter_f(
+        AT,
+        [x0 as u64, 0, 0, 0, 0, 0, 0, 0],
+        [f0, f1, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.f[12] = f0;
+    c.f[13] = f1;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let this = x0;
+        let (a, b) = (
+            ssx3_game_base::ps2f::FpuF32(f0),
+            ssx3_game_base::ps2f::FpuF32(f1),
+        );
+        rider_spin_sub_set_spin_direction(c, this, a, b);
+        crate::abi::ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0012_c9c0,
@@ -874,7 +892,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::vbase::VbPtr;
@@ -976,7 +994,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     let f: fn(&mut Cpu) -> u32 = $ans;
                     let v = f(c);
@@ -987,7 +1005,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

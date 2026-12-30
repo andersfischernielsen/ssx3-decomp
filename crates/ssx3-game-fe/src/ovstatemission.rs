@@ -355,7 +355,6 @@ mod tests {
     use crate::difftest::fakes;
     use crate::difftest::{self, DATA, Rng};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
-    use std::sync::atomic::AtomicUsize;
 
     const GATE: u32 = DATA + 0x3f018;
     const MAGIC: u32 = 0x6e11_0007;
@@ -580,16 +579,15 @@ mod tests {
     macro_rules! fakes {
         ($(($name:ident, $prev:ident, $slot:expr, $generated:expr, $target:expr)),* $(,)?) => {
             $(
-                static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, &$prev);
+                        return fakes::fall_back(c);
                     }
                     fake(c, $target);
                 }
             )*
             fn install_fakes() {
-                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $name, &$prev);)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $name);)*
             }
         };
     }

@@ -57,8 +57,6 @@ const VRAM_HEAP_ALLOC: u32 = 0x0036_6ce0;
 const VRAM_HEAP_FREE_BLOCK: u32 = 0x0036_63d8;
 /// `TexMan_EmitPath3Window(texMan, flag)` (0x0036_8138).
 const TEX_MAN_EMIT_PATH3_WINDOW: u32 = 0x0036_8138;
-/// `Morton_Spread8(uint x)` (0x0036_a3b0).
-const MORTON_SPREAD8: u32 = 0x0036_a3b0;
 
 // --- Guest data, constants and field offsets. --------------------------------------------------
 
@@ -210,11 +208,7 @@ pub fn ps2_graphics_man_emit_bloom_composite(
     let handle_word = c.lw(handle);
 
     // SprStream_BeginBlock(stream, *handle, -1, 0) -> packet base.
-    let base = gcall(
-        c,
-        SPR_STREAM_BEGIN_BLOCK,
-        [stream32, handle_word as u32, 0xffff_ffff, 0],
-    )?;
+    let base = crate::scratchpad::call_begin(c, stream32, handle_word as u32, 0xffff_ffff)?;
 
     let n_shift = sx(n_u32.wrapping_shl(2));
     let word0 = sx((n_shift as u32).wrapping_add(0xd)) | 0x1000_0000u64;
@@ -350,7 +344,7 @@ pub fn ps2_graphics_man_emit_bloom_composite(
         }
     }
 
-    let end_ret = gcall(c, SPR_STREAM_END_BLOCK_ALIGNED, [stream32, cursor, 4])?;
+    let end_ret = crate::scratchpad::call_end_aligned(c, stream32, cursor, 4)?;
     c.sw(handle, end_ret as u64);
     Ok(())
 }
@@ -530,8 +524,8 @@ pub fn graphics_man_acquire_texture_ref(c: &mut Cpu, out: u32) -> u64 {
 pub fn morton_encode_8x8(c: &mut Cpu, even: u64, odd: u64) -> R<u32> {
     let even = (even & 0xffff) as u32;
     let odd = (odd & 0xffff) as u32;
-    let lo = gcall(c, MORTON_SPREAD8, [even])?;
-    let hi = gcall(c, MORTON_SPREAD8, [odd])?;
+    let lo = crate::graphicsman_4::call_morton_spread8(c, even)?;
+    let hi = crate::graphicsman_4::call_morton_spread8(c, odd)?;
     Ok(lo | hi.wrapping_shl(1))
 }
 
@@ -772,7 +766,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -857,7 +851,7 @@ mod tests {
 
     fn fake_begin_block(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_begin_block));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, SPR_STREAM_BEGIN_BLOCK, ra);
@@ -866,7 +860,7 @@ mod tests {
 
     fn fake_end_block_aligned(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_end_block_aligned));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, SPR_STREAM_END_BLOCK_ALIGNED, ra);
@@ -883,12 +877,8 @@ mod tests {
     }
 
     fn install_bloom_fakes() {
-        hook(0x0038_f460, fake_begin_block, prev_cell(fake_begin_block));
-        hook(
-            0x0038_f668,
-            fake_end_block_aligned,
-            prev_cell(fake_end_block_aligned),
-        );
+        hook(0x0038_f460, fake_begin_block);
+        hook(0x0038_f668, fake_end_block_aligned);
     }
 
     // Branches reached over the 128 seeds:
@@ -1238,7 +1228,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if !df_gated(c) {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     df_fake(c, $target, $reg);
                 }
@@ -1246,7 +1236,7 @@ mod tests {
             fn install_df_fakes() {
                 install_bloom_fakes();
                 $(
-                    hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::s12::$slot)), $name, prev_cell($name));
+                    hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::s12::$slot)), $name);
                 )*
             }
         };

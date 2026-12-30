@@ -297,6 +297,41 @@ fn a_c_comm_system_update(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// cCommSystem_Update called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_c_comm_system_update(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00255a20;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_c_comm_system_update)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [ssx3_ee_rt::cpu::sx(x0), 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        if c_comm_system_update(c, ssx3_ee_rt::cpu::sx(x0)).is_ok() {
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0025_5a20, a_c_comm_system_update, "cCommSystem_Update"),
     (
@@ -321,7 +356,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -427,7 +462,7 @@ mod tests {
 
     fn fake_net_conn_idle(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_net_conn_idle));
+            return fall_back(c);
         }
         fakes::fake_call(c, NET_CONN_IDLE);
         maybe_unwind(c, NET_CONN_IDLE);
@@ -435,7 +470,7 @@ mod tests {
 
     fn fake_net_conn_status(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_net_conn_status));
+            return fall_back(c);
         }
         let selector = c.g[A0][0] as u32;
         c.bus.write64(J_STATUS_A0, c.g[A0][0]);
@@ -461,7 +496,7 @@ mod tests {
 
     fn fake_net_conn_connect(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_net_conn_connect));
+            return fall_back(c);
         }
         c.bus.write64(J_CONNECT_A0, c.g[A0][0]);
         fakes::fake_call(c, NET_CONN_CONNECT);
@@ -470,7 +505,7 @@ mod tests {
 
     fn fake_set_error(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_set_error));
+            return fall_back(c);
         }
         c.bus.write64(J_SET_ERROR_A0, c.g[A0][0]);
         c.bus.write64(J_SET_ERROR_A1, c.g[A1][0]);
@@ -483,7 +518,7 @@ mod tests {
     /// that call) and stores the status when it has a bit above its low byte.
     fn fake_get_local_addr(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_local_addr));
+            return fall_back(c);
         }
         // The trace recorded this entry before the override ran; the typed side does not call it.
         let _ = ssx3_ee_rt::prof::trace::pop_last();
@@ -512,7 +547,7 @@ mod tests {
 
     fn fake_dnas_auth_init(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_dnas_auth_init));
+            return fall_back(c);
         }
         c.bus.write64(J_CTOR_A0, c.g[A0][0]);
         fakes::fake_call(c, DNAAUTH_INIT);
@@ -524,38 +559,18 @@ mod tests {
     fn arm_update() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x003f_42a0,
-                fake_net_conn_idle,
-                prev_cell(fake_net_conn_idle),
-            );
-            hook(
-                0x003f_3cc0,
-                fake_net_conn_status,
-                prev_cell(fake_net_conn_status),
-            );
-            hook(
-                0x003f_3c50,
-                fake_net_conn_connect,
-                prev_cell(fake_net_conn_connect),
-            );
-            hook(0x0025_5fe8, fake_set_error, prev_cell(fake_set_error));
-            hook(
-                0x0025_6038,
-                fake_get_local_addr,
-                prev_cell(fake_get_local_addr),
-            );
+            hook(0x003f_42a0, fake_net_conn_idle);
+            hook(0x003f_3cc0, fake_net_conn_status);
+            hook(0x003f_3c50, fake_net_conn_connect);
+            hook(0x0025_5fe8, fake_set_error);
+            hook(0x0025_6038, fake_get_local_addr);
         });
     }
 
     fn arm_ctor() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x0025_6228,
-                fake_dnas_auth_init,
-                prev_cell(fake_dnas_auth_init),
-            );
+            hook(0x0025_6228, fake_dnas_auth_init);
         });
     }
 

@@ -872,7 +872,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -957,7 +957,7 @@ mod tests {
         ($name:ident, $target:expr, $gen:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let seq = c.bus.read32(FAKE_SEQ);
                 c.bus.write32(FAKE_SEQ, seq + 1);
@@ -983,7 +983,7 @@ mod tests {
 
     fn fake_get_bits(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_bits));
+            return fall_back(c);
         }
         let seq = c.bus.read32(FAKE_SEQ);
         c.bus.write32(FAKE_SEQ, seq + 1);
@@ -1012,7 +1012,7 @@ mod tests {
 
     fn fake_dintr(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_dintr));
+            return fall_back(c);
         }
         let seq = c.bus.read32(FAKE_SEQ);
         c.bus.write32(FAKE_SEQ, seq + 1);
@@ -1026,7 +1026,7 @@ mod tests {
 
     fn fake_muldi3(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_muldi3));
+            return fall_back(c);
         }
         let seq = c.bus.read32(FAKE_SEQ);
         c.bus.write32(FAKE_SEQ, seq + 1);
@@ -1039,24 +1039,16 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x0040_72e8, fake_get_bits, prev_cell(fake_get_bits));
-        hook(0x0040_71f8, fake_flush_bits, prev_cell(fake_flush_bits));
-        hook(
-            0x0040_6e20,
-            fake_ipu_wait_busy,
-            prev_cell(fake_ipu_wait_busy),
-        );
-        hook(0x0040_6df0, fake_ipu_command, prev_cell(fake_ipu_command));
-        hook(0x0040_34a8, fake_error, prev_cell(fake_error));
-        hook(
-            0x0040_76f8,
-            fake_extension_and_user_data,
-            prev_cell(fake_extension_and_user_data),
-        );
-        hook(0x0041_7828, fake_sprintf, prev_cell(fake_sprintf));
-        hook(0x0042_c078, fake_dintr, prev_cell(fake_dintr));
-        hook(0x0042_c0c0, fake_eintr, prev_cell(fake_eintr));
-        hook(0x0041_14d0, fake_muldi3, prev_cell(fake_muldi3));
+        hook(0x0040_72e8, fake_get_bits);
+        hook(0x0040_71f8, fake_flush_bits);
+        hook(0x0040_6e20, fake_ipu_wait_busy);
+        hook(0x0040_6df0, fake_ipu_command);
+        hook(0x0040_34a8, fake_error);
+        hook(0x0040_76f8, fake_extension_and_user_data);
+        hook(0x0041_7828, fake_sprintf);
+        hook(0x0042_c078, fake_dintr);
+        hook(0x0042_c0c0, fake_eintr);
+        hook(0x0041_14d0, fake_muldi3);
         c.bus.write32(GATE, MAGIC);
     }
 

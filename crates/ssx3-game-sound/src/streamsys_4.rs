@@ -45,29 +45,6 @@ type R<T> = Result<T, Unwound>;
 
 const STREAM_BUFFER_PAUSE: u32 = 0x002a_a2b0;
 const STREAM_BUFFER_RESUME: u32 = 0x002a_a2e8;
-const STREAM_BUFFER_QUEUE_FROM_BIG: u32 = 0x002a_a398;
-const STREAM_BUFFER_GET_REQUEST_LENGTH: u32 = 0x002a_a260;
-const STREAM_BUFFER_HAS_BUFFERED: u32 = 0x002a_a150;
-const STREAM_BUFFER_IS_REQUEST_PENDING: u32 = 0x002a_a188;
-const STREAM_BUFFER_CLEAR_PREBUFFER: u32 = 0x002a_a1e8;
-const STREAM_BUFFER_CLEAR_PREBUFFER_HANDLE: u32 = 0x002a_a240;
-const STREAM_BUFFER_SET_BASE_VOLUME: u32 = 0x002a_9f30;
-const STREAM_BUFFER_SET_STREAM_PARAM: u32 = 0x002a_a448;
-const SND_LOCK: u32 = 0x003b_58a0;
-const SND_UNLOCK: u32 = 0x003b_58d8;
-const BANK_MONITOR_INSTANCE_POLL_FREE: u32 = 0x002a_bb80;
-const BANK_MONITOR_INSTANCE_SET_PITCH: u32 = 0x002a_be78;
-const BANK_MONITOR_INSTANCE_SET_VOLUME: u32 = 0x002a_bf60;
-const SNDMIDI_PAUSE: u32 = 0x003b_9d00;
-const STREAM_BUFFER_DTOR: u32 = 0x002a_9df0;
-const EA_MEM_FREE: u32 = 0x0031_7e98;
-const SOUND_ARRAY_RELEASE: u32 = 0x0028_bb10;
-const SOUND_MANAGER_REF_DTOR: u32 = 0x002a_dee8;
-const BUILTIN_DELETE: u32 = 0x0031_7e50;
-const SPEECH_SYSTEM_DTOR: u32 = 0x002b_0ae8;
-const MUSIC_PLAYER_DTOR: u32 = 0x002b_3398;
-const CROWD_AUDIO_DTOR: u32 = 0x002a_6b50;
-const STREAM_ARRAY_DTOR: u32 = 0x002a_a648;
 
 // --- Guest state and offsets. ------------------------------------------------------------------
 
@@ -194,7 +171,7 @@ pub fn stream_array_queue_from_big(
     if stream == 0 {
         return Ok(u64::MAX);
     }
-    let _ = gcall(c, STREAM_BUFFER_QUEUE_FROM_BIG, [stream, a, b, d])?;
+    let _ = crate::streamsys_3::call_stream_buffer_queue_from_big(c, stream, a, b, d)?;
     Ok(c.g[V0][0])
 }
 
@@ -210,7 +187,7 @@ pub fn stream_array_get_request_length(c: &mut Cpu, array: u32, index: u64) -> R
     if stream == 0 {
         return Ok(FpuF32::ZERO);
     }
-    let _ = gcall(c, STREAM_BUFFER_GET_REQUEST_LENGTH, [stream])?;
+    let _ = crate::streamsys_3::call_stream_buffer_get_request_length(c, stream)?;
     Ok(FpuF32(c.f[0]))
 }
 
@@ -222,7 +199,7 @@ pub fn stream_array_has_buffered(c: &mut Cpu, array: u32, index: u32, min: u32) 
     if stream == 0 {
         return Ok(0);
     }
-    let _ = gcall(c, STREAM_BUFFER_HAS_BUFFERED, [stream, min])?;
+    let _ = crate::streamsys_3::call_stream_buffer_has_buffered(c, stream, min)?;
     Ok(c.g[V0][0])
 }
 
@@ -234,15 +211,15 @@ pub fn stream_array_is_request_pending(c: &mut Cpu, array: u32, index: u32) -> R
     if stream == 0 {
         return Ok(0);
     }
-    let _ = gcall(c, STREAM_BUFFER_IS_REQUEST_PENDING, [stream])?;
+    let _ = crate::streamsys_3::call_stream_buffer_is_request_pending(c, stream)?;
     Ok(c.g[V0][0])
 }
 
 /// Ask the driver about a stream request under the sound lock.
 fn request_status(c: &mut Cpu, handle: u32) -> R<RequestStatus> {
-    gcall(c, SND_LOCK, [])?;
+    ssx3_game_fe::audio_lock_support::call_lock_adapter(c)?;
     let request = locked_request_status(c, handle)?;
-    gcall(c, SND_UNLOCK, [])?;
+    ssx3_game_fe::audio_lock_support::call_unlock_adapter(c)?;
     Ok(request)
 }
 
@@ -266,7 +243,7 @@ pub fn stream_array_clear_prebuffer(c: &mut Cpu, array: u32, index: u32) -> R<()
     let slot = stream_slot(c, array, index);
     let stream = rd32(c, slot);
     if stream != 0 {
-        gcall(c, STREAM_BUFFER_CLEAR_PREBUFFER, [stream])?;
+        crate::streamsys_3::call_stream_buffer_clear_prebuffer(c, stream)?;
     }
     Ok(())
 }
@@ -283,7 +260,7 @@ pub fn stream_array_clear_prebuffer_handle(
     let slot = stream_slot(c, array, index);
     let stream = rd32(c, slot);
     if stream != 0 {
-        gcall(c, STREAM_BUFFER_CLEAR_PREBUFFER_HANDLE, [stream, handle])?;
+        crate::streamsys_3::call_stream_buffer_clear_prebuffer_handle(c, handle)?;
     }
     Ok(())
 }
@@ -294,7 +271,7 @@ pub fn stream_array_set_stream_volume(c: &mut Cpu, array: u32, index: u32, volum
     let slot = stream_slot(c, array, index);
     let stream = rd32(c, slot);
     if stream != 0 {
-        gcall(c, STREAM_BUFFER_SET_BASE_VOLUME, [stream, volume])?;
+        crate::streamsys::call_stream_buffer_set_base_volume(c, stream, volume)?;
     }
     Ok(())
 }
@@ -307,7 +284,7 @@ pub fn stream_array_set_stream_param(c: &mut Cpu, array: u32, index: u32, param:
     if stream == 0 {
         return Ok(u64::MAX);
     }
-    let _ = gcall(c, STREAM_BUFFER_SET_STREAM_PARAM, [stream, param])?;
+    let _ = crate::streamsys_3::call_stream_buffer_set_stream_param(c, stream, param)?;
     Ok(c.g[V0][0])
 }
 
@@ -321,18 +298,18 @@ pub fn sound_request_set_bank_sample_2(c: &mut Cpu, request: u32, bank: u32, sam
 /// is free or already fading, reset its pitch and volume to 0 and, for kind 2, pause its
 /// sequence handle.
 pub fn bank_monitor_instance_pause(c: &mut Cpu, this: u32) -> R<()> {
-    let _ = gcall(c, BANK_MONITOR_INSTANCE_POLL_FREE, [this])?;
+    let _ = crate::bank_instance::call_poll_free(c, this)?;
     if c.g[V0][0] != 0 {
         return Ok(());
     }
     if c.read_object::<BankMonitorInstance, _>(this, |i| i.fading) != 0 {
         return Ok(());
     }
-    gcall(c, BANK_MONITOR_INSTANCE_SET_PITCH, [this, 0])?;
-    gcall(c, BANK_MONITOR_INSTANCE_SET_VOLUME, [this, 0])?;
+    crate::bank_instance::call_set_pitch(c, this, 0)?;
+    crate::bank_instance::call_set_volume(c, this, 0)?;
     if c.read_object::<BankMonitorInstance, _>(this, |i| i.kind) == 2 {
         let handle = c.read_object::<BankMonitorInstance, _>(this, |i| i.handle);
-        gcall(c, SNDMIDI_PAUSE, [handle])?;
+        ssx3_game_sys::snd_util::call_midi_pause(c, handle)?;
     }
     Ok(())
 }
@@ -385,7 +362,7 @@ pub fn stream_array_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
                 let slot = stream_slot(c, this, i);
                 let stream = rd32(c, slot);
                 if stream != 0 {
-                    gcall(c, STREAM_BUFFER_DTOR, [stream, 3])?;
+                    crate::streamsys::call_stream_buffer_dtor(c, stream, 3)?;
                 }
                 let count = stream_count(c, this);
                 i = i.wrapping_add(1);
@@ -396,17 +373,17 @@ pub fn stream_array_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
         }
         let table = read_audio_base(c, this, STREAM_SYS, |a| a.stream_instance);
         if table != 0 {
-            gcall(c, EA_MEM_FREE, [table])?;
+            ssx3_game_mem::delete::call_ea_mem_free_a(c, table)?;
         }
         if flags & 2 != 0 {
             let array = rd32(c, this.wrapping_add(SA_PARENT));
-            gcall(c, SOUND_ARRAY_RELEASE, [array, 0])?;
+            crate::bankmanager_5::call_snd_bank_man_dtor(c, array, 0)?;
             let root = rd32(c, this.wrapping_add(SA_PARENT));
             let sub = rd32(c, root.wrapping_add(ROOT_SOUND_MANAGER_REF));
-            gcall(c, SOUND_MANAGER_REF_DTOR, [sub, 0])?;
+            crate::streamsys::call_sound_manager_ref_dtor(c, sub, 0)?;
         }
         if flags & 1 != 0 {
-            gcall(c, BUILTIN_DELETE, [this])?;
+            ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
         }
         Ok(())
     })
@@ -481,26 +458,22 @@ pub fn ssx_audio_system_base_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
                 lhu_crowd.wrapping_add(delta_base) as u64,
             );
         }
-        gcall(c, SPEECH_SYSTEM_DTOR, [this.wrapping_add(AUDIO_SPEECH), 0])?;
-        gcall(
-            c,
-            MUSIC_PLAYER_DTOR,
-            [this.wrapping_add(AUDIO_STREAM_ARRAY), 0],
-        )?;
-        gcall(c, CROWD_AUDIO_DTOR, [this, 0])?;
+        crate::bankmonitor_14::call_speech_system_dtor(c, this.wrapping_add(AUDIO_SPEECH), 0)?;
+        crate::bankmonitor_15::call_music_player_dtor(c, this.wrapping_add(AUDIO_STREAM_ARRAY), 0)?;
+        crate::soundsys_35::call_crowd_audio_dtor(c, this, 0)?;
         if flags & 2 != 0 {
             let x = rd32(c, this.wrapping_add(AUDIO_STREAM_ARRAY));
-            gcall(c, STREAM_ARRAY_DTOR, [x, 0])?;
+            call_stream_array_dtor(c, x, 0)?;
             let x = rd32(c, this.wrapping_add(AUDIO_STREAM_ARRAY));
             let root = rd32(c, x);
-            gcall(c, SOUND_ARRAY_RELEASE, [root, 0])?;
+            crate::bankmanager_5::call_snd_bank_man_dtor(c, root, 0)?;
             let x = rd32(c, this.wrapping_add(AUDIO_STREAM_ARRAY));
             let root = rd32(c, x);
             let sub = rd32(c, root.wrapping_add(ROOT_SOUND_MANAGER_REF));
-            gcall(c, SOUND_MANAGER_REF_DTOR, [sub, 0])?;
+            crate::streamsys::call_sound_manager_ref_dtor(c, sub, 0)?;
         }
         if flags & 1 != 0 {
-            gcall(c, BUILTIN_DELETE, [this])?;
+            ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
         }
         Ok(())
     })
@@ -647,6 +620,78 @@ fn a_ssx_audio_system_base_dtor(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// StreamArray_dtor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_stream_array_dtor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002aa648;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_stream_array_dtor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, ssx3_ee_rt::cpu::sx(x1), 0, 0, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = stream_array_dtor(c, x0, ssx3_ee_rt::cpu::sx(x1));
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SSXAudioSystem_BaseDtor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ssx_audio_system_base_dtor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002ab478;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ssx_audio_system_base_dtor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, ssx3_ee_rt::cpu::sx(x1), 0, 0, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = ssx_audio_system_base_dtor(c, x0, ssx3_ee_rt::cpu::sx(x1));
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x002a_ac98,
@@ -731,7 +776,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use crate::driver_fakes::{self, LOCK, REQUEST_SHAPES, Row, Script, UNLOCK};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
@@ -872,7 +917,7 @@ mod tests {
         ($name:ident, $module:ident, $gen:ident, $ans:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let v = $ans(c);
                 c.g[V0][0] = sx(v);
@@ -909,7 +954,7 @@ mod tests {
     /// A float-returning callee: the answer bits are the next script word in `f0`.
     fn fake_002aa260_float(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_002aa260_float));
+            return fall_back(c);
         }
         c.f[0] = next_script(c);
         c.g[V0][0] = 0;
@@ -919,35 +964,31 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x002a_9df0, fake_002a9df0, prev_cell(fake_002a9df0));
-            hook(0x002a_9f30, fake_002a9f30, prev_cell(fake_002a9f30));
-            hook(0x002a_a150, fake_002aa150, prev_cell(fake_002aa150));
-            hook(0x002a_a188, fake_002aa188, prev_cell(fake_002aa188));
-            hook(0x002a_a1e8, fake_002aa1e8, prev_cell(fake_002aa1e8));
-            hook(0x002a_a240, fake_002aa240, prev_cell(fake_002aa240));
-            hook(
-                0x002a_a260,
-                fake_002aa260_float,
-                prev_cell(fake_002aa260_float),
-            );
-            hook(0x002a_a2b0, fake_002aa2b0, prev_cell(fake_002aa2b0));
-            hook(0x002a_a2e8, fake_002aa2e8, prev_cell(fake_002aa2e8));
-            hook(0x002a_a398, fake_002aa398, prev_cell(fake_002aa398));
-            hook(0x002a_a448, fake_002aa448, prev_cell(fake_002aa448));
-            hook(0x002a_a648, fake_002aa648, prev_cell(fake_002aa648));
-            hook(0x002a_6b50, fake_002a6b50, prev_cell(fake_002a6b50));
-            hook(0x002a_bb80, fake_002abb80, prev_cell(fake_002abb80));
-            hook(0x002a_be78, fake_002abe78, prev_cell(fake_002abe78));
-            hook(0x002a_bf60, fake_002abf60, prev_cell(fake_002abf60));
-            hook(0x002a_dee8, fake_002adee8, prev_cell(fake_002adee8));
-            hook(0x002b_0ae8, fake_002b0ae8, prev_cell(fake_002b0ae8));
-            hook(0x002b_3398, fake_002b3398, prev_cell(fake_002b3398));
-            hook(0x0028_bb10, fake_0028bb10, prev_cell(fake_0028bb10));
-            hook(0x0031_7e50, fake_00317e50, prev_cell(fake_00317e50));
-            hook(0x0031_7e98, fake_00317e98, prev_cell(fake_00317e98));
-            hook(0x003b_58a0, fake_003b58a0, prev_cell(fake_003b58a0));
-            hook(0x003b_58d8, fake_003b58d8, prev_cell(fake_003b58d8));
-            hook(0x003b_9d00, fake_003b9d00, prev_cell(fake_003b9d00));
+            hook(0x002a_9df0, fake_002a9df0);
+            hook(0x002a_9f30, fake_002a9f30);
+            hook(0x002a_a150, fake_002aa150);
+            hook(0x002a_a188, fake_002aa188);
+            hook(0x002a_a1e8, fake_002aa1e8);
+            hook(0x002a_a240, fake_002aa240);
+            hook(0x002a_a260, fake_002aa260_float);
+            hook(0x002a_a2b0, fake_002aa2b0);
+            hook(0x002a_a2e8, fake_002aa2e8);
+            hook(0x002a_a398, fake_002aa398);
+            hook(0x002a_a448, fake_002aa448);
+            hook(0x002a_a648, fake_002aa648);
+            hook(0x002a_6b50, fake_002a6b50);
+            hook(0x002a_bb80, fake_002abb80);
+            hook(0x002a_be78, fake_002abe78);
+            hook(0x002a_bf60, fake_002abf60);
+            hook(0x002a_dee8, fake_002adee8);
+            hook(0x002b_0ae8, fake_002b0ae8);
+            hook(0x002b_3398, fake_002b3398);
+            hook(0x0028_bb10, fake_0028bb10);
+            hook(0x0031_7e50, fake_00317e50);
+            hook(0x0031_7e98, fake_00317e98);
+            hook(0x003b_58a0, fake_003b58a0);
+            hook(0x003b_58d8, fake_003b58d8);
+            hook(0x003b_9d00, fake_003b9d00);
         });
         c.bus.write32(GATE, MAGIC);
     }

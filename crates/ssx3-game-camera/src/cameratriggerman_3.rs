@@ -25,7 +25,7 @@
 //! none.
 
 use crate::abi::{arg, arg64};
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{RA, V0};
@@ -38,9 +38,6 @@ type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
-
-/// `Math_SinCos(float* sin, float* cos, float angle)` (angle in `f12`).
-const MATH_SIN_COS: u32 = 0x0031_be50;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -160,7 +157,7 @@ fn rotate_axis(c: &mut Cpu, m: &mut [V4; 4], bound: u32, angle_off: u32, axis_ad
     let angle = rdf(c, bound + angle_off);
     c.f[12] = angle.0;
     let (sin, cos) = lend(c, 0x10, |c, at| -> R<(FpuF32, FpuF32)> {
-        gcall(c, MATH_SIN_COS, [at, at + 4])?;
+        ssx3_game_util::math_sincos::call_sin_cos(c, at, at + 4, c.f[12])?;
         Ok((rdf(c, at), rdf(c, at + 4)))
     })?;
     let axis = [
@@ -263,6 +260,78 @@ fn a_camera_line_bound_world_end(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// CameraLineBoundObj_GetWorldStart called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_camera_line_bound_world_start(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00170240;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_camera_line_bound_world_start)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [ssx3_ee_rt::cpu::sx(x0), x1 as u64, 0, 0, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = camera_line_bound_world_start(c, ssx3_ee_rt::cpu::sx(x0), x1);
+        done_u64(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// CameraLineBoundObj_GetWorldEnd called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_camera_line_bound_world_end(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x001707b0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_camera_line_bound_world_end)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [ssx3_ee_rt::cpu::sx(x0), x1 as u64, 0, 0, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = camera_line_bound_world_end(c, ssx3_ee_rt::cpu::sx(x0), x1);
+        done_u64(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0017_0240,
@@ -279,7 +348,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, put_vec};
     use ssx3_ee_rt::cpu::reg::{A0, A1};
     use ssx3_ee_rt::cpu::sx;
@@ -318,7 +387,7 @@ mod tests {
     /// angle in `f12`, and otherwise falls back to the real body.
     fn fake_math_sin_cos(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_math_sin_cos));
+            return fall_back(c);
         }
         let x = FpuF32(c.f[12]);
         let sin = x * FpuF32(0x3f00_0000);
@@ -331,7 +400,7 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x0031_be50, fake_math_sin_cos, prev_cell(fake_math_sin_cos));
+        hook(0x0031_be50, fake_math_sin_cos);
         c.bus.write32(GATE, MAGIC);
     }
 

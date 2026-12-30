@@ -40,26 +40,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const IS_REPLAY_PLAYING: u32 = 0x0028_8ae0;
-const FIND_RIDER: u32 = 0x0028_5d98;
-const FIND_VIEW_IN_RANGE: u32 = 0x0028_8b40;
-const GET_CHANNEL_GAIN_PTR: u32 = 0x0028_7968;
-const GET_RIDER_LISTENER_INDEX: u32 = 0x0028_8a20;
-const AUDIO_EVAL_CURVE5: u32 = 0x0029_0b58;
-const AUDIO_PLAY_PUSHED_SOUND: u32 = 0x0029_06b8;
-const GET_SURFACE_SOUND_TYPE: u32 = 0x0029_1710;
-const UPDATE_RIDER_AIR_STATE: u32 = 0x0029_4678;
-const CROWD_CHEER: u32 = 0x002a_73a8;
-const CROWD_STOP: u32 = 0x002a_7438;
-const BANK_MONITOR_STOP_HANDLE: u32 = 0x002a_d5f0;
-const SND_PLAY_PARAMS_SET_RADIUS_VANISH: u32 = 0x002a_9988;
-const SND_LOCK: u32 = 0x003b_58a0;
-const SND_HANDLE_IS_DONE: u32 = 0x003b_8ab8;
-const SND_UNLOCK: u32 = 0x003b_58d8;
-const MEMSET: u32 = 0x0041_6210;
-const CBE_GET_BE: u32 = 0x0014_dc80;
-const BE_GET_INTERFACE: u32 = 0x0014_dd58;
-
 // --- Guest data. -------------------------------------------------------------------------------
 
 /// The landing volume curve (five key/value doublewords, `.rodata` 0x482d30).
@@ -165,7 +145,7 @@ fn push_played_level(
     let slot = queue
         .wrapping_add(count.wrapping_shl(3))
         .wrapping_add(Q_SLOTS);
-    c.lend_at(&[slot], |c| gcall(c, MEMSET, [slot, 0, 8]))?;
+    c.lend_at(&[slot], |c| ssx3_game_libc::mem::call_memset(c, slot, 0, 8))?;
     // Default parameters (all zero except the 0x70 entry, 0x78 and 0x7c).
     table_set(c, monitor, |a| a.opts_ptr, 4, 0, 0);
     table_set(c, monitor, |a| a.opts_viewport, 4, 0, 0);
@@ -248,7 +228,7 @@ pub fn ssx_audio_system_play_landing_sound(
     rider: u32,
     speed: FpuF32,
 ) -> R<()> {
-    let _ = gcall(c, IS_REPLAY_PLAYING, [sys])?;
+    let _ = crate::audio_update::call_is_replay_playing(c)?;
     let mut view: u32 = u32::MAX;
     if c.g[V0][0] == 0 {
         let local = read_rider(c, rider, |x| x.is_human != 0 && x.is_local != 0);
@@ -260,10 +240,10 @@ pub fn ssx_audio_system_play_landing_sound(
     }
 
     // FindRider(sys, view) == rider?
-    let _ = gcall(c, FIND_RIDER, [sys, view])?;
+    let _ = crate::audio_update::call_find_rider(c, view)?;
     if c.g[V0][0] == sx(rider) {
         if speed.le(FpuF32::ZERO) {
-            let _ = gcall(c, CROWD_STOP, [sys, view])?;
+            let _ = crate::soundsys_7::call_crowd_audio_stop_anticipate(c, sys, view)?;
         } else {
             let size: u32 = if speed.lt(FpuF32(0x3e80_0000)) {
                 0
@@ -272,7 +252,7 @@ pub fn ssx_audio_system_play_landing_sound(
             } else {
                 2
             };
-            let _ = gcall(c, CROWD_CHEER, [sys, size, view])?;
+            let _ = crate::soundsys_7::call_crowd_audio_play_trick(c, sys, size, view)?;
         }
     }
 
@@ -297,8 +277,7 @@ pub fn ssx_audio_system_play_landing_sound(
         let target_pos = rd32(c, vt_pos.wrapping_add(VT_POSITION + 4));
         let _ = gcall(c, target_pos, [ctrl_obj.wrapping_add(delta_pos)])?;
         let pos = c.g[V0][0] as u32;
-        c.f[12] = 0x42c8_0000;
-        let _ = gcall(c, FIND_VIEW_IN_RANGE, [sys, pos])?;
+        let _ = crate::ssxaudio_3::call_ssx_audio_find_view_in_range(c, sys, pos, 0x42c8_0000)?;
         if (c.g[V0][0] as i64) < 0 {
             return Ok(());
         }
@@ -314,7 +293,7 @@ pub fn ssx_audio_system_play_landing_sound(
             let w = Addr(src).read_u64_unaligned(c);
             Addr(base.wrapping_add(8 * i)).write_u64_unaligned(c, w);
         }
-        let _ = gcall(c, AUDIO_EVAL_CURVE5, [base])?;
+        let _ = crate::soundsys::call_audio_eval_curve5(c, base, c.f[12])?;
         Ok(())
     })?;
     let mut vol = FpuF32(c.f[0]).to_i32() as i64;
@@ -325,25 +304,24 @@ pub fn ssx_audio_system_play_landing_sound(
         vol = 0;
     }
     let local = read_rider(c, rider, |x| x.is_human != 0 && x.is_local != 0);
-    let _ = gcall(c, GET_SURFACE_SOUND_TYPE, [sys, rider])?;
+    let _ = crate::soundsys::call_ssx_audio_get_surface_sound_type(c, sys, rider)?;
     let surface = c.g[V0][0] as u32;
     let add = if local { 1u32 } else { 5u32 };
     let sample = surface.wrapping_shl(3).wrapping_add(add);
     let volume = vol as u32;
 
     // Fade out the previous landing sound unless its channel is gone.
-    let _ = gcall(c, SND_LOCK, [])?;
+    let _ = ssx3_game_fe::audio_lock_support::call_lock_adapter(c)?;
     let handle = read_audio(c, sys, |a| a.char_land_handle as u32);
-    let _ = gcall(c, SND_HANDLE_IS_DONE, [handle])?;
+    let _ = ssx3_game_sys::snd_handles::call_is_handle_done(c, handle)?;
     let gone = c.g[V0][0] != 0;
-    let _ = gcall(c, SND_UNLOCK, [])?;
+    let _ = ssx3_game_fe::audio_lock_support::call_unlock_adapter(c)?;
     if !gone {
         let holder = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
         let root = vbase(c, holder);
         let queue = root.wrapping_add(MON_QUEUE);
         let handle2 = read_audio(c, sys, |a| a.char_land_handle as u32);
-        c.f[12] = 0;
-        let _ = gcall(c, BANK_MONITOR_STOP_HANDLE, [queue, handle2, 1])?;
+        let _ = crate::bank_lookup::call_bank_monitor_stop_handle(c, queue, handle2, 1, 0)?;
     }
 
     // Replay flag: human local rider in mode 2 outside replays.
@@ -353,11 +331,11 @@ pub fn ssx_audio_system_play_landing_sound(
     if !local {
         monitor = audio_vbase(c, sys, SsxAudio::BANK_SYS_VBASE);
     } else {
-        let _ = gcall(c, CBE_GET_BE, [])?;
-        let be = c.g[V0][0] as u32;
-        let _ = gcall(c, BE_GET_INTERFACE, [be, 0])?;
+        let _ = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+        let _be = c.g[V0][0] as u32;
+        let _ = ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
         if c.lb(GAME_MODE_BYTE) == 2 {
-            let _ = gcall(c, IS_REPLAY_PLAYING, [sys])?;
+            let _ = crate::audio_update::call_is_replay_playing(c)?;
             fp = c.g[V0][0] == 0;
             monitor = audio_vbase(c, sys, SsxAudio::BANK_SYS_VBASE);
         } else {
@@ -370,7 +348,7 @@ pub fn ssx_audio_system_play_landing_sound(
     // Finish the entry: store volume byte, gain, source, listener, replay flags, play.
     c.sb(record_ptr, volume_byte as u64);
     let holder = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
-    let _ = gcall(c, GET_CHANNEL_GAIN_PTR, [sys, 6, 0])?;
+    let _ = crate::audio_update::call_get_channel_gain_ptr(c, sys, 6, 0)?;
     let gain = c.g[V0][0] as u32;
     let root = vbase(c, holder);
     let count = bm(c, root, |a| a.opts_inst as u32);
@@ -381,13 +359,13 @@ pub fn ssx_audio_system_play_landing_sound(
     let holder = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
     let root = vbase(c, holder);
     let queue = root.wrapping_add(MON_QUEUE);
-    let _ = gcall(c, SND_PLAY_PARAMS_SET_RADIUS_VANISH, [queue])?;
+    let _ = crate::ps2soundman::call_snd_play_params_set_radius_vanish(c, queue, c.f[12], c.f[13])?;
     let holder = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
     let root = vbase(c, holder);
     let count = bm(c, root, |a| a.opts_inst as u32);
     set_position(c, root, count, rider.wrapping_add(RIDER_SOURCE));
     let holder = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
-    let _ = gcall(c, GET_RIDER_LISTENER_INDEX, [sys, rider])?;
+    let _ = crate::ssxaudio_3::call_ssx_audio_system_get_rider_listener_index(c, sys, rider)?;
     let listener = c.g[V0][0] as u32;
     let root = vbase(c, holder);
     let count = bm(c, root, |a| a.opts_inst as u32);
@@ -406,7 +384,7 @@ pub fn ssx_audio_system_play_landing_sound(
         let view = read_rider(c, rider, |x| x.view_index) as u32;
         wr32(c, table.wrapping_add(count.wrapping_shl(2)), view);
     }
-    let _ = gcall(c, AUDIO_PLAY_PUSHED_SOUND, [sys])?;
+    let _ = crate::soundsys_15::call_audio_play_pushed_sound(c, sys)?;
     let played = c.g[V0][0] as u32;
     with_audio(c, sys, |a| a.char_land_handle = played as i32);
     Ok(())
@@ -421,7 +399,7 @@ pub fn ssx_audio_system_play_landing_sound(
 /// rider; local players in mode 2 outside replays get the replay flag/listener) and
 /// play it, keeping the handle at `self + 0x5fbc`; then update the air state.
 pub fn ssxaudio_play_takeoff_sound(c: &mut Cpu, sys: u32, rider: u32) -> R<()> {
-    let _ = gcall(c, IS_REPLAY_PLAYING, [sys])?;
+    let _ = crate::audio_update::call_is_replay_playing(c)?;
     let mut view: u32 = u32::MAX;
     if c.g[V0][0] == 0 {
         let local = read_rider(c, rider, |x| x.is_human != 0 && x.is_local != 0);
@@ -432,7 +410,7 @@ pub fn ssxaudio_play_takeoff_sound(c: &mut Cpu, sys: u32, rider: u32) -> R<()> {
         view = 0;
     }
 
-    let _ = gcall(c, FIND_RIDER, [sys, view])?;
+    let _ = crate::audio_update::call_find_rider(c, view)?;
     let found = c.g[V0][0] == sx(rider);
     if found {
         // Volume: speed * 127, truncated, clamped 64..127.
@@ -447,34 +425,33 @@ pub fn ssxaudio_play_takeoff_sound(c: &mut Cpu, sys: u32, rider: u32) -> R<()> {
             v1 as u32
         };
         // Stop the previous takeoff sound unless its handle is gone.
-        let _ = gcall(c, SND_LOCK, [])?;
+        let _ = ssx3_game_fe::audio_lock_support::call_lock_adapter(c)?;
         let handle = read_audio(c, sys, |a| a.char_lift_handle as u32);
-        let _ = gcall(c, SND_HANDLE_IS_DONE, [handle])?;
+        let _ = ssx3_game_sys::snd_handles::call_is_handle_done(c, handle)?;
         let gone = c.g[V0][0] != 0;
-        let _ = gcall(c, SND_UNLOCK, [])?;
+        let _ = ssx3_game_fe::audio_lock_support::call_unlock_adapter(c)?;
         if !gone {
             let holder = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
             let root = vbase(c, holder);
             let queue = root.wrapping_add(MON_QUEUE);
             let handle2 = read_audio(c, sys, |a| a.char_lift_handle as u32);
-            c.f[12] = 0;
-            let _ = gcall(c, BANK_MONITOR_STOP_HANDLE, [queue, handle2, 1])?;
+            let _ = crate::bank_lookup::call_bank_monitor_stop_handle(c, queue, handle2, 1, 0)?;
         }
 
         // Replay flag: human local rider in mode 2 outside replays.
         let local = read_rider(c, rider, |x| x.is_human != 0 && x.is_local != 0);
         let mut fp = false;
         if local {
-            let _ = gcall(c, CBE_GET_BE, [])?;
-            let be = c.g[V0][0] as u32;
-            let _ = gcall(c, BE_GET_INTERFACE, [be, 0])?;
+            let _ = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+            let _be = c.g[V0][0] as u32;
+            let _ = ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
             if c.lb(GAME_MODE_BYTE) == 2 {
-                let _ = gcall(c, IS_REPLAY_PLAYING, [sys])?;
+                let _ = crate::audio_update::call_is_replay_playing(c)?;
                 fp = c.g[V0][0] == 0;
             }
         }
 
-        let _ = gcall(c, GET_SURFACE_SOUND_TYPE, [sys, rider])?;
+        let _ = crate::soundsys::call_ssx_audio_get_surface_sound_type(c, sys, rider)?;
         let surface = c.g[V0][0] as u32;
         let sample = surface.wrapping_shl(3).wrapping_add(2);
         let monitor = audio_vbase(c, sys, SsxAudio::BANK_SYS_VBASE);
@@ -483,7 +460,7 @@ pub fn ssxaudio_play_takeoff_sound(c: &mut Cpu, sys: u32, rider: u32) -> R<()> {
         // Finish the entry: store volume byte, gain, source, listener, replay flags, play.
         c.sb(record_ptr, volume_byte as u64);
         let holder = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
-        let _ = gcall(c, GET_CHANNEL_GAIN_PTR, [sys, 6, 0])?;
+        let _ = crate::audio_update::call_get_channel_gain_ptr(c, sys, 6, 0)?;
         let gain = c.g[V0][0] as u32;
         let root = vbase(c, holder);
         let count = bm(c, root, |a| a.opts_inst as u32);
@@ -494,7 +471,7 @@ pub fn ssxaudio_play_takeoff_sound(c: &mut Cpu, sys: u32, rider: u32) -> R<()> {
         let count = bm(c, root, |a| a.opts_inst as u32);
         set_position(c, root, count, rider.wrapping_add(RIDER_SOURCE));
         let holder = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
-        let _ = gcall(c, GET_RIDER_LISTENER_INDEX, [sys, rider])?;
+        let _ = crate::ssxaudio_3::call_ssx_audio_system_get_rider_listener_index(c, sys, rider)?;
         let listener = c.g[V0][0] as u32;
         let root = vbase(c, holder);
         let count = bm(c, root, |a| a.opts_inst as u32);
@@ -513,12 +490,12 @@ pub fn ssxaudio_play_takeoff_sound(c: &mut Cpu, sys: u32, rider: u32) -> R<()> {
             let view = read_rider(c, rider, |x| x.view_index) as u32;
             wr32(c, table.wrapping_add(count.wrapping_shl(2)), view);
         }
-        let _ = gcall(c, AUDIO_PLAY_PUSHED_SOUND, [sys])?;
+        let _ = crate::soundsys_15::call_audio_play_pushed_sound(c, sys)?;
         let played = c.g[V0][0] as u32;
         with_audio(c, sys, |a| a.char_lift_handle = played as i32);
     }
 
-    let _ = gcall(c, UPDATE_RIDER_AIR_STATE, [sys, rider])?;
+    let _ = crate::soundsys_9::call_ssx_audio_system_update_rider_air_state(c, sys, rider)?;
     Ok(())
 }
 
@@ -539,7 +516,7 @@ fn a_ssxaudio_play_takeoff_sound(c: &mut Cpu) {
 
 fn a_ssx_audio_system_play_landing_sound(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = ssx_audio_system_play_landing_sound(c, arg(c, 0), arg(c, 1), FpuF32(c.f[12]));
+    let r = ssx_audio_system_play_landing_sound(c, arg(c, 0), arg(c, 1), crate::abi::farg(c, 0));
     done_void(c, ra, r);
 }
 
@@ -568,7 +545,7 @@ mod tests {
     const RIDER_VIEW: u32 = 0x870;
     const RIDER_HUMAN: u32 = 0x874;
     const RIDER_LOCAL: u32 = 0x87c;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_game_base::vbase::VbPtr;
 
@@ -616,7 +593,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
@@ -705,25 +682,25 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0028_8ae0, fake_is_replay, prev_cell(fake_is_replay));
-            hook(0x0028_5d98, fake_find_rider, prev_cell(fake_find_rider));
-            hook(0x0028_8b40, fake_find_view, prev_cell(fake_find_view));
-            hook(0x0029_0b58, fake_curve, prev_cell(fake_curve));
-            hook(0x0029_1710, fake_surface, prev_cell(fake_surface));
-            hook(0x0028_7968, fake_gain, prev_cell(fake_gain));
-            hook(0x0028_8a20, fake_listener, prev_cell(fake_listener));
-            hook(0x0029_06b8, fake_play, prev_cell(fake_play));
-            hook(0x0029_4678, fake_update_air, prev_cell(fake_update_air));
-            hook(0x003b_58a0, fake_snd_lock, prev_cell(fake_snd_lock));
-            hook(0x003b_8ab8, fake_handle_done, prev_cell(fake_handle_done));
-            hook(0x003b_58d8, fake_snd_unlock, prev_cell(fake_snd_unlock));
-            hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
-            hook(0x0014_dc80, fake_get_be, prev_cell(fake_get_be));
-            hook(0x0014_dd58, fake_iface, prev_cell(fake_iface));
-            hook(0x002a_9988, fake_radius, prev_cell(fake_radius));
-            hook(0x002a_d5f0, fake_stop_handle, prev_cell(fake_stop_handle));
-            hook(0x002a_7438, fake_crowd_stop, prev_cell(fake_crowd_stop));
-            hook(0x002a_73a8, fake_crowd_cheer, prev_cell(fake_crowd_cheer));
+            hook(0x0028_8ae0, fake_is_replay);
+            hook(0x0028_5d98, fake_find_rider);
+            hook(0x0028_8b40, fake_find_view);
+            hook(0x0029_0b58, fake_curve);
+            hook(0x0029_1710, fake_surface);
+            hook(0x0028_7968, fake_gain);
+            hook(0x0028_8a20, fake_listener);
+            hook(0x0029_06b8, fake_play);
+            hook(0x0029_4678, fake_update_air);
+            hook(0x003b_58a0, fake_snd_lock);
+            hook(0x003b_8ab8, fake_handle_done);
+            hook(0x003b_58d8, fake_snd_unlock);
+            hook(0x0041_6210, fake_memset);
+            hook(0x0014_dc80, fake_get_be);
+            hook(0x0014_dd58, fake_iface);
+            hook(0x002a_9988, fake_radius);
+            hook(0x002a_d5f0, fake_stop_handle);
+            hook(0x002a_7438, fake_crowd_stop);
+            hook(0x002a_73a8, fake_crowd_cheer);
         });
         c.bus.write32(GATE, MAGIC);
     }

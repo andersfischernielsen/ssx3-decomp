@@ -919,7 +919,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -983,7 +983,7 @@ mod tests {
         ($name:ident, $tag:expr, $generated:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 fake_finish(c, $tag);
             }
@@ -1014,26 +1014,10 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x002c_a280,
-                fake_menu_sys_item_dtor,
-                prev_cell(fake_menu_sys_item_dtor),
-            );
-            hook(
-                0x002c_aa80,
-                fake_menu_sys_page_dtor,
-                prev_cell(fake_menu_sys_page_dtor),
-            );
-            hook(
-                0x002c_bf60,
-                fake_menu_sys_page_on_activate,
-                prev_cell(fake_menu_sys_page_on_activate),
-            );
-            hook(
-                0x002c_bfd0,
-                fake_menu_sys_page_on_deactivate,
-                prev_cell(fake_menu_sys_page_on_deactivate),
-            );
+            hook(0x002c_a280, fake_menu_sys_item_dtor);
+            hook(0x002c_aa80, fake_menu_sys_page_dtor);
+            hook(0x002c_bf60, fake_menu_sys_page_on_activate);
+            hook(0x002c_bfd0, fake_menu_sys_page_on_deactivate);
         });
         c.bus.write32(GATE, MAGIC);
     }

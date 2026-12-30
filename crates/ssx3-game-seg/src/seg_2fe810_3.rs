@@ -881,7 +881,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::vectors::{self, Digest};
     use crate::difftest::{DATA, Rng, SP, elf_image, fill, fresh};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
@@ -975,7 +975,7 @@ mod tests {
         ($name:ident, $gen:ident) => {
             fn $name(c: &mut Cpu) {
                 if !armed(c) {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 answer(c, 0);
             }
@@ -986,7 +986,7 @@ mod tests {
         ($name:ident, $gen:ident, $scr:expr) => {
             fn $name(c: &mut Cpu) {
                 if !armed(c) {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let v = script_next(c, $scr);
                 answer(c, v);
@@ -1016,7 +1016,7 @@ mod tests {
 
     fn fake_decode_picture(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(c, prev_cell(fake_decode_picture));
+            return fall_back(c);
         }
         let n = c.bus.read32(SCR_DECODE_PICTURE);
         let mpeg = c.g[A0][0] as u32;
@@ -1031,7 +1031,7 @@ mod tests {
 
     fn fake_dispatch_callback(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(c, prev_cell(fake_dispatch_callback));
+            return fall_back(c);
         }
         let ptr = c.g[A1][0] as u32;
         let w0 = c.bus.read32(ptr);
@@ -1043,7 +1043,7 @@ mod tests {
 
     fn fake_error(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(c, prev_cell(fake_error));
+            return fall_back(c);
         }
         let ptr = c.g[A1][0] as u32;
         let w = if ptr != 0 { c.bus.read32(ptr) } else { 0 };
@@ -1075,7 +1075,7 @@ mod tests {
 
     fn fake_sprintf(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(c, prev_cell(fake_sprintf));
+            return fall_back(c);
         }
         if c.bus.read32(CFG_REAL_SPRINTF) != 0 {
             return fakes::fold(c, real_sprintf);
@@ -1093,7 +1093,7 @@ mod tests {
 
     fn fake_dintr(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(c, prev_cell(fake_dintr));
+            return fall_back(c);
         }
         let v = c.bus.read64(CFG_DINTR);
         answer(c, v);
@@ -1102,61 +1102,29 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: Once = Once::new();
         ONCE.call_once(|| {
-            hook(0x0040_3470, fake_errorf, prev_cell(fake_errorf));
-            hook(0x0040_7520, fake_get_header, prev_cell(fake_get_header));
-            hook(
-                0x0040_3240,
-                fake_flush_pending,
-                prev_cell(fake_flush_pending),
-            );
-            hook(
-                0x0040_3098,
-                fake_decode_picture,
-                prev_cell(fake_decode_picture),
-            );
-            hook(0x0040_2f80, fake_decode_frame, prev_cell(fake_decode_frame));
-            hook(0x0040_30e0, fake_decode_field, prev_cell(fake_decode_field));
-            hook(0x0040_7f20, fake_setup_ref, prev_cell(fake_setup_ref));
-            hook(
-                0x0040_7dc0,
-                fake_decode_slices,
-                prev_cell(fake_decode_slices),
-            );
-            hook(
-                0x0040_7e90,
-                fake_output_picture,
-                prev_cell(fake_output_picture),
-            );
-            hook(
-                0x0040_2c80,
-                fake_callback_nodata,
-                prev_cell(fake_callback_nodata),
-            );
-            hook(
-                0x0040_2c30,
-                fake_dispatch_callback,
-                prev_cell(fake_dispatch_callback),
-            );
-            hook(0x0040_86c0, fake_output_frame, prev_cell(fake_output_frame));
-            hook(
-                0x0040_87d0,
-                fake_output_field_pair,
-                prev_cell(fake_output_field_pair),
-            );
-            hook(0x0040_34a8, fake_error, prev_cell(fake_error));
-            hook(0x0040_32b8, fake_output_last, prev_cell(fake_output_last));
-            hook(0x0040_5b48, fake_set_ipu, prev_cell(fake_set_ipu));
-            hook(0x0042_c078, fake_dintr, prev_cell(fake_dintr));
-            hook(0x0042_c0c0, fake_eintr, prev_cell(fake_eintr));
-            hook(0x0040_9638, fake_sce_ipu_sync, prev_cell(fake_sce_ipu_sync));
-            hook(0x0042_4020, fake_flush_cache, prev_cell(fake_flush_cache));
-            hook(0x0042_5c60, fake_sce_printf, prev_cell(fake_sce_printf));
-            hook(
-                0x0040_3460,
-                fake_default_error_print,
-                prev_cell(fake_default_error_print),
-            );
-            hook(0x0041_7828, fake_sprintf, prev_cell(fake_sprintf));
+            hook(0x0040_3470, fake_errorf);
+            hook(0x0040_7520, fake_get_header);
+            hook(0x0040_3240, fake_flush_pending);
+            hook(0x0040_3098, fake_decode_picture);
+            hook(0x0040_2f80, fake_decode_frame);
+            hook(0x0040_30e0, fake_decode_field);
+            hook(0x0040_7f20, fake_setup_ref);
+            hook(0x0040_7dc0, fake_decode_slices);
+            hook(0x0040_7e90, fake_output_picture);
+            hook(0x0040_2c80, fake_callback_nodata);
+            hook(0x0040_2c30, fake_dispatch_callback);
+            hook(0x0040_86c0, fake_output_frame);
+            hook(0x0040_87d0, fake_output_field_pair);
+            hook(0x0040_34a8, fake_error);
+            hook(0x0040_32b8, fake_output_last);
+            hook(0x0040_5b48, fake_set_ipu);
+            hook(0x0042_c078, fake_dintr);
+            hook(0x0042_c0c0, fake_eintr);
+            hook(0x0040_9638, fake_sce_ipu_sync);
+            hook(0x0042_4020, fake_flush_cache);
+            hook(0x0042_5c60, fake_sce_printf);
+            hook(0x0040_3460, fake_default_error_print);
+            hook(0x0041_7828, fake_sprintf);
         });
         c.bus.write32(GATE, MAGIC);
     }

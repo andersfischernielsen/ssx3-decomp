@@ -1512,7 +1512,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1609,7 +1609,7 @@ mod tests {
         ($fake:ident, $target:expr, $generated:path) => {
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($fake));
+                    return fall_back(c);
                 }
                 if matches!($target, BASE_CTOR_2 | BASE_SAVE) {
                     assert!(c.live_object::<DynamicParticleModifier>(F + 0x10).is_none());
@@ -1742,7 +1742,7 @@ mod tests {
     /// journals the call (the installed typed owner always writes every row).
     fn fake_node_matrix(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_node_matrix));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -1758,90 +1758,30 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0034_5798, fake_base_ctor, prev_cell(fake_base_ctor));
-            hook(0x0034_5828, fake_base_dtor, prev_cell(fake_base_dtor));
-            hook(0x0034_5760, fake_unlink, prev_cell(fake_unlink));
-            hook(0x0034_5890, fake_base_save, prev_cell(fake_base_save));
-            hook(0x0034_57c8, fake_base_ctor_2, prev_cell(fake_base_ctor_2));
-            hook(
-                0x0034_5ef8,
-                fake_transform_points,
-                prev_cell(fake_transform_points),
-            );
-            hook(0x0037_0018, fake_emitter_ctor, prev_cell(fake_emitter_ctor));
-            hook(
-                0x0037_05e0,
-                fake_emitter_setup,
-                prev_cell(fake_emitter_setup),
-            );
-            hook(
-                0x0037_0af8,
-                fake_emitter_save_af8,
-                prev_cell(fake_emitter_save_af8),
-            );
-            hook(
-                0x0037_1318,
-                fake_emitter_read_1318,
-                prev_cell(fake_emitter_read_1318),
-            );
-            hook(
-                0x0037_0788,
-                fake_emitter_update_0788,
-                prev_cell(fake_emitter_update_0788),
-            );
-            hook(
-                0x0037_10d0,
-                fake_emitter_update_10d0,
-                prev_cell(fake_emitter_update_10d0),
-            );
-            hook(
-                0x0037_08c0,
-                fake_emitter_submit_08c0,
-                prev_cell(fake_emitter_submit_08c0),
-            );
-            hook(
-                0x0037_0758,
-                fake_emitter_dtor_0758,
-                prev_cell(fake_emitter_dtor_0758),
-            );
-            hook(
-                0x0037_0c08,
-                fake_emitter_dtor_0c08,
-                prev_cell(fake_emitter_dtor_0c08),
-            );
-            hook(
-                0x0037_0aa8,
-                fake_emitter_save_0aa8,
-                prev_cell(fake_emitter_save_0aa8),
-            );
-            hook(
-                0x0037_0b60,
-                fake_dynamic_emitter_ctor,
-                prev_cell(fake_dynamic_emitter_ctor),
-            );
-            hook(
-                0x0037_0dc8,
-                fake_dynamic_emitter_setup,
-                prev_cell(fake_dynamic_emitter_setup),
-            );
-            hook(
-                0x0037_12b8,
-                fake_dynamic_emitter_save,
-                prev_cell(fake_dynamic_emitter_save),
-            );
-            hook(
-                0x0037_1380,
-                fake_dynamic_emitter_render,
-                prev_cell(fake_dynamic_emitter_render),
-            );
-            hook(0x0031_7d20, fake_alloc_named, prev_cell(fake_alloc_named));
-            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
-            hook(
-                0x002d_1d10,
-                fake_halo_draw_quad,
-                prev_cell(fake_halo_draw_quad),
-            );
-            hook(0x0034_fed8, fake_node_matrix, prev_cell(fake_node_matrix));
+            hook(0x0034_5798, fake_base_ctor);
+            hook(0x0034_5828, fake_base_dtor);
+            hook(0x0034_5760, fake_unlink);
+            hook(0x0034_5890, fake_base_save);
+            hook(0x0034_57c8, fake_base_ctor_2);
+            hook(0x0034_5ef8, fake_transform_points);
+            hook(0x0037_0018, fake_emitter_ctor);
+            hook(0x0037_05e0, fake_emitter_setup);
+            hook(0x0037_0af8, fake_emitter_save_af8);
+            hook(0x0037_1318, fake_emitter_read_1318);
+            hook(0x0037_0788, fake_emitter_update_0788);
+            hook(0x0037_10d0, fake_emitter_update_10d0);
+            hook(0x0037_08c0, fake_emitter_submit_08c0);
+            hook(0x0037_0758, fake_emitter_dtor_0758);
+            hook(0x0037_0c08, fake_emitter_dtor_0c08);
+            hook(0x0037_0aa8, fake_emitter_save_0aa8);
+            hook(0x0037_0b60, fake_dynamic_emitter_ctor);
+            hook(0x0037_0dc8, fake_dynamic_emitter_setup);
+            hook(0x0037_12b8, fake_dynamic_emitter_save);
+            hook(0x0037_1380, fake_dynamic_emitter_render);
+            hook(0x0031_7d20, fake_alloc_named);
+            hook(0x0031_7e50, fake_delete);
+            hook(0x002d_1d10, fake_halo_draw_quad);
+            hook(0x0034_fed8, fake_node_matrix);
         });
         c.bus.write32(GATE, MAGIC);
     }

@@ -23,8 +23,14 @@
 //! it, stale argument registers for callees that ignore them, and the `v0` of the
 //! `UpdateViewMatrices` unwind path (left as the unwound callee left it). Kernel services: none.
 
+#[cfg(test)]
+const EA_MEM_FREE: u32 = 0x0031_7e98;
+#[cfg(test)]
+const LINE_STRIP_CLOSE: u32 = 0x0038_4dc0;
+#[cfg(test)]
+const LINE_STRIP_ADD_VERTEX: u32 = 0x0038_4fd0;
 use crate::abi::{arg, arg64, ret, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -36,9 +42,6 @@ type Mat4 = [V4; 4];
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const LINE_STRIP_CLOSE: u32 = 0x0038_4dc0;
-const LINE_STRIP_ADD_VERTEX: u32 = 0x0038_4fd0;
-const EA_MEM_FREE: u32 = 0x0031_7e98;
 const UPDATE_VIEW_MATRICES: u32 = 0x0037_d968;
 
 // --- Guest layouts and constants. --------------------------------------------------------------
@@ -122,7 +125,7 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
 
 fn free_if(c: &mut Cpu, p: u64) -> R<()> {
     if p != 0 {
-        let _ = gcall(c, EA_MEM_FREE, [p as u32])?;
+        let _ = ssx3_game_mem::delete::call_ea_mem_free_a(c, p as u32)?;
     }
     Ok(())
 }
@@ -201,14 +204,14 @@ pub fn line_strip_begin(c: &mut Cpu, ctx: u32, v: u32, pos: u32) -> R<()> {
         c.sw(ctx.wrapping_add(CTX_PACKET_START), p as u64);
         c.sw(ctx.wrapping_add(CTX_P), p.wrapping_add(0x20) as u64);
     } else if rd32(c, ctx.wrapping_add(CTX_STRIP_TAGS)) != 0 {
-        let _ = gcall(c, LINE_STRIP_CLOSE, [ctx])?;
+        let _ = crate::particle_4::call_line_strip_close(c, ctx)?;
     }
     let tags = rd32(c, ctx.wrapping_add(CTX_P));
     c.sw(ctx.wrapping_add(CTX_COUNT), 0);
     let next = tags.wrapping_add(0x30);
     c.sw(ctx.wrapping_add(CTX_P), next as u64);
     c.sw(ctx.wrapping_add(CTX_STRIP_TAGS), tags as u64);
-    let _ = gcall(c, LINE_STRIP_ADD_VERTEX, [ctx, v, pos])?;
+    let _ = crate::particle_5::call_line_strip_add_vertex(c, ctx, v, pos)?;
     Ok(())
 }
 
@@ -569,7 +572,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1};
     use ssx3_ee_rt::cpu::sx;
@@ -635,7 +638,7 @@ mod tests {
 
     fn fake_line_close(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_line_close));
+            return fall_back(c);
         }
         let ctx = c.g[A0][0] as u32;
         let ra = c.g[RA][0] as u32;
@@ -652,7 +655,7 @@ mod tests {
 
     fn fake_line_add_vertex(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_line_add_vertex));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, LINE_STRIP_ADD_VERTEX, ra);
@@ -664,7 +667,7 @@ mod tests {
 
     fn fake_mem_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mem_free));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         let n = c.bus.read32(BZ_COUNT);
@@ -677,7 +680,7 @@ mod tests {
 
     fn fake_update_view_matrices(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_update_view_matrices));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, UPDATE_VIEW_MATRICES, ra);
@@ -689,18 +692,10 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0038_4dc0, fake_line_close, prev_cell(fake_line_close));
-            hook(
-                0x0038_4fd0,
-                fake_line_add_vertex,
-                prev_cell(fake_line_add_vertex),
-            );
-            hook(0x0031_7e98, fake_mem_free, prev_cell(fake_mem_free));
-            hook(
-                0x0037_d968,
-                fake_update_view_matrices,
-                prev_cell(fake_update_view_matrices),
-            );
+            hook(0x0038_4dc0, fake_line_close);
+            hook(0x0038_4fd0, fake_line_add_vertex);
+            hook(0x0031_7e98, fake_mem_free);
+            hook(0x0037_d968, fake_update_view_matrices);
         });
     }
 

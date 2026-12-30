@@ -30,7 +30,7 @@
 
 use crate::abi::{arg, arg64, farg, ret};
 use crate::avalanche_3::{sample_history_value, words_quad};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall, gvcall};
+use crate::call::{JOB_RA, Unwound, call_ptr, gvcall};
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
@@ -48,20 +48,17 @@ const OPERATOR_NEW_NAMED: u32 = 0x0031_7d70;
 const OPERATOR_NEW_TAG: u32 = 0x0031_7e30;
 const EA_MEM_FREE: u32 = 0x0031_7e98;
 const FILESYS_WRITESYNC: u32 = 0x003d_ec80;
-const AVALANCHE_APPLY_HISTORY: u32 = 0x002d_a028;
-const AVALANCHE_BUILD_ACTIVE_ARRAY: u32 = 0x002d_7e60;
+#[cfg(test)]
 const AVALANCHE_COMPUTE_FADE: u32 = 0x002d_7c00;
-const AVALANCHE_FREE_HISTORIES: u32 = 0x002d_9a80;
-const AVALANCHE_BAKE_GROUP: u32 = 0x002d_9660;
-const AVALANCHE_EXPORT_HISTORY_FILES: u32 = 0x002d_8258;
-const AVALANCHE_LOAD_HISTORY_FILE: u32 = 0x002d_87d0;
-const DYNAMIC_COLOUR_EMITTER_RESET: u32 = 0x0037_1600;
+#[cfg(test)]
 const DYNAMIC_EMITTER_SETUP: u32 = 0x0037_0dc8;
+#[cfg(test)]
 const WEATHER_COLOUR_R: u32 = 0x002e_e7c8;
+#[cfg(test)]
 const WEATHER_COLOUR_G: u32 = 0x002e_e810;
+#[cfg(test)]
 const WEATHER_COLOUR_B: u32 = 0x002e_e858;
-const AVALANCHE_STOP: u32 = 0x002d_81b0;
-const AVALANCHE_RELEASE_INSTANCE: u32 = 0x002d_7dd8;
+#[cfg(test)]
 const DYNAMIC_EMITTER_SPAWN_AT: u32 = 0x0037_17c0;
 const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
 const SSX_AUDIO_AVALANCHE: u32 = 0x0029_def0;
@@ -497,15 +494,15 @@ pub fn avalanche_set_node_emitter(c: &mut Cpu, id: u64, params: u32) {
 /// `gp+0x9c0` list through `Avalanche_BakeGroup` (`+0x8` next links, re-read after each call),
 /// then export and reload the history files.
 pub fn avalanche_bake_all(c: &mut Cpu) -> R<()> {
-    let _ = gcall(c, AVALANCHE_FREE_HISTORIES, [0u32; 0])?;
+    let _ = crate::avalanche::call_avalanche_free_histories(c)?;
     let gp = c.g[GP][0] as u32;
     let mut group = rd32(c, gp.wrapping_add(GP_AVALANCHE_LIST));
     while group != 0 {
-        let _ = gcall(c, AVALANCHE_BAKE_GROUP, [group])?;
+        let _ = crate::avalanche::call_avalanche_bake_group(c, group)?;
         group = rd32(c, group.wrapping_add(GROUP_NEXT));
     }
-    let _ = gcall(c, AVALANCHE_EXPORT_HISTORY_FILES, [0u32; 0])?;
-    let _ = gcall(c, AVALANCHE_LOAD_HISTORY_FILE, [0u32; 0])?;
+    let _ = crate::avalanche_5::call_avalanche_export_history_files(c)?;
+    let _ = crate::avalanche_5::call_avalanche_load_history_file(c)?;
     Ok(())
 }
 
@@ -536,20 +533,23 @@ fn avalanche_start_init_node(c: &mut Cpu, slot: u32, avnode: u32, act: u32) -> R
     );
     copy_matrix(c, IDENTITY_MATRIX, act.wrapping_add(ACTIVE_ROTATION));
     c.bus.write128(act.wrapping_add(ACTIVE_COLOUR), WHITE_QUAD);
-    c.f[12] = 0;
-    let _ = gcall(c, AVALANCHE_COMPUTE_FADE, [act])?;
+    let _ = crate::avalanche::call_avalanche_compute_instance_fade(c, act, 0)?;
     let has_emitter = c.lbu(avnode.wrapping_add(NODE_HAS_EMITTER)) != 0;
     let emitter = act.wrapping_add(ACTIVE_EMITTER);
     if has_emitter {
-        let _ = gcall(c, DYNAMIC_COLOUR_EMITTER_RESET, [emitter])?;
-        c.f[12] = 0x4000_0000;
-        let _ = gcall(c, DYNAMIC_EMITTER_SETUP, [emitter, avnode])?;
+        let _ = ssx3_game_render::particle::call_memitter_reset_particles(c, emitter)?;
+        let _ = ssx3_game_render::particle_11::call_dynamic_emitter_setup(
+            c,
+            emitter,
+            avnode,
+            0x4000_0000,
+        )?;
         with_colour_emitter(c, emitter, |k| k.is_avalanche = 1);
-        let _ = gcall(c, WEATHER_COLOUR_R, [0u32])?;
+        let _ = crate::view_colours::call_weather68(c, 0u32)?;
         let r = c.f[0];
-        let _ = gcall(c, WEATHER_COLOUR_G, [0u32])?;
+        let _ = crate::view_colours::call_weather70(c, 0u32)?;
         let g = c.f[0];
-        let _ = gcall(c, WEATHER_COLOUR_B, [0u32])?;
+        let _ = crate::view_colours::call_weather78(c, 0u32)?;
         let b = c.f[0];
         // The old body stored the three lanes as one u128, so the fourth lane is zero bits.
         let colour = [f32::from_bits(r), f32::from_bits(g), f32::from_bits(b), 0.0];
@@ -569,7 +569,7 @@ fn avalanche_start_init_node(c: &mut Cpu, slot: u32, avnode: u32, act: u32) -> R
 /// manager's active-avalanche counter and return the slot index (old magic-multiply quotient,
 /// sign-extended in `v0`).
 pub fn avalanche_start(c: &mut Cpu, id: u64) -> R<u64> {
-    let _ = gcall(c, AVALANCHE_APPLY_HISTORY, [0u32; 0])?;
+    let _ = crate::avalanche_2::call_avalanche_apply_history_data(c)?;
     let gp = c.g[GP][0] as u32;
     let mut av = rd32(c, gp.wrapping_add(GP_AVALANCHE_LIST));
     loop {
@@ -668,7 +668,7 @@ fn avalanche_start_in_slot(c: &mut Cpu, slot: u32, av: u32) -> R<u64> {
             }
         }
     }
-    let _ = gcall(c, AVALANCHE_BUILD_ACTIVE_ARRAY, [slot])?;
+    let _ = crate::avalanche::call_avalanche_build_active_node_array(c, slot)?;
     let audio = call_full(c, AUDIO_GET_INSTANCE, [0u64; 8])?;
     call_full(c, SSX_AUDIO_AVALANCHE, [audio, 1, 0, 0, 0, 0, 0, 0])?;
     let gp = c.g[GP][0] as u32;
@@ -887,7 +887,7 @@ pub fn avalanche_update_instance(c: &mut Cpu, node: u32, t: FpuF32) -> R<u32> {
         if c.lhu(data.wrapping_add(DATA_TYPE)) as u16 == DATA_TYPE_KEEP_ALIVE {
             return Ok(1);
         }
-        let _ = gcall(c, AVALANCHE_RELEASE_INSTANCE, [node, 0])?;
+        let _ = crate::avalanche::call_avalanche_release_instance(c, node, 0)?;
         return Ok(0);
     }
     c.bus
@@ -915,16 +915,14 @@ pub fn avalanche_update_instance(c: &mut Cpu, node: u32, t: FpuF32) -> R<u32> {
     let before_end = scaled.lt(rdf(c, data.wrapping_add(DATA_LENGTH)));
     let gp = c.g[GP][0] as u32;
     c.f[12] = rd32(c, gp.wrapping_sub(GP_EMITTER_UPDATE_DT));
-    let _ = gcall(
+    let _ = ssx3_game_render::particle::call_dynamic_emitter_spawn_at(
         c,
-        DYNAMIC_EMITTER_SPAWN_AT,
-        [
-            node.wrapping_add(ACTIVE_EMITTER),
-            node.wrapping_add(ACTIVE_POSITION),
-            T4VECT_ZERO,
-            node.wrapping_add(ACTIVE_COLOUR),
-            before_end as u32,
-        ],
+        node.wrapping_add(ACTIVE_EMITTER),
+        node.wrapping_add(ACTIVE_POSITION),
+        T4VECT_ZERO,
+        node.wrapping_add(ACTIVE_COLOUR),
+        before_end as u32,
+        c.f[12],
     )?;
     Ok(1)
 }
@@ -941,7 +939,7 @@ pub fn avalanche_load_state(c: &mut Cpu, stream: u32) -> R<()> {
     for i in 0..16u32 {
         let slot = AVALANCHE_SLOTS.wrapping_add(i * AVALANCHE_SLOT_SIZE);
         if rd32(c, slot) != 0 {
-            let _ = gcall(c, AVALANCHE_STOP, [slot])?;
+            let _ = crate::avalanche_5::call_avalanche_stop(c, slot)?;
         }
     }
     // The stream's `Read(buf, 0x80)` fills a lent stack buffer (a virtual slot is a real
@@ -977,8 +975,7 @@ pub fn avalanche_load_state(c: &mut Cpu, stream: u32) -> R<()> {
             if c.lbu(data.wrapping_add(NODE_HAS_EMITTER)) != 0 {
                 c.sw(act.wrapping_add(ACTIVE_UPDATE_EMITTERS), 1);
             }
-            c.f[12] = time_bits;
-            let _ = gcall(c, AVALANCHE_COMPUTE_FADE, [act])?;
+            let _ = crate::avalanche::call_avalanche_compute_instance_fade(c, act, time_bits)?;
             let _ = sample_history_value(c, sx(act), time)?;
             act = rd32(c, act.wrapping_add(ACTIVE_NEXT));
         }
@@ -1080,6 +1077,39 @@ fn a_avalanche_load_state(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// Avalanche_GetProximityInfo called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_avalanche_get_proximity_info(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002da1c0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_avalanche_get_proximity_info)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let out = avalanche_get_proximity_info(c, x0, x1);
+        c.g[V0][0] = sx(out);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x002d_a1c0,
@@ -1109,7 +1139,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::avalanche_3::{GP_PATCH_COLOUR_SCALE2, GP_UPDATE_TIME_STEP, T4VECT_ORIGIN};
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1146,7 +1176,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     let ra = c.g[RA][0] as u32;
                     fakes::fake(c, $addr, ra);
@@ -1177,7 +1207,7 @@ mod tests {
     /// from `READ_SRC` into the lent buffer in `a1`, then logs the call.
     fn fake_00317e50(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_00317e50));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         let buf = c.g[A1][0] as u32;
@@ -1190,7 +1220,7 @@ mod tests {
 
     fn fake_00317d70(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_00317d70));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, OPERATOR_NEW_NAMED, ra);
@@ -1201,7 +1231,7 @@ mod tests {
 
     fn fake_00317e30(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_00317e30));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         let size = c.g[A0][0] as u32;
@@ -1218,7 +1248,7 @@ mod tests {
 
     fn fake_002ee7c8(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_002ee7c8));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, WEATHER_COLOUR_R, ra);
@@ -1227,7 +1257,7 @@ mod tests {
 
     fn fake_002ee810(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_002ee810));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, WEATHER_COLOUR_G, ra);
@@ -1236,7 +1266,7 @@ mod tests {
 
     fn fake_002ee858(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_002ee858));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, WEATHER_COLOUR_B, ra);
@@ -1245,7 +1275,7 @@ mod tests {
 
     fn fake_0028b180(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_0028b180));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, AUDIO_GET_INSTANCE, ra);
@@ -1255,28 +1285,28 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x002d_9a80, fake_002d9a80, prev_cell(fake_002d9a80));
-            hook(0x002d_9660, fake_002d9660, prev_cell(fake_002d9660));
-            hook(0x002d_8258, fake_002d8258, prev_cell(fake_002d8258));
-            hook(0x002d_87d0, fake_002d87d0, prev_cell(fake_002d87d0));
-            hook(0x002d_a028, fake_002da028, prev_cell(fake_002da028));
-            hook(0x002d_7e60, fake_002d7e60, prev_cell(fake_002d7e60));
-            hook(0x002d_7c00, fake_002d7c00, prev_cell(fake_002d7c00));
-            hook(0x0037_1600, fake_00371600, prev_cell(fake_00371600));
-            hook(0x0037_0dc8, fake_00370dc8, prev_cell(fake_00370dc8));
-            hook(0x0029_def0, fake_0029def0, prev_cell(fake_0029def0));
-            hook(0x003d_ec80, fake_003dec80, prev_cell(fake_003dec80));
-            hook(0x0031_7e98, fake_00317e98, prev_cell(fake_00317e98));
-            hook(0x0031_7d70, fake_00317d70, prev_cell(fake_00317d70));
-            hook(0x0031_7e30, fake_00317e30, prev_cell(fake_00317e30));
-            hook(0x002e_e7c8, fake_002ee7c8, prev_cell(fake_002ee7c8));
-            hook(0x002e_e810, fake_002ee810, prev_cell(fake_002ee810));
-            hook(0x002e_e858, fake_002ee858, prev_cell(fake_002ee858));
-            hook(0x0028_b180, fake_0028b180, prev_cell(fake_0028b180));
-            hook(0x0037_17c0, fake_003717c0, prev_cell(fake_003717c0));
-            hook(0x002d_81b0, fake_002d81b0, prev_cell(fake_002d81b0));
-            hook(0x002d_7dd8, fake_002d7dd8, prev_cell(fake_002d7dd8));
-            hook(0x0031_7e50, fake_00317e50, prev_cell(fake_00317e50));
+            hook(0x002d_9a80, fake_002d9a80);
+            hook(0x002d_9660, fake_002d9660);
+            hook(0x002d_8258, fake_002d8258);
+            hook(0x002d_87d0, fake_002d87d0);
+            hook(0x002d_a028, fake_002da028);
+            hook(0x002d_7e60, fake_002d7e60);
+            hook(0x002d_7c00, fake_002d7c00);
+            hook(0x0037_1600, fake_00371600);
+            hook(0x0037_0dc8, fake_00370dc8);
+            hook(0x0029_def0, fake_0029def0);
+            hook(0x003d_ec80, fake_003dec80);
+            hook(0x0031_7e98, fake_00317e98);
+            hook(0x0031_7d70, fake_00317d70);
+            hook(0x0031_7e30, fake_00317e30);
+            hook(0x002e_e7c8, fake_002ee7c8);
+            hook(0x002e_e810, fake_002ee810);
+            hook(0x002e_e858, fake_002ee858);
+            hook(0x0028_b180, fake_0028b180);
+            hook(0x0037_17c0, fake_003717c0);
+            hook(0x002d_81b0, fake_002d81b0);
+            hook(0x002d_7dd8, fake_002d7dd8);
+            hook(0x0031_7e50, fake_00317e50);
         });
         c.bus.write32(GATE, MAGIC);
     }

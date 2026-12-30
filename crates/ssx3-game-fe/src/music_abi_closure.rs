@@ -266,12 +266,67 @@ fn volume_adapter(c: &mut Cpu) {
     let return_address = c.g[RA][0];
     let audio = abi::arg64(c, 0);
     let channel = abi::arg64(c, 1);
-    let volume = FpuF32(c.f[12]);
+    let volume = abi::farg(c, 0);
     let config = (c.g[GP][0] as u32).wrapping_add(VOLUME_CONFIG_GP);
     if set_channel_volume(c, audio, channel, volume, config).is_ok() {
         c.g[RA][0] = return_address;
         abi::ret(c);
     }
+}
+
+/// SSXAudioSystem_SetChannelVolume called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_volume_adapter(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    f0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00287700;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(volume_adapter)
+    {
+        c.f[12] = f0;
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter_f(
+        AT,
+        [
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+        [f0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.f[12] = f0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let return_address = c.g[RA][0];
+        let audio = ssx3_ee_rt::cpu::sx(x0);
+        let channel = ssx3_ee_rt::cpu::sx(x1);
+        let volume = ssx3_game_base::ps2f::FpuF32(f0);
+        let config = (c.g[GP][0] as u32).wrapping_add(VOLUME_CONFIG_GP);
+        if set_channel_volume(c, audio, channel, volume, config).is_ok() {
+            c.g[RA][0] = return_address;
+            abi::ret(c);
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
 }
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
@@ -289,7 +344,6 @@ mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
-    use std::sync::atomic::AtomicUsize;
 
     const GATE: u32 = DATA + 0x3f07c;
     const MAGIC: u32 = 0x6e12_0014;
@@ -352,11 +406,9 @@ mod tests {
         arguments
     }
 
-    static PREV_POST_EVENT: AtomicUsize = AtomicUsize::new(0);
-
     fn fake_post_event(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_POST_EVENT);
+            return fakes::fall_back(c);
         }
         let arguments = record(c, POST_EVENT, true);
         if c.bus.read32(FLAGS) != 0 {
@@ -369,11 +421,9 @@ mod tests {
         }
     }
 
-    static PREV_MUSIC_UPDATE: AtomicUsize = AtomicUsize::new(0);
-
     fn fake_music_update(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_MUSIC_UPDATE);
+            return fakes::fall_back(c);
         }
         let arguments = record(c, MUSIC_UPDATE, true);
         assert_eq!(arguments[0], sx(AUDIO + AUDIO_PLAYER));
@@ -398,11 +448,9 @@ mod tests {
         }
     }
 
-    static PREV_MASTER_VOLUME: AtomicUsize = AtomicUsize::new(0);
-
     fn fake_master_volume(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_MASTER_VOLUME);
+            return fakes::fall_back(c);
         }
         // Installed native snd::set_master_volume takes only the integer
         // volume. Its incoming float and extended integer lanes are unused.
@@ -421,9 +469,9 @@ mod tests {
         c.bus.write32(OUTCOME, 0);
         c.bus.write64(RESULT, 0);
         c.bus.write32(UNWIND_PC, 0);
-        fakes::hook(0x002b_3b88, fake_post_event, &PREV_POST_EVENT);
-        fakes::hook(0x002b_4388, fake_music_update, &PREV_MUSIC_UPDATE);
-        fakes::hook(0x003b_8160, fake_master_volume, &PREV_MASTER_VOLUME);
+        fakes::hook(0x002b_3b88, fake_post_event);
+        fakes::hook(0x002b_4388, fake_music_update);
+        fakes::hook(0x003b_8160, fake_master_volume);
         // The real MusicPlayer table (0x4838f8) holds POST_EVENT in this slot; the
         // fixtures point the player at their own TABLE instead.
         c.g[A0][0] = wide(seed, PLAYER);

@@ -68,6 +68,7 @@ const HEX_LOW: u32 = 0x0049_60c0;
 const STRUCTURE_PLAIN: u32 = 0x0049_64c0;
 const DEFAULT_KEY: u32 = 0x004a_4a88;
 const DATE_FORMAT: u32 = 0x0049_6a40;
+#[cfg(test)]
 const DS_TIMEINSECS: u32 = 0x003e_f088;
 const STRING_FRAME: u32 = 0xa40;
 const DATE_FRAME: u32 = 0x1b0;
@@ -335,7 +336,7 @@ impl TagRecord {
         use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
         let mut seconds = seconds as u32;
         if seconds == 0 {
-            seconds = crate::call::gcall(c, DS_TIMEINSECS, [])?;
+            seconds = crate::lobbyutil_2::call_ds_timeinsecs(c)?;
         }
         let tm = crate::tags_4::seconds_to_calendar(c, seconds);
         let mut field = self.prefix(c, name);
@@ -730,6 +731,102 @@ fn a_tag_field_merge(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// TagFieldSetString called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_tag_field_set_string(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003ec180;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_tag_field_set_string)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            ssx3_ee_rt::cpu::sx(x2),
+            ssx3_ee_rt::cpu::sx(x3),
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let mut record = TagRecord::guest(ssx3_ee_rt::cpu::sx(x0), ssx3_ee_rt::cpu::sx(x1));
+        let result = record.set_string(c, ssx3_ee_rt::cpu::sx(x2), ssx3_ee_rt::cpu::sx(x3));
+        done_u64(c, ra, result);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// TagFieldSetDate called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_tag_field_set_date(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003ec7e0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_tag_field_set_date)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            ssx3_ee_rt::cpu::sx(x2),
+            ssx3_ee_rt::cpu::sx(x3),
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let mut record = TagRecord::guest(ssx3_ee_rt::cpu::sx(x0), ssx3_ee_rt::cpu::sx(x1));
+        let result = record.set_date(c, ssx3_ee_rt::cpu::sx(x2), ssx3_ee_rt::cpu::sx(x3));
+        done_u64(c, ra, result);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x003e_c0f8, a_tag_field_set_token, "TagFieldSetToken"),
     (0x003e_c180, a_tag_field_set_string, "TagFieldSetString"),
@@ -760,7 +857,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::sx;
 
@@ -816,7 +913,7 @@ mod tests {
 
     fn fake_tag_field_find(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_tag_field_find));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -832,7 +929,7 @@ mod tests {
 
     fn fake_tag_field_set_raw(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_tag_field_set_raw));
+            return fall_back(c);
         }
         let n = next_count(c, C_RAW_CNT);
         let slot = n % 16;
@@ -853,7 +950,7 @@ mod tests {
 
     fn fake_ds_timetosecs(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ds_timetosecs));
+            return fall_back(c);
         }
         let p = c.g[A0][0] as u32;
         let mut tm = [0u64; 9];
@@ -871,7 +968,7 @@ mod tests {
 
     fn fake_tag_field_set_date(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_tag_field_set_date));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -889,26 +986,10 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x003e_b6d8,
-                fake_tag_field_find,
-                prev_cell(fake_tag_field_find),
-            );
-            hook(
-                0x003e_b1e0,
-                fake_tag_field_set_raw,
-                prev_cell(fake_tag_field_set_raw),
-            );
-            hook(
-                0x003e_b090,
-                fake_ds_timetosecs,
-                prev_cell(fake_ds_timetosecs),
-            );
-            hook(
-                0x003e_c7e0,
-                fake_tag_field_set_date,
-                prev_cell(fake_tag_field_set_date),
-            );
+            hook(0x003e_b6d8, fake_tag_field_find);
+            hook(0x003e_b1e0, fake_tag_field_set_raw);
+            hook(0x003e_b090, fake_ds_timetosecs);
+            hook(0x003e_c7e0, fake_tag_field_set_date);
         });
         c.bus.write32(GATE, MAGIC);
     }
@@ -1284,28 +1365,28 @@ mod tests {
 
     fn writer_raw(c: &mut Cpu) {
         if c.bus.read32(GATE) != WRITER_MAGIC {
-            return fall_back(c, prev_cell(writer_raw));
+            return fall_back(c);
         }
         writer_call(c);
     }
 
     fn writer_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != WRITER_MAGIC {
-            return fall_back(c, prev_cell(writer_delete));
+            return fall_back(c);
         }
         writer_call(c);
     }
 
     fn writer_clock(c: &mut Cpu) {
         if c.bus.read32(GATE) != WRITER_MAGIC {
-            return fall_back(c, prev_cell(writer_clock));
+            return fall_back(c);
         }
         writer_call(c);
     }
 
     fn writer_sprintf(c: &mut Cpu) {
         if c.bus.read32(GATE) != WRITER_MAGIC {
-            return fall_back(c, prev_cell(writer_sprintf));
+            return fall_back(c);
         }
         let (dest, fmt, sp) = (arg(c, 0), arg(c, 1), c.g[SP][0] as u32);
         let slots = [A2, A3, T0, T1, T2, T3].map(|r| c.g[r][0]);
@@ -1332,10 +1413,10 @@ mod tests {
             c.vu0().write_ctrl(reg, rng.next_u32());
         }
         crate::difftest::elf_image(c);
-        hook(0x003e_b1e0, writer_raw, prev_cell(writer_raw));
-        hook(0x003e_b918, writer_delete, prev_cell(writer_delete));
-        hook(0x003e_f088, writer_clock, prev_cell(writer_clock));
-        hook(0x0041_7828, writer_sprintf, prev_cell(writer_sprintf));
+        hook(0x003e_b1e0, writer_raw);
+        hook(0x003e_b918, writer_delete);
+        hook(0x003e_f088, writer_clock);
+        hook(0x0041_7828, writer_sprintf);
         c.bus.write32(GATE, WRITER_MAGIC);
         c.bus.write32(MODE, seed % 4);
         c.hooks.event = writer_event;

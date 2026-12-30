@@ -753,7 +753,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -840,7 +840,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
@@ -850,9 +850,7 @@ mod tests {
                 $(
                     hook(
                         ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
-                        $name,
-                        prev_cell($name),
-                    );
+                        $name);
                 )*
                 c.bus.write32(GATE, MAGIC);
             }
@@ -1412,7 +1410,7 @@ mod reply_tests {
 mod name_tests {
     use super::*;
     use crate::difftest::DATA;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
 
     /// This module's own gate word and magic.
@@ -1426,7 +1424,7 @@ mod name_tests {
 
     fn fake_get_at(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_at));
+            return fall_back(c);
         }
         let n = c.bus.read32(ENTRY + 0x40);
         let answer = c.bus.read32(ENTRY + 0x44);
@@ -1462,7 +1460,7 @@ mod name_tests {
                 c.pc = 0x0025_f1e0;
                 fakes::machine(c, seed, 0x5e21_0f1e_0000, 0);
                 c.hooks.miss = fakes::fake_call;
-                hook(0x003e_e560, fake_get_at, prev_cell(fake_get_at));
+                hook(0x003e_e560, fake_get_at);
                 c.bus.write32(GATE, MAGIC);
                 c.bus.write32(LOBBY, if seed % 10 == 0 { 0 } else { 1 });
                 c.bus.write32(LOBBY + L_ROOM_LIST, 0x1234_5678);

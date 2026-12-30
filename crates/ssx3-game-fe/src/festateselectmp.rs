@@ -182,7 +182,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::DATA;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
 
     const GATE: u32 = DATA + 0x3f010;
@@ -211,7 +211,7 @@ mod tests {
         ($name:ident, $old:path, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name));
+                    return fall_back($c);
                 }
                 $body
             }
@@ -345,17 +345,13 @@ mod tests {
     );
 
     fn arm(c: &mut Cpu) {
-        hook(0x0031_7670, fake_hash, prev_cell(fake_hash));
-        hook(0x0039_7cc0, fake_add_screen, prev_cell(fake_add_screen));
-        hook(0x0039_c870, fake_play_frame, prev_cell(fake_play_frame));
-        hook(0x001a_0830, fake_create_state, prev_cell(fake_create_state));
-        hook(0x001a_16c0, fake_back_state, prev_cell(fake_back_state));
-        hook(0x0039_f400, fake_switch_state, prev_cell(fake_switch_state));
-        hook(
-            0x0039_e2a0,
-            fake_ui_state_ctor,
-            prev_cell(fake_ui_state_ctor),
-        );
+        hook(0x0031_7670, fake_hash);
+        hook(0x0039_7cc0, fake_add_screen);
+        hook(0x0039_c870, fake_play_frame);
+        hook(0x001a_0830, fake_create_state);
+        hook(0x001a_16c0, fake_back_state);
+        hook(0x0039_f400, fake_switch_state);
+        hook(0x0039_e2a0, fake_ui_state_ctor);
         c.bus.write32(GATE, MAGIC);
         c.bus.write32(COUNT, 0);
     }

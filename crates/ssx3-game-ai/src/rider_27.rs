@@ -36,15 +36,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `void cReplay_removeCache(void* replay, cReplayCache* cache)` (`Player_FreeReplayCache`).
-const REPLAY_REMOVE_CACHE: u32 = 0x0027_00d8;
-/// `cRider::~cRider(cRider*, int)` (`Rider_dtor`).
-const RIDER_DTOR: u32 = 0x0011_b978;
-/// `__builtin_delete(void*)`.
-const BUILTIN_DELETE: u32 = 0x0031_7e50;
-/// `RiderWipeoutState_dtor(void* this, int)`.
-const WIPEOUT_STATE_DTOR: u32 = 0x0013_6ad0;
-
 /// The member destructors called right after stage 1, in order: (function, offset of the member
 /// from `this`); each is called as `dtor(this + offset, 0)`.
 const MEMBER_DTORS: [(u32, u32); 11] = [
@@ -251,7 +242,7 @@ pub fn player_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
         let stage = rd32(c, world.wrapping_add(WORLD_STAGE));
         let replay = c.read_object::<GameModule, _>(stage, |g| g.replay);
         let cache = read_player_fields(c, this.wrapping_add(OWN_FIELDS), |p| p.replay_cache);
-        gcall(c, REPLAY_REMOVE_CACHE, [replay, cache])?;
+        ssx3_game_replay::replaycache::call_player_free_replay_cache(c, replay, cache)?;
 
         // Stage 1, then the member destructors.
         c.sw(this.wrapping_add(P_VTABLE), sx(P_VTABLE_1));
@@ -279,10 +270,10 @@ pub fn player_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
             let member = this.wrapping_add(s.base);
             build_copies(c, member, at_of(s), s.k, s.va, s.vb, da, db);
             if i == WIPEOUT_AFTER {
-                gcall(
+                crate::ai_16::call_rider_wipeout_state_dtor(
                     c,
-                    WIPEOUT_STATE_DTOR,
-                    [this.wrapping_add(WIPEOUT_MEMBER), 0],
+                    this.wrapping_add(WIPEOUT_MEMBER),
+                    0,
                 )?;
             }
             if let Some(n) = STAGES.get(i + 1) {
@@ -292,10 +283,10 @@ pub fn player_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
 
         if flags & 2 != 0 {
             let vb = vbase(c, vb_at);
-            gcall(c, RIDER_DTOR, [vb, 0])?;
+            crate::rider_25::call_rider_dtor(c, vb, 0)?;
         }
         if flags & 1 != 0 {
-            gcall(c, BUILTIN_DELETE, [this])?;
+            ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
         }
         Ok(())
     })
@@ -311,12 +302,48 @@ fn a_player_dtor(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// Player_dtor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_player_dtor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00125eb8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_player_dtor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let res = player_dtor(c, x0, x1);
+        if res.is_ok() {
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0012_5eb8, a_player_dtor, "Player_dtor")];
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, SP as TEST_SP, elf_image, hold_live};
     use ssx3_game_base::race::rider_owner::PlayerFields;
 
@@ -379,7 +406,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     let v: u32 = $body;
                     $c.g[V0][0] = sx(v);
@@ -388,7 +415,7 @@ mod tests {
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

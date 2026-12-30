@@ -1,7 +1,7 @@
 //! The callees of the game link, the pinger, the connection and the lobby's helpers, for
 //! [`crate::row_fakes`].
 
-use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+use crate::difftest::fakes::{self, fall_back, hook};
 use crate::row_fakes::{self, Look, active, answer, callees, heap, stand_in};
 use Look::*;
 use ssx3_ee_rt::Cpu;
@@ -72,7 +72,7 @@ callees! {
 /// `DirtyRpc_Call`: it copies the record and the input before it returns or writes an answer.
 fn fake_send(c: &mut Cpu) {
     if !active("net") {
-        return fall_back(c, prev_cell(fake_send));
+        return fall_back(c);
     }
     let size = c.g[T1][0];
     let input = if (size as i64) < 0 {
@@ -87,7 +87,7 @@ fn fake_send(c: &mut Cpu) {
 /// The allocations of a big sort. It writes up to 8 bytes past its list of runs.
 fn sort_alloc(c: &mut Cpu) {
     if !active("net") {
-        return fall_back(c, prev_cell(sort_alloc));
+        return fall_back(c);
     }
     c.g[A0][0] += 8;
     let body: GuestFn = |c| assert!(heap(c));
@@ -96,7 +96,7 @@ fn sort_alloc(c: &mut Cpu) {
 
 fn sort_free(c: &mut Cpu) {
     if !active("net") {
-        return fall_back(c, prev_cell(sort_free));
+        return fall_back(c);
     }
     stand_in(c, |c| c.pc = c.g[RA][0] as u32, true);
 }
@@ -106,11 +106,11 @@ fn arm_all() {
     arm();
     ONCE.call_once(|| {
         let slot = 0x003f_4c68;
-        hook(slot, fake_send, prev_cell(fake_send));
+        hook(slot, fake_send);
         let slot = 0x0025_91e8;
-        hook(slot, sort_alloc, prev_cell(sort_alloc));
+        hook(slot, sort_alloc);
         let slot = 0x0025_9210;
-        hook(slot, sort_free, prev_cell(sort_free));
+        hook(slot, sort_free);
     });
 }
 

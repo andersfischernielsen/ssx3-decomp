@@ -582,7 +582,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -675,7 +675,7 @@ mod tests {
         ($name:ident, $addr:expr, $gen:path;) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $addr, ra);
@@ -722,7 +722,7 @@ mod tests {
     /// `cMemMan_alloc` fake: returns distinct fixture buffers, one per call.
     fn fake_mem_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mem_alloc));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, MEM_MAN_ALLOC, ra);
@@ -734,7 +734,7 @@ mod tests {
     /// Emitter constructor fake: returns its argument.
     fn fake_emitter_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_emitter_ctor));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         let ra = c.g[RA][0] as u32;
@@ -745,7 +745,7 @@ mod tests {
     /// Board-spark-emitter constructor fake: returns its argument.
     fn fake_board_spark_emitter_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_board_spark_emitter_ctor));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         let ra = c.g[RA][0] as u32;
@@ -756,7 +756,7 @@ mod tests {
     /// `func_0036CBF8` fake: logs the call and journals `f14` (not part of the oracle log).
     fn fake_gfx_set_flags(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_gfx_set_flags));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, GFX_SET_FLAGS, ra);
@@ -767,7 +767,7 @@ mod tests {
     /// and dropped from the comparison. It clears the argument registers as the fake does.
     fn fake_gfx_set_scale(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_gfx_set_scale));
+            return fall_back(c);
         }
         let d = c.g[A0][0] as u32;
         let v = [c.f[12], c.f[13], c.f[14]].map(f32::from_bits);
@@ -779,7 +779,7 @@ mod tests {
     /// `func_0036CE28` fake: the setter's effect (`curve_b` on f12/f13), logged and dropped.
     fn fake_gfx_set_fade(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_gfx_set_fade));
+            return fall_back(c);
         }
         let d = c.g[A0][0] as u32;
         let v = [c.f[12], c.f[13]].map(f32::from_bits);
@@ -791,7 +791,7 @@ mod tests {
     /// `func_0036D3D8` fake: the setter's effect (`set_desc_time` on f12), logged and dropped.
     fn fake_gfx_set_alpha(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_gfx_set_alpha));
+            return fall_back(c);
         }
         let d = c.g[A0][0] as u32;
         let t = f32::from_bits(c.f[12]);
@@ -803,36 +803,20 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0011_b698, fake_rider_ctor, prev_cell(fake_rider_ctor));
-            hook(0x0031_7d70, fake_mem_alloc, prev_cell(fake_mem_alloc));
-            hook(0x0037_14b8, fake_emitter_ctor, prev_cell(fake_emitter_ctor));
-            hook(
-                0x002f_7a68,
-                fake_board_spark_emitter_ctor,
-                prev_cell(fake_board_spark_emitter_ctor),
-            );
-            hook(0x0036_ccb8, fake_gfx_config, prev_cell(fake_gfx_config));
-            hook(
-                0x0036_cbf8,
-                fake_gfx_set_flags,
-                prev_cell(fake_gfx_set_flags),
-            );
-            hook(
-                0x0036_ce00,
-                fake_gfx_set_scale,
-                prev_cell(fake_gfx_set_scale),
-            );
-            hook(0x0036_ce28, fake_gfx_set_fade, prev_cell(fake_gfx_set_fade));
-            hook(0x0036_d008, fake_gfx_setup, prev_cell(fake_gfx_setup));
-            hook(
-                0x0036_d3d8,
-                fake_gfx_set_alpha,
-                prev_cell(fake_gfx_set_alpha),
-            );
-            hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
-            hook(0x002d_aa78, fake_reset, prev_cell(fake_reset));
-            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
-            hook(0x0011_b978, fake_rider_dtor, prev_cell(fake_rider_dtor));
+            hook(0x0011_b698, fake_rider_ctor);
+            hook(0x0031_7d70, fake_mem_alloc);
+            hook(0x0037_14b8, fake_emitter_ctor);
+            hook(0x002f_7a68, fake_board_spark_emitter_ctor);
+            hook(0x0036_ccb8, fake_gfx_config);
+            hook(0x0036_cbf8, fake_gfx_set_flags);
+            hook(0x0036_ce00, fake_gfx_set_scale);
+            hook(0x0036_ce28, fake_gfx_set_fade);
+            hook(0x0036_d008, fake_gfx_setup);
+            hook(0x0036_d3d8, fake_gfx_set_alpha);
+            hook(0x0041_6210, fake_memset);
+            hook(0x002d_aa78, fake_reset);
+            hook(0x0031_7e50, fake_delete);
+            hook(0x0011_b978, fake_rider_dtor);
         });
         c.bus.write32(GATE, MAGIC);
     }

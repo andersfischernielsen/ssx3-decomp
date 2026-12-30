@@ -24,7 +24,7 @@
 //! and stale argument registers of callees that ignore them. Kernel services: none.
 
 use crate::abi::arg;
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -40,9 +40,6 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions called by address. --------------------------------------------------------
 
-/// `AnimDataBase_SampleChannel(db, out, anim, channel, first, max)` (`0x0031_1318`,
-/// `cAdfDataSource_getFramePartData`).
-const SAMPLE_CHANNEL: u32 = 0x0031_1318;
 /// `EA_MemSet` (`0x003e_6448`) and `EA_MemCopy` (`0x003e_6574`), folded natively; the boundary
 /// fixture maps their old call records out.
 #[cfg(test)]
@@ -749,11 +746,7 @@ fn blend_body(
                                         let remap = rd_i32(c, layer.wrapping_add(L_REMAP));
                                         if remap != 0 {
                                             let bp = bank_of(c, banks, layer);
-                                            let _ = gcall(
-                                                c,
-                                                SAMPLE_CHANNEL,
-                                                [bp, remap_buf, layer, k, 0, cnt as u32],
-                                            )?;
+                                            let _ = ssx3_game_animation::animmodel::call_sample_channel(c, bp, remap_buf, layer, k, 0, cnt as u32)?;
                                             if cnt > 0 {
                                                 let mut j = 0u32;
                                                 while j < cnt as u32 {
@@ -778,11 +771,7 @@ fn blend_body(
                                             }
                                         } else {
                                             let bp = bank_of(c, banks, layer);
-                                            let _ = gcall(
-                                                c,
-                                                SAMPLE_CHANNEL,
-                                                [bp, dst, layer, k, 0, cnt as u32],
-                                            )?;
+                                            let _ = ssx3_game_animation::animmodel::call_sample_channel(c, bp, dst, layer, k, 0, cnt as u32)?;
                                         }
                                         if w_one {
                                             if morph_idx < 0 || (morph_idx as usize) >= MAX_MORPHS {
@@ -813,11 +802,10 @@ fn blend_body(
                                     // Bone channels.
                                     if pv.num_bones > 0 {
                                         let bp = bank_of(c, banks, layer);
-                                        let _ = gcall(
-                                            c,
-                                            SAMPLE_CHANNEL,
-                                            [bp, data_buf, layer, k, 0, 0x80],
-                                        )?;
+                                        let _ =
+                                            ssx3_game_animation::animmodel::call_sample_channel(
+                                                c, bp, data_buf, layer, k, 0, 0x80,
+                                            )?;
                                     }
                                     let first_bone = pv.first_bone;
                                     let mut info_ptr = pv.bone_names;
@@ -1149,7 +1137,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, SP};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T1, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1301,7 +1289,7 @@ mod tests {
     /// channel and lane.
     fn fake_sample(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_sample));
+            return fall_back(c);
         }
         let out = c.g[A1][0] as u32;
         let layer = c.g[A2][0] as u32;
@@ -1331,7 +1319,7 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0031_1318, fake_sample, prev_cell(fake_sample));
+            hook(0x0031_1318, fake_sample);
         });
         c.bus.write32(GATE, MAGIC);
     }

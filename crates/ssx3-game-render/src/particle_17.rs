@@ -1112,7 +1112,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, FAKE, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::sx;
@@ -1146,30 +1146,30 @@ mod tests {
 
     // --- Gated fakes. -------------------------------------------------------------------------
 
-    fn gate_off(c: &mut Cpu, prev: &std::sync::atomic::AtomicUsize) -> bool {
+    fn gate_off(c: &mut Cpu) -> bool {
         if c.bus.read32(GATE) != MAGIC {
-            fall_back(c, prev);
+            fall_back(c);
             return true;
         }
         false
     }
 
     fn fake_memset(c: &mut Cpu) {
-        if gate_off(c, prev_cell(fake_memset)) {
+        if gate_off(c) {
             return;
         }
         c.pc = c.g[RA][0] as u32;
     }
 
     fn fake_defer(c: &mut Cpu) {
-        if gate_off(c, prev_cell(fake_defer)) {
+        if gate_off(c) {
             return;
         }
         c.pc = c.g[RA][0] as u32;
     }
 
     fn fake_set_display_regs(c: &mut Cpu) {
-        if gate_off(c, prev_cell(fake_set_display_regs)) {
+        if gate_off(c) {
             return;
         }
         c.pc = c.g[RA][0] as u32;
@@ -1179,7 +1179,7 @@ mod tests {
     const SHADOW_JOURNAL: u32 = F + 0x200;
 
     fn fake_emit_shadow(c: &mut Cpu) {
-        if gate_off(c, prev_cell(fake_emit_shadow)) {
+        if gate_off(c) {
             return;
         }
         let n = c.bus.read32(SHADOW_COUNT);
@@ -1197,7 +1197,7 @@ mod tests {
     const LIGHT_RESULTS: u32 = F + 0x400;
 
     fn fake_light_hook(c: &mut Cpu) {
-        if gate_off(c, prev_cell(fake_light_hook)) {
+        if gate_off(c) {
             return;
         }
         let n = c.bus.read32(LIGHT_COUNT);
@@ -1211,7 +1211,7 @@ mod tests {
     const DMA_JOURNAL: u32 = F + 0x30000;
 
     fn fake_dma_send(c: &mut Cpu) {
-        if gate_off(c, prev_cell(fake_dma_send)) {
+        if gate_off(c) {
             return;
         }
         for i in 0..0x300u32 {
@@ -1224,16 +1224,12 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x003e_6448, fake_memset, prev_cell(fake_memset));
-            hook(0x0036_45b8, fake_defer, prev_cell(fake_defer));
-            hook(
-                0x0038_2af0,
-                fake_set_display_regs,
-                prev_cell(fake_set_display_regs),
-            );
-            hook(0x0038_7ec0, fake_emit_shadow, prev_cell(fake_emit_shadow));
-            hook(0x0039_3008, fake_light_hook, prev_cell(fake_light_hook));
-            hook(0x0037_1f98, fake_dma_send, prev_cell(fake_dma_send));
+            hook(0x003e_6448, fake_memset);
+            hook(0x0036_45b8, fake_defer);
+            hook(0x0038_2af0, fake_set_display_regs);
+            hook(0x0038_7ec0, fake_emit_shadow);
+            hook(0x0039_3008, fake_light_hook);
+            hook(0x0037_1f98, fake_dma_send);
         });
     }
 

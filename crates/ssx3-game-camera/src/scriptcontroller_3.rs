@@ -49,17 +49,6 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `ScriptCameraAlgo_ctor(algo)`: the script camera base constructor.
-const SCRIPT_CAMERA_ALGO_CTOR: u32 = 0x0016_9418;
-/// `CameraWobble_Init(wobble)`.
-const CAMERA_WOBBLE_INIT: u32 = 0x0015_fff0;
-/// `CameraWobble_Phase(wobble)` (result in `f0`).
-const CAMERA_WOBBLE_PHASE: u32 = 0x0016_03f0;
-/// `operator delete(void* ptr)`.
-const BUILTIN_DELETE: u32 = 0x0031_7e50;
-/// `ScriptCameraAlgo::GetScriptObj(algo)`.
-const SCRIPT_CAMERA_ALGO_GET_SCRIPT_OBJ: u32 = 0x0016_94b0;
-
 // --- Guest data. -------------------------------------------------------------------------------
 
 /// The identity matrix and the three world axes, in `.bss` at boot.
@@ -221,7 +210,7 @@ fn script_camera_get_view(c: &mut Cpu, out: u32, cam: u32, wobble: u32) -> R<u32
     let position = rdq(c, cam + CAM_POSITION);
     let moved = vadd(position, offset);
     m[3] = vecmat(&m, moved);
-    gcall(c, CAMERA_WOBBLE_PHASE, [wobble])?;
+    crate::camera_shake::call_wobble_angle(c, wobble)?;
     let phase = FpuF32(c.f[0]);
     let pitch = rdf(c, cam + CAM_ANGLE_PITCH) + phase;
     c.f[12] = pitch.0;
@@ -264,9 +253,9 @@ pub fn subject_script_camera_get_view(c: &mut Cpu, out: u32, cam: u32) -> R<u32>
 /// sub-object at `this + 0x70`, then set kind 0x59, copy the default state quad to `this + 0x30`
 /// and clear the three script angles. Returns `this`.
 pub fn algorithmic_script_camera_algo_ctor(c: &mut Cpu, this: u32) -> R<u32> {
-    gcall(c, SCRIPT_CAMERA_ALGO_CTOR, [this])?;
+    crate::scriptcontroller::call_script_camera_algo_ctor(c, this)?;
     wr32(c, this + ALGO_VTABLE, ALGORITHMIC_VTABLE);
-    gcall(c, CAMERA_WOBBLE_INIT, [this.wrapping_add(CAM_WOBBLE)])?;
+    crate::camera::call_camera_wobble_init(c, this.wrapping_add(CAM_WOBBLE))?;
     let state = c.bus.read128(DEFAULT_STATE_QUAD);
     wr32(c, this + ALGO_KIND, ALGORITHMIC_KIND);
     c.bus.write128(this.wrapping_add(ALGO_STATE), state);
@@ -300,7 +289,7 @@ pub fn algorithmic_script_camera_get_view(c: &mut Cpu, out: u32, cam: u32) -> R<
 /// object with `operator delete` when `flags & 1`.
 pub fn camera_trigger_list_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     if flags & 1 != 0 {
-        gcall(c, BUILTIN_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -352,7 +341,7 @@ pub fn script_cam_controller_update(c: &mut Cpu, this: u32) -> R<()> {
     let three = FpuF32(0x4040_0000);
     loop {
         let algo = rd32(c, node.wrapping_add(NODE_ALGO));
-        let script_obj = gcall(c, SCRIPT_CAMERA_ALGO_GET_SCRIPT_OBJ, [algo])?;
+        let script_obj = crate::camera_fields::call_get_script_object(c, algo)?;
         let t = FpuF32::from_f32(read_script_obj_camera(c, script_obj, |o| o.weight));
         let sq = t * t;
         let raw = sq * three - (sq + sq) * t;
@@ -476,7 +465,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::script_engine::ScriptObjCamera;
@@ -608,7 +597,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
@@ -665,47 +654,15 @@ mod tests {
     /// Hook the fakes into the override slots (once per process) and open the gate for this
     /// machine.
     fn arm(c: &mut Cpu) {
-        hook(
-            0x0016_9418,
-            fake_script_camera_algo_ctor,
-            prev_cell(fake_script_camera_algo_ctor),
-        );
-        hook(
-            0x0015_fff0,
-            fake_camera_wobble_init,
-            prev_cell(fake_camera_wobble_init),
-        );
-        hook(
-            0x0016_0228,
-            fake_camera_wobble_get_offset,
-            prev_cell(fake_camera_wobble_get_offset),
-        );
-        hook(
-            0x0016_03f0,
-            fake_camera_wobble_phase,
-            prev_cell(fake_camera_wobble_phase),
-        );
-        hook(0x0031_be50, fake_math_sin_cos, prev_cell(fake_math_sin_cos));
-        hook(
-            0x0031_b748,
-            fake_mat4_to_pos_quat,
-            prev_cell(fake_mat4_to_pos_quat),
-        );
-        hook(
-            0x0031_7e50,
-            fake_builtin_delete,
-            prev_cell(fake_builtin_delete),
-        );
-        hook(
-            0x0016_ad98,
-            fake_algorithmic_reset_impl,
-            prev_cell(fake_algorithmic_reset_impl),
-        );
-        hook(
-            0x0016_b180,
-            fake_algorithmic_update_impl,
-            prev_cell(fake_algorithmic_update_impl),
-        );
+        hook(0x0016_9418, fake_script_camera_algo_ctor);
+        hook(0x0015_fff0, fake_camera_wobble_init);
+        hook(0x0016_0228, fake_camera_wobble_get_offset);
+        hook(0x0016_03f0, fake_camera_wobble_phase);
+        hook(0x0031_be50, fake_math_sin_cos);
+        hook(0x0031_b748, fake_mat4_to_pos_quat);
+        hook(0x0031_7e50, fake_builtin_delete);
+        hook(0x0016_ad98, fake_algorithmic_reset_impl);
+        hook(0x0016_b180, fake_algorithmic_update_impl);
         c.bus.write32(GATE, MAGIC);
     }
 

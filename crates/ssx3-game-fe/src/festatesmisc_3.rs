@@ -1871,7 +1871,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name));
+                        return fakes::fall_back(c);
                     }
                     fake(c, $target);
                 }
@@ -1879,8 +1879,7 @@ mod tests {
 
             fn install_fakes() {
                 $(fakes::hook(
-                    ssx3_game_base::ports::named(stringify!(ee::$module::$slot)), $name, fakes::prev_cell($name),
-                );)*
+                    ssx3_game_base::ports::named(stringify!(ee::$module::$slot)), $name);)*
             }
         };
     }
@@ -2637,7 +2636,6 @@ mod n35_pages {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
-    use std::sync::atomic::AtomicUsize;
 
     const SPRINTF: u32 = 0x0041_7828;
     const FREE_TEXT: u32 = 0x003a_0b38;
@@ -2747,15 +2745,15 @@ mod n35_pages {
                     return fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
                 }
                 // A static label is hashed on both sides. Use the installed hash.
-                return fakes::fall_back(c, &P_HASH);
+                return fakes::fall_back(c);
             }
             // The typed side calls Hide/Show by address too (constant names): both sides run the
             // installed ports, which replay has as well.
             HIDE_OBJECT => {
-                return fakes::fall_back(c, &P_HIDE);
+                return fakes::fall_back(c);
             }
             SHOW_OBJECT => {
-                return fakes::fall_back(c, &P_SHOW);
+                return fakes::fall_back(c);
             }
             // Only the old pages call these (the typed side owns them as values).
             SET_STRING | BUILD_NAME | MEM_SET => return run_generated(c, target),
@@ -2822,16 +2820,15 @@ mod n35_pages {
     macro_rules! gated {
         ($(($name:ident, $previous:ident, $slot:path, $generated:path, $target:expr)),* $(,)?) => {
             $(
-                static $previous: AtomicUsize = AtomicUsize::new(0);
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, &$previous);
+                        return fakes::fall_back(c);
                     }
                     fake(c, $target);
                 }
             )*
             fn install() {
-                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $name, &$previous);)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $name);)*
             }
         };
     }

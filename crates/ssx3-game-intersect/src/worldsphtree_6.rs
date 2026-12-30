@@ -1064,7 +1064,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, LiveQuads, Rng, elf_image, fill, hold_live, put_vec};
 
     const SEEDS: u32 = 300;
@@ -1268,11 +1268,11 @@ mod tests {
     /// The `applyDrag` method of a boost caller: scripted, or (when a child runs for real) a real
     /// consumer of the vector state the child left: its port (the slot's previous occupant,
     /// `prev`).
-    fn drag_body(c: &mut Cpu, n: u32, prev: &std::sync::atomic::AtomicUsize) -> u64 {
+    fn drag_body(c: &mut Cpu, n: u32) -> u64 {
         if c.state::<ChildMode>().child == Child::Scripted {
             return scripted(c, n);
         }
-        fall_back(c, prev);
+        fall_back(c);
         c.g[V0][0]
     }
 
@@ -1297,7 +1297,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     let f: fn(&mut Cpu) -> u64 = $ans;
                     let v = f(c);
@@ -1308,7 +1308,7 @@ mod tests {
             // Hook the fakes into the override slots (once per process) and open the gate for
             // this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -1395,7 +1395,7 @@ mod tests {
         };
         fake_node_apply_drag s11 OVERRIDE_00341770 f_00341770__generated |c| {
             let n = method(c, NODE_APPLY_DRAG, &[A0, A1]);
-            drag_body(c, n, prev_cell(fake_node_apply_drag))
+            drag_body(c, n)
         };
         fake_node_start s12 OVERRIDE_00360AF0 f_00360af0__generated |c| {
             let n = method(c, NODE_START, &[A0]);
@@ -1412,7 +1412,7 @@ mod tests {
         };
         fake_modifier_apply_drag s11 OVERRIDE_003429E0 f_003429e0__generated |c| {
             let n = method(c, MODIFIER_APPLY_DRAG, &[A0, A1]);
-            drag_body(c, n, prev_cell(fake_modifier_apply_drag))
+            drag_body(c, n)
         };
         fake_modifier_start s12 OVERRIDE_003614C0 f_003614c0__generated |c| {
             let n = method(c, MODIFIER_START, &[A0]);

@@ -579,7 +579,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, FAKE, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, FAKE, Map, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
 
@@ -636,35 +636,35 @@ mod tests {
 
     fn fake_destroy_all(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_destroy_all));
+            return fall_back(c);
         }
         answer(c, 0x1111_0000_0000_39f8);
     }
 
     fn fake_list_delete_all(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_list_delete_all));
+            return fall_back(c);
         }
         answer(c, 0x2222_0000_0000_7948);
     }
 
     fn fake_list_node_dtor_body(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_list_node_dtor_body));
+            return fall_back(c);
         }
         answer(c, 0x3333_0000_0000_4868);
     }
 
     fn fake_builtin_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_builtin_delete));
+            return fall_back(c);
         }
         answer(c, 0x4444_0000_0000_7e50);
     }
 
     fn fake_list_first(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_list_first));
+            return fall_back(c);
         }
         let value = c.bus.read64(CFG_FIRST);
         answer(c, value);
@@ -672,7 +672,7 @@ mod tests {
 
     fn fake_list_sentinel(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_list_sentinel));
+            return fall_back(c);
         }
         let node = c.g[A0][0] as u32;
         let sentinel = c.bus.read32(CFG_SENTINEL);
@@ -681,28 +681,28 @@ mod tests {
 
     fn fake_list_unlink(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_list_unlink));
+            return fall_back(c);
         }
         answer(c, 0);
     }
 
     fn fake_update_screens(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_update_screens));
+            return fall_back(c);
         }
         answer(c, 0);
     }
 
     fn fake_set_parent_chain(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_set_parent_chain));
+            return fall_back(c);
         }
         answer(c, 0);
     }
 
     fn fake_has_state_in_phase(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_has_state_in_phase));
+            return fall_back(c);
         }
         let value = c.bus.read64(CFG_HAS_STATE);
         answer(c, value);
@@ -710,7 +710,7 @@ mod tests {
 
     fn fake_get_active_state(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_active_state));
+            return fall_back(c);
         }
         let value = c.bus.read64(CFG_ACTIVE);
         answer(c, value);
@@ -718,7 +718,7 @@ mod tests {
 
     fn fake_restart_state(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_restart_state));
+            return fall_back(c);
         }
         let phase = c.g[A1][0] as u32;
         let v = if phase == 1 {
@@ -732,60 +732,24 @@ mod tests {
     fn install_dtor_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0039_f8c8, fake_destroy_all, prev_cell(fake_destroy_all));
-            hook(
-                0x0039_7948,
-                fake_list_delete_all,
-                prev_cell(fake_list_delete_all),
-            );
-            hook(
-                0x003a_4868,
-                fake_list_node_dtor_body,
-                prev_cell(fake_list_node_dtor_body),
-            );
-            hook(
-                0x0031_7e50,
-                fake_builtin_delete,
-                prev_cell(fake_builtin_delete),
-            );
+            hook(0x0039_f8c8, fake_destroy_all);
+            hook(0x0039_7948, fake_list_delete_all);
+            hook(0x003a_4868, fake_list_node_dtor_body);
+            hook(0x0031_7e50, fake_builtin_delete);
         });
     }
 
     fn install_process_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0039_7840, fake_list_first, prev_cell(fake_list_first));
-            hook(
-                0x0039_7718,
-                fake_list_sentinel,
-                prev_cell(fake_list_sentinel),
-            );
-            hook(0x0039_7740, fake_list_unlink, prev_cell(fake_list_unlink));
-            hook(
-                0x0039_e868,
-                fake_update_screens,
-                prev_cell(fake_update_screens),
-            );
-            hook(
-                0x0039_f7b8,
-                fake_set_parent_chain,
-                prev_cell(fake_set_parent_chain),
-            );
-            hook(
-                0x0039_eb60,
-                fake_has_state_in_phase,
-                prev_cell(fake_has_state_in_phase),
-            );
-            hook(
-                0x0039_fa88,
-                fake_get_active_state,
-                prev_cell(fake_get_active_state),
-            );
-            hook(
-                0x0039_ea90,
-                fake_restart_state,
-                prev_cell(fake_restart_state),
-            );
+            hook(0x0039_7840, fake_list_first);
+            hook(0x0039_7718, fake_list_sentinel);
+            hook(0x0039_7740, fake_list_unlink);
+            hook(0x0039_e868, fake_update_screens);
+            hook(0x0039_f7b8, fake_set_parent_chain);
+            hook(0x0039_eb60, fake_has_state_in_phase);
+            hook(0x0039_fa88, fake_get_active_state);
+            hook(0x0039_ea90, fake_restart_state);
         });
     }
 

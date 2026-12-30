@@ -20,7 +20,7 @@
 //! Kernel services: none.
 
 use crate::abi::{arg, arg64, ret, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::worldview::{
     set_streamer_section_priority, set_streamer_section_state, streamer_section_state,
 };
@@ -35,14 +35,11 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const SPHERE_TREE_INIT: u32 = 0x0032_c540;
 const RESOLVE_RECORDS: u32 = 0x0032_7da8;
 const RELOCATE_MESH_DMA_PARTS: u32 = 0x003a_bf50;
 const RELOCATE_MESH_DMA_PART: u32 = 0x003a_bfc0;
 const PATCH_DMA_CHAIN: u32 = 0x003a_c048;
-const IS_HULL_RESIDENT: u32 = 0x003a_8618;
 const CHECK_NODE_BOX: u32 = 0x003a_9bb8;
-const EA_MEM_SET: u32 = 0x003e_6448;
 
 // --- DMA chain layouts and constants. ---------------------------------------------------------
 
@@ -389,7 +386,9 @@ pub fn c_ps2_chunk_resolve_v19(c: &mut Cpu, base: u64, chunk: u32) -> R<u32> {
             loop {
                 let a0 = sx((c.lw(hdr) as u32).wrapping_add(off));
                 index = sx((index as u32).wrapping_add(1)) as u64;
-                let _ = gcall(c, SPHERE_TREE_INIT, [a0 as u32])?;
+                let _ = ssx3_game_intersect::riderspheretree_2::call_sphere_tree_reset_transform(
+                    c, a0 as u32,
+                )?;
                 let cnt = c.lw(hdr.wrapping_add(RELOC_HEADER_COUNT)) as i64;
                 let again = (index as i64) < cnt;
                 off = sx(off.wrapping_add(CHUNK_RECORD_STRIDE)) as u32;
@@ -597,7 +596,7 @@ pub fn c_ps2_chunk_resolve_ctor(c: &mut Cpu, this_full: u64) -> R<u64> {
     }
     let state = RESOLVER_STATE_BASE;
     c.object::<ChunkResolve>(this).state = state;
-    let _ = gcall(c, EA_MEM_SET, [state, 0, RESOLVER_STATE_SIZE])?;
+    let _ = ssx3_game_libc::mem::call_ea_mem_set(c, state, 0, RESOLVER_STATE_SIZE)?;
     c.sw(state.wrapping_add(RESOLVER_STATE_LAST), u32::MAX as u64);
     c.sw(state.wrapping_add(RESOLVER_STATE_FC), u32::MAX as u64);
     c.sw(state, 0);
@@ -667,7 +666,7 @@ pub fn cworld_cache_streamer_are_box_hulls_resident(
     let has_hull = c.lhu(hull_addr) != 0;
     if has_hull {
         let id = c.lw(sections.wrapping_add(SECTION_ID)) as u32;
-        if gcall(c, IS_HULL_RESIDENT, [cache, id])? == 0 {
+        if crate::worldcache::call_c_world_cache_is_hull_resident(c, cache, id)? == 0 {
             return Ok(0);
         }
     }
@@ -866,7 +865,7 @@ mod tests {
     const STREAMER_INFO: u32 = 0x04;
     const STREAMER_SECTIONS: u32 = 0x08;
     const STREAMER_HULLS: u32 = 0x10;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, AT, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -946,7 +945,7 @@ mod tests {
 
     fn fake_32c540(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_32c540));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -954,7 +953,7 @@ mod tests {
 
     fn fake_327da8(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_327da8));
+            return fall_back(c);
         }
         let v = c.bus.read32(CFG + CFG_PROC_RET);
         c.g[V0][0] = sx(v);
@@ -965,7 +964,7 @@ mod tests {
         ($name:ident, $cfg:expr, $gen:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let v = c.bus.read32(CFG + $cfg);
                 c.g[V0][0] = sx(v);
@@ -997,7 +996,7 @@ mod tests {
 
     fn fake_check_node_box(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_check_node_box));
+            return fall_back(c);
         }
         if c.bus.read32(CFG + CFG_CLEAR_OK) != 0 {
             let p = c.g[A3][0] as u32;
@@ -1009,7 +1008,7 @@ mod tests {
 
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_memset));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1018,30 +1017,14 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0032_c540, fake_32c540, prev_cell(fake_32c540));
-            hook(0x0032_7da8, fake_327da8, prev_cell(fake_327da8));
-            hook(
-                0x003a_bf50,
-                fake_relocate_parts,
-                prev_cell(fake_relocate_parts),
-            );
-            hook(
-                0x003a_bfc0,
-                fake_relocate_part,
-                prev_cell(fake_relocate_part),
-            );
-            hook(0x003a_c048, fake_patch_chain, prev_cell(fake_patch_chain));
-            hook(
-                0x003a_8618,
-                fake_is_hull_resident,
-                prev_cell(fake_is_hull_resident),
-            );
-            hook(
-                0x003a_9bb8,
-                fake_check_node_box,
-                prev_cell(fake_check_node_box),
-            );
-            hook(0x003e_6448, fake_memset, prev_cell(fake_memset));
+            hook(0x0032_c540, fake_32c540);
+            hook(0x0032_7da8, fake_327da8);
+            hook(0x003a_bf50, fake_relocate_parts);
+            hook(0x003a_bfc0, fake_relocate_part);
+            hook(0x003a_c048, fake_patch_chain);
+            hook(0x003a_8618, fake_is_hull_resident);
+            hook(0x003a_9bb8, fake_check_node_box);
+            hook(0x003e_6448, fake_memset);
         });
         c.bus.write32(GATE, MAGIC);
     }

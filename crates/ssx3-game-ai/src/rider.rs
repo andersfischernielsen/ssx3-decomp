@@ -40,28 +40,12 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `int Rider_GetMainState(Rider*)`.
-const GET_MAIN_STATE: u32 = 0x0011_fe98;
-/// `float Rider_GetStartPoseAngle(Rider*)` (`f0`).
-const GET_START_POSE_ANGLE: u32 = 0x0011_5b08;
-/// `Rider_Place(Rider*, Vec4* pos, Vec4* dir, int type)`, the snap radius in `f12`.
-const PLACE: u32 = 0x0011_d660;
-/// `PathData_FindMarker(table, type, id)` (`cPathSys_getStartpoint`).
-const FIND_MARKER: u32 = 0x0026_b5e0;
 /// `int OverlapList_FindNearestRail(list, bone, Contact* out, int mask)`, the reach in `f12`:
 /// called through its value core (the board bone by value); the tests drop the old body's call.
 #[cfg(test)]
 const OVERLAP_LIST_FIND_NEAREST_RAIL: u32 = 0x0033_4680;
 /// `int Rider_FindRail(Rider*, RailRecord* out)`.
 const FIND_RAIL: u32 = 0x0010_8a48;
-/// `int Rider_IsOnGround(Rider*)`.
-const IS_ON_GROUND: u32 = 0x0012_31a8;
-/// `void Rider_Translate(Rider*, Vec4* by)`.
-const TRANSLATE: u32 = 0x0010_6538;
-/// `void Rider_DeflectAlongWall(Rider*, Contact*, int mesh)`.
-const DEFLECT_ALONG_WALL: u32 = 0x0010_65b0;
-/// `void Rider_BuildWorldMatrix(Rider*)`.
-const BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
 /// `void Rider_HandleImpact(Rider*, CollideInfo*, int mesh)`.
 const HANDLE_IMPACT: u32 = 0x0010_5d98;
 
@@ -285,7 +269,7 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 /// The marker is not checked for null (as before: a null marker reads the words at 8..0x1c).
 pub fn rider_place_at_start(c: &mut Cpu, this: u32) -> R<()> {
     let id = read_rider(c, this, |x| x.ai_index as u32);
-    let marker = gcall(c, FIND_MARKER, [MARKER_TABLE, MARKER_TYPE, id])?;
+    let marker = ssx3_game_path::pathsys::call_find_marker(c, MARKER_TABLE, MARKER_TYPE, id)?;
     let dir = [
         VuF32(rd32(c, marker.wrapping_add(MARKER_DIR))),
         VuF32(rd32(c, marker.wrapping_add(MARKER_DIR + 4))),
@@ -298,23 +282,20 @@ pub fn rider_place_at_start(c: &mut Cpu, this: u32) -> R<()> {
         VuF32(rd32(c, marker.wrapping_add(MARKER_POS + 8))),
         VuF32::ONE,
     ];
-    gcall(c, GET_START_POSE_ANGLE, [this])?;
+    crate::rider_24::call_rider_get_start_pose_angle(c, this)?;
     let angle = VuF32(c.f[0]);
     let pos = vadd(pos, vscale(dir, angle));
     let snap = lit(c, LIT_START_SNAP);
     lend(c, START_BLOCK, |c, buf| {
         wrq(c, buf + FR_START_DIR, dir);
         wrq(c, buf + FR_START_POS, pos);
-        c.f[12] = snap.0;
-        gcall(
+        crate::rider_23::call_rider_place(
             c,
-            PLACE,
-            [
-                this,
-                buf + FR_START_POS,
-                buf + FR_START_DIR,
-                PLACE_TYPE_START,
-            ],
+            this,
+            buf + FR_START_POS,
+            buf + FR_START_DIR,
+            PLACE_TYPE_START,
+            snap.0,
         )?;
         Ok(())
     })
@@ -338,7 +319,7 @@ fn a_rider_place_at_start(c: &mut Cpu) {
 /// push-out, the rider is deflected along the wall (when its main state is 0) and the impact is
 /// handled. Returns whether the rider was pushed off.
 pub fn rider_handle_wall_rail_contact(c: &mut Cpu, r: u32) -> R<u32> {
-    let state = gcall(c, GET_MAIN_STATE, [r])?;
+    let state = crate::rider_accessors::call_get_main_state(c, r)?;
     if state == STATE_GRINDING {
         return Ok(0);
     }
@@ -474,7 +455,7 @@ fn wall_rail_contact(c: &mut Cpu, r: u32, contact: u32) -> R<u32> {
     let to_bone = vsub(bone_at, pos);
     let along_normal = vscale(normal, vdot(to_bone, normal));
     let mut push = vsub(to_bone, along_normal);
-    if gcall(c, IS_ON_GROUND, [r])? != 0 {
+    if crate::rider_transitions::call_rider_is_on_ground(c, r)? != 0 {
         let up = read_rider(c, r, |x| lanes(x.ground_normal));
         let along_up = vscale(up, vdot(push, up));
         push = vsub(push, along_up);
@@ -494,7 +475,7 @@ fn wall_rail_contact(c: &mut Cpu, r: u32, contact: u32) -> R<u32> {
         let shift = vscale(push, vu(FIFTY - inside));
         lend(c, 0x10, |c, at| {
             wrq(c, at, shift);
-            gcall(c, TRANSLATE, [r, at])
+            crate::rider_motion::call_translate(c, r, at)
         })?;
     }
 
@@ -524,12 +505,12 @@ fn wall_rail_contact(c: &mut Cpu, r: u32, contact: u32) -> R<u32> {
 
     // Not grinding: deflect along the wall (with the push-out direction as the normal) and
     // rebuild the matrix.
-    let state = gcall(c, GET_MAIN_STATE, [r])?;
+    let state = crate::rider_accessors::call_get_main_state(c, r)?;
     if state == 0 {
-        let mesh = rd32(c, contact + CONTACT_MESH);
+        let _mesh = rd32(c, contact + CONTACT_MESH);
         wrq(c, contact + CONTACT_NORMAL, push);
-        gcall(c, DEFLECT_ALONG_WALL, [r, contact, mesh])?;
-        gcall(c, BUILD_WORLD_MATRIX, [r])?;
+        crate::rider_motion::call_deflect_along_wall(c, r, contact)?;
+        crate::rider_orientation::call_rider_build_world_matrix(c, r)?;
     }
     let mesh = rd32(c, contact + CONTACT_MESH);
     lend(c, IMPACT_RECORD, |c, impact| {
@@ -552,6 +533,70 @@ fn a_rider_handle_wall_rail_contact(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// Rider_HandleWallRailContact called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_handle_wall_rail_contact(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00106f78;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_handle_wall_rail_contact)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = rider_handle_wall_rail_contact(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// Rider_PlaceAtStart called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_place_at_start(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0011dd98;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_place_at_start)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = rider_place_at_start(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0011_dd98, a_rider_place_at_start, "Rider_PlaceAtStart"),
     (
@@ -571,7 +616,7 @@ mod tests {
     const R_SKELETON: u32 = 0x780;
     const R_RAIL_BONE: u32 = 0x89c;
     const R_OVERLAP_LIST: u32 = 0x860;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image};
 
     /// The gate word of this module's fakes and its magic.
@@ -670,7 +715,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     let v: u32 = $body;
                     $c.g[V0][0] = sx(v);
@@ -681,7 +726,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate
             /// for this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

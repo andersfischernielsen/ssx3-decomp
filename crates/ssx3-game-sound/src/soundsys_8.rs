@@ -46,20 +46,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const SND_SPU_MEM_SET_BASE: u32 = 0x003b_5b20;
-const SND_SHUTDOWN: u32 = 0x003b_5320;
-const EA_MEM_FREE: u32 = 0x0031_7e98;
-const BUILTIN_DELETE: u32 = 0x0031_7e50;
-const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
-const PS2_SOUND_MANAGER_CTOR: u32 = 0x002a_8c20;
-const MEMSET: u32 = 0x0041_6210;
-const BANK_MONITOR_FIND_INSTANCE: u32 = 0x002a_d550;
-const BANK_MONITOR_STOP_HANDLE: u32 = 0x002a_d5f0;
-const BANK_MONITOR_STOP_BY_BANK: u32 = 0x002a_d650;
-const SSX_AUDIO_GET_RACE_MAN: u32 = 0x0028_b1d8;
-const SSX_AUDIO_START_LOOP_SFX: u32 = 0x0029_d370;
-const SSX_AUDIO_STOP_LOOP_SFX: u32 = 0x0029_d678;
-
 // --- Guest data and offsets. -------------------------------------------------------------------
 
 /// `PS2SoundManager`: vtable (`+0`), owned buffer (`+4`), the two unused words cleared by the
@@ -278,7 +264,7 @@ pub fn midi_banks_push_play_params(c: &mut Cpu, banks: u32, p: u32, channel: u32
     let cur = opts_cursor(c, desc);
     let rec_base = opts(c, desc, |a| a.opts_current);
     let arr38 = opts(c, desc, |a| a.opts_base_vol);
-    let t0 = opts(c, desc, |a| a.opts_current);
+    let _t0 = opts(c, desc, |a| a.opts_current);
     let a3 = cur.wrapping_shl(2).wrapping_add(arr38);
     let byte = c.lb(cur.wrapping_mul(MIDI_RECORD_SIZE).wrapping_add(rec_base));
     c.sw(a3, byte);
@@ -294,11 +280,7 @@ pub fn midi_banks_push_play_params(c: &mut Cpu, banks: u32, p: u32, channel: u32
         .wrapping_add(MIDI_DESC_40);
     // The cleared slot is the level's callback (`mCallback[4]`).
     c.lend_at(&[memset_at], |c| {
-        gcall(
-            c,
-            MEMSET,
-            [memset_at, 0, MIDI_CLEAR_SIZE, a3, t0, MIDI_RECORD_SIZE],
-        )
+        ssx3_game_libc::mem::call_memset(c, memset_at, 0, MIDI_CLEAR_SIZE)
     })?;
 
     let v1 = opts_cursor(c, desc);
@@ -394,10 +376,10 @@ pub fn ps2_sound_manager_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
     wr32(c, this, SM_VTABLE);
     let buf = read_ps2_sound_manager(c, this, |m| m.sound_heap);
     if buf != 0 {
-        gcall(c, EA_MEM_FREE, [buf, flags as u32])?;
+        ssx3_game_mem::delete::call_ea_mem_free_a(c, buf)?;
     }
     if flags & 1 != 0 {
-        gcall(c, BUILTIN_DELETE, [this, flags as u32])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -405,11 +387,11 @@ pub fn ps2_sound_manager_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
 /// `void PS2SoundManager_Shutdown(PS2SoundManager* self)` (0x2a8f50): reset the SPU base with
 /// `-1`, shut the driver down and free the owned buffer.
 pub fn ps2_sound_manager_shutdown(c: &mut Cpu, this: u32) -> R<()> {
-    gcall(c, SND_SPU_MEM_SET_BASE, [0xffff_ffff, 0xffff_ffff])?;
-    gcall(c, SND_SHUTDOWN, [0xffff_ffff, 0xffff_ffff])?;
+    ssx3_game_sys::snd_dsp::call_spu_mem_set_base(c, 0xffff_ffff, 0xffff_ffff)?;
+    ssx3_game_sys::snd_chan::call_shutdown(c)?;
     let buf = read_ps2_sound_manager(c, this, |m| m.sound_heap);
     if buf != 0 {
-        gcall(c, EA_MEM_FREE, [buf, 0xffff_ffff])?;
+        ssx3_game_mem::delete::call_ea_mem_free_a(c, buf)?;
     }
     with_ps2_sound_manager(c, this, |m| m.sound_heap = 0);
     Ok(())
@@ -418,12 +400,12 @@ pub fn ps2_sound_manager_shutdown(c: &mut Cpu, this: u32) -> R<()> {
 /// `void* PS2SoundManager_Create()` (0x2a8fa0): allocate the 0x320-byte manager named `0x483168`
 /// and construct it.
 pub fn ps2_sound_manager_create(c: &mut Cpu) -> R<u64> {
-    let ptr = gcall(c, EA_MEM_ALLOC_NAMED, [0x320, 0x0048_3168, 0, 0])?;
+    let ptr = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, 0x320, 0x0048_3168, 0, 0)?;
     // Typed from its allocation on: the constructor writes the typed fields.
     if ptr as u32 != 0 {
         c.object::<Ps2SoundManager>(ptr as u32);
     }
-    let _ = gcall(c, PS2_SOUND_MANAGER_CTOR, [ptr, 0x0048_3168, 0, 0])?;
+    let _ = call_ps2_sound_manager_ctor(c, ptr)?;
     Ok(c.g[V0][0])
 }
 
@@ -457,7 +439,7 @@ pub fn ps2_sound_manager_set_spu_mem_base(c: &mut Cpu, this: u32, index: u32) ->
             )
         }),
     };
-    gcall(c, SND_SPU_MEM_SET_BASE, [base, flag])?;
+    ssx3_game_sys::snd_dsp::call_spu_mem_set_base(c, base, flag)?;
     Ok(())
 }
 
@@ -465,7 +447,7 @@ pub fn ps2_sound_manager_set_spu_mem_base(c: &mut Cpu, this: u32, index: u32) ->
 /// value at `+0x30c` with `-1`, then clear the pending flag at `+0x31c`.
 pub fn ps2_sound_manager_v07(c: &mut Cpu, this: u32) -> R<()> {
     let base = read_ps2_sound_manager(c, this, |m| m.main_mem_high_addr as u32);
-    gcall(c, SND_SPU_MEM_SET_BASE, [0xffff_ffff, base])?;
+    ssx3_game_sys::snd_dsp::call_spu_mem_set_base(c, 0xffff_ffff, base)?;
     with_ps2_sound_manager(c, this, |m| m.mem_load_limited = 0);
     Ok(())
 }
@@ -529,7 +511,7 @@ pub fn ps2_sound_manager_free_spu_block(c: &mut Cpu, this: u32, e: u32) -> R<()>
     }
     if read_ps2_sound_manager(c, this, |m| m.mem_load_limited) == 0 {
         let base = read_ps2_sound_manager(c, this, |m| m.main_mem_high_addr as u32);
-        gcall(c, SND_SPU_MEM_SET_BASE, [0xffff_ffff, base])?;
+        ssx3_game_sys::snd_dsp::call_spu_mem_set_base(c, 0xffff_ffff, base)?;
     }
     Ok(())
 }
@@ -645,7 +627,8 @@ pub fn ssx_audio_system_update_tracked_sounds(c: &mut Cpu, this: u32) -> R<()> {
                 let audio = audio_vbase(c, this, SsxAudio::MUSIC_SYS_VBASE);
                 let sys = vbase(c, audio);
                 let bm = sys.wrapping_add(AUDIO_BANK_MONITOR);
-                let _ = gcall(c, BANK_MONITOR_FIND_INSTANCE, [bm, handle as u32, 1])?;
+                let _ =
+                    crate::bank_lookup::call_bank_monitor_find_instance(c, bm, handle as u32, 1)?;
                 if c.g[V0][0] == 0 {
                     alive = false;
                 }
@@ -663,8 +646,13 @@ pub fn ssx_audio_system_update_tracked_sounds(c: &mut Cpu, this: u32) -> R<()> {
                     let _ = tracked_push_word(c, this, stop as u64);
                     let _ = tracked_push_word(c, this, extra as u64);
                 } else if stop != 0 {
-                    c.f[12] = 0;
-                    let _ = gcall(c, BANK_MONITOR_STOP_HANDLE, [bm, handle as u32, 1])?;
+                    let _ = crate::bank_lookup::call_bank_monitor_stop_handle(
+                        c,
+                        bm,
+                        handle as u32,
+                        1,
+                        0,
+                    )?;
                 }
             }
         }
@@ -693,8 +681,7 @@ pub fn ssx_audio_system_update_object_loops(c: &mut Cpu, this: u32) -> R<()> {
                 let chans = audio_vbase(c, this, SsxAudio::MUSIC_SYS_VBASE);
                 let bm = vbase(c, chans).wrapping_add(AUDIO_BANK_MONITOR);
                 let handle = read_audio(c, this, |a| a.attached_sounds[i].handle as u32);
-                c.f[12] = 0;
-                let _ = gcall(c, BANK_MONITOR_STOP_HANDLE, [bm, handle, 1])?;
+                let _ = crate::bank_lookup::call_bank_monitor_stop_handle(c, bm, handle, 1, 0)?;
                 with_audio(c, this, |a| a.attached_sounds[i].used = 0);
             } else {
                 let bone = read_audio(c, this, |a| a.attached_sounds[i].mesh);
@@ -760,7 +747,7 @@ fn stop_event_bank(c: &mut Cpu, this: u32, on: u32, fade_gp: u32) -> R<()> {
     };
     let bm = obj.wrapping_add(AUDIO_BANK_MONITOR);
     c.lwc1(12, gp_sub(c, fade_gp));
-    gcall(c, BANK_MONITOR_STOP_BY_BANK, [bm, bank])?;
+    crate::bankmonitor::call_bank_monitor_stop_by_bank(c, bm, bank, c.f[12])?;
     Ok(())
 }
 
@@ -770,8 +757,8 @@ fn stop_event_bank(c: &mut Cpu, this: u32, on: u32, fade_gp: u32) -> R<()> {
 /// start the loop sfx; afterwards stop it (with the `.lit4` fade) and stop the banks of the two
 /// race events.
 pub fn ssx_audio_system_update_race_loop_sfx(c: &mut Cpu, this: u32) -> R<()> {
-    let race_man = gcall(c, SSX_AUDIO_GET_RACE_MAN, [this])?;
-    let race_state = c.read_object::<Ai, _>(race_man as u32, |a| a.riders[0]);
+    let race_man = crate::audio_update::call_get_race_man(c)?;
+    let race_state = c.read_object::<Ai, _>(race_man, |a| a.riders[0]);
     let loop_id = read_rider(c, race_state, |x| x.ground_poly_id);
     if loop_id == 0xffff_ffff {
         return Ok(());
@@ -783,10 +770,10 @@ pub fn ssx_audio_system_update_race_loop_sfx(c: &mut Cpu, this: u32) -> R<()> {
     with_audio(c, this, |a| a.last_patch_rid = loop_id);
     let phase = read_rider(c, race_state, |x| x.ground_material) as i64;
     if phase < RACE_PHASE_LOOPING {
-        let _ = gcall(c, SSX_AUDIO_START_LOOP_SFX, [this, race_state])?;
+        let _ = crate::soundsys_2::call_start_loop_sfx(c, this)?;
     } else {
         c.lwc1(12, gp_sub(c, GP_LOOP_FADE));
-        let _ = gcall(c, SSX_AUDIO_STOP_LOOP_SFX, [this, race_state])?;
+        let _ = crate::soundsys_2::call_stop_loop_sfx(c, this, c.f[12])?;
         stop_event_bank(c, this, EVENT_A, GP_BANK_A_FADE)?;
         stop_event_bank(c, this, EVENT_B, GP_BANK_B_FADE)?;
     }
@@ -883,6 +870,135 @@ void_adapter!(
 );
 
 /// The replacements of this unit: (address, adapter, name).
+/// MIDIBanks_PushPlayParams called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_midi_banks_push_play_params(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002a8450;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_midi_banks_push_play_params)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = midi_banks_push_play_params(c, x0, x1, x2);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// PS2SoundManager_Create called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ps2_sound_manager_create(c: &mut Cpu) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002a8fa0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ps2_sound_manager_create)
+    {
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = ps2_sound_manager_create(c);
+        done_u64(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// PS2SoundManager_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ps2_sound_manager_ctor(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002a8c20;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ps2_sound_manager_ctor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = ps2_sound_manager_ctor(c, x0);
+        set_ret(c, v);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// PS2SoundManager_FreeSpuBlock called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ps2_sound_manager_free_spu_block(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002a92f8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ps2_sound_manager_free_spu_block)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = ps2_sound_manager_free_spu_block(c, x0, x1);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x002a_8450,
@@ -947,7 +1063,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1022,7 +1138,7 @@ mod tests {
         ($name:ident, $shard:ident, $slot:ident, $gen:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 answer(c, 0);
             }
@@ -1066,7 +1182,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_alloc));
+            return fall_back(c);
         }
         let v = c.bus.read32(CFG_ALLOC);
         answer(c, v);
@@ -1074,7 +1190,7 @@ mod tests {
 
     fn fake_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ctor));
+            return fall_back(c);
         }
         c.g[V0][0] = c.g[A0][0];
         c.pc = c.g[RA][0] as u32;
@@ -1082,7 +1198,7 @@ mod tests {
 
     fn fake_find_instance(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_find_instance));
+            return fall_back(c);
         }
         let handle = c.g[A1][0] as u32;
         let v = if handle != 0 && (handle & 1) == 0 {
@@ -1095,7 +1211,7 @@ mod tests {
 
     fn fake_has_bones(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_has_bones));
+            return fall_back(c);
         }
         let v = c.bus.read32(CFG_HAS_BONES);
         answer(c, v);
@@ -1103,14 +1219,14 @@ mod tests {
 
     fn fake_matrix(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_matrix));
+            return fall_back(c);
         }
         answer(c, MATRIX);
     }
 
     fn fake_get_race_man(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_race_man));
+            return fall_back(c);
         }
         let v = c.bus.read32(CFG_RACE_MAN);
         answer(c, v);
@@ -1119,29 +1235,21 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
-            hook(0x0031_7e98, fake_mem_free, prev_cell(fake_mem_free));
-            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
-            hook(
-                0x003b_5b20,
-                fake_spu_mem_set_base,
-                prev_cell(fake_spu_mem_set_base),
-            );
-            hook(0x003b_5320, fake_shutdown, prev_cell(fake_shutdown));
-            hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
-            hook(0x002a_8c20, fake_ctor, prev_cell(fake_ctor));
-            hook(
-                0x002a_d550,
-                fake_find_instance,
-                prev_cell(fake_find_instance),
-            );
-            hook(0x002a_d5f0, fake_stop_handle, prev_cell(fake_stop_handle));
-            hook(0x0028_b1d8, fake_get_race_man, prev_cell(fake_get_race_man));
-            hook(0x0029_d370, fake_start_loop, prev_cell(fake_start_loop));
-            hook(0x0029_d678, fake_stop_loop, prev_cell(fake_stop_loop));
-            hook(0x002a_d650, fake_stop_by_bank, prev_cell(fake_stop_by_bank));
-            hook(0x0014_06c0, fake_has_bones, prev_cell(fake_has_bones));
-            hook(0x0014_06c8, fake_matrix, prev_cell(fake_matrix));
+            hook(0x0041_6210, fake_memset);
+            hook(0x0031_7e98, fake_mem_free);
+            hook(0x0031_7e50, fake_delete);
+            hook(0x003b_5b20, fake_spu_mem_set_base);
+            hook(0x003b_5320, fake_shutdown);
+            hook(0x0031_7d70, fake_alloc);
+            hook(0x002a_8c20, fake_ctor);
+            hook(0x002a_d550, fake_find_instance);
+            hook(0x002a_d5f0, fake_stop_handle);
+            hook(0x0028_b1d8, fake_get_race_man);
+            hook(0x0029_d370, fake_start_loop);
+            hook(0x0029_d678, fake_stop_loop);
+            hook(0x002a_d650, fake_stop_by_bank);
+            hook(0x0014_06c0, fake_has_bones);
+            hook(0x0014_06c8, fake_matrix);
         });
         c.bus.write32(GATE, MAGIC);
     }

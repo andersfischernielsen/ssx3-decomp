@@ -757,7 +757,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -862,7 +862,7 @@ mod tests {
 
     fn fake_get_matrix(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_matrix));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_MATRIX_PTR);
         c.pc = c.g[RA][0] as u32;
@@ -870,7 +870,7 @@ mod tests {
 
     fn fake_world_get_nash(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_world_get_nash));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_NASH_RET);
         c.pc = c.g[RA][0] as u32;
@@ -878,7 +878,7 @@ mod tests {
 
     fn fake_spatial_hash_update(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_spatial_hash_update));
+            return fall_back(c);
         }
         let nash = c.g[A0][0];
         let id = c.g[A2][0];
@@ -898,7 +898,7 @@ mod tests {
 
     fn fake_grid_update(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_grid_update));
+            return fall_back(c);
         }
         let ptr = c.g[A1][0] as u32;
         let nv = c.bus.read32(CFG + CFG_NVERTS) as i32;
@@ -914,7 +914,7 @@ mod tests {
 
     fn fake_world_obj_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_world_obj_ctor));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -922,7 +922,7 @@ mod tests {
 
     fn fake_new_array(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_new_array));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_NEW_ARRAY_RET);
         c.pc = c.g[RA][0] as u32;
@@ -930,7 +930,7 @@ mod tests {
 
     fn fake_mem_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mem_alloc));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_ALLOC_RET);
         c.pc = c.g[RA][0] as u32;
@@ -938,33 +938,21 @@ mod tests {
 
     fn fake_tube_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_tube_ctor));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_TUBE_RET);
         c.pc = c.g[RA][0] as u32;
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x0036_0970, fake_get_matrix, prev_cell(fake_get_matrix));
-        hook(
-            0x002d_1be0,
-            fake_world_get_nash,
-            prev_cell(fake_world_get_nash),
-        );
-        hook(
-            0x0032_91e0,
-            fake_spatial_hash_update,
-            prev_cell(fake_spatial_hash_update),
-        );
-        hook(0x0038_52e8, fake_grid_update, prev_cell(fake_grid_update));
-        hook(
-            0x0034_fb00,
-            fake_world_obj_ctor,
-            prev_cell(fake_world_obj_ctor),
-        );
-        hook(0x0031_7e30, fake_new_array, prev_cell(fake_new_array));
-        hook(0x0031_7d70, fake_mem_alloc, prev_cell(fake_mem_alloc));
-        hook(0x0037_2520, fake_tube_ctor, prev_cell(fake_tube_ctor));
+        hook(0x0036_0970, fake_get_matrix);
+        hook(0x002d_1be0, fake_world_get_nash);
+        hook(0x0032_91e0, fake_spatial_hash_update);
+        hook(0x0038_52e8, fake_grid_update);
+        hook(0x0034_fb00, fake_world_obj_ctor);
+        hook(0x0031_7e30, fake_new_array);
+        hook(0x0031_7d70, fake_mem_alloc);
+        hook(0x0037_2520, fake_tube_ctor);
         c.bus.write32(GATE, MAGIC);
     }
 

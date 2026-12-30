@@ -58,7 +58,6 @@ const GET_INSTANCE_MAN: u32 = 0x002d_1ce0;
 const INSTANCES_MAN_COPY_INSTANCE: u32 = 0x0035_1270;
 const EA_MEM_COPY: u32 = 0x003e_6574;
 const WORLD_GET_NASH: u32 = 0x002d_1be0;
-const WORLD_OBJ_GET_BOUND_BOX: u32 = 0x0035_0570;
 const RAIL_MODIFIER_BUILD_NODES: u32 = 0x0035_c0e8;
 const RAIL_MODIFIER_UPDATE_BOUNDS: u32 = 0x0035_c040;
 const RAIL_MODIFIER_LIST_UNLINK: u32 = 0x0035_b6d0;
@@ -638,7 +637,7 @@ pub fn multi_spline_modifier_insert_node_instances(c: &mut Cpu, this: u32) -> R<
     let radius = this.wrapping_add(MS_RADIUS);
     lend(c, 0x20, |c, buf| {
         c.lend_span(radius, 4, |c| {
-            gcall(c, WORLD_OBJ_GET_BOUND_BOX, [object, buf, radius])
+            crate::instancenode::call_world_obj_get_bound_box(c, object, buf, radius)
         })
         .map(|_| ())
     })?;
@@ -981,7 +980,7 @@ pub(crate) mod nash_fx {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1059,7 +1058,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
@@ -1069,9 +1068,7 @@ mod tests {
                 $(
                     hook(
                         ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
-                        $name,
-                        prev_cell($name),
-                    );
+                        $name);
                 )*
                 c.bus.write32(GATE, MAGIC);
             }

@@ -61,6 +61,7 @@ pub mod racestate;
 pub mod render_passes;
 pub mod section_queue;
 pub mod sectionman;
+pub mod splash;
 pub mod ssxapp;
 pub mod ssxapp_2;
 pub mod ssxapp_3;
@@ -140,6 +141,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         ssxappdtor_3::TYPED,
         streampause::TYPED,
         view_cameras::TYPED,
+        splash::TYPED,
     ]
     .concat()
 }

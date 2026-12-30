@@ -678,7 +678,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use crate::difftest::{hold_live, maybe_stale};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, T2, T3, V0};
@@ -783,7 +783,7 @@ mod tests {
         ($name:ident, $shard:ident, $gen:ident, $slot:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 c.g[V0][0] = c.bus.read64($slot);
                 c.pc = c.g[RA][0] as u32;
@@ -795,7 +795,7 @@ mod tests {
         ($name:ident, $shard:ident, $gen:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 c.g[V0][0] = 0;
                 c.pc = c.g[RA][0] as u32;
@@ -821,7 +821,7 @@ mod tests {
     /// allocator over `CFG_HEAP_NEXT`.
     fn fake_operator_new(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_operator_new));
+            return fall_back(c);
         }
         let next = c.bus.read32(CFG_HEAP_NEXT);
         c.g[V0][0] = if next != 0 {
@@ -835,7 +835,7 @@ mod tests {
 
     fn fake_memcpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_memcpy));
+            return fall_back(c);
         }
         let dst = c.g[A0][0] as u32;
         let src = c.g[A1][0] as u32;
@@ -850,7 +850,7 @@ mod tests {
 
     fn fake_strlen(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_strlen));
+            return fall_back(c);
         }
         let ptr = c.g[A0][0] as u32;
         let mut n = 0u32;
@@ -863,7 +863,7 @@ mod tests {
 
     fn fake_wscript_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_wscript_dtor));
+            return fall_back(c);
         }
         if c.bus.read32(CFG_DTOR_MUTATE) != 0 {
             let self_addr = c.bus.read32(CFG_SELF);
@@ -876,7 +876,7 @@ mod tests {
 
     fn fake_poll_load(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_poll_load));
+            return fall_back(c);
         }
         if c.bus.read32(CFG_MUTATE) != 0 {
             let self_addr = c.bus.read32(CFG_SELF);
@@ -893,7 +893,7 @@ mod tests {
 
     fn fake_async_result(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_async_result));
+            return fall_back(c);
         }
         let data = c.bus.read32(CFG_DATA);
         let size = c.bus.read32(CFG_SIZE);
@@ -914,33 +914,25 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0031_7e98, fake_ea_mem_free, prev_cell(fake_ea_mem_free));
-            hook(
-                0x0031_7e50,
-                fake_builtin_delete,
-                prev_cell(fake_builtin_delete),
-            );
-            hook(0x003a_ca70, fake_wscript_dtor, prev_cell(fake_wscript_dtor));
-            hook(0x003a_cad0, fake_poll_load, prev_cell(fake_poll_load));
-            hook(0x003a_cbb8, fake_entry_load, prev_cell(fake_entry_load));
-            hook(0x003d_f980, fake_async_status, prev_cell(fake_async_status));
-            hook(0x003d_f9d8, fake_async_result, prev_cell(fake_async_result));
-            hook(
-                0x003b_4818,
-                fake_unpacked_size,
-                prev_cell(fake_unpacked_size),
-            );
-            hook(0x0031_7e30, fake_operator_new, prev_cell(fake_operator_new));
-            hook(0x003b_47f8, fake_eac_unpack, prev_cell(fake_eac_unpack));
-            hook(0x003e_6574, fake_mem_copy, prev_cell(fake_mem_copy));
-            hook(0x0025_23a8, fake_mem_free, prev_cell(fake_mem_free));
-            hook(0x003d_f690, fake_async_load, prev_cell(fake_async_load));
-            hook(0x003e_5700, fake_mutex_lock, prev_cell(fake_mutex_lock));
-            hook(0x003e_5760, fake_mutex_unlock, prev_cell(fake_mutex_unlock));
-            hook(0x003d_efc0, fake_file_free, prev_cell(fake_file_free));
-            hook(0x003d_ef70, fake_from_handle, prev_cell(fake_from_handle));
-            hook(0x0041_605c, fake_memcpy, prev_cell(fake_memcpy));
-            hook(0x0041_6810, fake_strlen, prev_cell(fake_strlen));
+            hook(0x0031_7e98, fake_ea_mem_free);
+            hook(0x0031_7e50, fake_builtin_delete);
+            hook(0x003a_ca70, fake_wscript_dtor);
+            hook(0x003a_cad0, fake_poll_load);
+            hook(0x003a_cbb8, fake_entry_load);
+            hook(0x003d_f980, fake_async_status);
+            hook(0x003d_f9d8, fake_async_result);
+            hook(0x003b_4818, fake_unpacked_size);
+            hook(0x0031_7e30, fake_operator_new);
+            hook(0x003b_47f8, fake_eac_unpack);
+            hook(0x003e_6574, fake_mem_copy);
+            hook(0x0025_23a8, fake_mem_free);
+            hook(0x003d_f690, fake_async_load);
+            hook(0x003e_5700, fake_mutex_lock);
+            hook(0x003e_5760, fake_mutex_unlock);
+            hook(0x003d_efc0, fake_file_free);
+            hook(0x003d_ef70, fake_from_handle);
+            hook(0x0041_605c, fake_memcpy);
+            hook(0x0041_6810, fake_strlen);
         });
         c.bus.write32(GATE, MAGIC);
     }

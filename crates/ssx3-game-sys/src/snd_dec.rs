@@ -45,61 +45,9 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions called by address. ----------------------------------------------------
 
-/// `SND_UtkReadBits(state, n)` / `SND_UtkSkipBits(state, n)` (`getbits` / `discardbits`).
-const UTK_READ_BITS: u32 = 0x003c_d1f8;
-const UTK_SKIP_BITS: u32 = 0x003c_d260;
-/// `SND_UtkDecodeExcitation(state, voiced, out, stride)` (`readsamples`).
-const UTK_DECODE_EXCITATION: u32 = 0x003c_d2b0;
-/// `SND_UtkInterpolate(samples)` and `SND_UtkSynthesize(state, index, blocks)` (`filter`).
-const UTK_INTERPOLATE: u32 = 0x003c_d518;
-const UTK_SYNTHESIZE: u32 = 0x003c_d690;
-/// `SND_UtkRcToLpc(rc, lpc)` and `SND_UtkLpcFilter(blocks, lpc, history, x)`.
-const UTK_RC_TO_LPC: u32 = 0x003c_d590;
-const UTK_LPC_FILTER: u32 = 0x003c_e410;
-/// `SND_UtkDecodeFrame(state)` (`decodemut`).
-const UTK_DECODE_FRAME: u32 = 0x003c_d878;
-/// `SND_UtkDecode(state, &dst, n)`, `SND_UtkSetState`, `SND_UtkSetInput`.
-const UTK_DECODE: u32 = 0x003c_de68;
-const UTK_SET_STATE: u32 = 0x003c_e0b8;
-const UTK_SET_INPUT: u32 = 0x003c_dde8;
-/// `SND_UtkParseHeader` (`CMTBLKDecf_initmut`).
-const UTK_PARSE_HEADER: u32 = 0x003c_d6f0;
-/// `SND_UtkAlloc`, `SND_UtkReset`, `SND_UtkGetState`, `SND_UtkSetMode`, `SND_UtkFree`.
-const UTK_ALLOC: u32 = 0x003c_d1a8;
-const UTK_RESET: u32 = 0x003c_ddb8;
-const UTK_GET_STATE: u32 = 0x003c_e078;
-const UTK_SET_MODE: u32 = 0x003c_e0d8;
-const UTK_FREE: u32 = 0x003c_d1d0;
-/// `SND_EaxaDecodeRawBlock`, `SND_EaxaDecodeBlocks`, `SND_EaxaDecode`, `SND_EaxaSetHistory`,
-/// `SND_EaxaSetInput`.
-const EAXA_DECODE_RAW_BLOCK: u32 = 0x003c_c938;
-const EAXA_DECODE_BLOCKS: u32 = 0x003c_ca08;
-const EAXA_DECODE: u32 = 0x003c_cf90;
-const EAXA_SET_HISTORY: u32 = 0x003c_d190;
-const EAXA_SET_INPUT: u32 = 0x003c_cf60;
-/// `SNDSTRM_ReleaseBytes(stream, channel, bytes)` and `SNDSTRM_PopBlock(stream, channel,
-/// &samples, &extra)`.
-const SNDSTRM_RELEASE_BYTES: u32 = 0x003c_7010;
-const SNDSTRM_POP_BLOCK: u32 = 0x003c_6de0;
-/// `SND_MemAlloc` / `SND_MemFree`.
-const SND_MEM_ALLOC: u32 = 0x003b_5c60;
-const SND_MEM_FREE: u32 = 0x003b_5e98;
 /// The decoder library's allocator and deallocator function pointers (`CODANew`, `CODADelete`).
 const CODA_NEW: u32 = 0x0051_7604;
 const CODA_DELETE: u32 = 0x0051_7608;
-
-/// `SND_EeVoiceGetMasterChannel(voice)`, `SNDSTRM_FindByChannel(channel)` and
-/// `SND_EeVoiceGetSubIndex(voice)`.
-const VOICE_MASTER_CHANNEL: u32 = 0x003c_e0e0;
-const FIND_BY_CHANNEL: u32 = 0x003c_e378;
-const VOICE_SUB_INDEX: u32 = 0x003c_e118;
-/// `SND_EaxaAlloc`, `SND_EaxaFree` and `SND_EaxaReset`.
-const EAXA_ALLOC: u32 = 0x003c_cef0;
-const EAXA_FREE: u32 = 0x003c_cf18;
-const EAXA_RESET: u32 = 0x003c_cf40;
-/// `SND_Pcm16ToFloat` and its scalar twin.
-const PCM16_TO_FLOAT: u32 = 0x003c_9e50;
-const PCM16_SCALAR: u32 = 0x003c_9da0;
 
 // --- Tables in the game image. -------------------------------------------------------------
 
@@ -276,14 +224,14 @@ pub fn eaxa_set_input(c: &mut Cpu, this: u32, data: u32, size: u32, count: u32) 
 
 /// `void *SND_DecAllocThunk(...)` (0x3c7cc0, `SNDI_New`): `SND_MemAlloc` with the arguments as
 /// they came.
-pub fn dec_alloc_thunk(c: &mut Cpu, a0: u32, a1: u32, a2: u32, a3: u32) -> R<u32> {
-    gcall(c, SND_MEM_ALLOC, [a0, a1, a2, a3])
+pub fn dec_alloc_thunk(c: &mut Cpu, a0: u32, _a1: u32, _a2: u32, _a3: u32) -> R<u32> {
+    crate::snd_memory::call_mem_alloc(c, a0)
 }
 
 /// `void SND_DecFreeThunk(...)` (0x3c7ce0, `SNDI_Delete`): `SND_MemFree` with the arguments as
 /// they came.
-pub fn dec_free_thunk(c: &mut Cpu, a0: u32, a1: u32, a2: u32, a3: u32) -> R<u32> {
-    gcall(c, SND_MEM_FREE, [a0, a1, a2, a3])
+pub fn dec_free_thunk(c: &mut Cpu, a0: u32, _a1: u32, _a2: u32, _a3: u32) -> R<u32> {
+    crate::snd_memory::call_mem_free(c, a0)
 }
 
 /// `void *SND_UtkAlloc(...)` (0x3cd1a8, `CMTBLKDecf_operator_new`): the decoder library's
@@ -307,7 +255,7 @@ pub fn dec_utk_free(c: &mut Cpu, this: u32) -> R<Option<u32>> {
     if decoder == 0 {
         return Ok(None);
     }
-    Ok(Some(gcall(c, UTK_FREE, [decoder])?))
+    Ok(Some(call_utk_free(c, decoder, 0, 0, 0)?))
 }
 
 // --- UTK: header and input. ------------------------------------------------------------------
@@ -326,18 +274,18 @@ pub fn utk_parse_header(c: &mut Cpu, data: u32, st: u32, whole_init: u32) -> R<(
     if whole_init == 0 {
         return Ok(());
     }
-    let mode = gcall(c, UTK_READ_BITS, [st, 1])?;
+    let mode = call_utk_read_bits(c, st, 1)?;
     ww(c, st.wrapping_add(utk::MODE), mode);
-    let threshold = gcall(c, UTK_READ_BITS, [st, 4])?;
+    let threshold = call_utk_read_bits(c, st, 4)?;
     ww(
         c,
         st.wrapping_add(utk::VOICING_THRESHOLD),
         0x20u32.wrapping_sub(threshold),
     );
-    let n = gcall(c, UTK_READ_BITS, [st, 4])?.wrapping_add(1);
+    let n = call_utk_read_bits(c, st, 4)?.wrapping_add(1);
     let base = utof(n) * FpuF32(0x4100_0000);
     wf(c, st.wrapping_add(utk::STEPVAL), base);
-    let step = gcall(c, UTK_READ_BITS, [st, 6])?;
+    let step = call_utk_read_bits(c, st, 6)?;
     let ratio = utof(step) * FpuF32(0x3a83_126f) + FpuF32(0x3f85_1eb8);
     // stepval[i] = stepval[i - 1] * ratio, i = 1..63.
     let mut at = st.wrapping_add(utk::STEPVAL + 4);
@@ -376,14 +324,10 @@ pub fn utk_set_input(c: &mut Cpu, st: u32, data: u32, size: u32, count: u32) -> 
         let marked = rb(c, data) == 0xee;
         ww(c, st.wrapping_add(utk::HAS_PCM), marked as u32);
         let whole_init = rw(c, st.wrapping_add(utk::DO_WHOLE_INIT));
-        gcall(
-            c,
-            UTK_PARSE_HEADER,
-            [st, data.wrapping_add(1), st, whole_init],
-        )?;
+        call_utk_parse_header(c, data.wrapping_add(1), st, whole_init)?;
     } else {
         let whole_init = rw(c, st.wrapping_add(utk::DO_WHOLE_INIT));
-        gcall(c, UTK_PARSE_HEADER, [st, data, st, whole_init])?;
+        call_utk_parse_header(c, data, st, whole_init)?;
     }
     Ok(0)
 }
@@ -550,13 +494,9 @@ pub fn utk_rc_to_lpc(c: &mut Cpu, rc: u32, lpc: u32) {
 /// filter history.
 pub fn utk_synthesize(c: &mut Cpu, u: u32, index: u32, blocks: u32) -> R<()> {
     lend(c, 4 * LPC_ORDER as u32, |c, lpc| {
-        gcall(c, UTK_RC_TO_LPC, [u.wrapping_add(utk::COEFF), lpc])?;
+        call_utk_rc_to_lpc(c, u.wrapping_add(utk::COEFF), lpc)?;
         let x = u.wrapping_add(index << 2).wrapping_add(utk::DATA);
-        gcall(
-            c,
-            UTK_LPC_FILTER,
-            [blocks, lpc, u.wrapping_add(utk::OUTPUT), x],
-        )?;
+        call_utk_lpc_filter(c, blocks, lpc, u.wrapping_add(utk::OUTPUT), x)?;
         Ok(())
     })
 }
@@ -578,7 +518,7 @@ pub fn dec_utk_decode_mem(c: &mut Cpu, d: u32, n: u32, out: u32) -> R<u32> {
     lend(c, 0x10, |c, cursor| {
         ww(c, cursor, out);
         let decoder = rw(c, d.wrapping_add(DM_DECODER));
-        let k = gcall(c, UTK_DECODE, [decoder, cursor, n])?;
+        let k = call_utk_decode(c, decoder, cursor, n)?;
         let at = rw(c, cursor).wrapping_add(k << 2);
         let pos = rw(c, d.wrapping_add(DM_POS)).wrapping_add(k);
         ww(c, d.wrapping_add(DM_POS), pos);
@@ -643,7 +583,7 @@ pub fn utk_decode_excitation(
                     1
                 }
             };
-            gcall(c, UTK_SKIP_BITS, [reader, skip])?;
+            call_utk_skip_bits(c, reader, skip)?;
             pos = pos.wrapping_add(stride_i);
             at = at.wrapping_add(stride << 2);
             if pos >= utk::SUBFRAME as i32 {
@@ -658,13 +598,13 @@ pub fn utk_decode_excitation(
         let entry = UTK_CODES.wrapping_add(sym.wrapping_mul(12));
         let bits = rw(c, entry.wrapping_add(4));
         state = rw(c, entry);
-        gcall(c, UTK_SKIP_BITS, [reader, bits])?;
+        call_utk_skip_bits(c, reader, bits)?;
         if sym >= 4 {
             let value = rw(c, entry.wrapping_add(8));
             ww(c, out.wrapping_add((pos as u32) << 2), value);
             pos = pos.wrapping_add(stride_i);
         } else if sym >= 2 {
-            let n = gcall(c, UTK_READ_BITS, [reader, 6])?.wrapping_add(7) as i32;
+            let n = call_utk_read_bits(c, reader, 6)?.wrapping_add(7) as i32;
             let span = stride_i.wrapping_mul(n);
             let n = if span.wrapping_add(pos) >= 109 {
                 idiv(108 - pos, stride_i)
@@ -677,10 +617,10 @@ pub fn utk_decode_excitation(
             }
         } else {
             let mut magnitude: u32 = 7;
-            while gcall(c, UTK_READ_BITS, [reader, 1])? == 1 {
+            while call_utk_read_bits(c, reader, 1)? == 1 {
                 magnitude = magnitude.wrapping_add(1);
             }
-            let sign = gcall(c, UTK_READ_BITS, [reader, 1])?;
+            let sign = call_utk_read_bits(c, reader, 1)?;
             let value = if sign != 1 {
                 FpuF32::from_i32((magnitude as i32).wrapping_neg())
             } else {
@@ -723,20 +663,20 @@ fn decode_frame_body(c: &mut Cpu, u: u32, s: u32) -> R<()> {
     let target = |idx: u32| RC_TABLE.wrapping_add(idx << 2);
 
     // The 12 deltas: 4 6-bit indices, then 8 5-bit ones (the table's second half).
-    let first = gcall(c, UTK_READ_BITS, [u, 6])?;
+    let first = call_utk_read_bits(c, u, 6)?;
     let t0 = rf(c, target(first));
     let r0 = rf(c, rc);
     delta[0] = (t0 - r0) * quarter;
     let threshold = rw(c, u.wrapping_add(utk::VOICING_THRESHOLD));
     let voiced = (first as i32) < (threshold as i32);
     for j in 1..4u32 {
-        let idx = gcall(c, UTK_READ_BITS, [u, 6])?;
+        let idx = call_utk_read_bits(c, u, 6)?;
         let t = rf(c, target(idx));
         let r = rf(c, rc.wrapping_add(4 * j));
         delta[j as usize] = (t - r) * quarter;
     }
     for j in 4..12u32 {
-        let idx = gcall(c, UTK_READ_BITS, [u, 5])?;
+        let idx = call_utk_read_bits(c, u, 5)?;
         let t = rf(c, target(idx.wrapping_add(16)));
         let r = rf(c, rc.wrapping_add(4 * j));
         delta[j as usize] = (t - r) * quarter;
@@ -745,19 +685,19 @@ fn decode_frame_body(c: &mut Cpu, u: u32, s: u32) -> R<()> {
     // The four subframes.
     let exc5 = s.wrapping_add(FRAME_EXC + 5 * 4);
     for i in 0..4u32 {
-        let lag = gcall(c, UTK_READ_BITS, [u, 8])?;
+        let lag = call_utk_read_bits(c, u, 8)?;
         let pos = (i + 2).wrapping_mul(utk::SUBFRAME).wrapping_sub(lag);
-        let gain_bits = gcall(c, UTK_READ_BITS, [u, 4])?;
+        let gain_bits = call_utk_read_bits(c, u, 4)?;
         let pitch = utof(gain_bits) * FpuF32(0x3d88_8889);
-        let gain_idx = gcall(c, UTK_READ_BITS, [u, 6])?;
+        let gain_idx = call_utk_read_bits(c, u, 6)?;
         let mut fixed = rf(c, u.wrapping_add(utk::STEPVAL).wrapping_add(gain_idx << 2));
         if rw(c, u.wrapping_add(utk::MODE)) == 0 {
-            gcall(c, UTK_DECODE_EXCITATION, [u, voiced as u32, exc5, 1])?;
+            call_utk_decode_excitation(c, u, voiced as u32, exc5, 1)?;
         } else {
-            let align = gcall(c, UTK_READ_BITS, [u, 1])?;
-            let zero = gcall(c, UTK_READ_BITS, [u, 1])?;
+            let align = call_utk_read_bits(c, u, 1)?;
+            let zero = call_utk_read_bits(c, u, 1)?;
             let coded = exc5.wrapping_add(align << 2);
-            gcall(c, UTK_DECODE_EXCITATION, [u, voiced as u32, coded, 2])?;
+            call_utk_decode_excitation(c, u, voiced as u32, coded, 2)?;
             // exc[6 - align + 2 m] are the samples that were not coded.
             let first_gap = s.wrapping_add(FRAME_EXC + 6 * 4).wrapping_sub(align << 2);
             if zero != 0 {
@@ -769,7 +709,7 @@ fn decode_frame_body(c: &mut Cpu, u: u32, s: u32) -> R<()> {
                     ww(c, s.wrapping_add(FRAME_EXC + 4 * k), 0);
                     ww(c, s.wrapping_add(FRAME_EXC + 113 * 4 + 4 * k), 0);
                 }
-                gcall(c, UTK_INTERPOLATE, [first_gap])?;
+                call_utk_interpolate(c, first_gap)?;
                 fixed = fixed * FpuF32(0x3f00_0000);
             }
         }
@@ -796,7 +736,7 @@ fn decode_frame_body(c: &mut Cpu, u: u32, s: u32) -> R<()> {
             let r = rf(c, rc.wrapping_add(4 * j));
             wf(c, rc.wrapping_add(4 * j), r + d);
         }
-        gcall(c, UTK_SYNTHESIZE, [u, index, blocks])?;
+        call_utk_synthesize(c, u, index, blocks)?;
     }
     Ok(())
 }
@@ -882,7 +822,7 @@ pub fn utk_decode(c: &mut Cpu, u: u32, dst_pp: u32, n: u32) -> R<u32> {
                 break;
             }
             take = utk::FRAME as i32;
-            gcall(c, UTK_DECODE_FRAME, [u])?;
+            call_utk_decode_frame(c, u)?;
             let version = rw(c, u.wrapping_add(utk::CODEC_VERSION));
             ww(c, u.wrapping_add(utk::BUFFRAMES), utk::FRAME);
             if version == 1 {
@@ -919,7 +859,7 @@ pub fn dec_utk_decode_loop(c: &mut Cpu, d: u32, n: u32, out: u32) -> R<u32> {
         if n > 0 {
             loop {
                 let decoder = rw(c, d.wrapping_add(DU_DECODER));
-                let k = gcall(c, UTK_DECODE, [decoder, cursor, n as u32])? as i32;
+                let k = call_utk_decode(c, decoder, cursor, n as u32)? as i32;
                 let at = rw(c, cursor).wrapping_add((k as u32) << 2);
                 n = n.wrapping_sub(k);
                 let pos = rw(c, d.wrapping_add(DU_POS)).wrapping_add(k as u32);
@@ -932,13 +872,13 @@ pub fn dec_utk_decode_loop(c: &mut Cpu, d: u32, n: u32, out: u32) -> R<u32> {
                     ww(c, s.wrapping_add(4), 0);
                     ww(c, s, 0);
                     ww(c, s.wrapping_add(8), 1);
-                    gcall(c, UTK_SET_STATE, [decoder, s, 0])?;
+                    call_utk_set_state(c, decoder, s)?;
                     let end = rw(c, d.wrapping_add(DU_LOOP_END));
                     let start = rw(c, d.wrapping_add(DU_LOOP_START));
                     let decoder = rw(c, d.wrapping_add(DU_DECODER));
                     let data = rw(c, d.wrapping_add(DU_DATA));
                     let count = end.wrapping_sub(start).wrapping_add(1);
-                    gcall(c, UTK_SET_INPUT, [decoder, data, count << 2, count])?;
+                    call_utk_set_input(c, decoder, data, count << 2, count)?;
                 }
                 if n <= 0 {
                     break;
@@ -965,29 +905,29 @@ pub fn dec_utk_init_mem(c: &mut Cpu, this: u32, cfg: u32) -> R<()> {
     ww(c, cfg.wrapping_add(0x28), 0x003c_9358);
     ww(c, this.wrapping_add(4), 0x003c_93f8);
     // The old body passed `a1 = 0x3c9358` and `a2 = count` along with the size.
-    let memory = gcall(c, UTK_ALLOC, [0xd68, 0x003c_9358, count])?;
-    let state = gcall(c, UTK_RESET, [memory])?;
+    let memory = call_utk_alloc(c, 0xd68, 0x003c_9358, count, 0)?;
+    let state = call_utk_reset(c, memory)?;
     ww(c, this.wrapping_add(0x28), state);
     lend(c, 0x20, |c, s| -> R<()> {
         // GetState writes `{shiftreg, bufframes, doWholeInit}` at s + 0x10; SetState reads the
         // same two words and a whole-init flag of 1 at s.
-        gcall(c, UTK_GET_STATE, [s.wrapping_add(0x10), state])?;
+        call_utk_get_state(c, s.wrapping_add(0x10), state)?;
         let w0 = rw(c, s.wrapping_add(0x10));
         let w1 = rw(c, s.wrapping_add(0x14));
         ww(c, s, w0);
         ww(c, s.wrapping_add(4), w1);
         ww(c, s.wrapping_add(8), 1);
         let decoder = rw(c, this.wrapping_add(0x28));
-        gcall(c, UTK_SET_STATE, [decoder, s, 0])?;
+        call_utk_set_state(c, decoder, s)?;
         Ok(())
     })?;
     let version = rw(c, this.wrapping_add(0x24));
     let decoder = rw(c, this.wrapping_add(0x28));
-    gcall(c, UTK_SET_MODE, [decoder, ((version as i32) >= 3) as u32])?;
+    call_utk_set_mode(c, decoder, ((version as i32) >= 3) as u32)?;
     let count = rw(c, this.wrapping_add(0x1c));
     let decoder = rw(c, this.wrapping_add(0x28));
     let input = rw(c, cfg);
-    gcall(c, UTK_SET_INPUT, [decoder, input, count << 2, count])?;
+    call_utk_set_input(c, decoder, input, count << 2, count)?;
     Ok(())
 }
 
@@ -1011,7 +951,7 @@ pub fn eaxa_decode_blocks(c: &mut Cpu, st: u32) -> R<()> {
         let header = rb(c, input);
         left = left.wrapping_sub(eaxa::BLOCK);
         if header == eaxa::RAW_HEADER {
-            gcall(c, EAXA_DECODE_RAW_BLOCK, [st])?;
+            call_eaxa_decode_raw_block(c, st)?;
             h1 = rf(c, st.wrapping_add(eaxa::ST_HIST1));
             h2 = rf(c, st.wrapping_add(eaxa::ST_HIST2));
             input = rw(c, st.wrapping_add(eaxa::ST_INPUT));
@@ -1096,7 +1036,7 @@ pub fn eaxa_decode(c: &mut Cpu, s: u32, pout: u32, n: u32) -> R<u32> {
     ww(c, at(eaxa::COUNT), blocks as u32);
     if blocks > 0 {
         delivered = delivered.wrapping_add(blocks);
-        gcall(c, EAXA_DECODE_BLOCKS, [at(eaxa::COUNT)])?;
+        call_eaxa_decode_blocks(c, at(eaxa::COUNT))?;
         let left = rw(c, at(eaxa::REMAINING)).wrapping_sub(blocks as u32);
         ww(c, at(eaxa::REMAINING), left);
     }
@@ -1104,7 +1044,7 @@ pub fn eaxa_decode(c: &mut Cpu, s: u32, pout: u32, n: u32) -> R<u32> {
         let saved_out = rw(c, at(eaxa::OUT));
         ww(c, at(eaxa::COUNT), rest as u32);
         ww(c, at(eaxa::OUT), at(eaxa::BUF));
-        gcall(c, EAXA_DECODE_BLOCKS, [at(eaxa::COUNT)])?;
+        call_eaxa_decode_blocks(c, at(eaxa::COUNT))?;
         let decoded = rw(c, at(eaxa::COUNT));
         let block_out = rw(c, at(eaxa::OUT));
         let left = rw(c, at(eaxa::REMAINING)).wrapping_sub(rest as u32);
@@ -1158,7 +1098,7 @@ pub fn dec_eaxa_decode_stream(c: &mut Cpu, d: u32, n: u32, out: u32) -> R<u32> {
         if unreleased != 0 {
             let stream = rw(c, at(DX_STREAM));
             let channel = rb(c, at(DX_CHANNEL));
-            gcall(c, SNDSTRM_RELEASE_BYTES, [stream, channel, unreleased])?;
+            crate::sndstrm::call_adapt_release_bytes(c, stream, channel, unreleased)?;
             ww(c, at(DX_UNRELEASED), 0);
         }
         let mut n = n as i32;
@@ -1167,7 +1107,7 @@ pub fn dec_eaxa_decode_stream(c: &mut Cpu, d: u32, n: u32, out: u32) -> R<u32> {
         if n > 0 {
             loop {
                 let decoder = rw(c, at(DX_DECODER));
-                let k = gcall(c, EAXA_DECODE, [decoder, cursor, n as u32])? as i32;
+                let k = call_eaxa_decode(c, decoder, cursor, n as u32)? as i32;
                 let moved = rw(c, cursor).wrapping_add((k as u32) << 2);
                 let pos = rw(c, at(DX_BLOCK_POS)).wrapping_add(k as u32);
                 let unreleased = rw(c, at(DX_UNRELEASED)).wrapping_add(k as u32);
@@ -1180,10 +1120,12 @@ pub fn dec_eaxa_decode_stream(c: &mut Cpu, d: u32, n: u32, out: u32) -> R<u32> {
                 if dry {
                     let stream = rw(c, at(DX_STREAM));
                     let channel = rb(c, at(DX_CHANNEL));
-                    let block = gcall(
+                    let block = crate::sndstrm::call_adapt_pop_block(
                         c,
-                        SNDSTRM_POP_BLOCK,
-                        [stream, channel, at(DX_BLOCK_SAMPLES), s.wrapping_add(0x14)],
+                        stream,
+                        channel,
+                        at(DX_BLOCK_SAMPLES),
+                        s.wrapping_add(0x14),
                     )?;
                     ww(c, at(DX_BLOCK), block);
                     if block != 0 {
@@ -1196,7 +1138,7 @@ pub fn dec_eaxa_decode_stream(c: &mut Cpu, d: u32, n: u32, out: u32) -> R<u32> {
                             let second = c.bus.read16(block.wrapping_add(2)) as i16 as i32;
                             wf(c, s.wrapping_add(4), FpuF32::from_i32(second));
                             let decoder = rw(c, at(DX_DECODER));
-                            gcall(c, EAXA_SET_HISTORY, [decoder, s])?;
+                            call_eaxa_set_history(c, decoder, s)?;
                             let block = rw(c, at(DX_BLOCK)).wrapping_add(4);
                             ww(c, at(DX_BLOCK), block);
                         }
@@ -1204,7 +1146,7 @@ pub fn dec_eaxa_decode_stream(c: &mut Cpu, d: u32, n: u32, out: u32) -> R<u32> {
                         ww(c, at(DX_BLOCK_POS), 0);
                         let decoder = rw(c, at(DX_DECODER));
                         let block = rw(c, at(DX_BLOCK));
-                        gcall(c, EAXA_SET_INPUT, [decoder, block, samples << 2, samples])?;
+                        call_eaxa_set_input(c, decoder, block, samples << 2, samples)?;
                     } else {
                         if n > 0 && rw(c, at(DX_UNRELEASED)) != 0 {
                             let dst = rw(c, cursor);
@@ -1269,7 +1211,7 @@ pub fn dec_utk_free_loop(c: &mut Cpu, d: u32) -> R<Option<u32>> {
     if decoder == 0 {
         return Ok(None);
     }
-    Ok(Some(gcall(c, UTK_FREE, [decoder])?))
+    Ok(Some(call_utk_free(c, decoder, 0, 0, 0)?))
 }
 
 /// `void SND_DecUtk_FreeStream(DecUtkStream *d)` (0x3c9938, `SFILTER_unpackmtpfrestore`):
@@ -1280,7 +1222,7 @@ pub fn dec_utk_free_stream(c: &mut Cpu, d: u32) -> R<Option<u32>> {
     if decoder == 0 {
         return Ok(None);
     }
-    Ok(Some(gcall(c, UTK_FREE, [decoder])?))
+    Ok(Some(call_utk_free(c, decoder, 0, 0, 0)?))
 }
 
 /// `void SND_DecEaxa_FreeStream(DecEaxaStream *d)` (0x3ca5e8, `SFILTER_unpackxapfrestore`):
@@ -1291,7 +1233,7 @@ pub fn dec_eaxa_free_stream(c: &mut Cpu, d: u32) -> R<Option<u32>> {
     if decoder == 0 {
         return Ok(None);
     }
-    Ok(Some(gcall(c, EAXA_FREE, [decoder])?))
+    Ok(Some(call_eaxa_free(c, decoder, 0, 0, 0)?))
 }
 
 /// `void SND_DecEaxa_FreeLoop(DecEaxa *d)` (0x3ca360): free the looping ADPCM decoder at `+0x1c`
@@ -1301,7 +1243,7 @@ pub fn dec_eaxa_free_loop(c: &mut Cpu, d: u32) -> R<Option<u32>> {
     if decoder == 0 {
         return Ok(None);
     }
-    Ok(Some(gcall(c, EAXA_FREE, [decoder])?))
+    Ok(Some(call_eaxa_free(c, decoder, 0, 0, 0)?))
 }
 
 /// `void *SND_EaxaAlloc(...)` (0x3ccef0): the decoder library's allocator hook (`CODANew`,
@@ -1378,26 +1320,26 @@ pub fn dec_utk_init_loop(c: &mut Cpu, this: u32, cfg: u32) -> R<()> {
     ww(c, at(DU_LOOP_START), start);
     let end = rw(c, cfg.wrapping_add(CFG_LOOP_END));
     ww(c, at(DU_LOOP_END), end);
-    let memory = gcall(c, UTK_ALLOC, [0xd68])?;
-    let state = gcall(c, UTK_RESET, [memory])?;
+    let memory = call_utk_alloc(c, 0xd68, 0, 0, 0)?;
+    let state = call_utk_reset(c, memory)?;
     ww(c, at(DU_DECODER), state);
     lend(c, 0x20, |c, s| -> R<()> {
         // GetState writes `{shiftreg, bufframes, doWholeInit}` at s + 0x10; SetState reads the
         // same two words and a whole-init flag of 1 at s.
-        gcall(c, UTK_GET_STATE, [s.wrapping_add(0x10), state])?;
+        call_utk_get_state(c, s.wrapping_add(0x10), state)?;
         let w0 = rw(c, s.wrapping_add(0x10));
         let w1 = rw(c, s.wrapping_add(0x14));
         ww(c, s, w0);
         ww(c, s.wrapping_add(4), w1);
         ww(c, s.wrapping_add(8), 1);
         let decoder = rw(c, at(DU_DECODER));
-        gcall(c, UTK_SET_STATE, [decoder, s, 0])?;
+        call_utk_set_state(c, decoder, s)?;
         Ok(())
     })?;
     let count = rw(c, at(DU_LOOP_START));
     let decoder = rw(c, at(DU_DECODER));
     let input = rw(c, cfg.wrapping_add(CFG_INPUT));
-    gcall(c, UTK_SET_INPUT, [decoder, input, count << 2, count])?;
+    call_utk_set_input(c, decoder, input, count << 2, count)?;
     ww(c, cfg.wrapping_add(CFG_GET_POS), 0x003c_9518);
     Ok(())
 }
@@ -1422,15 +1364,15 @@ pub fn dec_eaxa_init_loop(c: &mut Cpu, this: u32, cfg: u32) -> R<()> {
     ww(c, at(DU_LOOP_START), start);
     let end = rw(c, cfg.wrapping_add(CFG_LOOP_END));
     ww(c, at(DU_LOOP_END), end);
-    let memory = gcall(c, EAXA_ALLOC, [0xa8])?;
-    let state = gcall(c, EAXA_RESET, [memory])?;
+    let memory = call_eaxa_alloc(c, 0xa8, 0, 0, 0)?;
+    let state = call_eaxa_reset(c, memory)?;
     ww(c, at(DU_DECODER), state);
     ww(c, cfg.wrapping_add(CFG_GET_POS), 0x003c_a358);
     if (rw(c, at(DX_VERSION_LOOP)) as i32) >= 3 {
         let count = rw(c, at(DU_LOOP_START));
         let decoder = rw(c, at(DU_DECODER));
         let input = rw(c, cfg.wrapping_add(CFG_INPUT));
-        gcall(c, EAXA_SET_INPUT, [decoder, input, count << 2, count])?;
+        call_eaxa_set_input(c, decoder, input, count << 2, count)?;
     } else {
         let input = rw(c, cfg.wrapping_add(CFG_INPUT));
         ww(c, at(0x34), input);
@@ -1460,11 +1402,11 @@ pub fn dec_eaxa_init_stream(c: &mut Cpu, d: u32, desc: u32) -> R<()> {
     ww(c, at(4), 0x003c_a5e8);
     ww(c, d, 0x003c_a460);
     let voice = rw(c, desc.wrapping_add(0x1c));
-    let master = gcall(c, VOICE_MASTER_CHANNEL, [voice])?;
-    let stream = gcall(c, FIND_BY_CHANNEL, [master])?;
+    let master = crate::snd_ee::call_voice_get_master_channel(c, voice)?;
+    let stream = crate::sndstrm::call_adapt_find_by_channel(c, master)?;
     ww(c, at(DX_STREAM), stream);
     let voice = rw(c, desc.wrapping_add(0x1c));
-    let sub = gcall(c, VOICE_SUB_INDEX, [voice])?;
+    let sub = crate::snd_ee::call_voice_get_sub_index(c, voice)?;
     wb(c, at(DX_CHANNEL), sub);
     let version = rw(c, desc.wrapping_add(0x24));
     ww(c, at(DX_BLOCK), 0);
@@ -1473,8 +1415,8 @@ pub fn dec_eaxa_init_stream(c: &mut Cpu, d: u32, desc: u32) -> R<()> {
     ww(c, at(DX_BLOCK_POS), 0);
     ww(c, at(DX_UNRELEASED), 0);
     ww(c, at(DX_BLOCK_SAMPLES), samples);
-    let memory = gcall(c, EAXA_ALLOC, [0xa8])?;
-    let state = gcall(c, EAXA_RESET, [memory])?;
+    let memory = call_eaxa_alloc(c, 0xa8, 0, 0, 0)?;
+    let state = call_eaxa_reset(c, memory)?;
     ww(c, at(DX_DECODER), state);
     Ok(())
 }
@@ -1501,11 +1443,11 @@ pub fn dec_utk_init_stream(c: &mut Cpu, d: u32, desc: u32) -> R<()> {
     let at = |o: u32| d.wrapping_add(o);
     ww(c, d, 0x003c_96f0);
     let voice = rw(c, desc.wrapping_add(0x1c));
-    let master = gcall(c, VOICE_MASTER_CHANNEL, [voice])?;
-    let stream = gcall(c, FIND_BY_CHANNEL, [master])?;
+    let master = crate::snd_ee::call_voice_get_master_channel(c, voice)?;
+    let stream = crate::sndstrm::call_adapt_find_by_channel(c, master)?;
     ww(c, at(DS_HANDLE), stream);
     let voice = rw(c, desc.wrapping_add(0x1c));
-    let sub = gcall(c, VOICE_SUB_INDEX, [voice])?;
+    let sub = crate::snd_ee::call_voice_get_sub_index(c, voice)?;
     wb(c, at(DS_CHANNEL), sub);
     ww(c, at(DS_PSAMPLE), 0);
     wh(c, at(DS_CURRENT), 0);
@@ -1514,8 +1456,8 @@ pub fn dec_utk_init_stream(c: &mut Cpu, d: u32, desc: u32) -> R<()> {
     let frames = rw(c, desc.wrapping_add(0xc));
     ww(c, at(4), 0x003c_9938);
     ww(c, at(DS_TOTAL), frames);
-    let memory = gcall(c, UTK_ALLOC, [0xd68])?;
-    let decoder = gcall(c, UTK_RESET, [memory])?;
+    let memory = call_utk_alloc(c, 0xd68, 0, 0, 0)?;
+    let decoder = call_utk_reset(c, memory)?;
     ww(c, at(DS_DECODER), decoder);
     ww(c, at(DS_PREV), 0);
     Ok(())
@@ -1527,7 +1469,7 @@ pub fn dec_utk_init_stream(c: &mut Cpu, d: u32, desc: u32) -> R<()> {
 /// scratch for two states (the new one at `s`, the current at `s + 0x10`).
 fn utk_restart(c: &mut Cpu, decoder: u32, s: u32, first: bool, from_v3: bool) -> R<()> {
     let cur = s.wrapping_add(0x10);
-    gcall(c, UTK_GET_STATE, [cur, decoder])?;
+    call_utk_get_state(c, cur, decoder)?;
     let shiftreg = rw(c, cur);
     let bufframes = rw(c, cur.wrapping_add(4));
     ww(c, s, shiftreg);
@@ -1537,8 +1479,8 @@ fn utk_restart(c: &mut Cpu, decoder: u32, s: u32, first: bool, from_v3: bool) ->
         if first && from_v3 { 0 } else { bufframes },
     );
     ww(c, s.wrapping_add(8), first as u32);
-    gcall(c, UTK_SET_STATE, [decoder, s, 0])?;
-    gcall(c, UTK_SET_MODE, [decoder, from_v3 as u32])?;
+    call_utk_set_state(c, decoder, s)?;
+    call_utk_set_mode(c, decoder, from_v3 as u32)?;
     Ok(())
 }
 
@@ -1561,14 +1503,14 @@ pub fn dec_utk_decode_stream(c: &mut Cpu, d: u32, n: u32, out: u32) -> R<u32> {
         if prev != 0 {
             let stream = rw(c, at(DS_HANDLE));
             let channel = rb(c, at(DS_CHANNEL));
-            gcall(c, SNDSTRM_RELEASE_BYTES, [stream, channel, prev])?;
+            crate::sndstrm::call_adapt_release_bytes(c, stream, channel, prev)?;
             ww(c, at(DS_PREV), 0);
         }
         let mut n = n as i32;
         let mut total: u32 = 0;
         while n > 0 {
             let decoder = rw(c, at(DS_DECODER));
-            let got = gcall(c, UTK_DECODE, [decoder, cursor, n as u32])? as i32;
+            let got = call_utk_decode(c, decoder, cursor, n as u32)? as i32;
             let moved = rw(c, cursor).wrapping_add((got as u32) << 2);
             let position = c.bus.read16(at(DS_CURRENT)) as u32;
             total = total.wrapping_add(got as u32);
@@ -1583,7 +1525,8 @@ pub fn dec_utk_decode_stream(c: &mut Cpu, d: u32, n: u32, out: u32) -> R<u32> {
             }
             let stream = rw(c, at(DS_HANDLE));
             let channel = rb(c, at(DS_CHANNEL));
-            let block = gcall(c, SNDSTRM_POP_BLOCK, [stream, channel, at(DS_TOTAL), last])?;
+            let block =
+                crate::sndstrm::call_adapt_pop_block(c, stream, channel, at(DS_TOTAL), last)?;
             ww(c, at(DS_PSAMPLE), block);
             if block == 0 {
                 if n > 0 && rw(c, at(DS_PREV)) != 0 {
@@ -1602,11 +1545,7 @@ pub fn dec_utk_decode_stream(c: &mut Cpu, d: u32, n: u32, out: u32) -> R<u32> {
             let frames = rw(c, at(DS_TOTAL));
             let decoder = rw(c, at(DS_DECODER));
             let block = rw(c, at(DS_PSAMPLE));
-            gcall(
-                c,
-                UTK_SET_INPUT,
-                [decoder, block.wrapping_add(1), frames << 2, frames],
-            )?;
+            call_utk_set_input(c, decoder, block.wrapping_add(1), frames << 2, frames)?;
         }
         Ok(total)
     })
@@ -1652,21 +1591,18 @@ pub fn pcm16_to_float_scalar(c: &mut Cpu, n: u32, src: u32, dst: u32) {
 /// body left behind are not reproduced.
 pub fn pcm16_to_float(c: &mut Cpu, n: u32, src: u32, dst: u32) -> R<()> {
     if src & 7 != 0 || dst & 0xf != 0 {
-        gcall(c, PCM16_SCALAR, [n, src, dst])?;
+        call_pcm16_to_float_scalar(c, n, src, dst)?;
         return Ok(());
     }
     let mut blocks = n;
     let rest = n & 0xf;
     if rest != 0 {
         blocks = n & 0x7ff0;
-        gcall(
+        call_pcm16_to_float_scalar(
             c,
-            PCM16_SCALAR,
-            [
-                rest,
-                src.wrapping_add(blocks << 1),
-                dst.wrapping_add(blocks << 2),
-            ],
+            rest,
+            src.wrapping_add(blocks << 1),
+            dst.wrapping_add(blocks << 2),
         )?;
         if (blocks as i32) <= 0 {
             return Ok(());
@@ -1716,14 +1652,14 @@ pub fn dec_pcm16_decode_mem(c: &mut Cpu, d: u32, n: u32, buf: u32) -> R<u32> {
     if next < total {
         if rw(c, at(DP_BITS16)) != 0 {
             let samples = rw(c, at(DP_SAMPLES)).wrapping_add(pos << 1);
-            gcall(c, PCM16_TO_FLOAT, [n, samples, buf])?;
+            call_pcm16_to_float(c, n, samples, buf)?;
         }
         return Ok(1);
     }
     let first = total.wrapping_sub(pos);
     if rw(c, at(DP_BITS16)) != 0 {
         let samples = rw(c, at(DP_SAMPLES)).wrapping_add(pos << 1);
-        gcall(c, PCM16_TO_FLOAT, [first, samples, buf])?;
+        call_pcm16_to_float(c, first, samples, buf)?;
     }
     let rest = n.wrapping_sub(first);
     mem_zero(c, buf.wrapping_add(first << 2), rest << 2);
@@ -2070,8 +2006,6 @@ const XL_SUSTAIN_START: u32 = 0x44;
 const XL_SUSTAIN_END: u32 = 0x48;
 const XL_HIST1: u32 = 0x4c;
 const XL_HIST2: u32 = 0x50;
-/// `SND_EaxaGetHistory(eaxa)`.
-const EAXA_GET_HISTORY: u32 = 0x003c_d138;
 /// The decoders' tables of callbacks in the game image: the one-shot and looping PCM16 decoders'
 /// decode functions and position getters, the one-shot EA-XA decoder's decode, free and position
 /// getter.
@@ -2150,11 +2084,11 @@ pub fn dec_pcm16_init_stream(c: &mut Cpu, d: u32, desc: u32) -> R<()> {
     let at = |o: u32| d.wrapping_add(o);
     ww(c, d, PCM16_STREAM_DECODE);
     let voice = rw(c, desc.wrapping_add(0x1c));
-    let master = gcall(c, VOICE_MASTER_CHANNEL, [voice])?;
-    let stream = gcall(c, FIND_BY_CHANNEL, [master])?;
+    let master = crate::snd_ee::call_voice_get_master_channel(c, voice)?;
+    let stream = crate::sndstrm::call_adapt_find_by_channel(c, master)?;
     ww(c, at(PS_STREAM), stream);
     let voice = rw(c, desc.wrapping_add(0x1c));
-    let sub = gcall(c, VOICE_SUB_INDEX, [voice])?;
+    let sub = crate::snd_ee::call_voice_get_sub_index(c, voice)?;
     wb(c, at(PS_CHANNEL), sub);
     ww(c, at(PS_TOTAL), u32::MAX);
     ww(c, at(PS_SAMPLE), 0);
@@ -2181,7 +2115,7 @@ pub fn dec_pcm16_decode_loop(c: &mut Cpu, d: u32, n: u32, buf: u32) -> R<u32> {
         }
         if rw(c, at(PL_BITS16)) != 0 {
             let samples = rw(c, at(DP_SAMPLES)).wrapping_add(pos << 1);
-            gcall(c, PCM16_TO_FLOAT, [run as u32, samples, buf])?;
+            call_pcm16_to_float(c, run as u32, samples, buf)?;
         }
         let pos = rw(c, at(DP_POS)).wrapping_add(run as u32);
         let end = rw(c, at(PL_END));
@@ -2210,7 +2144,7 @@ pub fn dec_pcm16_decode_stream(c: &mut Cpu, d: u32, n: u32, buf: u32) -> R<u32> 
         if handed != 0 {
             let stream = rw(c, at(PS_STREAM));
             let channel = rb(c, at(PS_CHANNEL));
-            gcall(c, SNDSTRM_RELEASE_BYTES, [stream, channel, handed])?;
+            crate::sndstrm::call_adapt_release_bytes(c, stream, channel, handed)?;
             ww(c, at(PS_HANDED), 0);
         }
         let mut n = n as i32;
@@ -2222,10 +2156,12 @@ pub fn dec_pcm16_decode_stream(c: &mut Cpu, d: u32, n: u32, buf: u32) -> R<u32> 
                 if cur >= total {
                     let stream = rw(c, at(PS_STREAM));
                     let channel = rb(c, at(PS_CHANNEL));
-                    let block = gcall(
+                    let block = crate::sndstrm::call_adapt_pop_block(
                         c,
-                        SNDSTRM_POP_BLOCK,
-                        [stream, channel, s, s.wrapping_add(4)],
+                        stream,
+                        channel,
+                        s,
+                        s.wrapping_add(4),
                     )?;
                     ww(c, at(PS_SAMPLE), block);
                     if block == 0 {
@@ -2246,7 +2182,7 @@ pub fn dec_pcm16_decode_stream(c: &mut Cpu, d: u32, n: u32, buf: u32) -> R<u32> 
                 }
                 if rb(c, at(PS_BITS16)) != 0 {
                     let samples = rw(c, at(PS_SAMPLE)).wrapping_add(pos << 1);
-                    gcall(c, PCM16_TO_FLOAT, [run as u32, samples, buf])?;
+                    call_pcm16_to_float(c, run as u32, samples, buf)?;
                 }
                 let pos = rw(c, at(PS_CURRENT)).wrapping_add(run as u32);
                 let handed = rw(c, at(PS_HANDED)).wrapping_add(run as u32);
@@ -2279,7 +2215,7 @@ pub fn dec_eaxa_decode_mem(c: &mut Cpu, d: u32, n: u32, buf: u32) -> R<u32> {
             return Ok(u32::MAX);
         }
         let decoder = rw(c, at(EM_DECODER));
-        let got = gcall(c, EAXA_DECODE, [decoder, s, n])? as i32;
+        let got = call_eaxa_decode(c, decoder, s, n)? as i32;
         let cursor = rw(c, s);
         let zero_from = cursor.wrapping_add((got as u32) << 2);
         let pos = rw(c, at(EM_POS)).wrapping_add(got as u32);
@@ -2301,7 +2237,7 @@ pub fn dec_eaxa_free_mem(c: &mut Cpu, d: u32) -> R<Option<u32>> {
     if decoder == 0 {
         return Ok(None);
     }
-    Ok(Some(gcall(c, EAXA_FREE, [decoder])?))
+    Ok(Some(call_eaxa_free(c, decoder, 0, 0, 0)?))
 }
 
 /// `int SND_DecEaxa_InitMem(DecEaxaMem *d, Cfg *cfg)` (0x3ca028, `SFILTER_unpackxafinit`): set up
@@ -2318,14 +2254,14 @@ pub fn dec_eaxa_init_mem(c: &mut Cpu, d: u32, cfg: u32) -> R<u32> {
     let frames = rw(c, cfg.wrapping_add(0xc));
     ww(c, at(EM_POS), 0);
     ww(c, at(EM_TOTAL), frames);
-    let memory = gcall(c, EAXA_ALLOC, [0xa8])?;
-    let decoder = gcall(c, EAXA_RESET, [memory])?;
+    let memory = call_eaxa_alloc(c, 0xa8, 0, 0, 0)?;
+    let decoder = call_eaxa_reset(c, memory)?;
     ww(c, at(EM_DECODER), decoder);
     ww(c, cfg.wrapping_add(CFG_GET_POS), EAXA_MEM_GET_POS);
     let frames = rw(c, at(EM_TOTAL));
     let samples = rw(c, at(EM_SAMPLES));
     let decoder = rw(c, at(EM_DECODER));
-    gcall(c, EAXA_SET_INPUT, [decoder, samples, frames << 2, frames])
+    call_eaxa_set_input(c, decoder, samples, frames << 2, frames)
 }
 
 /// `int SND_DecEaxa_DecodeLoop(DecEaxaLoop *d, int n, int, float *buf)` (0x3ca0b8,
@@ -2353,16 +2289,12 @@ pub fn dec_eaxa_decode_loop(c: &mut Cpu, d: u32, n: u32, buf: u32) -> R<u32> {
                 let k = idiv(start, 0x1c).wrapping_mul(0x1c);
                 let decoder = rw(c, at(DU_DECODER));
                 let sample = rw(c, at(XL_SAMPLE));
-                gcall(
-                    c,
-                    EAXA_SET_INPUT,
-                    [decoder, sample, (k as u32) << 2, k as u32],
-                )?;
+                call_eaxa_set_input(c, decoder, sample, (k as u32) << 2, k as u32)?;
                 ww(c, at(XL_FED), 1);
             }
             while n != 0 {
                 let decoder = rw(c, at(DU_DECODER));
-                let got = gcall(c, EAXA_DECODE, [decoder, cursor, n as u32])? as i32;
+                let got = call_eaxa_decode(c, decoder, cursor, n as u32)? as i32;
                 let moved = rw(c, cursor).wrapping_add((got as u32) << 2);
                 let pos = rw(c, at(DU_POS)).wrapping_add(got as u32);
                 used = used.wrapping_add(got);
@@ -2383,29 +2315,29 @@ pub fn dec_eaxa_decode_loop(c: &mut Cpu, d: u32, n: u32, buf: u32) -> R<u32> {
                 let sample = rw(c, at(XL_SAMPLE));
                 let from = sample.wrapping_add((blocks.wrapping_mul(15)) as u32);
                 let decoder = rw(c, at(DU_DECODER));
-                gcall(c, EAXA_SET_INPUT, [decoder, from, count << 2, count])?;
+                call_eaxa_set_input(c, decoder, from, count << 2, count)?;
                 if rw(c, at(XL_START_MET)) != 0 {
                     let h1 = rw(c, at(XL_HIST1));
                     let h2 = rw(c, at(XL_HIST2));
                     ww(c, s, h1);
                     ww(c, s.wrapping_add(4), h2);
                     let decoder = rw(c, at(DU_DECODER));
-                    gcall(c, EAXA_SET_HISTORY, [decoder, s])?;
+                    call_eaxa_set_history(c, decoder, s)?;
                     let scratch_cursor = s.wrapping_add(0xa4);
                     ww(c, scratch_cursor, s.wrapping_add(0x18));
                     let decoder = rw(c, at(DU_DECODER));
-                    let got = gcall(c, EAXA_DECODE, [decoder, scratch_cursor, lead as u32])?;
+                    let got = call_eaxa_decode(c, decoder, scratch_cursor, lead as u32)?;
                     let pos = rw(c, at(DU_POS)).wrapping_add(got);
                     ww(c, at(DU_POS), pos);
                 } else {
                     let decoder = rw(c, at(DU_DECODER));
-                    gcall(c, EAXA_GET_HISTORY, [decoder])?;
+                    call_eaxa_get_history(c, decoder)?;
                     // The two floats come back in `v0`: `sample1` in the low word.
                     let pair = c.g[V0][0];
                     ww(c, at(XL_HIST1), pair as u32);
                     ww(c, at(XL_HIST2), (pair >> 32) as u32);
                     let decoder = rw(c, at(DU_DECODER));
-                    let got = gcall(c, EAXA_DECODE, [decoder, cursor, n as u32])? as i32;
+                    let got = call_eaxa_decode(c, decoder, cursor, n as u32)? as i32;
                     let moved = rw(c, cursor).wrapping_add((got as u32) << 2);
                     let pos = rw(c, at(DU_POS)).wrapping_add(got as u32);
                     ww(c, cursor, moved);
@@ -2418,7 +2350,7 @@ pub fn dec_eaxa_decode_loop(c: &mut Cpu, d: u32, n: u32, buf: u32) -> R<u32> {
         } else if n > 0 {
             loop {
                 let decoder = rw(c, at(DU_DECODER));
-                let got = gcall(c, EAXA_DECODE, [decoder, cursor, n as u32])? as i32;
+                let got = call_eaxa_decode(c, decoder, cursor, n as u32)? as i32;
                 let moved = rw(c, cursor).wrapping_add((got as u32) << 2);
                 let pos = rw(c, at(DU_POS)).wrapping_add(got as u32);
                 n = n.wrapping_sub(got);
@@ -2432,7 +2364,7 @@ pub fn dec_eaxa_decode_loop(c: &mut Cpu, d: u32, n: u32, buf: u32) -> R<u32> {
                     let count = end.wrapping_sub(start).wrapping_add(1);
                     ww(c, at(DU_POS), start);
                     let decoder = rw(c, at(DU_DECODER));
-                    gcall(c, EAXA_SET_INPUT, [decoder, data, count << 2, count])?;
+                    call_eaxa_set_input(c, decoder, data, count << 2, count)?;
                 }
                 if n <= 0 {
                     break;
@@ -2558,6 +2490,1006 @@ fn a_eaxa_decode_raw_block(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, register adapter, name).
+/// SND_Pcm16ToFloatScalar called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_pcm16_to_float_scalar(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003c9da0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_pcm16_to_float_scalar)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        pcm16_to_float_scalar(c, x0, x1, x2);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_Pcm16ToFloat called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_pcm16_to_float(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003c9e50;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_pcm16_to_float)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = pcm16_to_float(c, x0, x1, x2);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_EaxaDecodeRawBlock called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_eaxa_decode_raw_block(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003cc938;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_eaxa_decode_raw_block)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        eaxa_decode_raw_block(c, x0);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_EaxaDecodeBlocks called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_eaxa_decode_blocks(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003cca08;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_eaxa_decode_blocks)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = eaxa_decode_blocks(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_EaxaAlloc called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_eaxa_alloc(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003ccef0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_eaxa_alloc)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = eaxa_alloc(c, x0, x1, x2, x3);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_EaxaFree called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_eaxa_free(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003ccf18;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_eaxa_free)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = eaxa_free(c, x0, x1, x2, x3);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_EaxaReset called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_eaxa_reset(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003ccf40;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_eaxa_reset)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = eaxa_reset(c, x0);
+        set_ret(c, v);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_EaxaSetInput called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_eaxa_set_input(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003ccf60;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_eaxa_set_input)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = eaxa_set_input(c, x0, x1, x2, x3);
+        set_ret(c, v);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_EaxaDecode called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_eaxa_decode(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003ccf90;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_eaxa_decode)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = eaxa_decode(c, x0, x1, x2);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_EaxaGetHistory called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_eaxa_get_history(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003cd138;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_eaxa_get_history)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = eaxa_get_history(c, x0);
+        c.g[V0][0] = v;
+        c.f[0] = (v >> 32) as u32;
+        c.f[1] = v as u32;
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_EaxaSetHistory called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_eaxa_set_history(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003cd190;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_eaxa_set_history)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        eaxa_set_history(c, x0, x1);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_UtkAlloc called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_utk_alloc(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003cd1a8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_utk_alloc)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = utk_alloc(c, x0, x1, x2, x3);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_UtkFree called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_utk_free(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003cd1d0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_utk_free)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = utk_free(c, x0, x1, x2, x3);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_UtkReadBits called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_utk_read_bits(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003cd1f8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_utk_read_bits)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = utk_read_bits(c, x0, x1);
+        set_ret(c, v);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_UtkSkipBits called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_utk_skip_bits(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003cd260;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_utk_skip_bits)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        utk_skip_bits(c, x0, x1);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_UtkDecodeExcitation called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_utk_decode_excitation(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003cd2b0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_utk_decode_excitation)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = utk_decode_excitation(c, x0, x1, x2, x3);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_UtkInterpolate called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_utk_interpolate(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003cd518;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_utk_interpolate)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        utk_interpolate(c, x0);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_UtkRcToLpc called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_utk_rc_to_lpc(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003cd590;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_utk_rc_to_lpc)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        utk_rc_to_lpc(c, x0, x1);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_UtkSynthesize called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_utk_synthesize(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003cd690;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_utk_synthesize)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = utk_synthesize(c, x0, x1, x2);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_UtkDecodeFrame called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_utk_decode_frame(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003cd878;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_utk_decode_frame)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = utk_decode_frame(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_UtkReset called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_utk_reset(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003cddb8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_utk_reset)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = utk_reset(c, x0);
+        set_ret(c, v);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_UtkSetInput called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_utk_set_input(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003cdde8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_utk_set_input)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = utk_set_input(c, x0, x1, x2, x3);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_UtkDecode called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_utk_decode(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003cde68;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_utk_decode)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = utk_decode(c, x0, x1, x2);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_UtkGetState called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_utk_get_state(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003ce078;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_utk_get_state)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = utk_get_state(c, x0, x1);
+        set_ret(c, v);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_UtkSetState called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_utk_set_state(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003ce0b8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_utk_set_state)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        utk_set_state(c, x0, x1);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_UtkSetMode called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_utk_set_mode(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003ce0d8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_utk_set_mode)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        utk_set_mode(c, x0, x1);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_DecSetAllocFunc called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_dec_set_alloc_func(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003cc918;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_dec_set_alloc_func)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        dec_set_alloc_func(c, x0);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_DecSetFreeFunc called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_dec_set_free_func(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003cc928;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_dec_set_free_func)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        dec_set_free_func(c, x0);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_UtkParseHeader called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_utk_parse_header(
+    c: &mut Cpu,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003cd6f0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_utk_parse_header)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [0, x1, x2, x3]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [0, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = utk_parse_header(c, x1, x2, x3);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_UtkLpcFilter called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_utk_lpc_filter(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003ce410;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_utk_lpc_filter)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        utk_lpc_filter(c, x0, x1, x2, x3);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x003c_cf60, a_eaxa_set_input, "SND_EaxaSetInput"),
     (0x003c_cf90, a_eaxa_decode, "SND_EaxaDecode"),
@@ -2678,7 +3610,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, elf_image};
     use ssx3_ee_rt::cpu::sx;
 
@@ -2720,7 +3652,7 @@ mod tests {
         ($name:ident, $addr:expr, $generated:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 fakes::fake_call(c, $addr);
             }
@@ -2765,7 +3697,7 @@ mod tests {
     /// `SND_UtkDecode`: answers the scripted counts in turn.
     fn fake_utk_decode(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_utk_decode));
+            return fall_back(c);
         }
         fakes::fake_call(c, 0x003c_de68);
         let n = c.bus.read32(CALLS_DECODE);
@@ -2777,7 +3709,7 @@ mod tests {
     /// `SND_EaxaDecode`: answers the scripted counts in turn.
     fn fake_eaxa_decode(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_eaxa_decode));
+            return fall_back(c);
         }
         fakes::fake_call(c, 0x003c_cf90);
         let n = c.bus.read32(CALLS_DECODE);
@@ -2790,7 +3722,7 @@ mod tests {
     /// sample count where the caller asked for it.
     fn fake_pop_block(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_pop_block));
+            return fall_back(c);
         }
         let samples_at = c.g[A2][0] as u32;
         fakes::fake_call(c, 0x003c_6de0);
@@ -2805,7 +3737,7 @@ mod tests {
     /// `SND_UtkDecodeFrame`: leaves the bit reader at the scripted header.
     fn fake_utk_decode_frame(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_utk_decode_frame));
+            return fall_back(c);
         }
         let u = c.g[A0][0] as u32;
         fakes::fake_call(c, 0x003c_d878);
@@ -2819,7 +3751,6 @@ mod tests {
                 hook(
                     ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                     $fake,
-                    prev_cell($fake),
                 );
             };
         }
@@ -3448,7 +4379,7 @@ mod tests {
     /// also answers the scripted "last block" word.
     fn fake_utk_decode_s(c: &mut Cpu) {
         if c.bus.read32(GATE2) != MAGIC2 {
-            return fall_back(c, prev_cell(fake_utk_decode_s));
+            return fall_back(c);
         }
         fakes::fake_call(c, 0x003c_de68);
         let n = c.bus.read32(CALLS_DECODE);
@@ -3459,14 +4390,14 @@ mod tests {
 
     fn fake_release_s(c: &mut Cpu) {
         if c.bus.read32(GATE2) != MAGIC2 {
-            return fall_back(c, prev_cell(fake_release_s));
+            return fall_back(c);
         }
         fakes::fake_call(c, 0x003c_7010);
     }
 
     fn fake_pop_block_s(c: &mut Cpu) {
         if c.bus.read32(GATE2) != MAGIC2 {
-            return fall_back(c, prev_cell(fake_pop_block_s));
+            return fall_back(c);
         }
         let samples_at = c.g[A2][0] as u32;
         let last_at = c.g[A3][0] as u32;
@@ -3483,9 +4414,9 @@ mod tests {
 
     fn install_stream() {
         install();
-        hook(0x003c_7010, fake_release_s, prev_cell(fake_release_s));
-        hook(0x003c_6de0, fake_pop_block_s, prev_cell(fake_pop_block_s));
-        hook(0x003c_de68, fake_utk_decode_s, prev_cell(fake_utk_decode_s));
+        hook(0x003c_7010, fake_release_s);
+        hook(0x003c_6de0, fake_pop_block_s);
+        hook(0x003c_de68, fake_utk_decode_s);
     }
 
     /// The decoder state of a fresh object: random words over the fields the functions touch.
@@ -3821,7 +4752,7 @@ mod tests {
     /// of it), never below zero.
     fn fake_eaxa_decode_capped(c: &mut Cpu) {
         if c.bus.read32(GATE3) != MAGIC3 {
-            return fall_back(c, prev_cell(fake_eaxa_decode_capped));
+            return fall_back(c);
         }
         let want = c.g[A2][0] as u32 as i32;
         fakes::fake_call(c, 0x003c_cf90);
@@ -4019,11 +4950,7 @@ mod tests {
     #[test]
     fn dec_eaxa_decode_loop_boundary() {
         install();
-        hook(
-            0x003c_cf90,
-            fake_eaxa_decode_capped,
-            prev_cell(fake_eaxa_decode_capped),
-        );
+        hook(0x003c_cf90, fake_eaxa_decode_capped);
         run(
             new_dec_eaxa_decode_loop,
             0x003c_a0b8,

@@ -18,7 +18,7 @@
 //! ignore them. Kernel services: none. No function is held out of `TYPED`.
 
 use crate::abi::{arg, ret, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -27,13 +27,6 @@ use ssx3_ee_rt::funcs::GuestFn;
 type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
-
-/// `qsort` itself (0x0041_8ef8): the recursive left-part call and the tail loop entry.
-const QSORT_ENTRY: u32 = 0x0041_8ef8;
-/// `EA_MemAllocNamed(size, name, flags, alignment)` (0x0031_7d70).
-const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
-/// `memset(dst, value, len)` (0x0041_6210).
-const MEMSET: u32 = 0x0041_6210;
 
 // --- HUFF_about globals and record fields. -----------------------------------------------------
 
@@ -350,7 +343,7 @@ pub fn libc_qsort(c: &mut Cpu, base0: u32, n0: u32, es: u32, cmp: u32) -> R<u32>
             } else {
                 (saved_pb_pa as u32) / es
             };
-            gcall(c, QSORT_ENTRY, [base, q, es, cmp])?;
+            call_libc_qsort(c, base, q, es, cmp)?;
         }
 
         // if ((result = pd - pc) > es) { base = pn - result; n = result / es; goto loop; }
@@ -373,15 +366,17 @@ pub fn libc_qsort(c: &mut Cpu, base0: u32, n0: u32, es: u32, cmp: u32) -> R<u32>
 /// `EA_MemAllocNamed`, clear it with `memset`, fill the `HUFF` signature, sizes, flags and
 /// embedded author/version/type/description strings, and return the record (or 0 on failure).
 pub fn huff_about(c: &mut Cpu) -> R<u32> {
-    let ptr = gcall(
+    let ptr = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
         c,
-        EA_MEM_ALLOC_NAMED,
-        [HUFF_ABOUT_RECORD, HUFF_ABOUT_ALLOC_NAME, 0x2000_0000, 0],
+        HUFF_ABOUT_RECORD,
+        HUFF_ABOUT_ALLOC_NAME,
+        0x2000_0000,
+        0,
     )?;
     if ptr == 0 {
         return Ok(0);
     }
-    gcall(c, MEMSET, [ptr, 0, HUFF_ABOUT_RECORD])?;
+    ssx3_game_libc::mem::call_memset(c, ptr, 0, HUFF_ABOUT_RECORD)?;
 
     let flags = (c.lw(ptr.wrapping_add(ABOUT_FLAGS)) as u32 | HUFF_ABOUT_FLAG_BITS) & 0xffff_ffef;
     c.sw(ptr.wrapping_add(ABOUT_SIZE), HUFF_ABOUT_SIZE as u64);
@@ -481,6 +476,86 @@ fn a_huff_get_big_endian(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// HUFF_GetBigEndian called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_huff_get_big_endian(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002c8468;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_huff_get_big_endian)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let p = x0;
+        let n = x1;
+        let v = huff_get_big_endian(c, p, n);
+        set_ret(c, v);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// qsort called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_libc_qsort(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00418ef8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_libc_qsort)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let base = x0;
+        let n = x1;
+        let es = x2;
+        let cmp = x3;
+        if let Ok(v) = libc_qsort(c, base, n, es, cmp) {
+            c.g[V0][0] = sx(v);
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0041_8ef8, a_libc_qsort, "qsort"),
     (0x002c_8348, a_huff_about, "HUFF_about"),
@@ -492,7 +567,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
 
@@ -524,7 +599,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_alloc));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read32(ALLOC_RET) as u64;
         c.pc = c.g[RA][0] as u32;
@@ -532,7 +607,7 @@ mod tests {
 
     fn fake_memset(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_memset));
+            return fall_back(c);
         }
         let dst = c.g[A0][0] as u32;
         let val = c.g[A1][0] as u8;
@@ -547,8 +622,8 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
-            hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
+            hook(0x0031_7d70, fake_alloc);
+            hook(0x0041_6210, fake_memset);
         });
     }
 

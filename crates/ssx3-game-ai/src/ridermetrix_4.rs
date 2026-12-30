@@ -95,32 +95,9 @@ const F_2_5: u32 = 0x4020_0000;
 
 /// `RiderMetrix_ShowHUDNumber(m, type, value, extra)` with the scale in `f12`.
 const SHOW_HUD_NUMBER: u32 = 0x0011_7b88;
-/// `cHUDFX_ShowNumberDelayed(slot, type, value, extra)` with a delay in `f12`.
-const HUDFX_SHOW_NUMBER_DELAYED: u32 = 0x0011_71a8;
-/// `RiderMetrix_RemoveHUDMessage(m, id)`.
-const REMOVE_HUD_MESSAGE: u32 = 0x0011_79e0;
-const RESET_TRICK: u32 = 0x0011_7838;
-const RESET_COMBO: u32 = 0x0011_75f8;
-const CLEAR_PEAK_A4: u32 = 0x0011_76f8;
-/// `RiderMetrix_UpdatePeakA4(m)` with the seconds in `f12`.
-const UPDATE_PEAK_A4: u32 = 0x0011_7708;
-const ADD_COMBO_POINTS: u32 = 0x0011_7638;
-/// `RiderMetrix_AwardPoints(m, kind, amount)`.
-const AWARD_POINTS: u32 = 0x0011_9ef8;
 const FINISH_TRICK: u32 = 0x0011_a228;
-const GET_TRICK_POINTS: u32 = 0x0011_7900;
-const GET_TRICK_BONUS: u32 = 0x0011_7908;
-const GET_ROUNDED_TRICK_POINTS: u32 = 0x0011_7948;
-const GET_TRICK_SCORE: u32 = 0x0011_7990;
-const GET_SCORE_TIER: u32 = 0x0011_9310;
-const SHOW_TRICK_NAME: u32 = 0x0011_8ff8;
-const COUNT_TRICK_REPEATS: u32 = 0x0011_90f0;
 /// `RiderMetrix_BuildTrickDesc(m, buf, stance, alternate, style, flag)`: six register arguments.
 const BUILD_TRICK_DESC: u32 = 0x0011_a8c8;
-/// `Trick_LookupBonusTrick(m, desc)`.
-const LOOKUP_BONUS_TRICK: u32 = 0x0011_b1a8;
-/// `AI_AllPlayersFinished(ai)`.
-const AI_ALL_PLAYERS_FINISHED: u32 = 0x0012_a250;
 const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
 /// `SSXAudioSystem_OnTrickLanded(audio, rider, ubers, total_ubers)`.
 const AUDIO_ON_TRICK_LANDED: u32 = 0x0029_b430;
@@ -129,9 +106,6 @@ const AUDIO_ON_BONUS_TRICK: u32 = 0x0029_b7e0;
 /// `BELibrary_GetInstance()`, `BELibrary_GetInterface(lib, kind)`, and the trick table's
 /// `BEBAGTInt_GetTrickPoints(iface, id)`, `BEBAGTInt_GetTrickPoints2(iface, id)`.
 const BE_GET_INSTANCE: u32 = 0x0014_dc80;
-const BE_GET_INTERFACE: u32 = 0x0014_dd58;
-const BE_GET_TRICK_POINTS: u32 = 0x0015_0528;
-const BE_GET_TRICK_POINTS_2: u32 = 0x0015_0540;
 
 // --- Memory and float helpers. ------------------------------------------------------------------
 
@@ -257,12 +231,12 @@ pub fn finish_trick(
     takeoff: u32,
 ) -> R<FpuF32> {
     for id in [1u32, 2, 4, 0x1c, 0x1d, 0x1e, 0x1f, 0x20] {
-        gcall(c, REMOVE_HUD_MESSAGE, [m, id])?;
+        crate::race_state::call_rider_metrix_remove_hud_message(c, m, id)?;
     }
     let block = rd32(c, GP_BASE.wrapping_sub(LIT_MANAGER_PTR));
     let managers = rd32(c, block.wrapping_add(0x84));
     let ai = c.read_object::<GameModule, _>(managers, |g| g.ai);
-    gcall(c, AI_ALL_PLAYERS_FINISHED, [ai])?;
+    crate::rider_roster::call_all_players_finished(c, ai)?;
     // Compared as a whole register.
     if c.g[V0][0] != 0 {
         return Ok(FpuF32::ZERO);
@@ -275,11 +249,11 @@ pub fn finish_trick(
         gcall(c, BUILD_TRICK_DESC, [m, buf, stance, alt])?;
         let named = c.g[V0][0] != 0;
         let mut delta = FpuF32::ZERO;
-        gcall(c, GET_ROUNDED_TRICK_POINTS, [m])?;
+        crate::ridermetrix::call_get_rounded_trick_points(c, m)?;
         if (c.g[V0][0] as i64) > 0 {
             let mut repeats: i64 = 0;
             if named {
-                gcall(c, LOOKUP_BONUS_TRICK, [m, buf])?;
+                crate::ridermetrix_5::call_lookup_bonus_trick(c, buf)?;
                 let bonus = c.g[V0][0] as i64;
                 if bonus > 0 {
                     let k = lit(c, LIT_MONSTER_POWER);
@@ -293,18 +267,18 @@ pub fn finish_trick(
                     let rider = read_metrix(c, m, |x| x.rider);
                     gcall(c, AUDIO_ON_BONUS_TRICK, [audio, rider])?;
                 }
-                gcall(c, COUNT_TRICK_REPEATS, [m, buf])?;
+                call_count_trick_repeats(c, m, buf)?;
                 repeats = c.g[V0][0] as i64;
-                gcall(c, SHOW_TRICK_NAME, [m, buf, (0 < repeats) as u32])?;
+                crate::ridermetrix_5::call_show_trick_name(c, m, buf, (0 < repeats) as u32)?;
             }
             let divisor = (repeats as i32).wrapping_add(1);
-            let pending = gcall(c, GET_ROUNDED_TRICK_POINTS, [m])? as i32;
-            let points = gcall(c, GET_TRICK_SCORE, [m])? as i32;
-            let grade = gcall(c, GET_SCORE_TIER, [m, pending as u32])?;
-            let inverted = gcall(c, GET_TRICK_BONUS, [m])?;
+            let pending = crate::ridermetrix::call_get_rounded_trick_points(c, m)? as i32;
+            let points = crate::ridermetrix_5::call_get_trick_score(c, m)? as i32;
+            let grade = crate::rider_accessors::call_get_score_tier(c, pending as u32)?;
+            let inverted = crate::ridermetrix_3::call_get_trick_bonus(c, m)?;
             let (chain_points, _) = sdiv(pending, divisor);
-            gcall(c, ADD_COMBO_POINTS, [m, chain_points as u32])?;
-            gcall(c, GET_TRICK_POINTS, [m])?;
+            call_add_combo_points(c, m, chain_points as u32)?;
+            crate::ridermetrix::call_get_trick_points(c, m)?;
             let power = FpuF32(c.f[0]);
             let (per_trick, _) = sdiv(points, divisor);
             delta = power.div(FpuF32::from_i32(divisor));
@@ -395,8 +369,8 @@ pub fn finish_trick(
             });
 
             // Shown as points, or paid as cash in a career free ride.
-            let be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
-            gcall(c, BE_GET_INTERFACE, [be, 0])?;
+            let _be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
+            ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
             if !career_free_ride(c) {
                 c.f[12] = F_2_5;
                 let kind = if repeats > 0 { 0x24 } else { 0x23 };
@@ -406,7 +380,7 @@ pub fn finish_trick(
             } else {
                 let (cash, _) = sdiv(total as i32, 500);
                 let amount = if cash < 21 { cash } else { 20 };
-                gcall(c, AWARD_POINTS, [m, 0, amount as u32])?;
+                crate::ridermetrix_7::call_award_points(c, m, 0, amount as u32, 0)?;
             }
         }
 
@@ -429,8 +403,7 @@ pub fn finish_trick(
         if !FpuF32::ZERO.lt(power) && !reset.lt(FpuF32::ZERO) {
             return Ok(delta);
         }
-        c.f[12] = F_1_5;
-        gcall(c, UPDATE_PEAK_A4, [m])?;
+        crate::ridermetrix::call_update_peak_a4(c, m, F_1_5)?;
         Ok(delta)
     })
 }
@@ -486,8 +459,8 @@ pub fn bank_combo(c: &mut Cpu, m: u32) -> R<()> {
                     t.longest_combo = x.num_combos;
                 }
             });
-            let be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
-            gcall(c, BE_GET_INTERFACE, [be, 0])?;
+            let _be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
+            ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
             let career = career_free_ride(c);
             let points = read_metrix(c, m, |x| x.combo_points) as u32;
             if !career {
@@ -500,11 +473,11 @@ pub fn bank_combo(c: &mut Cpu, m: u32) -> R<()> {
             } else {
                 let (cash, _) = sdiv(points as i32, 500);
                 let amount = if cash < 21 { cash } else { 20 };
-                gcall(c, AWARD_POINTS, [m, 2, amount as u32])?;
+                crate::ridermetrix_7::call_award_points(c, m, 2, amount as u32, 0)?;
             }
         }
     }
-    gcall(c, RESET_COMBO, [m])?;
+    crate::ridermetrix_5::call_reset_combo(c, m)?;
     Ok(())
 }
 
@@ -519,11 +492,11 @@ fn a_bank_combo(c: &mut Cpu) {
 /// becomes the grab power per tick (+0x3c); a negative hold timer (+0x40) is zeroed, an uber trick
 /// (`id >= 35`) sets the uber flag (+0x5c), and the combo clock stops (`ClearPeakA4`). 0.0.
 pub fn add_trick(c: &mut Cpu, m: u32, id: i32) -> R<FpuF32> {
-    let be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
-    let table = gcall(c, BE_GET_INTERFACE, [be, 6])?;
-    let points = gcall(c, BE_GET_TRICK_POINTS, [table, id as u32])? as i32;
+    let _be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
+    let _table = ssx3_game_be::library::call_be_library_get_interface(c, 6)?;
+    let points = ssx3_game_be::beintbagt::call_beb_agt_int_get_trick_points(c, id as u32)? as i32;
     let scaled = FpuF32::from_i32(points) * lit(c, LIT_TRICK_POINTS);
-    let second = gcall(c, BE_GET_TRICK_POINTS_2, [table, id as u32])? as i32;
+    let second = ssx3_game_be::beintbagt::call_beb_agt_int_get_trick_points_2(c, id as u32)? as i32;
     let rate = FpuF32::from_i32(second) * lit(c, LIT_TRICK_RATE);
     with_metrix(c, m, |x| {
         let power = FpuF32::from_f32(x.cur_trick_power);
@@ -537,7 +510,7 @@ pub fn add_trick(c: &mut Cpu, m: u32, id: i32) -> R<FpuF32> {
             x.cur_trick_is_uber = 1;
         }
     });
-    gcall(c, CLEAR_PEAK_A4, [m])?;
+    crate::ridermetrix::call_clear_peak_a4(c, m)?;
     Ok(FpuF32::ZERO)
 }
 
@@ -567,7 +540,7 @@ pub fn land_trick(c: &mut Cpu, m: u32, stance: u32, alt: u32, style: u32, flag: 
     c.g[T1][0] = 0;
     gcall(c, FINISH_TRICK, [m, stance, alt, style])?;
     let result = FpuF32(c.f[0]);
-    gcall(c, RESET_TRICK, [m])?;
+    crate::rider_motion::call_reset_trick(c, m)?;
     with_metrix(c, m, |x| {
         x.init_trick_is_fakie = stance as i32;
         x.init_trick_is_pipe = alt as i32;
@@ -622,7 +595,7 @@ pub fn interrupt_trick(c: &mut Cpu, m: u32, stance: u32, alt: u32) -> R<FpuF32> 
         c.g[T1][0] = 1;
         gcall(c, FINISH_TRICK, [m, 0, 0, 0])?;
         result = FpuF32(c.f[0]);
-        gcall(c, RESET_TRICK, [m])?;
+        crate::rider_motion::call_reset_trick(c, m)?;
     }
     with_metrix(c, m, |x| {
         x.init_trick_railslide_mode = rail_mode;
@@ -676,8 +649,7 @@ pub fn add_combo_points(c: &mut Cpu, m: u32, points: i32) -> R<()> {
             f.display_int as u32
         }
     });
-    c.f[12] = 0;
-    gcall(c, HUDFX_SHOW_NUMBER_DELAYED, [slot, 3, shown, n])?;
+    ssx3_game_visualfx::hud_messages::call_show_number_delayed(c, slot, 3, shown, n, 0)?;
     Ok(())
 }
 
@@ -776,6 +748,254 @@ fn a_count_trick_repeats(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// RiderMetrix_AddTrickHistory called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_add_trick_history(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00119068;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_add_trick_history)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        add_trick_history(c, x0, x1);
+        c.pc = c.g[RA][0] as u32;
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// RiderMetrix_CountTrickRepeats called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_count_trick_repeats(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x001190f0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_count_trick_repeats)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = count_trick_repeats(c, x0, x1);
+        set_ret(c, v);
+        c.pc = c.g[RA][0] as u32;
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// RiderMetrix_AddComboPoints called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_add_combo_points(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00117638;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_add_combo_points)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = add_combo_points(c, x0, x1 as i32);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// RiderMetrix_BankCombo called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_bank_combo(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00117718;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_bank_combo)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = bank_combo(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// RiderMetrix_InterruptTrick called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_interrupt_trick(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00119e38;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_interrupt_trick)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = interrupt_trick(c, x0, x1, x2);
+        done_f(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// RiderMetrix_LandTrick called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_land_trick(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+    x4: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00119d40;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_land_trick)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3, x4]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            x0 as u64, x1 as u64, x2 as u64, x3 as u64, x4 as u64, 0, 0, 0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::T0][0] = ssx3_ee_rt::cpu::sx(x4);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = land_trick(c, x0, x1, x2, x3, x4);
+        done_f(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// RiderMetrix_FinishTrick called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_finish_trick(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+    x4: u32,
+    x5: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0011a228;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_finish_trick)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3, x4, x5]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            x0 as u64, x1 as u64, x2 as u64, x3 as u64, x4 as u64, x5 as u64, 0, 0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::T0][0] = ssx3_ee_rt::cpu::sx(x4);
+    c.g[ssx3_ee_rt::cpu::reg::T1][0] = ssx3_ee_rt::cpu::sx(x5);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = finish_trick(c, x0, x1, x2, x3, x4, x5);
+        done_f(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0011_a228, a_finish_trick, "RiderMetrix_FinishTrick"),
     (0x0011_74b0, a_save_state, "RiderMetrix_SaveState"),
@@ -803,7 +1023,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
 
     // `cRiderMetrix` offsets the fixtures write raw.
@@ -925,7 +1145,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     fake_body(c, $idx, $float);
                 }
@@ -934,7 +1154,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine (no unwind unless the fixture sets one).
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
                 c.bus.write32(UNWIND, u32::MAX);
             }

@@ -327,7 +327,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{self, DATA, Rng};
     use ssx3_ee_rt::cpu::reg::{A2, A3, T0, T1, T2, T3};
-    use std::sync::atomic::AtomicUsize;
 
     const GATE: u32 = DATA + 0x3f000;
     const MAGIC: u32 = 0x6e11_0001;
@@ -340,9 +339,6 @@ mod tests {
     const THIS: u32 = DATA + 0x11000;
     const RECORD: u32 = DATA + 0x13000;
     const SEEDS: u32 = 48;
-
-    static PREV_UI_CTOR: AtomicUsize = AtomicUsize::new(0);
-    static PREV_UI_DTOR: AtomicUsize = AtomicUsize::new(0);
 
     fn finish_ui_call(c: &mut Cpu, target: u32) {
         let this = c.g[A0][0];
@@ -364,7 +360,7 @@ mod tests {
 
     fn fake_ui_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, &PREV_UI_CTOR);
+            return fall_back(c);
         }
         let this = c.g[A0][0] as u32;
         let chat = c.bus.read16(CHAT_AFTER_CALL);
@@ -379,7 +375,7 @@ mod tests {
 
     fn fake_ui_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, &PREV_UI_DTOR);
+            return fall_back(c);
         }
         let this = c.g[A0][0] as u32;
         let vtable = c.bus.read32(this + STATE_VTABLE);
@@ -391,8 +387,8 @@ mod tests {
     }
 
     fn install_fakes() {
-        hook(0x0039_e2a0, fake_ui_ctor, &PREV_UI_CTOR);
-        hook(0x0039_e390, fake_ui_dtor, &PREV_UI_DTOR);
+        hook(0x0039_e2a0, fake_ui_ctor);
+        hook(0x0039_e390, fake_ui_dtor);
     }
 
     fn fill(c: &mut Cpu, r: &mut Rng, at: u32, bytes: u32) {

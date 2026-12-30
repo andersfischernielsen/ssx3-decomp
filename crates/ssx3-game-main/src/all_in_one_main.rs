@@ -940,7 +940,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
 
@@ -1003,7 +1003,7 @@ mod tests {
         ($fake:ident, $target:expr, $shard:ident, $generated:ident) => {
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($fake));
+                    return fall_back(c);
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $target, ra);
@@ -1034,7 +1034,7 @@ mod tests {
 
     fn fake_hash(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_hash));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         let a0 = c.g[A0][0] as u32;
@@ -1057,7 +1057,7 @@ mod tests {
 
     fn fake_add_screen(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_add_screen));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, UI_ENGINE_ADD_SCREEN, ra);
@@ -1068,7 +1068,7 @@ mod tests {
 
     fn fake_alloc_one(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_alloc_one));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, MEM_ALLOC_ONE, ra);
@@ -1079,7 +1079,7 @@ mod tests {
 
     fn fake_alloc_many(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_alloc_many));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, MEM_ALLOC_MANY, ra);
@@ -1091,49 +1091,25 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x001d_d580,
-                fake_ui_screen_flags,
-                prev_cell(fake_ui_screen_flags),
-            );
-            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
-            hook(0x0031_8260, fake_bxstring, prev_cell(fake_bxstring));
-            hook(
-                0x002c_a280,
-                fake_menu_item_dtor,
-                prev_cell(fake_menu_item_dtor),
-            );
-            hook(
-                0x002c_aa80,
-                fake_menu_page_dtor,
-                prev_cell(fake_menu_page_dtor),
-            );
-            hook(
-                0x0039_c558,
-                fake_ui_screen_dtor,
-                prev_cell(fake_ui_screen_dtor),
-            );
-            hook(0x0039_77e8, fake_list_ctor, prev_cell(fake_list_ctor));
-            hook(
-                0x0039_fb30,
-                fake_ui_thing_ctor,
-                prev_cell(fake_ui_thing_ctor),
-            );
-            hook(0x001a_1cd0, fake_get_pad_mask, prev_cell(fake_get_pad_mask));
-            hook(0x001a_1cb8, fake_set_pad_mask, prev_cell(fake_set_pad_mask));
-            hook(
-                0x0039_e390,
-                fake_ui_state_dtor,
-                prev_cell(fake_ui_state_dtor),
-            );
-            hook(0x0031_7670, fake_hash, prev_cell(fake_hash));
-            hook(0x0039_7cc0, fake_add_screen, prev_cell(fake_add_screen));
-            hook(0x0039_c870, fake_play_frame, prev_cell(fake_play_frame));
-            hook(0x0039_f190, fake_pop_state, prev_cell(fake_pop_state));
-            hook(0x0031_7d70, fake_alloc_one, prev_cell(fake_alloc_one));
-            hook(0x0031_7e30, fake_alloc_many, prev_cell(fake_alloc_many));
-            hook(0x0041_610c, fake_memmove, prev_cell(fake_memmove));
-            hook(0x0031_7e98, fake_free_many, prev_cell(fake_free_many));
+            hook(0x001d_d580, fake_ui_screen_flags);
+            hook(0x0031_7e50, fake_delete);
+            hook(0x0031_8260, fake_bxstring);
+            hook(0x002c_a280, fake_menu_item_dtor);
+            hook(0x002c_aa80, fake_menu_page_dtor);
+            hook(0x0039_c558, fake_ui_screen_dtor);
+            hook(0x0039_77e8, fake_list_ctor);
+            hook(0x0039_fb30, fake_ui_thing_ctor);
+            hook(0x001a_1cd0, fake_get_pad_mask);
+            hook(0x001a_1cb8, fake_set_pad_mask);
+            hook(0x0039_e390, fake_ui_state_dtor);
+            hook(0x0031_7670, fake_hash);
+            hook(0x0039_7cc0, fake_add_screen);
+            hook(0x0039_c870, fake_play_frame);
+            hook(0x0039_f190, fake_pop_state);
+            hook(0x0031_7d70, fake_alloc_one);
+            hook(0x0031_7e30, fake_alloc_many);
+            hook(0x0041_610c, fake_memmove);
+            hook(0x0031_7e98, fake_free_many);
         });
     }
 

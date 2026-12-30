@@ -658,6 +658,57 @@ pub(crate) fn a_tex_man_swizzle_t8_page(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// Font_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_font_ctor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003915e8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_font_ctor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            ssx3_ee_rt::cpu::sx(x2),
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = font_ctor(
+            c,
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            ssx3_ee_rt::cpu::sx(x2),
+        );
+        done_v0(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0038_ec40,
@@ -690,7 +741,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, FAKE, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0};
     use ssx3_ee_rt::cpu::sx;
@@ -713,7 +764,7 @@ mod tests {
     /// The gated fake of `Font_Load`: returns to `ra` (the constructor overwrites `v0`).
     fn fake_font_load(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_font_load));
+            return fall_back(c);
         }
         c.pc = c.g[RA][0] as u32;
         fakes::may_unwind(c);
@@ -722,7 +773,7 @@ mod tests {
     /// The gated fake of `Render2D_DrawQuad`: returns to `ra` (the sprite draw ignores `v0`).
     fn fake_draw_quad(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_draw_quad));
+            return fall_back(c);
         }
         c.pc = c.g[RA][0] as u32;
     }
@@ -730,7 +781,7 @@ mod tests {
     /// The gated fake of `Render2D_DrawQuadRot90`: returns to `ra`.
     fn fake_draw_quad_rot90(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_draw_quad_rot90));
+            return fall_back(c);
         }
         c.pc = c.g[RA][0] as u32;
     }
@@ -738,13 +789,9 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0039_1708, fake_font_load, prev_cell(fake_font_load));
-            hook(0x0038_e118, fake_draw_quad, prev_cell(fake_draw_quad));
-            hook(
-                0x0038_e200,
-                fake_draw_quad_rot90,
-                prev_cell(fake_draw_quad_rot90),
-            );
+            hook(0x0039_1708, fake_font_load);
+            hook(0x0038_e118, fake_draw_quad);
+            hook(0x0038_e200, fake_draw_quad_rot90);
         });
     }
 
@@ -1049,21 +1096,21 @@ mod tests {
 
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_memset));
+            return fall_back(c);
         }
         fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
     }
 
     fn fake_t4_block(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_t4_block));
+            return fall_back(c);
         }
         fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
     }
 
     fn fake_t8_block(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_t8_block));
+            return fall_back(c);
         }
         fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
     }
@@ -1071,9 +1118,9 @@ mod tests {
     fn install_page_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
-            hook(0x0038_f820, fake_t4_block, prev_cell(fake_t4_block));
-            hook(0x0038_f930, fake_t8_block, prev_cell(fake_t8_block));
+            hook(0x0041_6210, fake_memset);
+            hook(0x0038_f820, fake_t4_block);
+            hook(0x0038_f930, fake_t8_block);
         });
     }
 

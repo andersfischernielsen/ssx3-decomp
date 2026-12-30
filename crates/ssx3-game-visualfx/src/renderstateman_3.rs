@@ -672,7 +672,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, FAKE, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, FAKE, Map, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::view_colours::wp_fixture::{entry_of, getter_boundary};
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
@@ -759,7 +759,7 @@ mod tests {
         ($fake:ident, $addr:literal, $shard:ident, $slot:ident, $gen:ident) => {
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($fake));
+                    return fall_back(c);
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $addr, ra);
@@ -841,40 +841,16 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0011_b698, fake_rider_ctor, prev_cell(fake_rider_ctor));
-            hook(0x0011_b978, fake_rider_dtor, prev_cell(fake_rider_dtor));
-            hook(0x0031_7e30, fake_alloc_named, prev_cell(fake_alloc_named));
-            hook(
-                0x0031_7d70,
-                fake_ea_mem_alloc_named,
-                prev_cell(fake_ea_mem_alloc_named),
-            );
-            hook(0x0031_7e98, fake_ea_mem_free, prev_cell(fake_ea_mem_free));
-            hook(
-                0x0031_7e50,
-                fake_builtin_delete,
-                prev_cell(fake_builtin_delete),
-            );
-            hook(
-                0x002e_f6a0,
-                fake_air_streamer_reset,
-                prev_cell(fake_air_streamer_reset),
-            );
-            hook(
-                0x002e_ff98,
-                fake_visual_effects_man_ctor,
-                prev_cell(fake_visual_effects_man_ctor),
-            );
-            hook(
-                0x0037_59e8,
-                fake_detail_system_ctor,
-                prev_cell(fake_detail_system_ctor),
-            );
-            hook(
-                0x0037_2aa0,
-                fake_path_arrow_ctor,
-                prev_cell(fake_path_arrow_ctor),
-            );
+            hook(0x0011_b698, fake_rider_ctor);
+            hook(0x0011_b978, fake_rider_dtor);
+            hook(0x0031_7e30, fake_alloc_named);
+            hook(0x0031_7d70, fake_ea_mem_alloc_named);
+            hook(0x0031_7e98, fake_ea_mem_free);
+            hook(0x0031_7e50, fake_builtin_delete);
+            hook(0x002e_f6a0, fake_air_streamer_reset);
+            hook(0x002e_ff98, fake_visual_effects_man_ctor);
+            hook(0x0037_59e8, fake_detail_system_ctor);
+            hook(0x0037_2aa0, fake_path_arrow_ctor);
         });
         c.bus.write32(GATE, MAGIC);
     }

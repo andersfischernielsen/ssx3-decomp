@@ -46,15 +46,13 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const PATH_TRACK_GET_BEAT_POS: u32 = 0x003d_32b8;
-const PATH_SELECT_MAP: u32 = 0x003d_5450;
-const PATH_GET_TRACK_STREAM: u32 = 0x003d_3030;
+#[cfg(test)]
 const MEMSET: u32 = 0x0041_6210;
+#[cfg(test)]
 const PATH_QUEUE_APPEND: u32 = 0x003d_0b18;
 const PATH_COPY_EVENT: u32 = 0x003d_2068;
 const PATH_ADD_EVENT_TO_MAPS: u32 = 0x003d_1f80;
 const PATH_PLAT_FADE_VOLUME: u32 = 0x002a_f608;
-const PATH_PLAT_GET_TRACK_VOLUME: u32 = 0x002a_f428;
 const PATH_PLAT_GET_AUX_SEND: u32 = 0x002a_f4b0;
 const PATH_PLAT_GET_TRACK_HANDLE: u32 = 0x002a_f480;
 
@@ -299,8 +297,8 @@ pub fn path_post_node_events(c: &mut Cpu, node: u64) -> R<u64> {
             return Ok(0);
         }
         let id = 1 << track | FIRST_MAP_IDS;
-        gcall(c, MEMSET, [queue, 0, EVENT_SIZE])?;
-        gcall(c, MEMSET, [event, 0, EVENT_SIZE])?;
+        ssx3_game_libc::mem::call_memset(c, queue, 0, EVENT_SIZE)?;
+        ssx3_game_libc::mem::call_memset(c, event, 0, EVENT_SIZE)?;
 
         let map = rd32(c, PATH_CURRENT_MAP);
         let master = rd32(c, map.wrapping_add(MAP_MASTER));
@@ -313,7 +311,7 @@ pub fn path_post_node_events(c: &mut Cpu, node: u64) -> R<u64> {
             c.sb(event.wrapping_add(EVENT_ACTION), ACTION_WAIT);
             wr32(c, event.wrapping_add(EVENT_MASK), id);
             wr32(c, event.wrapping_add(EVENT_VALUE), wait_ms);
-            gcall(c, PATH_QUEUE_APPEND, [queue, event])?;
+            crate::path_events::call_append_event(c, queue, event)?;
         }
         wr32(c, event.wrapping_add(EVENT_MASK), id);
         c.sb(event.wrapping_add(EVENT_ACTION), ACTION_GO_TO_NODE);
@@ -321,7 +319,7 @@ pub fn path_post_node_events(c: &mut Cpu, node: u64) -> R<u64> {
         c.sb(event.wrapping_add(EVENT_NODE_PART), 0xff);
         let part = rd32(c, record) >> 21 & 0x3f;
         c.sb(event.wrapping_add(EVENT_PART), part.into());
-        gcall(c, PATH_QUEUE_APPEND, [queue, event])?;
+        crate::path_events::call_append_event(c, queue, event)?;
         let copy = guest_call::call_words(c, PATH_COPY_EVENT, &[sx(queue)])?;
         guest_call::call_words(c, PATH_ADD_EVENT_TO_MAPS, &[sx(id), copy])?;
         Ok(copy)
@@ -335,7 +333,7 @@ pub fn path_post_node_events(c: &mut Cpu, node: u64) -> R<u64> {
 /// plays nothing.
 pub fn path_calc_node_repeat_count(c: &mut Cpu, node: u32, track: u32, count: u32) -> R<u32> {
     let (plays, _) = node_repeat_count(c, node, track, |c| {
-        let beat = gcall(c, PATH_TRACK_GET_BEAT_POS, [track, count])?;
+        let beat = call_path_track_get_beat_pos(c, track, count)?;
         let words = BeatCount {
             beat,
             beats: rd32(c, count.wrapping_add(BEATPOS_WORD0)) & 0xf,
@@ -476,7 +474,7 @@ fn set_map_fades(c: &mut Cpu, mask: u64, value: u32, field: u32, head: u32) -> R
     if c.lw(PATH_CURRENT_ID) != 0 {
         return Ok(());
     }
-    if gcall(c, PATH_SELECT_MAP, [u32::MAX])? == 0 {
+    if crate::path_events::call_select_map(c, u32::MAX)? == 0 {
         return Ok(());
     }
     let mask_bits = mask & 0x0f00_0000;
@@ -485,7 +483,7 @@ fn set_map_fades(c: &mut Cpu, mask: u64, value: u32, field: u32, head: u32) -> R
     loop {
         let loaded = c.lw(row.wrapping_add(PATH_MAP_ROW_LOADED_DELTA));
         if loaded != 0 && (c.lw(row) & mask_bits) != 0 {
-            let chosen = gcall(c, PATH_SELECT_MAP, [index & 0xff])?;
+            let chosen = crate::path_events::call_select_map(c, index & 0xff)?;
             let map = rd32(c, PATH_CURRENT_MAP);
             if chosen != 0 {
                 wr32(c, map.wrapping_add(field), value);
@@ -557,7 +555,7 @@ pub fn path_track_start_volume_fade(c: &mut Cpu, this: u32, target: u32, ramp: u
         t.level_tick = tick;
         t.level[1] = ramp as u8;
     });
-    let volume = gcall(c, PATH_PLAT_GET_TRACK_VOLUME, [handle])?;
+    let volume = crate::bankmonitor_2::call_path_plat_get_track_volume(c, handle)?;
     let old_f = FpuF32::from_i32(volume as i32);
     let target_f = FpuF32::from_i32(target as i32);
     let old_int = old_f.to_i32();
@@ -649,7 +647,7 @@ pub fn path_find_playing_track_id(c: &mut Cpu, group: u32, channel: u32) -> R<u3
         let id = (0x1000_0000u32.wrapping_shl(k) | 0x0100_0000u32.wrapping_shl(group))
             .wrapping_add(1u32.wrapping_shl(channel));
         // By address, so the call log matches the old body's `PATH_GetTrackStream` calls.
-        if (gcall(c, PATH_GET_TRACK_STREAM, [id])? as i32) >= 0
+        if (crate::path_platform::call_path_get_track_stream(c, id)? as i32) >= 0
             && let Some(status) = path_track_status(c, sx(id))?
             && status.played_node >= 0
         {
@@ -804,6 +802,212 @@ fn a_path_skip_remaining_actions(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// PATH_SkipRemainingActions called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_path_skip_remaining_actions(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003d0c20;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_path_skip_remaining_actions)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, ssx3_ee_rt::cpu::sx(x1), 0, 0, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        path_skip_remaining_actions(c, x0, ssx3_ee_rt::cpu::sx(x1));
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// PATH_TrackGetBeatPos called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_path_track_get_beat_pos(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003d32b8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_path_track_get_beat_pos)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = path_track_get_beat_pos(c, x0, x1);
+        done_u32(c, ra, r.map(|beat| beat as u32));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// PATH_FindTrackInfo called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_path_find_track_info(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003d4a50;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_path_find_track_info)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [ssx3_ee_rt::cpu::sx(x0), 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = path_find_track_info(c, ssx3_ee_rt::cpu::sx(x0));
+        set_ret(c, v);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// PATH_TrackStartVolumeFade called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_path_track_start_volume_fade(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003d6378;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_path_track_start_volume_fade)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = path_track_start_volume_fade(c, x0, x1, x2);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// PATH_TrackStartAuxSendFade called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_path_track_start_aux_send_fade(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003d63f8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_path_track_start_aux_send_fade)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = path_track_start_aux_send_fade(c, x0, x1, x2);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// PATH_TrackStartFade3 called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_path_track_start_fade3(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003d6448;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_path_track_start_fade3)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = path_track_start_fade3(c, x0, x1, x2);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x003d_32b8,
@@ -862,7 +1066,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use crate::driver_fakes::{self, BASE, LOCK, Row, Script, UNLOCK};
     use crate::path_fakes::{self, TRACK};
@@ -918,7 +1122,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
@@ -978,28 +1182,12 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(
-            0x003d_32b8,
-            fake_track_get_beat_pos,
-            prev_cell(fake_track_get_beat_pos),
-        );
-        hook(0x003d_5450, fake_select_map, prev_cell(fake_select_map));
-        hook(
-            0x002a_f608,
-            fake_plat_fade_volume,
-            prev_cell(fake_plat_fade_volume),
-        );
-        hook(
-            0x002a_f428,
-            fake_get_track_volume,
-            prev_cell(fake_get_track_volume),
-        );
-        hook(0x002a_f4b0, fake_get_aux_send, prev_cell(fake_get_aux_send));
-        hook(
-            0x002a_f480,
-            fake_get_track_handle,
-            prev_cell(fake_get_track_handle),
-        );
+        hook(0x003d_32b8, fake_track_get_beat_pos);
+        hook(0x003d_5450, fake_select_map);
+        hook(0x002a_f608, fake_plat_fade_volume);
+        hook(0x002a_f428, fake_get_track_volume);
+        hook(0x002a_f4b0, fake_get_aux_send);
+        hook(0x002a_f480, fake_get_track_handle);
         c.bus.write32(GATE, MAGIC);
     }
 

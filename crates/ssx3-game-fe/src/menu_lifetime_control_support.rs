@@ -191,6 +191,41 @@ fn start_event_adapter(c: &mut Cpu) {
     }
 }
 
+/// Irradiance_Free called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_irradiance_free_adapter(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0038adb0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(irradiance_free_adapter)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let database = x0;
+        let ra = c.g[RA][0];
+        if irradiance_free(c, database).is_ok() {
+            c.g[RA][0] = ra;
+            abi::ret(c);
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x001f_3700, lodge_ctor_adapter, "cFEStateLodge_ctor"),
     (0x0026_3678, net_hook_dtor_adapter, "FENetHook_dtor"),
@@ -214,7 +249,6 @@ mod tests {
     use crate::difftest::{self, DATA, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, GP, T0, T1, T2, T3};
     use ssx3_ee_rt::cpu::sx;
-    use std::sync::atomic::AtomicUsize;
 
     const GATE: u32 = DATA + 0x3f230;
     const MAGIC: u32 = 0x6e13_0014;
@@ -366,11 +400,9 @@ mod tests {
 
     macro_rules! fake {
         ($name:ident, $previous:ident, $target:expr, $old:path, $arguments:expr) => {
-            static $previous: AtomicUsize = AtomicUsize::new(0);
-
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back(c, &$previous);
+                    return fakes::fall_back(c);
                 }
                 let (first, index) = record(c, $target, $arguments);
                 answer(c, $target, first, index);
@@ -451,11 +483,9 @@ mod tests {
 
     macro_rules! owned {
         ($name:ident, $previous:ident, $old:path, |$c:ident| $body:expr) => {
-            static $previous: AtomicUsize = AtomicUsize::new(0);
-
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back($c, &$previous);
+                    return fakes::fall_back($c);
                 }
                 let ra = $c.g[RA][0];
                 let result: Result<Option<u64>, Unwound> = $body;
@@ -586,7 +616,6 @@ mod tests {
                 fakes::hook(
                     ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)),
                     $function,
-                    &$previous,
                 );
             };
         }

@@ -42,7 +42,7 @@
 //! that do not read them. Kernel services: none.
 
 use crate::abi::{arg, ret};
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
 use crate::cameratriggerman_4::{rd32, remove_from_hash};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
@@ -56,12 +56,6 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `CameraTriggerStack_Clear(stack)`.
-const CAMERA_TRIGGER_STACK_CLEAR: u32 = 0x0016_d200;
-/// `CameraTriggerMan_FreeTriggers(man)`.
-const FREE_TRIGGERS: u32 = 0x0016_bf40;
-/// `cCamera_resetChaseControllerSwitches()`.
-const RESET_CHASE_SWITCHES: u32 = 0x0015_dc18;
 /// `CameraTriggerMan_RemoveTriggerRegions(man)`, named in a bounds halt.
 const REMOVE_TRIGGER_REGIONS: u32 = 0x0016_ca18;
 
@@ -282,18 +276,10 @@ pub fn camera_trigger_man_remove_trigger_regions(c: &mut Cpu, man: u32) -> R<()>
         )?;
         i = i.wrapping_add(1);
     }
-    gcall(
-        c,
-        CAMERA_TRIGGER_STACK_CLEAR,
-        [man.wrapping_add(MAN_STACK_A)],
-    )?;
-    gcall(
-        c,
-        CAMERA_TRIGGER_STACK_CLEAR,
-        [man.wrapping_add(MAN_STACK_B)],
-    )?;
-    gcall(c, FREE_TRIGGERS, [man])?;
-    gcall(c, RESET_CHASE_SWITCHES, [man])?;
+    crate::cameratriggerman_4::call_camera_trigger_stack_clear(c, man.wrapping_add(MAN_STACK_A))?;
+    crate::cameratriggerman_4::call_camera_trigger_stack_clear(c, man.wrapping_add(MAN_STACK_B))?;
+    crate::cameratriggerlist::call_camera_trigger_man_free_triggers(c, man)?;
+    crate::camera::call_game_camera_reset_all_chase_controllers(c)?;
     Ok(())
 }
 
@@ -319,6 +305,38 @@ fn a_camera_trigger_man_remove_trigger_regions(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// CameraTriggerMan_RemoveTriggerRegions called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_camera_trigger_man_remove_trigger_regions(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0016ca18;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_camera_trigger_man_remove_trigger_regions)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = camera_trigger_man_remove_trigger_regions(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0016_fbb8,
@@ -335,7 +353,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::{a_camera_line_bound_obj_clamp_point, a_camera_trigger_man_remove_trigger_regions};
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng};
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::*;
@@ -408,7 +426,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
@@ -417,7 +435,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

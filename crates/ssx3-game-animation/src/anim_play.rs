@@ -20,6 +20,9 @@
 
 use crate::abi::{arg, farg, ret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
+
+/// `GetAnimTableEntry` (in `ssx3-game-ai`, which depends on this crate).
+const GET_ANIM_TABLE_ENTRY: u32 = 0x0031_15c8;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -31,8 +34,6 @@ use ssx3_game_base::anim::{
 
 type R<T> = Result<T, Unwound>;
 
-/// `AnimTable_GetEntry(anim)`: the table entry of an animation.
-const TABLE_GET_ENTRY: u32 = 0x0031_15c8;
 /// `AnimController_PlayAnimImpl(this, list, anim, clip)` with the blend in `f12`, the flags in
 /// `t0` and the layer's user word in `t1`.
 const PLAY_ANIM_IMPL: u32 = 0x0031_1f00;
@@ -104,7 +105,7 @@ pub fn anim_controller_play_anim(
     }
     let mut blend = blend;
     if blend.lt(FpuF32::ZERO) {
-        let entry = gcall(c, TABLE_GET_ENTRY, [anim])?;
+        let entry = gcall(c, GET_ANIM_TABLE_ENTRY, [anim])?;
         blend = FpuF32(rd32(c, entry.wrapping_add(ENTRY_BLEND_TIME)));
     }
     let tables = rd32(c, LAYER_TABLES);
@@ -118,7 +119,7 @@ pub fn anim_controller_play_anim(
                 .wrapping_add(0x1030),
         )
     };
-    let entry = gcall(c, TABLE_GET_ENTRY, [anim])?;
+    let entry = gcall(c, GET_ANIM_TABLE_ENTRY, [anim])?;
     let layer = rd32(c, entry.wrapping_add(ENTRY_LAYER));
     let lists = read_anim(c, this, |a| a.sequencer);
     let user = rd32(c, LAYER_USER_TABLE.wrapping_add(layer.wrapping_shl(2)));
@@ -186,6 +187,88 @@ fn a_anim_sequence_set_track_time(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// AnimController_PlayAnim called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_anim_controller_play_anim(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    f0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003128e8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_anim_controller_play_anim)
+    {
+        c.f[12] = f0;
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter_f(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0],
+        [f0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.f[12] = f0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let blend = ssx3_game_base::ps2f::FpuF32(f0);
+        let r = anim_controller_play_anim(c, x0, x1, x2, blend);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// AnimSequence_SetTrackTime called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_anim_sequence_set_track_time(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    f0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00313cf0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_anim_sequence_set_track_time)
+    {
+        c.f[12] = f0;
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter_f(
+        AT,
+        [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0],
+        [f0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.f[12] = f0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let time = ssx3_game_base::ps2f::FpuF32(f0);
+        anim_sequence_set_track_time(c, x0, x1, time);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0031_28e8,
@@ -202,7 +285,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
 
     const SEEDS: u32 = 200;
@@ -264,7 +347,7 @@ mod tests {
     /// records `t0` and `t1` (the oracle compares only `a0`..`a3`, `f12` and `f13`).
     fn fake_entry(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_entry));
+            return fall_back(c);
         }
         let n = c.g[A0][0] as u32 & 7;
         answer(c, ENTRIES + 0x40 * n);
@@ -272,7 +355,7 @@ mod tests {
 
     fn fake_impl(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_impl));
+            return fall_back(c);
         }
         let t0 = c.g[T0][0] as u32;
         let t1 = c.g[T1][0] as u32;
@@ -287,8 +370,8 @@ mod tests {
     /// Hook the fakes into the override slots (once per process) and open the gate for this
     /// machine.
     fn arm(c: &mut Cpu) {
-        hook(0x0031_15c8, fake_entry, prev_cell(fake_entry));
-        hook(0x0031_1f00, fake_impl, prev_cell(fake_impl));
+        hook(0x0031_15c8, fake_entry);
+        hook(0x0031_1f00, fake_impl);
         c.bus.write32(GATE, MAGIC);
     }
 

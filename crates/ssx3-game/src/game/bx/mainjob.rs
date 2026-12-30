@@ -13,7 +13,6 @@ use ssx3_ee_rt::{Cpu, Firmware};
 /// (`InitMainThread`: gp, stack, argument block) and the heap (`InitHeap`), run the two
 /// runtime inits, enable interrupts, call the game main with the argument block, then `exit`.
 async fn crt_entry(cx: &mut Ctx) -> Flow {
-    use crate::call::gcall;
     let c = cx.cpu();
     // BSS: 0x4a4c00 .. 0x53f115, a quadword at a time.
     let end = 0x0054_0000u32.wrapping_sub(0xeeb);
@@ -41,15 +40,15 @@ async fn crt_entry(cx: &mut Ctx) -> Flow {
     if c.firmware(heap).is_none() {
         return Ok(());
     }
-    gcall(c, 0x0042_c300, [])?;
-    gcall(c, 0x0042_4020, [])?;
+    ssx3_game_sys::kernel::call_init_sys_a(c)?;
+    ssx3_game_sys::kernel::call_cache_nothing_a_424020(c)?;
     c.ei();
     let args = 0x004a_5c00u32;
     let (argc, argv) = (c.lw(args) as u32, args + 4);
     ssx_main(cx, argc, argv).await?;
     let c = cx.cpu();
     let code = c.g[V0][0] as u32;
-    gcall(c, 0x0042_c6e8, [code])?; // exit
+    ssx3_game_sys::kernel::call_exit_kernel_a(c, code)?; // exit
     Ok(())
 }
 

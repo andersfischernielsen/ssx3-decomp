@@ -26,7 +26,7 @@
 //! the loop heads are kept). Kernel services: none.
 
 use crate::abi::{arg, arg64};
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
@@ -37,11 +37,6 @@ use ssx3_ee_rt::funcs::GuestFn;
 type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
-
-/// `operator new(size, name, 0, 0)` (the named allocator, 0x0031_7e30).
-const BPC_NEW: u32 = 0x0031_7e30;
-/// `MEM_fill(ptr, value, size)` (0x003e_6448).
-const BPC_MEM_FILL: u32 = 0x003e_6448;
 
 // --- BezierPatchCache layout. ------------------------------------------------------------------
 
@@ -150,12 +145,12 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 /// The named allocator call; returns the low word of its pointer (it is stored with `sw` and
 /// reloaded with `lw`).
 fn alloc(c: &mut Cpu, size: u32, name: u32) -> R<u32> {
-    gcall(c, BPC_NEW, [size, name])
+    ssx3_game_mem::allocate::call_operator_new_named_a(c, size, name, 0, 0)
 }
 
 /// `MEM_fill(ptr, 0, size)`.
 fn mem_fill(c: &mut Cpu, ptr: u32, size: u32) -> R<()> {
-    gcall(c, BPC_MEM_FILL, [ptr, 0, size])?;
+    ssx3_game_libc::mem::call_ea_mem_set(c, ptr, 0, size)?;
     Ok(())
 }
 
@@ -537,7 +532,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, V0};
@@ -562,7 +557,7 @@ mod tests {
     /// the private fixture range, and unwinds at the fixture's call index when one is set.
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_alloc));
+            return fall_back(c);
         }
         let n = c.bus.read32(CALLS);
         c.bus.write32(CALLS, n.wrapping_add(1));
@@ -584,7 +579,7 @@ mod tests {
     /// (the old body always passes 0), and unwinds at the fixture's call index when set.
     fn fake_mem_fill(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mem_fill));
+            return fall_back(c);
         }
         let n = c.bus.read32(CALLS);
         c.bus.write32(CALLS, n.wrapping_add(1));
@@ -604,8 +599,8 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0031_7e30, fake_alloc, prev_cell(fake_alloc));
-            hook(0x003e_6448, fake_mem_fill, prev_cell(fake_mem_fill));
+            hook(0x0031_7e30, fake_alloc);
+            hook(0x003e_6448, fake_mem_fill);
         });
     }
 

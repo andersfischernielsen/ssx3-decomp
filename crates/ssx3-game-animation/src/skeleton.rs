@@ -20,6 +20,197 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::{read_sequence, read_sequencer, with_sequence, with_sequencer};
 use ssx3_game_base::anim_model::{ModelPart, read_model, read_record};
 
+/// RiderModel_Translate called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_translate(c: &mut Cpu, x0: u32, x1: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00310530;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_translate)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let model = Addr(x0);
+        let delta = Addr(x1);
+        let (walk, last) = translate(c, model, delta);
+        if let Some(row) = last {
+            abi::set_gpr128(c, V0, row.to_bits());
+        }
+        match walk {
+            Walk::Empty(n) => abi::set_ret(c, n),
+            Walk::Visited { segments, .. } => {
+                // The final multiply is in the branch delay slot.
+                let offset = abi::mult(c, segments, SEGMENT_SIZE);
+                abi::set_word(c, V1, offset);
+                abi::set_ret(c, 0);
+            }
+        }
+        abi::ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// RiderModel_ApplyPose called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_apply_pose(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00310200;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_apply_pose)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let model = Addr(x0);
+        let roots = Addr(x1);
+        let (walk, last) = apply_pose(c, model, roots);
+        if let Some(pose) = last {
+            abi::set_gpr128(c, V0, pose.rot.to_bits());
+            abi::set_gpr128(c, V1, pose.pos.to_bits());
+        }
+        match walk {
+            Walk::Empty(n) => abi::set_ret(c, n),
+            Walk::Visited { segments, last } => {
+                abi::mult(c, segments - 1, SEGMENT_SIZE);
+                abi::set_word(c, V1, last.0);
+                abi::set_ret(c, 0);
+            }
+        }
+        abi::ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// RiderModel_BuildBoneMatrices called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_build_matrices(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003103f0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_build_matrices)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let model = Addr(x0);
+        let ra = abi::reg(c, RA);
+        let result = build_matrices(c, model);
+        finish(c, ra, result);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// AnimSeqList_Remove called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_remove(c: &mut Cpu, x0: u32, x1: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003145f8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_remove)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, ssx3_ee_rt::cpu::sx(x1), 0, 0, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let list = x0;
+        let target = ssx3_ee_rt::cpu::sx(x1);
+        let ra = abi::reg(c, RA);
+        let result = remove(c, list, target);
+        finish(c, ra, result);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// AnimSeqList_GetAt called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_get_at(c: &mut Cpu, x0: u32, x1: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00314760;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_get_at)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, ssx3_ee_rt::cpu::sx(x1), 0, 0, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let link = match c.pc {
+            0x0031_4760 => Link::Head(x0),
+            0x0031_4768 => Link::Next(c.g[V1][0] as u32),
+            pc => return c.jump_out(pc, 0x0031_4760, 0x0031_4784),
+        };
+        let index = ssx3_ee_rt::cpu::sx(x1) as i64;
+        let node = get_at(c, link, index);
+        abi::set_reg(c, V0, node);
+        abi::set_reg(c, V1, node);
+        abi::ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0031_0200, a_apply_pose, "RiderModel_ApplyPose"),
     (
@@ -460,8 +651,6 @@ fn a_translate(c: &mut Cpu) {
 }
 
 const BUILD_MATRIX: u32 = 0x0031_0120;
-const FREE_TRIGGERS: u32 = 0x0031_3c08;
-const DELETE: u32 = 0x0031_7e50;
 
 /// Return `result` to the caller at `ra` (the calls in between set `ra`); after an unwind leave
 /// the callee's `pc`.
@@ -548,8 +737,8 @@ fn remove(c: &mut Cpu, list: u32, target: u64) -> Result<u32, Unwound> {
             abi::set_reg(c, V0, successor);
             abi::set_word(c, V1, link.addr());
             if node != 0 {
-                gcall(c, FREE_TRIGGERS, [node as u32])?;
-                gcall(c, DELETE, [node as u32])?;
+                crate::animsequencer::call_free_triggers(c, node as u32)?;
+                ssx3_game_mem::delete::call_builtin_delete_a(c, node as u32)?;
             }
             let remaining = with_sequencer(c, list, |s| {
                 s.num_playing = s.num_playing.wrapping_sub(1);
@@ -588,7 +777,7 @@ fn get_at(c: &mut Cpu, mut link: Link, mut index: i64) -> u64 {
 fn a_get_at(c: &mut Cpu) {
     let link = match c.pc {
         0x0031_4760 => Link::Head(abi::arg(c, 0)),
-        0x0031_4768 => Link::Next(abi::r32(c, V1)),
+        0x0031_4768 => Link::Next(c.g[V1][0] as u32),
         pc => return c.jump_out(pc, 0x0031_4760, 0x0031_4784),
     };
     let index = abi::arg64(c, 1) as i64;
@@ -605,7 +794,6 @@ mod tests {
     use crate::difftest::{DATA, Rng, SP as STACK, fakes, put_vec};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, SP};
     use ssx3_ee_rt::vu0::{Src, Vu0, W, X, Y, Z};
-    use std::sync::atomic::AtomicUsize;
 
     const MODEL: u32 = DATA + 0x65_0040;
     const SEG: u32 = MODEL + 0x400;
@@ -952,10 +1140,9 @@ mod tests {
         }
     }
 
-    static PREV_BUILD: AtomicUsize = AtomicUsize::new(0);
     fn fake_build(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_BUILD);
+            return fakes::fall_back(c);
         }
         let call = record(c);
         let model = abi::arg(c, 0);
@@ -978,7 +1165,7 @@ mod tests {
             a_build_matrices(c);
             journal(c);
         }
-        fakes::hook(0x0031_0120, fake_build, &PREV_BUILD);
+        fakes::hook(0x0031_0120, fake_build);
         fakes::boundary(typed, 64, &|c, seed| {
             model(c, seed, 0x0031_03f0);
             match seed % 8 {
@@ -1005,12 +1192,9 @@ mod tests {
         c.bus.write32(HEAD + 0x2c8, 0);
     }
 
-    static PREV_FREE: AtomicUsize = AtomicUsize::new(0);
-    static PREV_DELETE: AtomicUsize = AtomicUsize::new(0);
-
     fn fake_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_FREE);
+            return fakes::fall_back(c);
         }
         let call = record(c);
         let node = abi::arg(c, 0);
@@ -1030,7 +1214,7 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_DELETE);
+            return fakes::fall_back(c);
         }
         let call = record(c);
         let node = abi::arg(c, 0);
@@ -1049,8 +1233,8 @@ mod tests {
             a_remove(c);
             journal(c);
         }
-        fakes::hook(0x0031_3c08, fake_free, &PREV_FREE);
-        fakes::hook(0x0031_7e50, fake_delete, &PREV_DELETE);
+        fakes::hook(0x0031_3c08, fake_free);
+        fakes::hook(0x0031_7e50, fake_delete);
         fakes::boundary(typed, 64, &|c, seed| {
             let shape = seed % 10;
             list(c, seed, 0x0031_45f8, shape == 3);

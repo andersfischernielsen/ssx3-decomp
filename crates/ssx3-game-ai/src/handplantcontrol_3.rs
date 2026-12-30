@@ -60,8 +60,6 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `Rider_GetSubState(rider)`.
-const GET_SUB_STATE: u32 = 0x0011_fee8;
 /// `OverlapList_FindNearestRail(list, point, hit, 1)` (the radius in `f12`): the answer is
 /// non-zero when a rail was found (and `hit` filled). Called through its value core (the pose
 /// point by value); the tests drop the old body's call.
@@ -69,20 +67,8 @@ const GET_SUB_STATE: u32 = 0x0011_fee8;
 const FIND_NEAREST_RAIL: u32 = 0x0033_4680;
 /// `Rider_ProbeRail(rider, &hit.pos, &hit.normal)`: non-zero when the rail is taken.
 const PROBE_RAIL: u32 = 0x0010_86b8;
-/// `BELibrary_GetInstance()`.
-const BE_INSTANCE: u32 = 0x0014_dc80;
-/// `BELibrary_GetInterface(instance, 3)`.
-const BE_INTERFACE: u32 = 0x0014_dd58;
-/// `BECharInt_GetAttrib6Factor(interface, character, context)`: the factor in `f0`.
-const ATTRIB6_FACTOR: u32 = 0x0014_9208;
 /// `Math_SinCos(&sin, &cos)` (the angle in `f12`).
 const SIN_COS: u32 = 0x0031_be50;
-/// `RiderRailslideState_ComputeRailFrame(&result, state, &normal)`.
-const COMPUTE_RAIL_FRAME: u32 = 0x0013_bd80;
-/// `Rider_UpdateOrientation(rider, &target_row, &axis)` (the gain in `f12`, the limit in `f13`).
-const UPDATE_ORIENTATION: u32 = 0x0012_1aa0;
-/// `Rider_BuildWorldMatrix(rider)`.
-const BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -345,7 +331,7 @@ pub fn rider_railslide_state_update(c: &mut Cpu, this: u32) -> R<()> {
 fn update_body(c: &mut Cpu, this: u32, lent: u32) -> R<()> {
     // The roll accumulator restarts when entering the grind sub state.
     let rider = rider_of(c, this);
-    let sub = gcall(c, GET_SUB_STATE, [rider])?;
+    let sub = crate::rider_accessors::call_get_sub_state(c, rider)?;
     if sub == SUB_STATE_GRIND {
         with_railslide_motion(c, this, |m| m.crooked_slide_angle = 0.0);
     }
@@ -387,7 +373,7 @@ fn update_body(c: &mut Cpu, this: u32, lent: u32) -> R<()> {
         contact(c, this, lent, search)?;
     }
     let rider = rider_of(c, this);
-    gcall(c, BUILD_WORLD_MATRIX, [rider])?;
+    crate::rider_orientation::call_rider_build_world_matrix(c, rider)?;
     Ok(())
 }
 
@@ -604,12 +590,12 @@ fn attach(c: &mut Cpu, this: u32, lent: u32, search: &Search, base_gain: FpuF32)
         } else if side.abs().lt(fc(2.5)) {
             gain = gain.min(fc(-1.0));
         }
-        let instance = gcall(c, BE_INSTANCE, [])?;
-        let interface = gcall(c, BE_INTERFACE, [instance, 3])?;
+        let _instance = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+        let _interface = ssx3_game_be::library::call_be_library_get_interface(c, 3)?;
         let rider = rider_of(c, this);
         let (context, character) =
             read_rider(c, rider, |r| (r.stats_index as u32, r.ai_index as u32));
-        gcall(c, ATTRIB6_FACTOR, [interface, character, context])?;
+        ssx3_game_be::rider_attributes::call_attrib6_factor_149208(c, character, context)?;
         let factor = FpuF32(c.f[0]);
         let scaled = factor * lit(c, LIT_ATTRIB_GAIN);
         let denominator = scaled + one;
@@ -716,7 +702,12 @@ fn attach(c: &mut Cpu, this: u32, lent: u32, search: &Search, base_gain: FpuF32)
     c.f[12] = lean_angle.0;
     gcall(c, SIN_COS, [lent + SP_LEAN_SIN, lent + SP_LEAN_COS])?;
     c.peek_at(&[this], |c| {
-        gcall(c, COMPUTE_RAIL_FRAME, [lent + SP_VECTOR, this, dir])
+        crate::handplantcontrol_8::call_rider_railslide_state_compute_rail_frame(
+            c,
+            lent + SP_VECTOR,
+            this,
+            dir,
+        )
     })?;
     let rider = rider_of(c, this);
     c.f[12] = roll.0;
@@ -744,11 +735,13 @@ fn attach(c: &mut Cpu, this: u32, lent: u32, search: &Search, base_gain: FpuF32)
     let f = alignment * fc(0.5) + fc(0.5);
     let rest = one - f;
     let gain = (f * fc(15.0) + rest) * time_scale;
-    c.f[12] = gain.0;
-    gcall(
+    crate::rider_14::call_rider_update_orientation(
         c,
-        UPDATE_ORIENTATION,
-        [rider, lent + SP_ORIENT_TARGET, lent + SP_AXIS],
+        rider,
+        lent + SP_ORIENT_TARGET,
+        lent + SP_AXIS,
+        gain.0,
+        c.f[13],
     )?;
     Ok(())
 }
@@ -854,7 +847,7 @@ mod tests {
     const R_CHARACTER: u32 = 0x86c;
     const R_BOARD_NODE: u32 = 0x8a0;
     const R_ATTRIB_CONTEXT: u32 = 0xb34;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, put_vec};
     use std::cell::RefCell;
     use std::collections::BTreeSet;
@@ -950,7 +943,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
@@ -959,7 +952,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

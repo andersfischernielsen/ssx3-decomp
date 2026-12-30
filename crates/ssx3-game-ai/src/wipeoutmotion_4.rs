@@ -37,17 +37,8 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `CollHull_ctor(sphere, sphere tree, 1)` and `CollHull_dtor(sphere, flags)`.
-const HULL_CTOR: u32 = 0x0032_f650;
-const HULL_DTOR: u32 = 0x0032_f708;
-/// `OverlapList_FindClosestContact(overlap, sphere, hit, wall hint)`: the depth in `f0`.
-const FIND_CLOSEST_CONTACT: u32 = 0x0033_42d0;
-/// `Rider_Translate(rider, offset)`.
-const TRANSLATE: u32 = 0x0010_6538;
 /// `Rider_UpdateBounds(rider, 0)`, `Rider_WallCollision(rider, 0)`, `Rider_RiderCollisions(rider)`.
 const UPDATE_BOUNDS: u32 = 0x0011_e150;
-const WALL_COLLISION: u32 = 0x0010_5398;
-const RIDER_COLLISIONS: u32 = 0x0010_7888;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -167,7 +158,7 @@ fn ground_step(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
     let sphere = buf + SPHERE;
     let rider = vbase(c, state + WS_RIDER);
     let tree = read_rider(c, rider, |r| r.sphere_tree);
-    gcall(c, HULL_CTOR, [sphere, tree, 1])?;
+    ssx3_game_intersect::riderspheretree_3::call_coll_hull_ctor(c, sphere, tree, 1)?;
 
     // The sphere sweeps along the ground normal.
     let rider = vbase(c, state + WS_RIDER);
@@ -175,7 +166,9 @@ fn ground_step(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
     let (ground, hint, overlap) =
         read_rider(c, rider, |r| (r.ground_normal, r.wall_hint, r.overlap_list));
     wrq(c, sphere + SPHERE_DIR, lanes(ground));
-    gcall(c, FIND_CLOSEST_CONTACT, [overlap, sphere, hit, hint])?;
+    ssx3_game_intersect::worldsphtree_8::call_overlap_list_find_closest_contact(
+        c, overlap, sphere, hit, hint,
+    )?;
     let depth = FpuF32(c.f[0]);
     if FpuF32::ZERO.le(depth) {
         contact(c, state, buf, depth)?;
@@ -184,9 +177,9 @@ fn ground_step(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
     let rider = vbase(c, state + WS_RIDER);
     gcall(c, UPDATE_BOUNDS, [rider, 0])?;
     let rider = vbase(c, state + WS_RIDER);
-    gcall(c, WALL_COLLISION, [rider, 0])?;
+    crate::rider_3::call_rider_handle_wall_collision(c, rider, 0)?;
     let rider = vbase(c, state + WS_RIDER);
-    gcall(c, RIDER_COLLISIONS, [rider])?;
+    crate::rider_4::call_rider_check_rider_collisions(c, rider)?;
     if read_wipeout_motion(c, state, |s| s.force_natural_air) != 0 {
         with_wipeout_motion(c, state, |s| {
             s.force_natural_air = 0;
@@ -202,7 +195,7 @@ fn ground_step(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
         let zero = floats(rdq(c, T4VECT_ZERO));
         with_rider(c, rider, |r| r.velocity = zero);
     }
-    gcall(c, HULL_DTOR, [sphere, 2])?;
+    ssx3_game_intersect::riderspheretree_3::call_coll_hull_dtor(c, sphere, 2)?;
     Ok(())
 }
 
@@ -245,7 +238,7 @@ fn contact(c: &mut Cpu, state: u32, buf: u32, depth: FpuF32) -> R<()> {
     let rider = vbase(c, state + WS_RIDER);
     lend(c, 0x10, |c, at| {
         wrq(c, at, push);
-        gcall(c, TRANSLATE, [rider, at])
+        crate::rider_motion::call_translate(c, rider, at)
     })?;
 
     // `v = -n . (vel - contact vel)`: moving into the contact bounces.
@@ -301,7 +294,7 @@ mod tests {
     // The rider's offsets, for the fixtures.
     const R_VELOCITY: u32 = 0x1e0;
     const R_GROUND_NORMAL: u32 = 0x370;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
 
     const SEEDS: u32 = 400;
@@ -399,7 +392,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
@@ -408,7 +401,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

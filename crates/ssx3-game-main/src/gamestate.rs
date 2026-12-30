@@ -1017,7 +1017,7 @@ mod tests {
     const AI_COMPUTERS_ACTIVE: u32 = 0x14;
     const AI_ACTORS_ACTIVE: u32 = 0x8c;
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale};
     use crate::difftest::{hold_live, store32};
     use ssx3_ee_rt::cpu::sx;
@@ -1145,7 +1145,7 @@ mod tests {
         ($name:ident, $target:expr, $shard:ident, $generated:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $target, ra);
@@ -1157,7 +1157,7 @@ mod tests {
         ($name:ident, $target:expr, $shard:ident, $generated:ident, $value:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $target, ra);
@@ -1176,7 +1176,7 @@ mod tests {
 
     fn fake_be_iface(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_be_iface));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, BE_IFACE, ra);
@@ -1198,7 +1198,7 @@ mod tests {
 
     fn fake_get_section(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_section));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, GET_SECTION, ra);
@@ -1208,7 +1208,7 @@ mod tests {
 
     fn fake_table_has(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_table_has));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, TABLE_HAS, ra);
@@ -1220,7 +1220,7 @@ mod tests {
 
     fn fake_replay_paused(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_replay_paused));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, REPLAY_PAUSED, ra);
@@ -1230,7 +1230,7 @@ mod tests {
 
     fn fake_str_hash(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_str_hash));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, STR_HASH, ra);
@@ -1248,7 +1248,7 @@ mod tests {
 
     fn fake_ui_find_state(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ui_find_state));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, UI_FIND_STATE, ra);
@@ -1275,7 +1275,7 @@ mod tests {
     gated_stub!(fake_ui_close_all, UI_CLOSE_ALL, s13, f_0039f840__generated);
     fn fake_unload_world(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_unload_world));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, UNLOAD_WORLD, ra);
@@ -1288,7 +1288,7 @@ mod tests {
 
     fn fake_is_load_done(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_is_load_done));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, IS_LOAD_DONE, ra);
@@ -1301,7 +1301,7 @@ mod tests {
 
     fn fake_list_add_choice(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_list_add_choice));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, LIST_ADD_CHOICE, ra);
@@ -1316,7 +1316,7 @@ mod tests {
 
     fn fake_list_get_state(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_list_get_state));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, LIST_GET_STATE, ra);
@@ -1330,7 +1330,7 @@ mod tests {
 
     fn fake_computer_slots(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_computer_slots));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, AI_COMPUTER_SLOTS, ra);
@@ -1340,7 +1340,7 @@ mod tests {
 
     fn fake_actor_slots(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_actor_slots));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, AI_ACTOR_SLOTS, ra);
@@ -1382,7 +1382,7 @@ mod tests {
 
     fn fake_setup_computers(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_setup_computers));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, AI_SETUP_COMPUTERS, ra);
@@ -1402,7 +1402,7 @@ mod tests {
 
     fn fake_reset_default(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_reset_default));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, AI_RESET_DEFAULT, ra);
@@ -1416,7 +1416,7 @@ mod tests {
 
     fn fake_all_loaded(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_all_loaded));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, AI_ALL_LOADED, ra);
@@ -1439,7 +1439,7 @@ mod tests {
 
     fn fake_streamer_clearance(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_streamer_clearance));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, STREAMER_CLEARANCE, ra);
@@ -1450,7 +1450,7 @@ mod tests {
 
     fn fake_transition_man(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_transition_man));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, TRANSITION_MAN, ra);
@@ -1459,7 +1459,7 @@ mod tests {
 
     fn fake_active_field(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_active_field));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, ACTIVE_FIELD, ra);
@@ -1469,7 +1469,7 @@ mod tests {
 
     fn fake_skip_finish(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_skip_finish));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, SKIP_FINISH, ra);
@@ -1481,7 +1481,7 @@ mod tests {
 
     fn fake_finish_active(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_finish_active));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, FINISH_ACTIVE, ra);
@@ -1499,7 +1499,7 @@ mod tests {
 
     fn fake_list_play_status(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_list_play_status));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, LIST_PLAY_STATUS, ra);
@@ -1509,7 +1509,7 @@ mod tests {
 
     fn fake_rider_start_pos(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_rider_start_pos));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, RIDER_START_POS, ra);
@@ -1529,7 +1529,7 @@ mod tests {
 
     fn fake_visited_leaf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_visited_leaf));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, VISITED_LEAF, ra);
@@ -1538,7 +1538,7 @@ mod tests {
 
     fn fake_goto_next(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_goto_next));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, GOTO_NEXT, ra);
@@ -1551,150 +1551,58 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0014_dc80, fake_be_instance, prev_cell(fake_be_instance));
-            hook(0x0014_dd58, fake_be_iface, prev_cell(fake_be_iface));
-            hook(0x0014_4bc0, fake_track_info, prev_cell(fake_track_info));
-            hook(0x0022_e098, fake_get_section, prev_cell(fake_get_section));
-            hook(0x0030_9dd0, fake_table_has, prev_cell(fake_table_has));
-            hook(0x0030_9e50, fake_table_call, prev_cell(fake_table_call));
-            hook(
-                0x0027_0280,
-                fake_replay_paused,
-                prev_cell(fake_replay_paused),
-            );
-            hook(0x0031_7670, fake_str_hash, prev_cell(fake_str_hash));
-            hook(
-                0x0023_4be8,
-                fake_play_script_event,
-                prev_cell(fake_play_script_event),
-            );
-            hook(
-                0x0039_f9d8,
-                fake_ui_find_state,
-                prev_cell(fake_ui_find_state),
-            );
-            hook(0x0028_b180, fake_audio_get, prev_cell(fake_audio_get));
-            hook(0x0029_c7b0, fake_audio_gate, prev_cell(fake_audio_gate));
-            hook(
-                0x0028_c8c0,
-                fake_audio_countdown,
-                prev_cell(fake_audio_countdown),
-            );
-            hook(0x0029_c420, fake_audio_light, prev_cell(fake_audio_light));
-            hook(
-                0x0011_3b10,
-                fake_ai_set_race_state,
-                prev_cell(fake_ai_set_race_state),
-            );
-            hook(0x0014_de68, fake_be_set_state, prev_cell(fake_be_set_state));
-            hook(0x0039_f840, fake_ui_close_all, prev_cell(fake_ui_close_all));
-            hook(0x0027_8cd8, fake_unload_world, prev_cell(fake_unload_world));
-            hook(0x0027_90a0, fake_list_stop, prev_cell(fake_list_stop));
-            hook(0x0027_8d58, fake_is_load_done, prev_cell(fake_is_load_done));
-            hook(0x0027_8f38, fake_list_prepare, prev_cell(fake_list_prepare));
-            hook(0x0027_8e20, fake_list_add, prev_cell(fake_list_add));
-            hook(
-                0x0027_8e50,
-                fake_list_add_choice,
-                prev_cell(fake_list_add_choice),
-            );
-            hook(
-                0x0027_91d8,
-                fake_list_get_state,
-                prev_cell(fake_list_get_state),
-            );
-            hook(
-                0x0012_abd0,
-                fake_computer_slots,
-                prev_cell(fake_computer_slots),
-            );
-            hook(0x0012_acf8, fake_actor_slots, prev_cell(fake_actor_slots));
-            hook(
-                0x0023_8160,
-                fake_gamemode_start_mode,
-                prev_cell(fake_gamemode_start_mode),
-            );
-            hook(0x0014_4d98, fake_set_num_ai, prev_cell(fake_set_num_ai));
-            hook(
-                0x0014_7338,
-                fake_player_set_char,
-                prev_cell(fake_player_set_char),
-            );
-            hook(
-                0x0014_73d0,
-                fake_player_set_alt,
-                prev_cell(fake_player_set_alt),
-            );
-            hook(
-                0x0012_b030,
-                fake_remove_computers,
-                prev_cell(fake_remove_computers),
-            );
-            hook(
-                0x0012_b000,
-                fake_remove_actors,
-                prev_cell(fake_remove_actors),
-            );
-            hook(
-                0x0012_8958,
-                fake_setup_computers,
-                prev_cell(fake_setup_computers),
-            );
-            hook(0x0012_8998, fake_setup_actors, prev_cell(fake_setup_actors));
-            hook(
-                0x0012_89f0,
-                fake_reset_default,
-                prev_cell(fake_reset_default),
-            );
-            hook(0x0012_8a10, fake_reset_order, prev_cell(fake_reset_order));
-            hook(0x0012_96f8, fake_load_next, prev_cell(fake_load_next));
-            hook(0x0012_a180, fake_all_loaded, prev_cell(fake_all_loaded));
-            hook(
-                0x0023_3b28,
-                fake_game_state_load,
-                prev_cell(fake_game_state_load),
-            );
-            hook(
-                0x003a_9658,
-                fake_streamer_set_view,
-                prev_cell(fake_streamer_set_view),
-            );
-            hook(
-                0x003a_9770,
-                fake_streamer_clearance,
-                prev_cell(fake_streamer_clearance),
-            );
-            hook(
-                0x0023_0698,
-                fake_transition_man,
-                prev_cell(fake_transition_man),
-            );
-            hook(0x0027_9298, fake_active_field, prev_cell(fake_active_field));
-            hook(0x0027_a9f0, fake_skip_finish, prev_cell(fake_skip_finish));
-            hook(
-                0x0027_aa80,
-                fake_finish_active,
-                prev_cell(fake_finish_active),
-            );
-            hook(
-                0x0027_9220,
-                fake_list_play_status,
-                prev_cell(fake_list_play_status),
-            );
-            hook(
-                0x0012_2c28,
-                fake_rider_start_pos,
-                prev_cell(fake_rider_start_pos),
-            );
-            hook(
-                0x001f_36d8,
-                fake_load_clear_busy,
-                prev_cell(fake_load_clear_busy),
-            );
-            hook(0x002b_3a70, fake_music_pause, prev_cell(fake_music_pause));
-            hook(0x0028_cd48, fake_play_peak, prev_cell(fake_play_peak));
-            hook(0x0014_06c0, fake_visited_leaf, prev_cell(fake_visited_leaf));
-            hook(0x0023_3aa0, fake_goto_next, prev_cell(fake_goto_next));
+            hook(0x0014_dc80, fake_be_instance);
+            hook(0x0014_dd58, fake_be_iface);
+            hook(0x0014_4bc0, fake_track_info);
+            hook(0x0022_e098, fake_get_section);
+            hook(0x0030_9dd0, fake_table_has);
+            hook(0x0030_9e50, fake_table_call);
+            hook(0x0027_0280, fake_replay_paused);
+            hook(0x0031_7670, fake_str_hash);
+            hook(0x0023_4be8, fake_play_script_event);
+            hook(0x0039_f9d8, fake_ui_find_state);
+            hook(0x0028_b180, fake_audio_get);
+            hook(0x0029_c7b0, fake_audio_gate);
+            hook(0x0028_c8c0, fake_audio_countdown);
+            hook(0x0029_c420, fake_audio_light);
+            hook(0x0011_3b10, fake_ai_set_race_state);
+            hook(0x0014_de68, fake_be_set_state);
+            hook(0x0039_f840, fake_ui_close_all);
+            hook(0x0027_8cd8, fake_unload_world);
+            hook(0x0027_90a0, fake_list_stop);
+            hook(0x0027_8d58, fake_is_load_done);
+            hook(0x0027_8f38, fake_list_prepare);
+            hook(0x0027_8e20, fake_list_add);
+            hook(0x0027_8e50, fake_list_add_choice);
+            hook(0x0027_91d8, fake_list_get_state);
+            hook(0x0012_abd0, fake_computer_slots);
+            hook(0x0012_acf8, fake_actor_slots);
+            hook(0x0023_8160, fake_gamemode_start_mode);
+            hook(0x0014_4d98, fake_set_num_ai);
+            hook(0x0014_7338, fake_player_set_char);
+            hook(0x0014_73d0, fake_player_set_alt);
+            hook(0x0012_b030, fake_remove_computers);
+            hook(0x0012_b000, fake_remove_actors);
+            hook(0x0012_8958, fake_setup_computers);
+            hook(0x0012_8998, fake_setup_actors);
+            hook(0x0012_89f0, fake_reset_default);
+            hook(0x0012_8a10, fake_reset_order);
+            hook(0x0012_96f8, fake_load_next);
+            hook(0x0012_a180, fake_all_loaded);
+            hook(0x0023_3b28, fake_game_state_load);
+            hook(0x003a_9658, fake_streamer_set_view);
+            hook(0x003a_9770, fake_streamer_clearance);
+            hook(0x0023_0698, fake_transition_man);
+            hook(0x0027_9298, fake_active_field);
+            hook(0x0027_a9f0, fake_skip_finish);
+            hook(0x0027_aa80, fake_finish_active);
+            hook(0x0027_9220, fake_list_play_status);
+            hook(0x0012_2c28, fake_rider_start_pos);
+            hook(0x001f_36d8, fake_load_clear_busy);
+            hook(0x002b_3a70, fake_music_pause);
+            hook(0x0028_cd48, fake_play_peak);
+            hook(0x0014_06c0, fake_visited_leaf);
+            hook(0x0023_3aa0, fake_goto_next);
         });
         c.bus.write32(GATE, MAGIC);
     }

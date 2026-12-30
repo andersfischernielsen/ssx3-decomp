@@ -313,7 +313,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill, maybe_stale};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -385,7 +385,7 @@ mod tests {
         ($name:ident, $target:expr, $bit:expr, $generated:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let unwind = c.bus.read32(CFG_UNWIND) & $bit != 0;
                 fakes::fake_call(c, $target);
@@ -400,7 +400,7 @@ mod tests {
         ($name:ident, $target:expr, $bit:expr, $mail:expr, $generated:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let unwind = c.bus.read32(CFG_UNWIND) & $bit != 0;
                 let ans = c.bus.read64($mail);
@@ -429,7 +429,7 @@ mod tests {
     /// the real body does (register level: it needs the section lent).
     fn fake_relocate(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_relocate));
+            return fall_back(c);
         }
         let this = c.g[A0][0] as u32;
         let unwind = c.bus.read32(CFG_UNWIND) & UNWIND_RELOCATE != 0;
@@ -457,7 +457,7 @@ mod tests {
     /// recipe) when `BUMP` is set, else the recorded mailbox answer.
     fn fake_operator_new(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_operator_new));
+            return fall_back(c);
         }
         let bump = c.bus.read32(BUMP);
         if bump != 0 {
@@ -478,7 +478,7 @@ mod tests {
     /// `memcpy` and `strlen` (unrecorded leaves, as in the `cBXString` recipe).
     fn fake_memcpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_memcpy));
+            return fall_back(c);
         }
         let dst = c.g[A0][0] as u32;
         let src = c.g[A1][0] as u32;
@@ -493,7 +493,7 @@ mod tests {
 
     fn fake_strlen(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_strlen));
+            return fall_back(c);
         }
         let ptr = c.g[A0][0] as u32;
         let mut n = 0u32;
@@ -560,7 +560,7 @@ mod tests {
     /// through `a1`/`a2`, then answers 1.
     fn fake_async_get_result(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_async_get_result));
+            return fall_back(c);
         }
         let out_a = c.g[A1][0] as u32;
         let out_b = c.g[A2][0] as u32;
@@ -580,35 +580,23 @@ mod tests {
     fn install() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0031_7e98, fake_ea_mem_free, prev_cell(fake_ea_mem_free));
-            hook(
-                0x0031_7e50,
-                fake_builtin_delete,
-                prev_cell(fake_builtin_delete),
-            );
-            hook(0x002b_b5f0, fake_relocate, prev_cell(fake_relocate));
-            hook(0x003d_f980, fake_is_done, prev_cell(fake_is_done));
-            hook(
-                0x003d_f9d8,
-                fake_async_get_result,
-                prev_cell(fake_async_get_result),
-            );
-            hook(
-                0x003b_4818,
-                fake_unpacked_size,
-                prev_cell(fake_unpacked_size),
-            );
-            hook(0x0031_7e30, fake_operator_new, prev_cell(fake_operator_new));
-            hook(0x003b_47f8, fake_unpack, prev_cell(fake_unpack));
-            hook(0x003e_6574, fake_mem_copy, prev_cell(fake_mem_copy));
-            hook(0x0025_23a8, fake_wp_mem_free, prev_cell(fake_wp_mem_free));
-            hook(0x003d_f690, fake_async_load, prev_cell(fake_async_load));
-            hook(0x0041_605c, fake_memcpy, prev_cell(fake_memcpy));
-            hook(0x0041_6810, fake_strlen, prev_cell(fake_strlen));
-            hook(0x003d_ef70, fake_from_handle, prev_cell(fake_from_handle));
-            hook(0x003d_efc0, fake_async_free, prev_cell(fake_async_free));
-            hook(0x003e_5700, fake_mutex_lock, prev_cell(fake_mutex_lock));
-            hook(0x003e_5760, fake_mutex_unlock, prev_cell(fake_mutex_unlock));
+            hook(0x0031_7e98, fake_ea_mem_free);
+            hook(0x0031_7e50, fake_builtin_delete);
+            hook(0x002b_b5f0, fake_relocate);
+            hook(0x003d_f980, fake_is_done);
+            hook(0x003d_f9d8, fake_async_get_result);
+            hook(0x003b_4818, fake_unpacked_size);
+            hook(0x0031_7e30, fake_operator_new);
+            hook(0x003b_47f8, fake_unpack);
+            hook(0x003e_6574, fake_mem_copy);
+            hook(0x0025_23a8, fake_wp_mem_free);
+            hook(0x003d_f690, fake_async_load);
+            hook(0x0041_605c, fake_memcpy);
+            hook(0x0041_6810, fake_strlen);
+            hook(0x003d_ef70, fake_from_handle);
+            hook(0x003d_efc0, fake_async_free);
+            hook(0x003e_5700, fake_mutex_lock);
+            hook(0x003e_5760, fake_mutex_unlock);
         });
     }
 

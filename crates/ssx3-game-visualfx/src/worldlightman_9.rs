@@ -23,7 +23,7 @@
 //! Kernel services: none.
 
 use crate::abi::{arg64, ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -42,8 +42,6 @@ const AVALANCHE_INIT: u32 = 0x002d_6410;
 const SPEED_BOOST_STREAMER_RESET: u32 = 0x002e_6640;
 const TRANSITION_EFFECT_CTOR: u32 = 0x002e_4d70;
 const GAME_PROCESS_DTOR: u32 = 0x0035_46c8;
-const VISUAL_EFFECTS_STATIC_INIT: u32 = 0x002f_6b88;
-const ATTACHED_EMITTER_STATIC_INIT1: u32 = 0x002f_9040;
 
 // --- Guest data and constants. -----------------------------------------------------------------
 
@@ -223,21 +221,29 @@ pub fn c_cut_scene_transition_man_dtor(c: &mut Cpu, this_full: u64, flags_full: 
 /// `void VisualEffectsMan_GlobalCtors(void)` (0x2f8370):
 /// `VisualEffectsMan_StaticInitDestroy(1, 0xffff)`.
 pub fn visual_effects_man_global_ctors(c: &mut Cpu) -> R<()> {
-    let _ = gcall(c, VISUAL_EFFECTS_STATIC_INIT, [1, INIT_PRIORITY as u32])?;
+    let _ = crate::worldlightman_8::call_visual_effects_man_static_init_destroy(
+        c,
+        1,
+        INIT_PRIORITY as u32,
+    )?;
     Ok(())
 }
 
 /// `void VisualEffectsMan_GlobalDtors(void)` (0x2f8390):
 /// `VisualEffectsMan_StaticInitDestroy(0, 0xffff)`.
 pub fn visual_effects_man_global_dtors(c: &mut Cpu) -> R<()> {
-    let _ = gcall(c, VISUAL_EFFECTS_STATIC_INIT, [0, INIT_PRIORITY as u32])?;
+    let _ = crate::worldlightman_8::call_visual_effects_man_static_init_destroy(
+        c,
+        0,
+        INIT_PRIORITY as u32,
+    )?;
     Ok(())
 }
 
 /// `void AttachedEmitterTypeData_GlobalCtors1(void)` (0x2f9818):
 /// `AttachedEmitterTypeData_StaticInit1(1, 0xffff)`.
 pub fn attached_emitter_type_data_global_ctors1(c: &mut Cpu) -> R<()> {
-    let _ = gcall(c, ATTACHED_EMITTER_STATIC_INIT1, [1, INIT_PRIORITY as u32])?;
+    let _ = call_attached_emitter_type_data_static_init1(c, 1, INIT_PRIORITY as u32)?;
     Ok(())
 }
 
@@ -358,6 +364,54 @@ fn a_attached_emitter_type_data_global_ctors1(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// AttachedEmitterTypeData_StaticInit1 called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_attached_emitter_type_data_static_init1(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002f9040;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_attached_emitter_type_data_static_init1)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        attached_emitter_type_data_static_init1(
+            c,
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+        );
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x002f_7ab8,
@@ -428,7 +482,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, elf_image, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -469,7 +523,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     let ra = c.g[RA][0] as u32;
                     fakes::fake(c, $addr, ra);
@@ -479,7 +533,7 @@ mod tests {
             fn arm(c: &mut Cpu) {
                 static ONCE: std::sync::Once = std::sync::Once::new();
                 ONCE.call_once(|| {
-                    $( hook(ssx3_game_base::ports::named(stringify!($slot)), $name, prev_cell($name)); )*
+                    $( hook(ssx3_game_base::ports::named(stringify!($slot)), $name); )*
                 });
                 c.bus.write32(GATE, MAGIC);
             }

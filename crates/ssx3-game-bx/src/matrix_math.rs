@@ -14,8 +14,11 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::scratch::lend;
 
+#[cfg(test)]
 const DET2: u32 = 0x0031_b088;
+#[cfg(test)]
 const DETERMINANT: u32 = 0x0031_b178;
+#[cfg(test)]
 const ADJOINT: u32 = 0x0031_b310;
 const ASIN: u32 = 0x0031_c128;
 const SIN_COS: u32 = 0x0031_be50;
@@ -52,14 +55,14 @@ fn det2([a, b, c, d]: [Float; 4]) -> Float {
 }
 
 fn a_det2(c: &mut Cpu) {
-    let value = det2(std::array::from_fn(|i| farg(c, i)));
+    let value = det2([farg(c, 0), farg(c, 1), farg(c, 2), farg(c, 3)]);
     abi::set_fret(c, value);
     abi::ret(c);
 }
 
 fn minor(c: &mut Cpu, values: [Float; 4]) -> ResultOf<Float> {
     c.f[12..16].copy_from_slice(&values.map(|v| v.0));
-    gcall(c, DET2, [])?;
+    call_det2(c, c.f[12], c.f[13], c.f[14], c.f[15])?;
     Ok(Float(c.f[0]))
 }
 
@@ -129,9 +132,9 @@ fn scale_adjoint(c: &mut Cpu, rows: [Quad; 4], reciprocal: Float, high: u64) -> 
 
 /// Invert the matrix in place. Division by zero uses the EE saturated reciprocal.
 fn inverse(c: &mut Cpu, matrix: u32) -> ResultOf<Float> {
-    gcall(c, DETERMINANT, [matrix])?;
+    crate::ps2main::call_mat4_determinant(c, matrix)?;
     let determinant = Float(c.f[0]);
-    gcall(c, ADJOINT, [matrix])?;
+    crate::ps2main::call_mat4_adjoint(c, matrix)?;
     let reciprocal = Float::ONE.div(determinant);
     let at = |i: usize| matrix.wrapping_add(ROW * i as u32);
     let rows = std::array::from_fn(|i| read_quad(c, at(i)));
@@ -458,6 +461,95 @@ fn a_from_two_vectors(c: &mut Cpu) {
     }
 }
 
+/// Mat4_ToPosQuat called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_to_pos_quat(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0031b748;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_to_pos_quat)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [ssx3_ee_rt::cpu::sx(x0), x1 as u64, 0, 0, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let out = ssx3_ee_rt::cpu::sx(x0);
+        let matrix = x1;
+        let (position, q, diagonal) = to_pos_quat(c, out as u32, matrix);
+        leave_from_matrix(c, q, diagonal);
+        c.g[V0] = [out, halves(position)[1]];
+        c.g[V1] = halves(q);
+        abi::ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// Math_Det2x2 called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_det2(
+    c: &mut Cpu,
+    f0: u32,
+    f1: u32,
+    f2: u32,
+    f3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0031b088;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_det2)
+    {
+        c.f[12] = f0;
+        c.f[13] = f1;
+        c.f[14] = f2;
+        c.f[15] = f3;
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter_f(AT, [0, 0, 0, 0, 0, 0, 0, 0], [f0, f1, f2, f3]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.f[12] = f0;
+    c.f[13] = f1;
+    c.f[14] = f2;
+    c.f[15] = f3;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let value = det2([
+            ssx3_game_base::ps2f::FpuF32(f0),
+            ssx3_game_base::ps2f::FpuF32(f1),
+            ssx3_game_base::ps2f::FpuF32(f2),
+            ssx3_game_base::ps2f::FpuF32(f3),
+        ]);
+        abi::set_fret(c, value);
+        abi::ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0031_b088, a_det2, "Math_Det2x2"),
     (0x0031_b098, a_det3, "Math_Det3x3"),
@@ -472,7 +564,7 @@ mod tests {
     use super::*;
     use crate::difftest::{
         self, DATA, GAME_GP,
-        fakes::{self, fall_back, hook, prev_cell},
+        fakes::{self, fall_back, hook},
     };
     use ssx3_ee_rt::vu0::{Src, Vu0, W, X, Y, Z};
 
@@ -563,11 +655,11 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     // Inverse reaches Det2 indirectly via the 4x4 helpers.
                     if $target == DET2 && c.bus.read32(ENTRY) != 0x31b098 {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     let n = before_call(c, $target);
                     let seed = c.bus.read32(SEED);
@@ -582,7 +674,7 @@ mod tests {
                         return;
                     }
                     // The callee's port (the slot `arm` found), so that a replay runs it too.
-                    fall_back(c, prev_cell($name));
+                    fall_back(c);
                     if keep {
                         c.g[V0] = saved;
                     } else if $target == DETERMINANT || ($target == DET2 && n == 2) {
@@ -602,7 +694,7 @@ mod tests {
             fn arm() {
                 static ONCE: std::sync::Once = std::sync::Once::new();
                 ONCE.call_once(|| {
-                    $(hook(ssx3_game_base::ports::named(stringify!(s10::$slot)), $name, prev_cell($name));)+
+                    $(hook(ssx3_game_base::ports::named(stringify!(s10::$slot)), $name);)+
                 });
             }
         }

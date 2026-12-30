@@ -14,6 +14,20 @@
 //! of void-looking bodies (their final `v0` is preserved wherever the old body leaves one).
 //! Kernel services: none. No function is held out of `TYPED`.
 
+/// `NetConnDisconnect` (`0x003f_40b8`).
+#[cfg(test)]
+const NET_CONN_DISCONNECT: u32 = 0x003f_40b8;
+/// `NetConnQuery` (`0x003f_3bc8`).
+#[cfg(test)]
+const NET_CONN_QUERY: u32 = 0x003f_3bc8;
+/// `NetConnStatus` (`0x003f_3cc0`).
+#[cfg(test)]
+const NET_CONN_STATUS: u32 = 0x003f_3cc0;
+/// `EAMutex_Lock` / `EAMutex_Unlock` (`0x003e_5700` / `0x003e_5760`).
+#[cfg(test)]
+const EA_MUTEX_LOCK: u32 = 0x003e_5700;
+#[cfg(test)]
+const EA_MUTEX_UNLOCK: u32 = 0x003e_5760;
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
@@ -24,16 +38,8 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `EAMutex_Lock` / `EAMutex_Unlock` (`0x003e_5700` / `0x003e_5760`).
-const EA_MUTEX_LOCK: u32 = 0x003e_5700;
-const EA_MUTEX_UNLOCK: u32 = 0x003e_5760;
-/// `NetConnQuery` (`0x003f_3bc8`).
-const NET_CONN_QUERY: u32 = 0x003f_3bc8;
-/// `NetConnStatus` (`0x003f_3cc0`).
-const NET_CONN_STATUS: u32 = 0x003f_3cc0;
-/// `NetConnDisconnect` (`0x003f_40b8`).
-const NET_CONN_DISCONNECT: u32 = 0x003f_40b8;
 /// `cCommSystem_Disconnect` (`0x0025_5fa0`), called by address from `cCommSystem_Connect`.
+#[cfg(test)]
 const C_COMM_SYSTEM_DISCONNECT: u32 = 0x0025_5fa0;
 
 // --- Guest data and named offsets. -----------------------------------------------------------
@@ -171,11 +177,11 @@ fn a_c_comm_system_get_channel_status(c: &mut Cpu) {
 /// (whole 64-bit, as the old `lw` left it).
 pub fn c_comm_system_pool_alloc(c: &mut Cpu, pool: u32) -> R<u64> {
     let mutex = pool.wrapping_add(COMM_POOL_MUTEX);
-    gcall(c, EA_MUTEX_LOCK, [mutex])?;
+    ssx3_game_sys::ea_mutex::call_lock(c, mutex)?;
     let head = c.lw(pool.wrapping_add(COMM_POOL_HEAD));
     let next = c.lw(head as u32);
     c.sw(pool.wrapping_add(COMM_POOL_HEAD), next);
-    gcall(c, EA_MUTEX_UNLOCK, [mutex])?;
+    ssx3_game_sys::ea_mutex::call_unlock(c, mutex)?;
     c.sw(head as u32, 0);
     Ok(head)
 }
@@ -192,13 +198,13 @@ fn a_c_comm_system_pool_alloc(c: &mut Cpu) {
 /// return whatever `EAMutex_Unlock` leaves in `v0`.
 pub fn c_comm_system_pool_free(c: &mut Cpu, pool: u32, node: u32) -> R<u64> {
     let mutex = pool.wrapping_add(COMM_POOL_MUTEX);
-    gcall(c, EA_MUTEX_LOCK, [mutex])?;
+    ssx3_game_sys::ea_mutex::call_lock(c, mutex)?;
     let head = c.lw(pool.wrapping_add(COMM_POOL_HEAD));
     c.sw(node.wrapping_add(4), 0);
     c.sw(node, head);
     c.sw(node.wrapping_add(8), 0);
     c.sw(pool.wrapping_add(COMM_POOL_HEAD), node as u64);
-    gcall(c, EA_MUTEX_UNLOCK, [mutex])?;
+    ssx3_game_sys::ea_mutex::call_unlock(c, mutex)?;
     Ok(c.g[V0][0])
 }
 
@@ -213,7 +219,12 @@ fn a_c_comm_system_pool_free(c: &mut Cpu) {
 /// `NetConfig_QueryConnections` (0x255f20): query the network connections into the fixed list
 /// `0x0053_6790` (count 10), publish the answer at `gp - 0x234`, and return 1.
 pub fn net_config_query_connections(c: &mut Cpu, list_param: u32) -> R<u32> {
-    gcall(c, NET_CONN_QUERY, [list_param, NET_CONNS, NET_CONN_COUNT])?;
+    ssx3_game_dirtysock::lobbyutil_6::call_net_conn_query(
+        c,
+        list_param,
+        NET_CONNS,
+        NET_CONN_COUNT,
+    )?;
     let count = c.g[V0][0] as u32;
     let gp = c.g[GP][0] as u32;
     c.sw(gp.wrapping_sub(GP_NUM_NET_CONN), count as u64);
@@ -231,7 +242,7 @@ fn a_net_config_query_connections(c: &mut Cpu) {
 /// parameters (config index, connection type 1, timeout `0x2328`, state 2, broadband 0) and
 /// return 1.
 pub fn c_comm_system_connect(c: &mut Cpu, comm: u32, config_index: u32) -> R<u32> {
-    gcall(c, C_COMM_SYSTEM_DISCONNECT, [comm])?;
+    call_c_comm_system_disconnect(c, comm)?;
     c.sw(comm.wrapping_add(COMM_CONFIG_INDEX), config_index as u64);
     c.sw(
         comm.wrapping_add(COMM_CONNECTION_TYPE),
@@ -261,7 +272,7 @@ pub fn c_comm_system_disconnect(c: &mut Cpu, comm: u32) -> R<u32> {
     let index = c.lw(comm.wrapping_add(COMM_CONFIG_INDEX));
     if (index as i64) >= 0 {
         c.sw(comm.wrapping_add(COMM_CONFIG_INDEX), 0xffff_ffff);
-        gcall(c, NET_CONN_DISCONNECT, [comm])?;
+        ssx3_game_dirtysock::lobbyutil_6::call_net_conn_disconnect(c)?;
     }
     c.sw(comm.wrapping_add(COMM_ERROR), 0);
     c.sw(comm.wrapping_add(COMM_STATE), STATE_IDLE as u64);
@@ -283,7 +294,7 @@ pub fn c_comm_system_set_error(c: &mut Cpu, comm: u32, reason: u32) -> R<u32> {
     let index = c.lw(comm.wrapping_add(COMM_CONFIG_INDEX));
     if (index as i64) >= 0 {
         c.sw(comm.wrapping_add(COMM_CONFIG_INDEX), 0xffff_ffff);
-        gcall(c, NET_CONN_DISCONNECT, [comm, reason])?;
+        ssx3_game_dirtysock::lobbyutil_6::call_net_conn_disconnect(c)?;
     }
     c.sw(comm.wrapping_add(COMM_ERROR), reason as u64);
     c.sw(comm.wrapping_add(COMM_STATE), STATE_ERROR as u64);
@@ -304,7 +315,7 @@ fn a_c_comm_system_set_error(c: &mut Cpu) {
 /// masked status word (whole 64-bit, as the old body leaves in `v0`).
 pub fn c_comm_system_get_local_addr(c: &mut Cpu, out: u32) -> R<u64> {
     c.sw(out, 0);
-    gcall(c, NET_CONN_STATUS, [NET_CONN_STATUS_ADDR])?;
+    ssx3_game_dirtysock::lobbyutil_6::call_net_conn_status(c, NET_CONN_STATUS_ADDR, 0, 0)?;
     let status = c.g[V0][0];
     let masked = status & NET_CONN_STATUS_MASK;
     if masked != 0 {
@@ -321,6 +332,39 @@ fn a_c_comm_system_get_local_addr(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// cCommSystem_Disconnect called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_c_comm_system_disconnect(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00255fa0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_c_comm_system_disconnect)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let comm = x0;
+        let r = c_comm_system_disconnect(c, comm);
+        done_u32(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0025_5dc0,
@@ -373,7 +417,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -467,42 +511,42 @@ mod tests {
 
     fn fake_mutex_lock(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mutex_lock));
+            return fall_back(c);
         }
         answer(c, EA_MUTEX_LOCK);
     }
 
     fn fake_mutex_unlock(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mutex_unlock));
+            return fall_back(c);
         }
         answer(c, EA_MUTEX_UNLOCK);
     }
 
     fn fake_net_conn_query(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_net_conn_query));
+            return fall_back(c);
         }
         answer(c, NET_CONN_QUERY);
     }
 
     fn fake_net_conn_status(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_net_conn_status));
+            return fall_back(c);
         }
         answer(c, NET_CONN_STATUS);
     }
 
     fn fake_net_conn_disconnect(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_net_conn_disconnect));
+            return fall_back(c);
         }
         answer(c, NET_CONN_DISCONNECT);
     }
 
     fn fake_comm_disconnect(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_comm_disconnect));
+            return fall_back(c);
         }
         answer(c, C_COMM_SYSTEM_DISCONNECT);
     }
@@ -510,28 +554,12 @@ mod tests {
     fn arm() {
         static ONCE: Once = Once::new();
         ONCE.call_once(|| {
-            hook(0x003e_5700, fake_mutex_lock, prev_cell(fake_mutex_lock));
-            hook(0x003e_5760, fake_mutex_unlock, prev_cell(fake_mutex_unlock));
-            hook(
-                0x003f_3bc8,
-                fake_net_conn_query,
-                prev_cell(fake_net_conn_query),
-            );
-            hook(
-                0x003f_3cc0,
-                fake_net_conn_status,
-                prev_cell(fake_net_conn_status),
-            );
-            hook(
-                0x003f_40b8,
-                fake_net_conn_disconnect,
-                prev_cell(fake_net_conn_disconnect),
-            );
-            hook(
-                0x0025_5fa0,
-                fake_comm_disconnect,
-                prev_cell(fake_comm_disconnect),
-            );
+            hook(0x003e_5700, fake_mutex_lock);
+            hook(0x003e_5760, fake_mutex_unlock);
+            hook(0x003f_3bc8, fake_net_conn_query);
+            hook(0x003f_3cc0, fake_net_conn_status);
+            hook(0x003f_40b8, fake_net_conn_disconnect);
+            hook(0x0025_5fa0, fake_comm_disconnect);
         });
     }
 

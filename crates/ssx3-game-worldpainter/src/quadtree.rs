@@ -44,8 +44,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const MEM_CARD_ASCII_CHAR_TO_SJIS: u32 = 0x002c_2338;
-const MEM_CARD_SJIS_CHAR_TO_ASCII: u32 = 0x002c_2430;
 const USTR_COPY_2508: u32 = 0x002c_2508;
 const USTR_TO_ASCII: u32 = 0x002c_2580;
 const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
@@ -298,7 +296,7 @@ pub fn mem_card_ascii_to_sjis_string(c: &mut Cpu, dst: u32, src: u32) -> R<()> {
         loop {
             let ch = c.lbu(src) as u32;
             src = src.wrapping_add(1);
-            let code = crate::call::gcall(c, MEM_CARD_ASCII_CHAR_TO_SJIS, [ch])?;
+            let code = call_memcard_ascii_char_to_sjis(c, ch)?;
             c.sh(dst, code as u64);
             let more = c.lb(src) != 0;
             dst = dst.wrapping_add(2);
@@ -333,7 +331,7 @@ pub fn memcard_sjis_to_ascii_string(c: &mut Cpu, dst: u32, src: u32) -> R<()> {
         }
         let code = (word as u16 as i16 as i32) as u32;
         src = src.wrapping_add(2);
-        let ascii = crate::call::gcall(c, MEM_CARD_SJIS_CHAR_TO_ASCII, [code])?;
+        let ascii = call_memcard_sjis_char_to_ascii(c, code)?;
         c.sb(dst, ascii as u64);
         dst = dst.wrapping_add(1);
     }
@@ -1206,6 +1204,199 @@ fn a_c_ps2_mem_card_is_busy(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// MemCard_AsciiCharToSjis called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_memcard_ascii_char_to_sjis(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002c2338;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_memcard_ascii_char_to_sjis)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let v = memcard_ascii_char_to_sjis(c, x0 as u8);
+        done_u32(c, ra, v);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MemCard_SjisCharToAscii called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_memcard_sjis_char_to_ascii(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002c2430;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_memcard_sjis_char_to_ascii)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let v = memcard_sjis_char_to_ascii(c, x0);
+        done_u32(c, ra, v);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// cPS2MemCard_Destroy called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_c_ps2_mem_card_destroy(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002c2300;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_c_ps2_mem_card_destroy)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [ssx3_ee_rt::cpu::sx(x0), 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = c_ps2_mem_card_destroy(c, ssx3_ee_rt::cpu::sx(x0));
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// UStr_Len_2 called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ustr_len_2(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002c24d0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ustr_len_2)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let v = ustr_len_2(c, x0);
+        done_u32(c, ra, v);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// UStr_FromAscii_2 called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ustr_from_ascii_2(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002c2540;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ustr_from_ascii_2)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [ssx3_ee_rt::cpu::sx(x0), x1 as u64, 0, 0, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let v = ustr_from_ascii_2(c, ssx3_ee_rt::cpu::sx(x0), x1);
+        c.g[V0][0] = v;
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// cPS2MemCard_Create called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_c_ps2_mem_card_create(c: &mut Cpu) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002c22c8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_c_ps2_mem_card_create)
+    {
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = c_ps2_mem_card_create(c);
+        done_u64(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x002c_2088,
@@ -1310,7 +1501,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx as sx_test;
@@ -1391,7 +1582,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_alloc));
+            return fall_back(c);
         }
         fakes::fake_call(c, 0x0031_7d70);
         c.g[V0][0] = c.bus.read64(MAIL_ALLOC);
@@ -1399,7 +1590,7 @@ mod tests {
 
     fn fake_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ctor));
+            return fall_back(c);
         }
         fakes::fake_call(c, 0x002c_3fa8);
         c.g[V0][0] = c.bus.read64(MAIL_CTOR);
@@ -1407,7 +1598,7 @@ mod tests {
 
     fn fake_init(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_init));
+            return fall_back(c);
         }
         fakes::fake_call(c, 0x002c_4050);
         c.g[V0][0] = c.bus.read64(MAIL_INIT);
@@ -1415,28 +1606,28 @@ mod tests {
 
     fn fake_close(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_close));
+            return fall_back(c);
         }
         fakes::fake_call(c, 0x002c_6360);
     }
 
     fn fake_mem_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mem_free));
+            return fall_back(c);
         }
         fakes::fake_call(c, 0x0025_23a8);
     }
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_delete));
+            return fall_back(c);
         }
         fakes::fake_call(c, 0x0031_7e50);
     }
 
     fn fake_strcpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_strcpy));
+            return fall_back(c);
         }
         if c.bus.read32(REAL_TEXT) != 0 {
             // The typed side builds the text itself: the real copy runs unrecorded.
@@ -1447,28 +1638,28 @@ mod tests {
 
     fn fake_sprintf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_sprintf));
+            return fall_back(c);
         }
         fakes::fake_call(c, 0x0041_7828);
     }
 
     fn fake_set_state(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_set_state));
+            return fall_back(c);
         }
         fakes::fake_call(c, 0x002c_48c0);
     }
 
     fn fake_mem_set(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mem_set));
+            return fall_back(c);
         }
         fakes::fake_call(c, 0x003e_6448);
     }
 
     fn fake_get_dir(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_dir));
+            return fall_back(c);
         }
         fakes::fake_call(c, 0x0040_a688);
         c.bus.write64(J_T0, c.g[T0][0]);
@@ -1478,7 +1669,7 @@ mod tests {
 
     fn fake_format(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_format));
+            return fall_back(c);
         }
         fakes::fake_call(c, 0x0040_a998);
         c.g[V0][0] = c.bus.read64(MAIL_FORMAT);
@@ -1486,7 +1677,7 @@ mod tests {
 
     fn fake_get_info(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_info));
+            return fall_back(c);
         }
         fakes::fake_call(c, 0x0040_a498);
         c.bus.write64(J_INFO_T0, c.g[T0][0]);
@@ -1495,7 +1686,7 @@ mod tests {
 
     fn fake_ustr_to_ascii(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ustr_to_ascii));
+            return fall_back(c);
         }
         if c.bus.read32(REAL_TEXT) != 0 {
             return fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
@@ -1520,7 +1711,7 @@ mod tests {
 
     fn fake_text_sink(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_text_sink));
+            return fall_back(c);
         }
         fakes::fake_call(c, 0x002c_4720);
         journal_text(c);
@@ -1528,33 +1719,29 @@ mod tests {
 
     fn fake_read_save(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_read_save));
+            return fall_back(c);
         }
         fakes::fake_call(c, 0x002c_4788);
         journal_text(c);
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
-        hook(0x002c_3fa8, fake_ctor, prev_cell(fake_ctor));
-        hook(0x002c_4050, fake_init, prev_cell(fake_init));
-        hook(0x002c_6360, fake_close, prev_cell(fake_close));
-        hook(0x0025_23a8, fake_mem_free, prev_cell(fake_mem_free));
-        hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
-        hook(0x0041_66f4, fake_strcpy, prev_cell(fake_strcpy));
-        hook(0x0041_7828, fake_sprintf, prev_cell(fake_sprintf));
-        hook(0x002c_48c0, fake_set_state, prev_cell(fake_set_state));
-        hook(0x003e_6448, fake_mem_set, prev_cell(fake_mem_set));
-        hook(0x0040_a688, fake_get_dir, prev_cell(fake_get_dir));
-        hook(0x0040_a998, fake_format, prev_cell(fake_format));
-        hook(0x0040_a498, fake_get_info, prev_cell(fake_get_info));
-        hook(
-            0x002c_2580,
-            fake_ustr_to_ascii,
-            prev_cell(fake_ustr_to_ascii),
-        );
-        hook(0x002c_4720, fake_text_sink, prev_cell(fake_text_sink));
-        hook(0x002c_4788, fake_read_save, prev_cell(fake_read_save));
+        hook(0x0031_7d70, fake_alloc);
+        hook(0x002c_3fa8, fake_ctor);
+        hook(0x002c_4050, fake_init);
+        hook(0x002c_6360, fake_close);
+        hook(0x0025_23a8, fake_mem_free);
+        hook(0x0031_7e50, fake_delete);
+        hook(0x0041_66f4, fake_strcpy);
+        hook(0x0041_7828, fake_sprintf);
+        hook(0x002c_48c0, fake_set_state);
+        hook(0x003e_6448, fake_mem_set);
+        hook(0x0040_a688, fake_get_dir);
+        hook(0x0040_a998, fake_format);
+        hook(0x0040_a498, fake_get_info);
+        hook(0x002c_2580, fake_ustr_to_ascii);
+        hook(0x002c_4720, fake_text_sink);
+        hook(0x002c_4788, fake_read_save);
         c.bus.write32(GATE, MAGIC);
     }
 

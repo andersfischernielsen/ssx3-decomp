@@ -21,7 +21,7 @@
 //! ignore them, and the FPU leftovers of the calls. Kernel services: none.
 
 use crate::abi::set_ret;
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall, gvcall};
+use crate::call::{JOB_RA, Unwound, call_ptr, gvcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -31,9 +31,6 @@ use ssx3_game_base::scratch::lend;
 type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
-
-/// `Math_Cos(angle)` (0x31c040), called through the function table with the angle in `f12`.
-const MATH_COS: u32 = 0x0031_c040;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
 
@@ -224,8 +221,7 @@ pub fn load_indicator_render(c: &mut Cpu, this: u32) -> R<u32> {
     // sin(phase * 2*pi), then the pulsing sprite width (sin + 1) * 9.
     let phase = FpuF32(rd32(c, this.wrapping_add(LOAD_INDICATOR_PHASE)));
     let two_pi = FpuF32(rd32(c, gp.wrapping_sub(GP_TWO_PI)));
-    c.f[12] = (phase * two_pi).0;
-    gcall(c, MATH_COS, [])?;
+    ssx3_game_util::math_sincos::call_cos(c, (phase * two_pi).0)?;
     let pulse = FpuF32(c.f[0]);
     let plus_one = pulse + FpuF32::ONE;
     let size_x = plus_one * FpuF32(F_9);
@@ -310,7 +306,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -437,7 +433,7 @@ mod tests {
 
     fn fake_push_view(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_push_view));
+            return fall_back(c);
         }
         let n = next_call(c);
         record(c, n, REC_A0, c.g[A0][0] as u32);
@@ -449,7 +445,7 @@ mod tests {
 
     fn fake_pop_view(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_pop_view));
+            return fall_back(c);
         }
         let n = next_call(c);
         record(c, n, REC_A0, c.g[A0][0] as u32);
@@ -461,7 +457,7 @@ mod tests {
 
     fn fake_push_matrix(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_push_matrix));
+            return fall_back(c);
         }
         let n = next_call(c);
         record(c, n, REC_A0, c.g[A0][0] as u32);
@@ -473,7 +469,7 @@ mod tests {
 
     fn fake_pop_matrix(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_pop_matrix));
+            return fall_back(c);
         }
         let n = next_call(c);
         record(c, n, REC_A0, c.g[A0][0] as u32);
@@ -485,7 +481,7 @@ mod tests {
 
     fn fake_load_matrix(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_load_matrix));
+            return fall_back(c);
         }
         let n = next_call(c);
         record(c, n, REC_A0, c.g[A0][0] as u32);
@@ -498,7 +494,7 @@ mod tests {
 
     fn fake_screen_width(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_screen_width));
+            return fall_back(c);
         }
         let n = next_call(c);
         record(c, n, REC_A0, c.g[A0][0] as u32);
@@ -511,7 +507,7 @@ mod tests {
 
     fn fake_screen_height(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_screen_height));
+            return fall_back(c);
         }
         let n = next_call(c);
         record(c, n, REC_A0, c.g[A0][0] as u32);
@@ -524,7 +520,7 @@ mod tests {
 
     fn fake_set_viewport(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_set_viewport));
+            return fall_back(c);
         }
         let n = next_call(c);
         record(c, n, REC_A0, c.g[A0][0] as u32);
@@ -540,7 +536,7 @@ mod tests {
 
     fn fake_set_ortho(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_set_ortho));
+            return fall_back(c);
         }
         let n = next_call(c);
         record(c, n, REC_A0, c.g[A0][0] as u32);
@@ -559,7 +555,7 @@ mod tests {
 
     fn fake_math_cos(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_math_cos));
+            return fall_back(c);
         }
         let n = next_call(c);
         record(c, n, REC_F12, c.f[12]);
@@ -574,7 +570,7 @@ mod tests {
 
     fn fake_draw_sprite(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_draw_sprite));
+            return fall_back(c);
         }
         let n = next_call(c);
         record(c, n, REC_A0, c.g[A0][0] as u32);
@@ -612,21 +608,17 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0037_65b8, fake_push_view, prev_cell(fake_push_view));
-            hook(0x0037_6768, fake_pop_view, prev_cell(fake_pop_view));
-            hook(0x0037_6a70, fake_set_viewport, prev_cell(fake_set_viewport));
-            hook(0x0037_7458, fake_set_ortho, prev_cell(fake_set_ortho));
-            hook(0x0037_7cf0, fake_draw_sprite, prev_cell(fake_draw_sprite));
-            hook(0x0039_5330, fake_screen_width, prev_cell(fake_screen_width));
-            hook(
-                0x0039_5350,
-                fake_screen_height,
-                prev_cell(fake_screen_height),
-            );
-            hook(0x0039_56e8, fake_push_matrix, prev_cell(fake_push_matrix));
-            hook(0x0039_5730, fake_pop_matrix, prev_cell(fake_pop_matrix));
-            hook(0x0039_5c38, fake_load_matrix, prev_cell(fake_load_matrix));
-            hook(0x0031_c040, fake_math_cos, prev_cell(fake_math_cos));
+            hook(0x0037_65b8, fake_push_view);
+            hook(0x0037_6768, fake_pop_view);
+            hook(0x0037_6a70, fake_set_viewport);
+            hook(0x0037_7458, fake_set_ortho);
+            hook(0x0037_7cf0, fake_draw_sprite);
+            hook(0x0039_5330, fake_screen_width);
+            hook(0x0039_5350, fake_screen_height);
+            hook(0x0039_56e8, fake_push_matrix);
+            hook(0x0039_5730, fake_pop_matrix);
+            hook(0x0039_5c38, fake_load_matrix);
+            hook(0x0031_c040, fake_math_cos);
         });
         c.bus.write32(GATE, MAGIC);
     }

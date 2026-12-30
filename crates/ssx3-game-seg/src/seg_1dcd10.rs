@@ -423,7 +423,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -533,7 +533,7 @@ mod tests {
 
     fn fake_begin_block(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_begin_block));
+            return fall_back(c);
         }
         let n = c.bus.read32(BEGIN_COUNT);
         c.bus.write32(BEGIN_COUNT, n.wrapping_add(1));
@@ -546,7 +546,7 @@ mod tests {
 
     fn fake_end_block_aligned(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_end_block_aligned));
+            return fall_back(c);
         }
         let n = c.bus.read32(END_COUNT);
         c.bus.write32(END_COUNT, n.wrapping_add(1));
@@ -558,12 +558,8 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x0038_f460, fake_begin_block, prev_cell(fake_begin_block));
-        hook(
-            0x0038_f668,
-            fake_end_block_aligned,
-            prev_cell(fake_end_block_aligned),
-        );
+        hook(0x0038_f460, fake_begin_block);
+        hook(0x0038_f668, fake_end_block_aligned);
         c.bus.write32(GATE, MAGIC);
     }
 

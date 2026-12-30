@@ -17,6 +17,7 @@ pub mod audio_config;
 mod audio_fakes;
 pub mod audio_update;
 pub mod bank_instance;
+pub mod bank_lookup;
 pub mod bank_timers;
 pub mod bankmanager;
 pub mod bankmanager_2;
@@ -60,6 +61,7 @@ pub mod path_events;
 mod path_fakes;
 pub mod path_platform;
 pub mod ps2soundman;
+pub mod rider_events;
 pub mod song_tempo;
 pub mod sound_state;
 pub mod soundsys;
@@ -220,6 +222,8 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         worldtriggermanager_6::TYPED,
         worldtriggermanager_7::TYPED,
         worldtriggermanager_8::TYPED,
+        rider_events::TYPED,
+        bank_lookup::TYPED,
     ]
     .concat()
 }

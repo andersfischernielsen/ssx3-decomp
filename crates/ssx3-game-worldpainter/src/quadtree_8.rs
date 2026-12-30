@@ -984,7 +984,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
 
     /// This module's gate word and magic (`target/gate/native/n26/gates.tsv` row `quadtree_8`).
@@ -1043,7 +1043,7 @@ mod tests {
         ($name:ident, $mail:expr, $fallback:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 c.g[V0][0] = c.bus.read64($mail);
                 c.pc = c.g[RA][0] as u32;
@@ -1066,7 +1066,7 @@ mod tests {
 
     fn fake_ustr_from_ascii(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ustr_from_ascii));
+            return fall_back(c);
         }
         if c.bus.read32(REAL_ASCII) != 0 {
             return fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
@@ -1098,29 +1098,13 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x002c_51d0,
-                fake_get_port_error,
-                prev_cell(fake_get_port_error),
-            );
-            hook(
-                0x002c_5320,
-                fake_get_free_space_for_port,
-                prev_cell(fake_get_free_space_for_port),
-            );
-            hook(
-                0x002c_2540,
-                fake_ustr_from_ascii,
-                prev_cell(fake_ustr_from_ascii),
-            );
-            hook(0x002c_26d0, fake_ustr_sprintf, prev_cell(fake_ustr_sprintf));
-            hook(
-                0x002c_2580,
-                fake_ustr_to_ascii,
-                prev_cell(fake_ustr_to_ascii),
-            );
-            hook(0x0041_66f4, fake_strcpy, prev_cell(fake_strcpy));
-            hook(0x0031_7670, fake_str_hash, prev_cell(fake_str_hash));
+            hook(0x002c_51d0, fake_get_port_error);
+            hook(0x002c_5320, fake_get_free_space_for_port);
+            hook(0x002c_2540, fake_ustr_from_ascii);
+            hook(0x002c_26d0, fake_ustr_sprintf);
+            hook(0x002c_2580, fake_ustr_to_ascii);
+            hook(0x0041_66f4, fake_strcpy);
+            hook(0x0031_7670, fake_str_hash);
         });
         c.bus.write32(GATE, MAGIC);
     }
@@ -1498,7 +1482,7 @@ mod tests {
         ($name:ident, $idx:expr, $fallback:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 if $idx == 15 {
                     // AsyncFile_Load: keep the text of the path it was lent.
@@ -1611,7 +1595,7 @@ mod tests {
     /// `strlen` and a dozen internal helpers the typed side's owned core has no counterpart for).
     fn fake_mc_sprintf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mc_sprintf));
+            return fall_back(c);
         }
         let dst = c.g[A0][0] as u32;
         let fmt = c.g[A1][0] as u32;
@@ -1630,11 +1614,7 @@ mod tests {
         ONCE.call_once(|| {
             macro_rules! h {
                 ($slot:expr, $f:ident) => {
-                    hook(
-                        ssx3_game_base::ports::named(stringify!($slot)),
-                        $f,
-                        prev_cell($f),
-                    );
+                    hook(ssx3_game_base::ports::named(stringify!($slot)), $f);
                 };
             }
             h!(ssx3_ee::s15::OVERRIDE_00417828, fake_mc_sprintf);

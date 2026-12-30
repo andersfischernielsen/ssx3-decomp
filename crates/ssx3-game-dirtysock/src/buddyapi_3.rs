@@ -356,6 +356,40 @@ fn a_buddy_api_set_callback(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// BuddyApi_SetCallback called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_buddy_api_set_callback(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003f17c8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_buddy_api_set_callback)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        buddy_api_set_callback(c, x0, x1, x2);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x003f_14d8, a_buddy_api_find, "BuddyApi_Find"),
     (
@@ -391,7 +425,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -496,7 +530,7 @@ mod tests {
 
     fn fake_lobby_hash_find_str(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_lobby_hash_find_str));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -507,7 +541,7 @@ mod tests {
 
     fn fake_lobby_list_get_data(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_lobby_list_get_data));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -518,7 +552,7 @@ mod tests {
 
     fn fake_tag_field_strnzcpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_tag_field_strnzcpy));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -530,7 +564,7 @@ mod tests {
 
     fn fake_tag_field_set_string(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_tag_field_set_string));
+            return fall_back(c);
         }
         let n = next_count(c, C_SETSTRING);
         let slot = if n < 2 { n } else { 1 };
@@ -545,7 +579,7 @@ mod tests {
 
     fn fake_proto_aries_tick(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_proto_aries_tick));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         journal(c, JOURNAL + J_ARIES, &[a0]);
@@ -555,7 +589,7 @@ mod tests {
 
     fn fake_buddy_api_send_presence(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_buddy_api_send_presence));
+            return fall_back(c);
         }
         next_count(c, C_SENDPRES);
         let a0 = c.g[A0][0];
@@ -566,7 +600,7 @@ mod tests {
 
     fn fake_tag_field_find(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_tag_field_find));
+            return fall_back(c);
         }
         let n = next_count(c, C_FIND);
         let slot = if n < 2 { n } else { 1 };
@@ -579,7 +613,7 @@ mod tests {
 
     fn fake_tag_field_get_string(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_tag_field_get_string));
+            return fall_back(c);
         }
         let n = next_count(c, C_GET);
         let slot = if n < 2 { n } else { 1 };
@@ -594,7 +628,7 @@ mod tests {
 
     fn fake_buddy_api_set_pending_op(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_buddy_api_set_pending_op));
+            return fall_back(c);
         }
         next_count(c, C_PENDING);
         let a0 = c.g[A0][0];
@@ -609,7 +643,7 @@ mod tests {
 
     fn fake_buddy_api_send_packet(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_buddy_api_send_packet));
+            return fall_back(c);
         }
         next_count(c, C_PACKET);
         let a0 = c.g[A0][0];
@@ -623,56 +657,16 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x003e_ec88,
-                fake_lobby_hash_find_str,
-                prev_cell(fake_lobby_hash_find_str),
-            );
-            hook(
-                0x003e_e468,
-                fake_lobby_list_get_data,
-                prev_cell(fake_lobby_list_get_data),
-            );
-            hook(
-                0x003e_bb60,
-                fake_tag_field_strnzcpy,
-                prev_cell(fake_tag_field_strnzcpy),
-            );
-            hook(
-                0x003e_c180,
-                fake_tag_field_set_string,
-                prev_cell(fake_tag_field_set_string),
-            );
-            hook(
-                0x003f_5d88,
-                fake_proto_aries_tick,
-                prev_cell(fake_proto_aries_tick),
-            );
-            hook(
-                0x003f_0568,
-                fake_buddy_api_send_presence,
-                prev_cell(fake_buddy_api_send_presence),
-            );
-            hook(
-                0x003e_b6d8,
-                fake_tag_field_find,
-                prev_cell(fake_tag_field_find),
-            );
-            hook(
-                0x003e_d378,
-                fake_tag_field_get_string,
-                prev_cell(fake_tag_field_get_string),
-            );
-            hook(
-                0x003f_0658,
-                fake_buddy_api_set_pending_op,
-                prev_cell(fake_buddy_api_set_pending_op),
-            );
-            hook(
-                0x003f_00d8,
-                fake_buddy_api_send_packet,
-                prev_cell(fake_buddy_api_send_packet),
-            );
+            hook(0x003e_ec88, fake_lobby_hash_find_str);
+            hook(0x003e_e468, fake_lobby_list_get_data);
+            hook(0x003e_bb60, fake_tag_field_strnzcpy);
+            hook(0x003e_c180, fake_tag_field_set_string);
+            hook(0x003f_5d88, fake_proto_aries_tick);
+            hook(0x003f_0568, fake_buddy_api_send_presence);
+            hook(0x003e_b6d8, fake_tag_field_find);
+            hook(0x003e_d378, fake_tag_field_get_string);
+            hook(0x003f_0658, fake_buddy_api_set_pending_op);
+            hook(0x003f_00d8, fake_buddy_api_send_packet);
         });
         c.bus.write32(GATE, MAGIC);
     }

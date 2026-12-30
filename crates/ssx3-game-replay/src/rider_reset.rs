@@ -1,0 +1,337 @@
+//! `Replay_OnRiderReset` (`Replay`, 0x270970), native: unless a replay is busy, the rider's
+//! highlight and the instant replay are cancelled.
+//!
+//! `Replay_FindRiderIndex`, `Replay_CancelHighlight` and `Replay_CancelInstantReplay` are called by
+//! address. Not reproduced on purpose: cycle charges, the stack frame and saved registers, and the
+//! registers the old body left behind.
+
+use crate::abi::arg;
+use crate::call::{Unwound, gcall};
+use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::cpu::reg::*;
+use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::replay::{read_replay, replay_state};
+
+type R<T> = Result<T, Unwound>;
+
+// Callees that stay register-level (called by address).
+const REPLAY_FIND_RIDER_INDEX: u32 = 0x0027_0730;
+
+/// A replay's `AutoReplay` and `InstantReplay` words (the fixture writes them raw).
+#[cfg(test)]
+const REPLAY_BUSY_A: u32 = 0x61c;
+#[cfg(test)]
+const REPLAY_BUSY_B: u32 = 0x620;
+
+/// A call whose whole 64-bit `v0` the caller tests.
+fn gcall64(c: &mut Cpu, f: u32, a: impl AsRef<[u32]>) -> R<u64> {
+    gcall(c, f, a)?;
+    Ok(c.g[V0][0])
+}
+
+/// `void Replay_OnRiderReset(Replay*, rider)` (0x270970): unless a replay is busy, the highlight
+/// of the rider's index is cancelled and the instant replay with it. The audit's `a2` / `a3` are
+/// stale.
+pub fn replay_on_rider_reset(c: &mut Cpu, replay: u32, rider: u32) -> R<()> {
+    let busy = read_replay(c, replay, |r| r.auto_replay != 0 || r.instant_replay != 0);
+    if busy || replay_state(c, replay) != 0 {
+        return Ok(());
+    }
+    let index = gcall64(c, REPLAY_FIND_RIDER_INDEX, [rider])?;
+    if (index as i64) < 0 {
+        return Ok(());
+    }
+    crate::replaycache::call_cancel_highlight(c, replay, index as u32)?;
+    crate::snapshot_control::call_cancel_instant_replay(c, replay)?;
+    Ok(())
+}
+
+// --- Adapters. ---------------------------------------------------------------------------------
+
+/// Finish a function that made calls: put the caller's return address back (nothing if a callee
+/// unwound). `v0` is whatever the last callee left.
+fn done(c: &mut Cpu, ra: u64, r: R<()>) {
+    if r.is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+fn a_replay_on_rider_reset(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = replay_on_rider_reset(c, arg(c, 0), arg(c, 1));
+    done(c, ra, r);
+}
+
+/// The replacements of this unit: (address, adapter, name).
+pub const TYPED: &[(u32, GuestFn, &str)] =
+    &[(0x0027_0970, a_replay_on_rider_reset, "Replay_OnRiderReset")];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::difftest::fakes::{self, Map, fall_back, hook};
+    use crate::difftest::{DATA, Rng, fill};
+    use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::replay::adopt_replay;
+
+    const SEEDS: u32 = 200;
+    /// The gate word of the fakes: they answer only while it holds the magic.
+    const GATE: u32 = DATA + 0x7f0;
+    const MAGIC: u32 = 0x4e38_4301;
+    const SALT: u64 = 0x4e38_4301;
+
+    /// The size of a bank monitor instance (the `PollFree` fake's index).
+    const INSTANCE_SIZE: u32 = 0xc0;
+
+    // The fixtures live in `DATA + 0x10000..0x20000`.
+    const W: u32 = DATA + 0x1_0000;
+    /// The number of method-table fakes called so far.
+    const VN: u32 = W;
+    /// What the method-table fakes answer (by call index modulo 16) and the `f14` they saw.
+    const VSCRIPT: u32 = W + 0x10;
+    const F14LOG: u32 = W + 0x50;
+    /// `TrackSound`'s `t0` / `t1`, `KillRiderTimers`' rider, the recorded curve buffers.
+    const REC_T0: u32 = W + 0x90;
+    const REC_T1: u32 = W + 0x94;
+    const REC_RIDER: u32 = W + 0x98;
+    const REC_N: u32 = W + 0xa0;
+    const REC: u32 = W + 0x100;
+    /// What `BankInstance_PollFree` answers per instance.
+    const POLLS: u32 = W + 0x200;
+    /// The answers of the fakes (one word each).
+    const ANS: u32 = W + 0x400;
+    const INST: u32 = W + 0x5000;
+    const REPLAY: u32 = W + 0x9c00;
+
+    // The cells of `ANS`.
+    const A_BE_GET: u32 = 0;
+    const A_FIND_RIDER: u32 = 1;
+    const A_GAIN: u32 = 2;
+    const A_LISTENER: u32 = 3;
+    const A_REPLAYING: u32 = 4;
+    const A_FIND_VIEW: u32 = 5;
+    const A_ANY_VIEW: u32 = 6;
+    const A_MUSIC: u32 = 7;
+    const A_SOUND2: u32 = 8;
+    const A_PUSHED: u32 = 9;
+    const A_TRACKED: u32 = 10;
+    const A_RAND: u32 = 11;
+    const A_CURVE5: u32 = 12;
+    const A_CURVE_TABLE: u32 = 13;
+
+    fn put32(c: &mut Cpu, a: u32, v: u32) {
+        c.bus.write32(a, v);
+    }
+
+    fn pick(r: &mut Rng, of: &[u32]) -> u32 {
+        of[r.next_u32() as usize % of.len()]
+    }
+
+    fn pickf(r: &mut Rng, of: &[f32]) -> u32 {
+        of[r.next_u32() as usize % of.len()].to_bits()
+    }
+
+    /// Argument registers as the compiled caller leaves 32-bit values (sign-extended).
+    fn args(c: &mut Cpu, a: &[u32]) {
+        for (i, v) in a.iter().enumerate() {
+            c.g[[A0, A1, A2, A3, T0, T1, T2, T3][i]][0] = sx(*v);
+        }
+    }
+
+    fn answer(c: &mut Cpu, v: u32) {
+        c.g[V0][0] = sx(v);
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn ans(c: &mut Cpu, i: u32) -> u32 {
+        c.bus.read32(ANS + 4 * i)
+    }
+
+    fn ans_put(c: &mut Cpu, i: u32, v: u32) {
+        put32(c, ANS + 4 * i, v);
+    }
+
+    /// `EvalCurve5` records the ten words it is given.
+    fn record_curve(c: &mut Cpu) {
+        let buf = c.g[A0][0] as u32;
+        let n = c.bus.read32(REC_N);
+        for i in 0..10 {
+            let w = c.bus.read32(buf.wrapping_add(4 * i));
+            c.bus.write32(REC + 0x40 * n + 4 * i, w);
+        }
+        c.bus.write32(REC_N, n + 1);
+    }
+
+    /// The real call may destroy `f12`.
+    fn poll(c: &mut Cpu) -> u32 {
+        c.f[12] = 0x7f7f_dead;
+        let n = ((c.g[A0][0] as u32).wrapping_sub(INST) / INSTANCE_SIZE) & 63;
+        c.bus.read32(POLLS + 4 * n)
+    }
+
+    macro_rules! gated_fakes {
+        ($($name:ident $shard:ident $slot:ident $gen:ident $ans:expr;)*) => {
+            $(
+                fn $name(c: &mut Cpu) {
+                    if c.bus.read32(GATE) != MAGIC {
+                        return fall_back(c);
+                    }
+                    let f: fn(&mut Cpu) -> u32 = $ans;
+                    let v = f(c);
+                    answer(c, v)
+                }
+            )*
+
+            // Hook the fakes into the override slots (once per process) and open the gate for
+            // this machine.
+            fn arm(c: &mut Cpu) {
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
+                c.bus.write32(GATE, MAGIC);
+            }
+        };
+    }
+
+    gated_fakes! {
+        fake_be_get s01 OVERRIDE_0014DC80 f_0014dc80__generated |c| ans(c, A_BE_GET);
+        fake_be_interface s01 OVERRIDE_0014DD58 f_0014dd58__generated |_| 0;
+        fake_find_rider s07 OVERRIDE_00270730 f_00270730__generated |c| ans(c, A_FIND_RIDER);
+        fake_cancel_highlight s07 OVERRIDE_00270DE0 f_00270de0__generated |_| 0;
+        fake_cancel_instant s07 OVERRIDE_00270628 f_00270628__generated |_| 0;
+        fake_gain s07 OVERRIDE_00287968 f_00287968__generated |c| ans(c, A_GAIN);
+        fake_listener s07 OVERRIDE_00288A20 f_00288a20__generated |c| ans(c, A_LISTENER);
+        fake_replaying s07 OVERRIDE_00288AE0 f_00288ae0__generated |c| ans(c, A_REPLAYING);
+        fake_find_view s07 OVERRIDE_00288B40 f_00288b40__generated |c| ans(c, A_FIND_VIEW);
+        fake_any_view s07 OVERRIDE_00288C08 f_00288c08__generated |c| ans(c, A_ANY_VIEW);
+        fake_music s07 OVERRIDE_0028D960 f_0028d960__generated |c| ans(c, A_MUSIC);
+        fake_music_trigger s07 OVERRIDE_0028D988 f_0028d988__generated |_| 0;
+        fake_sound2 s07 OVERRIDE_002899E8 f_002899e8__generated |c| ans(c, A_SOUND2);
+        fake_music_paint s07 OVERRIDE_002899F8 f_002899f8__generated |_| 0;
+        fake_mix_paint s07 OVERRIDE_00289C98 f_00289c98__generated |_| 0;
+        fake_pushed s07 OVERRIDE_002906B8 f_002906b8__generated |c| ans(c, A_PUSHED);
+        fake_curve5 s07 OVERRIDE_00290B58 f_00290b58__generated |c| {
+            record_curve(c);
+            c.f[0] = ans(c, A_CURVE5);
+            0
+        };
+        fake_curve_table s07 OVERRIDE_00290C10 f_00290c10__generated |c| {
+            c.f[0] = ans(c, A_CURVE_TABLE);
+            0
+        };
+        fake_kill_timers s07 OVERRIDE_00292AE8 f_00292ae8__generated |c| {
+            // The harness takes a 0 in `a1` for an argument that is not passed.
+            let rider = c.g[A1][0] as u32;
+            c.bus.write32(REC_RIDER, rider);
+            0
+        };
+        fake_tracked s08 OVERRIDE_00295028 f_00295028__generated |c| ans(c, A_TRACKED);
+        fake_track_sound s08 OVERRIDE_00295628 f_00295628__generated |c| {
+            let (t0, t1) = (c.g[T0][0] as u32, c.g[T1][0] as u32);
+            c.bus.write32(REC_T0, t0);
+            c.bus.write32(REC_T1, t1);
+            0
+        };
+        fake_radius s08 OVERRIDE_002A9988 f_002a9988__generated |_| 0;
+        fake_reset s08 OVERRIDE_002ABB38 f_002abb38__generated |_| 0;
+        fake_poll s08 OVERRIDE_002ABB80 f_002abb80__generated poll;
+        fake_fade s08 OVERRIDE_002ACB80 f_002acb80__generated |_| 0;
+        fake_rand s08 OVERRIDE_002ADF60 f_002adf60__generated |c| ans(c, A_RAND);
+    }
+
+    /// The method-table calls (targets `FAKE + off`) answer the next word of `VSCRIPT` and log
+    /// the `f14` they saw; the rest maps as the kernel boundary does.
+    fn vmap(c: &mut Cpu, r: &[u64; 7]) -> Map {
+        let t = r[0] as u32;
+        if (fakes::FAKE..fakes::FAKE + 0x100).contains(&t) {
+            let n = c.bus.read32(VN);
+            c.bus.write32(VN, n + 1);
+            let v = c.bus.read32(VSCRIPT + 4 * (n & 15));
+            let f14 = c.f[14];
+            c.bus.write32(F14LOG + 4 * (n & 15), f14);
+            return Map::AsWith(*r, sx(v));
+        }
+        fakes::kernel_map(c, r)
+    }
+
+    /// A machine for the function at `entry`: scrambled registers, `pc` at the entry (the old
+    /// bodies written as loops start from it), the fakes armed.
+    fn start(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
+        let r = fakes::machine(c, seed, SALT ^ entry as u64, 0);
+        c.pc = entry;
+        arm(c);
+        r
+    }
+
+    /// What the faked callees answer.
+    fn answers(c: &mut Cpu, r: &mut Rng) {
+        let v = r.next_u32() | 1;
+        ans_put(c, A_BE_GET, v);
+        let v = pick(r, &[u32::MAX, 0, 3, 0x7fff_ffff, 0x8000_0000]);
+        ans_put(c, A_FIND_RIDER, v);
+        let v = r.next_u32();
+        ans_put(c, A_GAIN, v);
+        let v = pick(r, &[0, 1, 2, u32::MAX]);
+        ans_put(c, A_LISTENER, v);
+        let v = pick(r, &[0, 1, 0, 7]);
+        ans_put(c, A_REPLAYING, v);
+        let v = pick(r, &[0, 5, u32::MAX, 0x8000_0000, 3, 7]);
+        ans_put(c, A_FIND_VIEW, v);
+        let v = pick(r, &[0, 1, 5]);
+        ans_put(c, A_ANY_VIEW, v);
+        let v = pick(r, &[0, 1]);
+        ans_put(c, A_MUSIC, v);
+        let v = pick(r, &[0, 1, 0x1234]);
+        ans_put(c, A_SOUND2, v);
+        let v = pick(r, &[0, 3, 0x1234, u32::MAX, 0x7fff_ffff]);
+        ans_put(c, A_PUSHED, v);
+        let v = pick(r, &[0, 0, 1]);
+        ans_put(c, A_TRACKED, v);
+        let v = pick(
+            r,
+            &[0, 1, 0x7fff, 0x8000, 0x1234, 0xffff, 0x2345_6789, 0x4000],
+        );
+        ans_put(c, A_RAND, v);
+        let v = pickf(
+            r,
+            &[1e10, -5.0, 126.9, 127.5, 300.0, 0.0, 12.3, -300.0, 77.7],
+        );
+        ans_put(c, A_CURVE5, v);
+        let v = pickf(
+            r,
+            &[1e10, -5.0, 126.9, 127.5, 300.0, 0.0, 12.3, -300.0, 77.7],
+        );
+        ans_put(c, A_CURVE_TABLE, v);
+    }
+
+    /// The three busy words (each clear in three quarters of the seeds: all clear reaches the
+    /// calls), the rider index answers (negative, 0, 3, large): highlight and instant replay
+    /// only for a non-negative index.
+    #[test]
+    fn replay_on_rider_reset_boundary() {
+        fakes::boundary_mapped(
+            a_replay_on_rider_reset,
+            SEEDS,
+            &|c, seed| {
+                let mut r = start(c, seed, 0x0027_0970);
+                answers(c, &mut r);
+                fill(c, &mut r, REPLAY, 0x20);
+                let b = r.next_u32();
+                for (n, off) in [REPLAY_BUSY_A, REPLAY_BUSY_B, 0].into_iter().enumerate() {
+                    let v = if (b >> (2 * n)) & 3 == 0 {
+                        r.next_u32() | 1
+                    } else {
+                        0
+                    };
+                    put32(c, REPLAY + off, v);
+                }
+                let rider = pick(&mut r, &[1, 2, 0x1234_5678, 0xffff_fff0]);
+                if seed % 2 == 1 {
+                    adopt_replay(c, REPLAY);
+                }
+                args(c, &[REPLAY, rider]);
+            },
+            vmap,
+            &[],
+        );
+    }
+}

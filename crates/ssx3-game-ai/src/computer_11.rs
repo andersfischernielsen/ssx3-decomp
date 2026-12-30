@@ -27,6 +27,10 @@
 //! every callee sees the caller's. Kernel services: none. No tick-rate conversion applies: no
 //! value here is a time step.
 
+/// `Rider_AddBoost(rider, kind, float amount /*f12*/)` (0x10e098).
+const ADD_BOOST: u32 = 0x0010_e098;
+/// `Rider_AwardBonusBoost(rider, int bonus)` (0x10e8b8).
+const AWARD_BONUS_BOOST: u32 = 0x0010_e8b8;
 use crate::abi::{arg, arg64, farg, set_fret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, lanes};
@@ -47,21 +51,9 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ----------------------------------------------------
 
-/// `Rider_AddBoost(rider, kind, float amount /*f12*/)` (0x10e098).
-const ADD_BOOST: u32 = 0x0010_e098;
-/// `Rider_AwardBonusBoost(rider, int bonus)` (0x10e8b8).
-const AWARD_BONUS_BOOST: u32 = 0x0010_e8b8;
-/// `Rider_CheckResetPath(rider, int, int reason)` (0x116120).
-const CHECK_RESET_PATH: u32 = 0x0011_6120;
-/// `float ComputerActorRider_GetPathClassWeight(self, int, int, int)` (0x10d870): `f0` out.
-const CLASS_WEIGHT: u32 = 0x0010_d870;
-/// `float Rider_GetAIPathLookAheadDist(rider, int)` (0x112588): `f0` out.
-const LOOK_AHEAD: u32 = 0x0011_2588;
 /// `Path_GetClosestPoint(path, const Vec4 *pos, Vec4 *out, float *distance, int /*t0*/)`
 /// (0x26a428).
 const CLOSEST_POINT: u32 = 0x0026_a428;
-/// `int AI_CountRidersOnPath(ai, path)` (0x10fc30).
-const COUNT_RIDERS: u32 = 0x0010_fc30;
 /// `u32 Rand_NextGame()` (0x317810).
 const RAND: u32 = 0x0031_7810;
 
@@ -198,12 +190,14 @@ pub fn rider_dispatch_event_table(c: &mut Cpu, this: u32, kind: u64, amount: Fpu
             gvcall(c, ctl, 0, CONTROLLER_FIRST_SLOT + kind as u32, &[ctl, this])?;
         }
         4 => {
+            // Stays on `gcall`: a test's fake records the argument a direct call would drop.
             gcall(c, ADD_BOOST, [this, BOOST_KIND, this])?;
         }
         5 => {
-            gcall(c, CHECK_RESET_PATH, [this, 0, RESET_REASON])?;
+            crate::race_state::call_rider_check_reset_path(c, this, 0, RESET_REASON)?;
         }
         6 => {
+            // Stays on `gcall`: a test's fake records the argument a direct call would drop.
             gcall(c, AWARD_BONUS_BOOST, [this, amount.to_i32() as u32, this])?;
         }
         _ => {}
@@ -233,10 +227,12 @@ pub fn computer_actor_rider_score_path_branch(c: &mut Cpu, this: u32, path: u32)
     let solo = flags & 1 != 0;
 
     c.lend_at(&[this], |c| {
-        gcall(
+        crate::computer_6::call_computer_actor_rider_get_path_class_weight(
             c,
-            CLASS_WEIGHT,
-            [this, (flags >> 3) & 1, (flags >> 2) & 1, (flags >> 1) & 1],
+            this,
+            (flags >> 3) & 1,
+            (flags >> 2) & 1,
+            (flags >> 1) & 1,
         )
     })?;
     let weight = FpuF32(c.f[0]);
@@ -261,7 +257,7 @@ pub fn computer_actor_rider_score_path_branch(c: &mut Cpu, this: u32, path: u32)
     // Where the rider will be: pos + vel * (look_ahead / |vel|), and how far the path is from it.
     let velocity = lanes(read_rider(c, rider, |x| x.velocity));
     let length = vlength(velocity);
-    gcall(c, LOOK_AHEAD, [rider, 1])?;
+    crate::computer_4::call_rider_get_ai_path_look_ahead_dist(c, rider, 1)?;
     let look_ahead = FpuF32(c.f[0]);
     let rider = vbase(c, at(this, AI_RIDER));
     let velocity = lanes(read_rider(c, rider, |x| x.velocity));
@@ -322,7 +318,7 @@ pub fn computer_actor_rider_score_path_branch(c: &mut Cpu, this: u32, path: u32)
     let unit = FpuF32::ONE.div(TWENTY_TWO);
     let level_weight = lit(c, LIT_LEVEL_WEIGHT);
     sc[2] = FpuF32::from_i32(level as i32) * (unit * level_weight);
-    let on_path = gcall(c, COUNT_RIDERS, [ai, path])?;
+    let on_path = crate::computer_3::call_ai_count_riders_on_path(c, ai, path)?;
     let rider = vbase(c, at(this, AI_RIDER));
     let mine = (read_rider(c, rider, |x| x.ai_path) == path) as u32;
     let others = on_path.wrapping_sub(mine) as i32;
@@ -397,7 +393,7 @@ mod tests {
     /// speed limit, 3 = minimum speed), speed class (bits 7-9).
     const PATH_FLAGS: u32 = 0x38;
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     // The guest layout the fixture writes (the code reads `race::GameModule`/`race::Ai`).
     const GAME_AI: u32 = 0xc;
     const AI_RIDERS: u32 = 0x28;
@@ -610,7 +606,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
@@ -619,7 +615,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
                 for k in 0..16 {
                     c.bus.write32(CNT + 4 * k, 0);

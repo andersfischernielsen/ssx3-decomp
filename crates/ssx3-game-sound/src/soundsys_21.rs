@@ -25,7 +25,7 @@
 
 use crate::abi::{arg64, ret, set_ret};
 use crate::board_loops::LoopOutput;
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
 use crate::soundsys_20::{mgr_word, opts_word, set_mgr_dword, set_mgr_word};
@@ -53,7 +53,6 @@ const AUDIO_EVAL_CURVE5: u32 = 0x0029_0b58;
 const SSX_AUDIO_SYSTEM_GET_BOARD_BANK: u32 = 0x0029_17b8;
 const SSX_AUDIO_SYSTEM_CALC_SURFACE_LOOP_GROUP2: u32 = 0x0029_3948;
 const SND_PLAY_PARAMS_SET_RADIUS_VANISH: u32 = 0x002a_9988;
-const MEMSET: u32 = 0x0041_6210;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
 
@@ -290,7 +289,7 @@ fn push_common_entry(c: &mut Cpu, monitor: u32) -> R<()> {
     // field), lent to the memset.
     let count = mgr_word(c, monitor, MON_COUNT);
     let slot = queue.wrapping_add(count.wrapping_shl(3)).wrapping_add(0x40);
-    c.lend_at(&[slot], |c| gcall(c, MEMSET, [slot, 0, 8]))?;
+    c.lend_at(&[slot], |c| ssx3_game_libc::mem::call_memset(c, slot, 0, 8))?;
     for off in [Q_TABLE_60, Q_TABLE_64, Q_TABLE_68, Q_TABLE_6C] {
         queue_store(c, monitor, queue, off, 2, 0, 0);
     }
@@ -415,7 +414,7 @@ pub fn audio_on_delayed_sound_pitched(c: &mut Cpu, req64: u64) -> R<u32> {
         .wrapping_add(count.wrapping_mul(0x18))
         .wrapping_add(0xc);
     c.sh(pitch_at, pitch);
-    gcall(c, AUDIO_PLAY_PUSHED_SOUND, [bank_sys_play])?;
+    crate::soundsys_15::call_audio_play_pushed_sound(c, bank_sys_play)?;
     Ok(1)
 }
 
@@ -781,6 +780,87 @@ fn a_ssx_audio_clear_rider_air_flags(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// SSXAudioSystem_ClearRiderAirFlags called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ssx_audio_clear_rider_air_flags(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002948a0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ssx_audio_clear_rider_air_flags)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [ssx3_ee_rt::cpu::sx(x0), 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        ssx_audio_clear_rider_air_flags(c, ssx3_ee_rt::cpu::sx(x0));
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SSXAudioSystem_StartBoardBaseLoop called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ssx_audio_system_start_board_base_loop(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002917d0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ssx_audio_system_start_board_base_loop)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = ssx_audio_system_start_board_base_loop(
+            c,
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+        );
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0029_0358,
@@ -827,7 +907,7 @@ mod tests {
     const RIDER_VIEW: u32 = 0x870;
     const RIDER_HUMAN: u32 = 0x874;
     const RIDER_LOCAL: u32 = 0x87c;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -871,7 +951,7 @@ mod tests {
         ($name:ident $shard:ident $slot:ident $gen:ident |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name));
+                    return fall_back($c);
                 }
                 $body
             }
@@ -990,20 +1070,20 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0014_dc80, fake_0014dc80, prev_cell(fake_0014dc80));
-            hook(0x0014_dd58, fake_0014dd58, prev_cell(fake_0014dd58));
-            hook(0x0014_0b80, fake_00140b80, prev_cell(fake_00140b80));
-            hook(0x0011_fe98, fake_0011fe98, prev_cell(fake_0011fe98));
-            hook(0x0028_5d98, fake_00285d98, prev_cell(fake_00285d98));
-            hook(0x0028_7968, fake_00287968, prev_cell(fake_00287968));
-            hook(0x0028_8a20, fake_00288a20, prev_cell(fake_00288a20));
-            hook(0x0028_8ae0, fake_00288ae0, prev_cell(fake_00288ae0));
-            hook(0x0029_06b8, fake_002906b8, prev_cell(fake_002906b8));
-            hook(0x0029_0b58, fake_00290b58, prev_cell(fake_00290b58));
-            hook(0x0029_17b8, fake_002917b8, prev_cell(fake_002917b8));
-            hook(0x0029_3948, fake_00293948, prev_cell(fake_00293948));
-            hook(0x002a_9988, fake_002a9988, prev_cell(fake_002a9988));
-            hook(0x0041_6210, fake_00416210, prev_cell(fake_00416210));
+            hook(0x0014_dc80, fake_0014dc80);
+            hook(0x0014_dd58, fake_0014dd58);
+            hook(0x0014_0b80, fake_00140b80);
+            hook(0x0011_fe98, fake_0011fe98);
+            hook(0x0028_5d98, fake_00285d98);
+            hook(0x0028_7968, fake_00287968);
+            hook(0x0028_8a20, fake_00288a20);
+            hook(0x0028_8ae0, fake_00288ae0);
+            hook(0x0029_06b8, fake_002906b8);
+            hook(0x0029_0b58, fake_00290b58);
+            hook(0x0029_17b8, fake_002917b8);
+            hook(0x0029_3948, fake_00293948);
+            hook(0x002a_9988, fake_002a9988);
+            hook(0x0041_6210, fake_00416210);
         });
         c.bus.write32(GATE, MAGIC);
     }

@@ -24,6 +24,9 @@
 //! that do not read them (`a1` of the rig's getters, `a1`..`a3` of the spline and maths calls),
 //! the stack stores of the debug printf stub (its register save area below `sp`).
 
+/// `Math_SinCos(float* sin, float* cos, float x)` (`x` in `f12`).
+#[cfg(test)]
+const SIN_COS: u32 = 0x0031_be50;
 use crate::abi::{arg, arg64, farg, ret, set_fret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::chase_post::{ChaseTuning, store_tuning};
@@ -44,17 +47,13 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `Math_SinCos(float* sin, float* cos, float x)` (`x` in `f12`).
-const SIN_COS: u32 = 0x0031_be50;
 /// `Math_Asin(x)` (`f12` in, `f0` out).
 const ASIN: u32 = 0x0031_c128;
-/// `cCSICubicSpline_InitWithStartSlope(spline, n, f12, f13)`.
-const SPLINE_INIT: u32 = 0x0031_d738;
-/// `cCSICubicSpline_AddPoint(spline, f12 = x, f13 = y)`.
-const SPLINE_ADD: u32 = 0x0031_d7e0;
 /// `cCSICubicSpline_Evaluate(spline, f12 = t)` (the value in `f0`).
+#[cfg(test)]
 const SPLINE_EVAL: u32 = 0x0031_dee0;
 /// `ChaseCameraAlgorithm_CheckDistanceReset(algorithm)`.
+#[cfg(test)]
 const CHECK_DISTANCE: u32 = 0x0016_8150;
 
 // --- Guest data. -------------------------------------------------------------------------------
@@ -400,9 +399,7 @@ fn half_pipe_setup(c: &mut Cpu, this: u32, info: u32, blend_out: FpuF32) -> R<()
 
     // The nine-key ease curve.
     let spline = this.wrapping_add(HP_ANGLE_SPLINE);
-    c.f[12] = 0;
-    c.f[13] = 0;
-    gcall(c, SPLINE_INIT, [spline, 9])?;
+    ssx3_game_bx::cubicspline_7::call_c_csi_cubic_spline_init_with_start_slope(c, spline, 9, 0, 0)?;
     const XS: [u32; 9] = [
         0x0000_0000,
         0x3e00_0000,
@@ -422,9 +419,7 @@ fn half_pipe_setup(c: &mut Cpu, this: u32, info: u32, blend_out: FpuF32) -> R<()
             8 => FpuF32::ONE.0,
             _ => lit(c, YS[i - 1]).0,
         };
-        c.f[12] = *x;
-        c.f[13] = y;
-        gcall(c, SPLINE_ADD, [spline])?;
+        ssx3_game_bx::cubicspline::call_c_csi_cubic_spline_add_point(c, spline, *x, y)?;
     }
     with_chase(c, this, |a| a.half_pipe_cam_initialized = 1);
     Ok(())
@@ -447,14 +442,13 @@ fn half_pipe_swing(c: &mut Cpu, this: u32, info: u32) -> R<()> {
         wr32(c, G_SPLINE_ACTIVE, 1);
         let spline = this.wrapping_add(HP_ANGLE_SPLINE);
         wr32(c, G_CUR_SPLINE, spline);
-        c.f[12] = frac.0;
-        gcall(c, SPLINE_EVAL, [spline])?;
+        ssx3_game_bx::cubicspline::call_c_csi_cubic_spline_evaluate(c, spline, frac.0)?;
         let fraction = FpuF32(c.f[0]);
         let ang = FpuF32(read_chase(c, this, |a| a.half_pipe_rotator_angle));
         let half = (fraction * ang) * FpuF32(0x3f00_0000);
         c.f[12] = half.0;
         let (sn, cs) = lend(c, 0x10, |c, buf| -> R<(FpuF32, FpuF32)> {
-            gcall(c, SIN_COS, [buf, buf.wrapping_add(4)])?;
+            ssx3_game_util::math_sincos::call_sin_cos(c, buf, buf.wrapping_add(4), c.f[12])?;
             Ok((rdf(c, buf), rdf(c, buf.wrapping_add(4))))
         })?;
         let (rotator, inbound, full) = read_chase(c, this, |a| {
@@ -625,7 +619,7 @@ pub fn chase_camera_algorithm_apply_air_swing(
             with_chase(c, this, |a| a.position = uq(eye0));
         }
     }
-    gcall(c, CHECK_DISTANCE, [this])?;
+    crate::chase_view::call_check_distance(c, this)?;
     Ok(())
 }
 
@@ -702,6 +696,51 @@ fn a_chase_camera_algorithm_apply_air_swing(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// ChaseCameraAlgorithm_ApplyAirSwing called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_chase_camera_algorithm_apply_air_swing(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    f0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00164878;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_chase_camera_algorithm_apply_air_swing)
+    {
+        c.f[12] = f0;
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter_f(
+        AT,
+        [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0],
+        [f0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.f[12] = f0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let blend_out = ssx3_game_base::ps2f::FpuF32(f0);
+        let r = chase_camera_algorithm_apply_air_swing(c, x0, x1, blend_out);
+        // Put the caller's return address back (nothing if a callee unwound).
+        if r.is_ok() {
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0015_f750,
@@ -804,7 +843,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::camera_target::RiderCameraTarget;
@@ -1007,7 +1046,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
@@ -1016,7 +1055,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
                 c.bus.write32(TOT_N, 0);
             }

@@ -42,12 +42,6 @@ type V4 = [VuF32; 4];
 
 /// `Math_Atan(x in f12)` (the result in `f0`).
 const MATH_ATAN: u32 = 0x0031_c228;
-/// `Math_SinCos(sin*, cos*, angle in f12)`.
-const MATH_SIN_COS: u32 = 0x0031_be50;
-/// `Mat4_ToPosQuat(tPose* out, const Mat4* matrix)`.
-const MAT4_TO_POS_QUAT: u32 = 0x0031_b748;
-/// `BoundedCameraAlgorithmBase_dtor(this, flags)`.
-const BOUNDED_BASE_DTOR: u32 = 0x0017_32b8;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -286,7 +280,7 @@ fn axis_angle_rows(axis: [FpuF32; 3], sin: FpuF32, cos: FpuF32) -> Rotation {
 fn sin_cos(c: &mut Cpu, angle: FpuF32) -> R<(FpuF32, FpuF32)> {
     c.f[12] = angle.0;
     lend(c, 0x10, |c, at| -> R<(FpuF32, FpuF32)> {
-        gcall(c, MATH_SIN_COS, [at, at + 4])?;
+        ssx3_game_util::math_sincos::call_sin_cos(c, at, at + 4, c.f[12])?;
         Ok((rdf(c, at), rdf(c, at + 4)))
     })
 }
@@ -513,7 +507,7 @@ pub fn bounded_camera_algorithm_base_get_view(c: &mut Cpu, out: u64, src: u32) -
         for (i, row) in m.iter().enumerate() {
             wrq(c, mat + 0x10 * i as u32, *row);
         }
-        gcall(c, MAT4_TO_POS_QUAT, [out as u32, mat])?;
+        ssx3_game_bx::matrix_math::call_to_pos_quat(c, out as u32, mat)?;
         Ok(())
     })?;
     Ok(out)
@@ -526,7 +520,7 @@ pub fn bounded_camera_algorithm_base_get_view(c: &mut Cpu, out: u64, src: u32) -
 /// with the same `this` and `flags`.
 pub fn bounded_camera_algorithm_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     wr32(c, this + ALGO_VTABLE, BOUNDED_VTABLE);
-    gcall(c, BOUNDED_BASE_DTOR, [this, flags])?;
+    crate::cameratriggerfactory_8::call_bounded_camera_algorithm_base_dtor(c, this, flags)?;
     Ok(())
 }
 
@@ -589,7 +583,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill, put_vec};
     use ssx3_ee_rt::cpu::reg::{A0, A1, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -667,7 +661,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
@@ -675,7 +669,7 @@ mod tests {
 
             /// Hook the fakes into the override slots (once per process) and open the gate.
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

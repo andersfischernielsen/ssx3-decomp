@@ -17,7 +17,7 @@
 //! Kernel services: none (the sound-lock calls are guest calls by address).
 
 use crate::abi::{arg, arg64, ret, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -34,15 +34,12 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const INI_SKIP_WHITESPACE: u32 = 0x002a_78f8;
-const INI_GET_CHAR: u32 = 0x002a_78e0;
 const SND_LOCK: u32 = 0x003b_58a0;
 const SND_HANDLE_IS_DONE: u32 = 0x003b_8ab8;
 const SND_UNLOCK: u32 = 0x003b_58d8;
 const BANK_MONITOR_STOP_HANDLE: u32 = 0x002a_d5f0;
 const SSX_AUDIO_SYSTEM_GET_CHANNEL_GAIN_PTR: u32 = 0x0028_7968;
 const AUDIO_PLAY_PUSHED_SOUND: u32 = 0x0029_06b8;
-const MEMSET: u32 = 0x0041_6210;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
 
@@ -205,7 +202,7 @@ fn push_common_entry(c: &mut Cpu, monitor: u32) -> R<()> {
     // memset(monitor + 0x218 + 8 * count, 0, 8): the callback slot of the new entry.
     let count = bm(c, monitor, |a| a.opts_inst as u32);
     let slot = queue.wrapping_add(count.wrapping_shl(3)).wrapping_add(0x40);
-    c.lend_at(&[slot], |c| gcall(c, MEMSET, [slot, 0, 8]))?;
+    c.lend_at(&[slot], |c| ssx3_game_libc::mem::call_memset(c, slot, 0, 8))?;
     queue_store(c, monitor, |a| a.opts_ptr, 2, 0, 0);
     queue_store(c, monitor, |a| a.opts_viewport, 2, 0, 0);
     queue_store(c, monitor, |a| a.opts_vanish, 2, 0, 0);
@@ -270,7 +267,7 @@ fn clamp_record(c: &mut Cpu, monitor: u32, queue: u32) -> (u32, u32) {
 /// characters up to NUL, space, tab, LF or CR into `self+0xc`, NUL-terminate and return
 /// `self+0xc`.
 pub fn ini_parser_read_token(c: &mut Cpu, parser: u32) -> R<u32> {
-    let _ = gcall(c, INI_SKIP_WHITESPACE, [parser])?;
+    let _ = crate::soundsys_20::call_ini_parser_skip_whitespace(c, parser)?;
     let buffer = parser.wrapping_add(INI_TOKEN);
     let mut count: u32 = 0;
     loop {
@@ -279,7 +276,7 @@ pub fn ini_parser_read_token(c: &mut Cpu, parser: u32) -> R<u32> {
         if ch == 0 || ch == 0x20 || ch == 9 || ch == 10 || ch == 13 {
             break;
         }
-        let v = gcall(c, INI_GET_CHAR, [parser])?;
+        let v = crate::soundsys_7::call_ini_parser_get_char(c, parser)?;
         c.sb(buffer.wrapping_add(count), v as u64);
         count = count.wrapping_add(1);
     }
@@ -344,7 +341,7 @@ pub fn audio_on_delayed_sound(c: &mut Cpu, req64: u64) -> R<u32> {
     // Play through the fresh global pointer.
     let gp = gp32(c);
     let bank_sys_play = rd32(c, gp.wrapping_add(GP_BANK_SYS));
-    let _ = gcall(c, AUDIO_PLAY_PUSHED_SOUND, [bank_sys_play])?;
+    let _ = crate::soundsys_15::call_audio_play_pushed_sound(c, bank_sys_play)?;
     Ok(1)
 }
 
@@ -458,7 +455,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -505,7 +502,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
@@ -566,35 +563,15 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x002a_78f8,
-                fake_ini_skip_whitespace,
-                prev_cell(fake_ini_skip_whitespace),
-            );
-            hook(0x002a_78e0, fake_ini_get_char, prev_cell(fake_ini_get_char));
-            hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
-            hook(
-                0x0029_06b8,
-                fake_audio_play_pushed_sound,
-                prev_cell(fake_audio_play_pushed_sound),
-            );
-            hook(0x003b_58a0, fake_snd_lock, prev_cell(fake_snd_lock));
-            hook(
-                0x003b_8ab8,
-                fake_snd_handle_is_done,
-                prev_cell(fake_snd_handle_is_done),
-            );
-            hook(0x003b_58d8, fake_snd_unlock, prev_cell(fake_snd_unlock));
-            hook(
-                0x002a_d5f0,
-                fake_bank_monitor_stop_handle,
-                prev_cell(fake_bank_monitor_stop_handle),
-            );
-            hook(
-                0x0028_7968,
-                fake_get_channel_gain_ptr,
-                prev_cell(fake_get_channel_gain_ptr),
-            );
+            hook(0x002a_78f8, fake_ini_skip_whitespace);
+            hook(0x002a_78e0, fake_ini_get_char);
+            hook(0x0041_6210, fake_memset);
+            hook(0x0029_06b8, fake_audio_play_pushed_sound);
+            hook(0x003b_58a0, fake_snd_lock);
+            hook(0x003b_8ab8, fake_snd_handle_is_done);
+            hook(0x003b_58d8, fake_snd_unlock);
+            hook(0x002a_d5f0, fake_bank_monitor_stop_handle);
+            hook(0x0028_7968, fake_get_channel_gain_ptr);
         });
         c.bus.write32(GATE, MAGIC);
     }

@@ -323,7 +323,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
 
     const GATE: u32 = DATA + 0x3f054;
@@ -376,7 +376,7 @@ mod tests {
 
     fn fake_request(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_request));
+            return fall_back(c);
         }
         let at = record(c, REQUEST_CHAR, &[0, 1, 2, 3]);
         // These registers pass through untouched; the indirect request closure
@@ -392,7 +392,7 @@ mod tests {
 
     fn fake_visible(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_visible));
+            return fall_back(c);
         }
         let at = record(c, SET_VISIBLE, &[0, 1]);
         let result = 0x1234_abcd_8000_0000 | c.bus.read32(at + 16) as u64;
@@ -401,7 +401,7 @@ mod tests {
 
     fn fake_apply(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_apply));
+            return fall_back(c);
         }
         let at = record(c, APPLY_TRANSFORM, &[0]);
         let object = c.g[A0][0] as u32;
@@ -424,7 +424,7 @@ mod tests {
 
     fn fake_ui_state_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ui_state_ctor));
+            return fall_back(c);
         }
         record(c, UI_STATE_CTOR, &[0, 1]);
         assert_eq!(c.g[A0][0] as u32, OBJECT);
@@ -435,7 +435,7 @@ mod tests {
 
     fn fake_pad_mask(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_pad_mask));
+            return fall_back(c);
         }
         let at = record(c, GET_PAD_MASK, &[0, 1]);
         for (i, offset) in [
@@ -461,15 +461,11 @@ mod tests {
     fn setup(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
         let mut r = fakes::machine(c, seed, 0x6e12_000a_0000_0000 ^ entry as u64, 0);
         fill(c, &mut r, BASE, 0x1000);
-        hook(0x0019_e588, fake_request, prev_cell(fake_request));
-        hook(0x0019_e538, fake_visible, prev_cell(fake_visible));
-        hook(0x0019_f2d0, fake_apply, prev_cell(fake_apply));
-        hook(
-            0x0039_e2a0,
-            fake_ui_state_ctor,
-            prev_cell(fake_ui_state_ctor),
-        );
-        hook(0x001a_1cd0, fake_pad_mask, prev_cell(fake_pad_mask));
+        hook(0x0019_e588, fake_request);
+        hook(0x0019_e538, fake_visible);
+        hook(0x0019_f2d0, fake_apply);
+        hook(0x0039_e2a0, fake_ui_state_ctor);
+        hook(0x001a_1cd0, fake_pad_mask);
         c.bus.write32(GATE, MAGIC);
         c.bus.write32(COUNTER, 0);
         c.bus.write32(UNWIND_AT, (seed / 7) % 3);

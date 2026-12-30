@@ -40,8 +40,6 @@ type R<T> = Result<T, Unwound>;
 /// `ChaseCameraAlgorithm_dtor(this, flags)` (0x162458).
 const CHASE_CAMERA_ALGORITHM_DTOR: u32 = 0x0016_2458;
 
-/// `ChaseCameraAlgorithm_ctor(this)` (0x162318).
-const CHASE_CAMERA_ALGORITHM_CTOR: u32 = 0x0016_2318;
 /// `ChaseCameraAlgorithm_GatherRiderState(this, info, f12..f19)` (0x162568).
 const GATHER_RIDER_STATE: u32 = 0x0016_2568;
 
@@ -286,7 +284,7 @@ pub fn superpipe_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> 
 /// than `1.0f`, else its fallback slot (`+0x20`); its `z` lane cleared, and normalised again
 /// (times `1 / length`), or the zero direction `D_004FF140` when it is `0.01f` or shorter.
 pub fn post_race_1_chase_camera_algorithm_ctor(c: &mut Cpu, this: u32, rider: u32) -> R<()> {
-    gcall(c, CHASE_CAMERA_ALGORITHM_CTOR, [this])?;
+    crate::cameratriggerfactory::call_chase_camera_algorithm_ctor(c, this)?;
     with_chase(c, this, |a| a.algorithm_type = POST_RACE_KIND as i32);
     wr32(
         c,
@@ -364,12 +362,49 @@ fn a_superpipe_chase_camera_algorithm_update(c: &mut Cpu) {
 
 fn a_post_race_1_chase_camera_algorithm_ctor(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let this_raw = c.g[A0][0];
-    let r = post_race_1_chase_camera_algorithm_ctor(c, arg(c, 0), arg(c, 1));
+    let this_raw = arg64(c, 0);
+    let r = post_race_1_chase_camera_algorithm_ctor(c, this_raw as u32, arg(c, 1));
     done_u64(c, ra, r.map(|()| this_raw));
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// Post_Race_1ChaseCameraAlgorithm_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_post_race_1_chase_camera_algorithm_ctor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x001789e8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_post_race_1_chase_camera_algorithm_ctor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [ssx3_ee_rt::cpu::sx(x0), x1 as u64, 0, 0, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let this_raw = ssx3_ee_rt::cpu::sx(x0);
+        let r = post_race_1_chase_camera_algorithm_ctor(c, this_raw as u32, x1);
+        done_u64(c, ra, r.map(|()| this_raw));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0017_85f0,
@@ -406,7 +441,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill, put_vec};
 
     const SEEDS: u32 = 64;
@@ -423,7 +458,7 @@ mod tests {
     /// carries nonzero upper 32 bits, so a narrowed or dropped lane shows up in RAM.
     fn fake_chase_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_chase_dtor));
+            return fall_back(c);
         }
         let this = c.g[A0][0];
         let flags = c.g[A1][0];
@@ -475,21 +510,21 @@ mod tests {
 
     fn fake_position(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_position));
+            return fall_back(c);
         }
         write_quad(c, Q_POSITION)
     }
 
     fn fake_direction(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_direction));
+            return fall_back(c);
         }
         write_quad(c, Q_DIRECTION)
     }
 
     fn fake_direction_alt(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_direction_alt));
+            return fall_back(c);
         }
         write_quad(c, Q_DIRECTION_ALT)
     }
@@ -497,7 +532,7 @@ mod tests {
     /// `GatherRiderState`: journal `f12..f19` (the tuning the camera passes).
     fn fake_gather(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_gather));
+            return fall_back(c);
         }
         let n = c.bus.read32(GATHER_N);
         c.bus.write32(GATHER_N, n + 1);
@@ -511,7 +546,7 @@ mod tests {
     /// `ChaseCameraAlgorithm_ctor(this)`: nothing.
     fn fake_base_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_base_ctor));
+            return fall_back(c);
         }
         answer(c)
     }
@@ -521,7 +556,7 @@ mod tests {
     /// bodies then run for real, so the target slot call they make is still compared).
     fn fake_eye_entry(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_eye_entry));
+            return fall_back(c);
         }
         let _ = ssx3_ee_rt::prof::trace::pop_last();
         ssx3_game_base::difftest::fakes::deleted_body(c)
@@ -529,29 +564,21 @@ mod tests {
 
     fn fake_look_at_entry(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_look_at_entry));
+            return fall_back(c);
         }
         let _ = ssx3_ee_rt::prof::trace::pop_last();
         ssx3_game_base::difftest::fakes::deleted_body(c)
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x0017_85f0, fake_eye_entry, prev_cell(fake_eye_entry));
-        hook(
-            0x0017_8758,
-            fake_look_at_entry,
-            prev_cell(fake_look_at_entry),
-        );
-        hook(0x0016_2458, fake_chase_dtor, prev_cell(fake_chase_dtor));
-        hook(0x0015_f568, fake_position, prev_cell(fake_position));
-        hook(0x0015_f5b0, fake_direction, prev_cell(fake_direction));
-        hook(
-            0x0015_f5f8,
-            fake_direction_alt,
-            prev_cell(fake_direction_alt),
-        );
-        hook(0x0016_2568, fake_gather, prev_cell(fake_gather));
-        hook(0x0016_2318, fake_base_ctor, prev_cell(fake_base_ctor));
+        hook(0x0017_85f0, fake_eye_entry);
+        hook(0x0017_8758, fake_look_at_entry);
+        hook(0x0016_2458, fake_chase_dtor);
+        hook(0x0015_f568, fake_position);
+        hook(0x0015_f5b0, fake_direction);
+        hook(0x0015_f5f8, fake_direction_alt);
+        hook(0x0016_2568, fake_gather);
+        hook(0x0016_2318, fake_base_ctor);
         c.bus.write32(GATE, MAGIC);
     }
 

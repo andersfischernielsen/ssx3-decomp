@@ -35,14 +35,8 @@ const NO_ARGS: [u32; 0] = [];
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-/// `__builtin_delete(void *ptr)` (0x0031_7e50).
-const BUILTIN_DELETE: u32 = 0x0031_7e50;
-/// `EACore_StaticInitDestroy(int init, int priority)` (0x0032_0550).
-const EACORE_STATIC_INIT_DESTROY: u32 = 0x0032_0550;
 /// `__getreent(void)` (0x0041_5fb8).
 const __GETREENT: u32 = 0x0041_5fb8;
-/// `__cp_push_exception(void *obj, void *type, void *cleanup)` (0x0041_2998).
-const CP_PUSH_EXCEPTION: u32 = 0x0041_2998;
 /// `__throw(void)` (0x0041_0f48).
 const THROW: u32 = 0x0041_0f48;
 
@@ -131,7 +125,7 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 /// is set, delete the global through `__builtin_delete`.
 pub fn eacore_global_dtor(c: &mut Cpu, this: u32, free: u32) -> R<()> {
     if free & 1 != 0 {
-        gcall(c, BUILTIN_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -146,7 +140,7 @@ fn a_eacore_global_dtor(c: &mut Cpu) {
 
 /// `void EACore_GlobalCtors()` (0x00320b28): run `EACore_StaticInitDestroy(1, 0xffff)`.
 pub fn eacore_global_ctors(c: &mut Cpu) -> R<()> {
-    gcall(c, EACORE_STATIC_INIT_DESTROY, [1, 0xffff])?;
+    ssx3_game_bx::cubicspline_8::call_eacore_static_init_destroy(c, 1, 0xffff)?;
     Ok(())
 }
 
@@ -158,7 +152,7 @@ fn a_eacore_global_ctors(c: &mut Cpu) {
 
 /// `void EACore_GlobalDtors()` (0x00320b48): run `EACore_StaticInitDestroy(0, 0xffff)`.
 pub fn eacore_global_dtors(c: &mut Cpu) -> R<()> {
-    gcall(c, EACORE_STATIC_INIT_DESTROY, [0, 0xffff])?;
+    ssx3_game_bx::cubicspline_8::call_eacore_static_init_destroy(c, 0, 0xffff)?;
     Ok(())
 }
 
@@ -594,7 +588,7 @@ fn throw_obj_common(c: &mut Cpu, s0: u32, s2: u32, handler: u32, tail: u32) -> R
     let vtable = c.lw(s0) as u32;
     let getter = c.lw(vtable.wrapping_add(4)) as u32;
     let typeinfo = gcall(c, getter, NO_ARGS)?;
-    let _ = gcall(c, CP_PUSH_EXCEPTION, [s0, typeinfo, handler])?;
+    let _ = ssx3_game_sys::eh::call_cp_push_exception_a(c, s0, typeinfo, handler)?;
     let _ = gcall(c, THROW, NO_ARGS)?;
     let _ = gcall(c, tail, NO_ARGS)?;
     Ok(())
@@ -718,7 +712,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng};
 
     /// This module's gate word and magic (`target/gate/native/n32/gates.tsv` row `misc_22`).
@@ -756,7 +750,7 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_delete));
+            return fall_back(c);
         }
         if c.bus.read32(CFG_DELETE) != 0 {
             c.g[V0][0] = sx(0x1111_2222);
@@ -768,14 +762,14 @@ mod tests {
 
     fn fake_eacore_sid(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_eacore_sid));
+            return fall_back(c);
         }
         answer(c, 0x6666_7777);
     }
 
     fn fake_getreent(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_getreent));
+            return fall_back(c);
         }
         if c.bus.read32(CFG_GETREENT) != 0 {
             c.g[V0][0] = sx(0x8888_9999);
@@ -787,14 +781,14 @@ mod tests {
 
     fn fake_cp_push(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_cp_push));
+            return fall_back(c);
         }
         answer(c, 0xaaaa_bbbb);
     }
 
     fn fake_throw(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_throw));
+            return fall_back(c);
         }
         let n = c.bus.read32(CNT_THROW);
         c.bus.write32(CNT_THROW, n + 1);
@@ -808,11 +802,11 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
-        hook(0x0032_0550, fake_eacore_sid, prev_cell(fake_eacore_sid));
-        hook(0x0041_5fb8, fake_getreent, prev_cell(fake_getreent));
-        hook(0x0041_2998, fake_cp_push, prev_cell(fake_cp_push));
-        hook(0x0041_0f48, fake_throw, prev_cell(fake_throw));
+        hook(0x0031_7e50, fake_delete);
+        hook(0x0032_0550, fake_eacore_sid);
+        hook(0x0041_5fb8, fake_getreent);
+        hook(0x0041_2998, fake_cp_push);
+        hook(0x0041_0f48, fake_throw);
         c.bus.write32(GATE, MAGIC);
     }
 

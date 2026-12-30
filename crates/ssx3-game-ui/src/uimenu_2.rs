@@ -518,7 +518,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, FAKE, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, FAKE, Map, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -622,7 +622,7 @@ mod tests {
 
     fn fake_get_state_data(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_state_data));
+            return fall_back(c);
         }
         let value = c.bus.read64(CFG_STATE);
         answer(c, value);
@@ -630,7 +630,7 @@ mod tests {
 
     fn fake_get_event_thread(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_event_thread));
+            return fall_back(c);
         }
         let slot = (c.g[A1][0] as u32) & 3;
         let value = c.bus.read64(CFG_EVENTS + 8 * slot);
@@ -639,21 +639,21 @@ mod tests {
 
     fn fake_start_thread(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_start_thread));
+            return fall_back(c);
         }
         answer(c, 0);
     }
 
     fn fake_replace_thread(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_replace_thread));
+            return fall_back(c);
         }
         answer(c, 0);
     }
 
     fn fake_get_at(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_at));
+            return fall_back(c);
         }
         let idx = c.g[A1][0] as u32;
         let len = c.bus.read32(CFG_ITEMS_LEN);
@@ -667,7 +667,7 @@ mod tests {
 
     fn fake_set_current_item(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_set_current_item));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0], c.g[A1][0], c.g[A2][0]]);
         answer(c, 0);
@@ -675,7 +675,7 @@ mod tests {
 
     fn fake_object_load(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_object_load));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0]]);
         answer(c, 0);
@@ -683,7 +683,7 @@ mod tests {
 
     fn fake_get_user_data(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_user_data));
+            return fall_back(c);
         }
         let flag = (c.g[A1][0] as u32) & 1;
         let value = c.bus.read64(CFG_USER_DATA + 8 * flag);
@@ -693,34 +693,14 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x0039_ff50,
-                fake_get_state_data,
-                prev_cell(fake_get_state_data),
-            );
-            hook(
-                0x0039_ff78,
-                fake_get_event_thread,
-                prev_cell(fake_get_event_thread),
-            );
-            hook(0x0039_c870, fake_start_thread, prev_cell(fake_start_thread));
-            hook(
-                0x0039_c820,
-                fake_replace_thread,
-                prev_cell(fake_replace_thread),
-            );
-            hook(0x0039_7870, fake_get_at, prev_cell(fake_get_at));
-            hook(
-                0x0039_ad38,
-                fake_set_current_item,
-                prev_cell(fake_set_current_item),
-            );
-            hook(0x0039_fe00, fake_object_load, prev_cell(fake_object_load));
-            hook(
-                0x003a_0318,
-                fake_get_user_data,
-                prev_cell(fake_get_user_data),
-            );
+            hook(0x0039_ff50, fake_get_state_data);
+            hook(0x0039_ff78, fake_get_event_thread);
+            hook(0x0039_c870, fake_start_thread);
+            hook(0x0039_c820, fake_replace_thread);
+            hook(0x0039_7870, fake_get_at);
+            hook(0x0039_ad38, fake_set_current_item);
+            hook(0x0039_fe00, fake_object_load);
+            hook(0x003a_0318, fake_get_user_data);
         });
     }
 

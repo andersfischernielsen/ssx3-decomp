@@ -600,7 +600,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -698,7 +698,7 @@ mod tests {
 
     fn fake_ui_object_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ui_object_dtor));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -706,7 +706,7 @@ mod tests {
 
     fn fake_ui_object_get_state_data(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ui_object_get_state_data));
+            return fall_back(c);
         }
         c.g[V0][0] = sx(c.bus.read32(CFG_STATE));
         c.pc = c.g[RA][0] as u32;
@@ -714,7 +714,7 @@ mod tests {
 
     fn fake_ui_object_get_event_thread(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ui_object_get_event_thread));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read32(CFG_EVENT) as u64;
         c.pc = c.g[RA][0] as u32;
@@ -722,7 +722,7 @@ mod tests {
 
     fn fake_ui_screen_start_thread(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ui_screen_start_thread));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -731,36 +731,16 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x0039_fc48,
-                fake_ui_object_dtor,
-                prev_cell(fake_ui_object_dtor),
-            );
-            hook(
-                0x0039_ff50,
-                fake_ui_object_get_state_data,
-                prev_cell(fake_ui_object_get_state_data),
-            );
-            hook(
-                0x0039_ff78,
-                fake_ui_object_get_event_thread,
-                prev_cell(fake_ui_object_get_event_thread),
-            );
-            hook(
-                0x0039_c870,
-                fake_ui_screen_start_thread,
-                prev_cell(fake_ui_screen_start_thread),
-            );
-            hook(0x0041_6810, fake_strlen, prev_cell(fake_strlen));
-            hook(0x0031_7670, fake_hash, prev_cell(fake_hash));
-            hook(0x0039_c778, fake_get_frame, prev_cell(fake_get_frame));
-            hook(
-                0x0039_de68,
-                fake_parts_visible,
-                prev_cell(fake_parts_visible),
-            );
-            hook(0x0039_fe00, fake_get_size, prev_cell(fake_get_size));
-            hook(0x003a_0000, fake_set_size, prev_cell(fake_set_size));
+            hook(0x0039_fc48, fake_ui_object_dtor);
+            hook(0x0039_ff50, fake_ui_object_get_state_data);
+            hook(0x0039_ff78, fake_ui_object_get_event_thread);
+            hook(0x0039_c870, fake_ui_screen_start_thread);
+            hook(0x0041_6810, fake_strlen);
+            hook(0x0031_7670, fake_hash);
+            hook(0x0039_c778, fake_get_frame);
+            hook(0x0039_de68, fake_parts_visible);
+            hook(0x0039_fe00, fake_get_size);
+            hook(0x003a_0000, fake_set_size);
         });
         c.bus.write32(GATE, MAGIC);
     }
@@ -774,7 +754,7 @@ mod tests {
         ($name:ident, $generated:path, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name));
+                    return fall_back($c);
                 }
                 $body
             }

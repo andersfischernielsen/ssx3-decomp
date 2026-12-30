@@ -33,13 +33,6 @@ type R<T> = Result<T, Unwound>;
 // --- Guest functions called by address. --------------------------------------------------------
 
 const BE_STATIC_INIT_CTOR: u32 = 0x0031_82d8;
-const BOLTS_INIT_DB: u32 = 0x0014_c620;
-const REWARDS_FILE_CTOR: u32 = 0x0015_a778;
-const REWARD_INT_NEW_REWARDS_CTOR: u32 = 0x0015_a488;
-const BE_CLEAR_OPTION_STATE: u32 = 0x0015_c228;
-const BE_CHAR_PROFILE_DTOR: u32 = 0x0015_1368;
-const REWARDS_FILE_DTOR: u32 = 0x0015_a7d0;
-const BOLTS_DESTROY_DB: u32 = 0x0014_c658;
 const BE_STATIC_INIT_DTOR: u32 = 0x0031_8260;
 const C_BX_STRING_ASSIGN_CSTR: u32 = 0x0031_84e8;
 const C_BX_STRING_COPY: u32 = 0x0031_7fe8;
@@ -439,13 +432,13 @@ fn be_static_init_init(c: &mut Cpu) -> R<()> {
         BE_STATIC_INIT_CTOR,
         [gp.wrapping_add(GLOBAL_STRING_GP_OFF), INIT_STRING_LITERAL],
     )?;
-    gcall(c, BOLTS_INIT_DB, [BOLTS_DB])?;
+    crate::belibrary::call_bolts_init_db(c, BOLTS_DB)?;
 
     fill_profiles(c);
 
-    gcall(c, REWARDS_FILE_CTOR, [REWARDS_FILE])?;
-    gcall(c, REWARD_INT_NEW_REWARDS_CTOR, [REWARD_INT_NEW_REWARDS])?;
-    gcall(c, BE_CLEAR_OPTION_STATE, [])?;
+    crate::beintreward_3::call_rewards_file_ctor(c, REWARDS_FILE)?;
+    crate::beintreward_2::call_be_reward_int_new_rewards_ctor(c, REWARD_INT_NEW_REWARDS)?;
+    crate::bedbreward::call_be_clear_option_state_5308b8(c)?;
 
     write_option_index_table(c, gp);
     fill_block(c, EXTRA_BLOCK);
@@ -454,12 +447,8 @@ fn be_static_init_init(c: &mut Cpu) -> R<()> {
 
 fn be_static_init_destroy_path(c: &mut Cpu) -> R<()> {
     let gp = c.g[GP][0] as u32;
-    gcall(
-        c,
-        BE_CHAR_PROFILE_DTOR,
-        [OPTION_TABLE_CALL_OBJ, PROFILE_DTOR_FLAGS],
-    )?;
-    gcall(c, REWARDS_FILE_DTOR, [REWARDS_FILE, PROFILE_DTOR_FLAGS])?;
+    crate::beintecon::call_be_char_profile_dtor(c, OPTION_TABLE_CALL_OBJ, PROFILE_DTOR_FLAGS)?;
+    crate::beintreward_3::call_rewards_file_dtor(c, REWARDS_FILE, PROFILE_DTOR_FLAGS)?;
 
     // The old body walks the three profiles backwards from 0x4ba348 down to 0x4a6ca8 in
     // 0x9b50-byte steps; each profile's ten 0xf88-byte sub-blocks are destroyed from the top
@@ -471,7 +460,7 @@ fn be_static_init_destroy_path(c: &mut Cpu) -> R<()> {
             .wrapping_add(PROFILE_STRIDE)
             .wrapping_sub(SUB_BLOCK_STRIDE);
         loop {
-            gcall(c, BE_CHAR_PROFILE_DTOR, [block, 0])?;
+            crate::beintecon::call_be_char_profile_dtor(c, block, 0)?;
             if profile == block {
                 break;
             }
@@ -484,7 +473,7 @@ fn be_static_init_destroy_path(c: &mut Cpu) -> R<()> {
         }
     }
 
-    gcall(c, BOLTS_DESTROY_DB, [BOLTS_DB, PROFILE_DTOR_FLAGS])?;
+    crate::belibrary::call_bolts_destroy_db(c, BOLTS_DB, PROFILE_DTOR_FLAGS)?;
     gcall(
         c,
         BE_STATIC_INIT_DTOR,
@@ -649,7 +638,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
 
@@ -672,7 +661,7 @@ mod tests {
         ($name:ident, $generated:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 c.g[V0][0] = 0;
                 c.pc = c.g[RA][0] as u32;
@@ -718,26 +707,18 @@ mod tests {
     callee_fake!(fake_bx_dtor, ssx3_game_base::difftest::fakes::deleted_body);
 
     fn arm(c: &mut Cpu) {
-        hook(0x0031_84e8, fake_assign_cstr, prev_cell(fake_assign_cstr));
-        hook(0x0031_7fe8, fake_bx_copy, prev_cell(fake_bx_copy));
-        hook(0x0041_66f4, fake_strcpy, prev_cell(fake_strcpy));
-        hook(0x0031_82d8, fake_bx_ctor, prev_cell(fake_bx_ctor));
-        hook(0x0014_c620, fake_bolts_init, prev_cell(fake_bolts_init));
-        hook(0x0015_a778, fake_rewards_ctor, prev_cell(fake_rewards_ctor));
-        hook(
-            0x0015_a488,
-            fake_rewards_new_ctor,
-            prev_cell(fake_rewards_new_ctor),
-        );
-        hook(0x0015_c228, fake_clear_option, prev_cell(fake_clear_option));
-        hook(0x0015_1368, fake_profile_dtor, prev_cell(fake_profile_dtor));
-        hook(0x0015_a7d0, fake_rewards_dtor, prev_cell(fake_rewards_dtor));
-        hook(
-            0x0014_c658,
-            fake_bolts_destroy,
-            prev_cell(fake_bolts_destroy),
-        );
-        hook(0x0031_8260, fake_bx_dtor, prev_cell(fake_bx_dtor));
+        hook(0x0031_84e8, fake_assign_cstr);
+        hook(0x0031_7fe8, fake_bx_copy);
+        hook(0x0041_66f4, fake_strcpy);
+        hook(0x0031_82d8, fake_bx_ctor);
+        hook(0x0014_c620, fake_bolts_init);
+        hook(0x0015_a778, fake_rewards_ctor);
+        hook(0x0015_a488, fake_rewards_new_ctor);
+        hook(0x0015_c228, fake_clear_option);
+        hook(0x0015_1368, fake_profile_dtor);
+        hook(0x0015_a7d0, fake_rewards_dtor);
+        hook(0x0014_c658, fake_bolts_destroy);
+        hook(0x0031_8260, fake_bx_dtor);
         c.bus.write32(GATE, MAGIC);
     }
 

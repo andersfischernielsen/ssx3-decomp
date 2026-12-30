@@ -52,22 +52,10 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `CollSphere_PlaneDistance(sphere, plane, point, out float*)`.
-const PLANE_DISTANCE: u32 = 0x0033_0360;
-/// `VU0_TriangleIntersect(a, b, c, point)`, with a `f12` tolerance.
-const TRIANGLE_INTERSECT: u32 = 0x0032_b6a8;
-/// `CollSphere_HitsTriangleEdges(sphere, a, b, c)`.
-const HITS_TRIANGLE_EDGES: u32 = 0x0033_0250;
 /// `SphereTree_CollideSphereNode(other, centre quad, other + 0x80, 0, t0 = 0, t1, t2; f12 = radius)`.
 const COLLIDE_SPHERE_NODE: u32 = 0x0032_cdb0;
 /// `SphereTree_CollideTreeNode`: the recursion.
 const COLLIDE_TREE_NODE: u32 = 0x0032_cbf8;
-/// `SphereTree_SortChildOrder(tree, direction quad)`.
-const SORT_CHILD_ORDER: u32 = 0x0032_db40;
-/// `ShellSortDesc_KeyVal(count, keys, values)`.
-const SHELL_SORT_DESC: u32 = 0x0032_da40;
-/// `SphereTree_AllocBuf(info)`: the unpacked bit tree of a compressed tree.
-const ALLOC_BUF: u32 = 0x0032_df28;
 /// `SphereTree_CheckPlaneCollision(tree, plane, tree + 0x80, 0, t0 = 0, t1 = push, t2 = contact)`.
 const CHECK_PLANE_COLLISION: u32 = 0x0032_d208;
 
@@ -215,7 +203,8 @@ pub fn coll_sphere_collide_triangle_2sided(
 ) -> R<bool> {
     let mut dir = rdq(c, plane);
     lend(c, 0x10, |c, slot| {
-        if gcall(c, PLANE_DISTANCE, [this, plane, p0, slot])? == 0 {
+        if crate::riderspheretree_4::call_coll_sphere_plane_distance(c, this, plane, p0, slot)? == 0
+        {
             return Ok(false);
         }
         let mut dist = rdf(c, slot);
@@ -227,8 +216,9 @@ pub fn coll_sphere_collide_triangle_2sided(
         let center = rdq(c, this.wrapping_add(WS_CENTER));
         wrq(c, out_pos, vsub(center, offset));
         c.f[12] = lit(c, LIT_TOLERANCE).0;
-        let hit = gcall(c, TRIANGLE_INTERSECT, [p0, p1, p2, out_pos])? != 0
-            || gcall(c, HITS_TRIANGLE_EDGES, [this, p0, p1, p2])? != 0;
+        let hit = crate::riderspheretree::call_vu0_triangle_intersect(c, p0, p1, p2, out_pos)? != 0
+            || crate::riderspheretree_4::call_coll_sphere_hits_triangle_edges(c, this, p0, p1, p2)?
+                != 0;
         if !hit {
             return Ok(false);
         }
@@ -362,7 +352,7 @@ pub fn sphere_tree_sort_child_order(c: &mut Cpu, this: u32, dir: u32) -> R<()> {
         for (i, key) in keys.into_iter().enumerate() {
             wr32(c, buf.wrapping_add(4 * i as u32), key);
         }
-        gcall(c, SHELL_SORT_DESC, [8, buf, order])?;
+        crate::riderspheretree_3::call_shell_sort_desc_key_val(c, 8, buf, order)?;
         Ok(())
     })
 }
@@ -380,7 +370,7 @@ pub fn sphere_tree_collide_plane(
 ) -> R<bool> {
     let info = rd32(c, this.wrapping_add(ST_TREE_INFO));
     if rd32(c, info.wrapping_add(TI_IS_COMPRESSED)) != 0 {
-        let bits = gcall(c, ALLOC_BUF, [info])?;
+        let bits = crate::riderspheretree_9::call_sphere_tree_cache_get_masks(c, info)?;
         let info = rd32(c, this.wrapping_add(ST_TREE_INFO));
         wr32(c, info.wrapping_add(TI_BIT_TREE), bits);
     }
@@ -388,7 +378,7 @@ pub fn sphere_tree_collide_plane(
     normal[3] = VuF32::ZERO;
     lend(c, 0x10, |c, buf| -> R<()> {
         wrq(c, buf, normal);
-        gcall(c, SORT_CHILD_ORDER, [this, buf])?;
+        call_sphere_tree_sort_child_order(c, this, buf)?;
         Ok(())
     })?;
     wr32(c, this.wrapping_add(ST_WORST_CASE), 0);
@@ -522,6 +512,119 @@ fn a_coll_segment_collide_sphere_tree(c: &mut Cpu) {
     ret(c);
 }
 
+/// SphereTree_SortChildOrder called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_sphere_tree_sort_child_order(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0032db40;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_sphere_tree_sort_child_order)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = sphere_tree_sort_child_order(c, x0, x1);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// Vec3_NegDot called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_vec3_neg_dot(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003300f8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_vec3_neg_dot)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = vec3_neg_dot(c, x0, x1);
+        set_fret(c, v);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ClosestPointOnSegment called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_closest_point_on_segment(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00330128;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_closest_point_on_segment)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            ssx3_ee_rt::cpu::sx(x0),
+            x1 as u64,
+            x2 as u64,
+            x3 as u64,
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = closest_point_on_segment(c, ssx3_ee_rt::cpu::sx(x0), x1, x2, x3);
+        set_reg(c, V0, v);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0032_ffa0,
@@ -562,7 +665,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, fall_back_from, hook};
     use crate::difftest::{DATA, Rng, elf_image, fill, put_vec};
 
     const SEEDS: u32 = 300;
@@ -691,7 +794,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     let f: fn(&mut Cpu) -> u32 = $ans;
                     let v = f(c);
@@ -702,7 +805,7 @@ mod tests {
             // Hook the fakes into the override slots (once per process) and open the gate for
             // this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -758,7 +861,7 @@ mod tests {
                 let key = c.bus.read32(keys + 4 * i);
                 c.bus.write32(at + 0x10 + 4 * i, key);
             }
-            fall_back(c, prev_cell(fake_shell_sort));
+            fall_back_from(c, fake_shell_sort);
             c.g[V0][0] as u32
         };
     }

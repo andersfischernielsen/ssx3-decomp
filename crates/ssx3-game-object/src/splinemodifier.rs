@@ -38,7 +38,7 @@
 //! function is held out of `TYPED`.
 
 use crate::abi::{arg, arg64, farg};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall, gvcall};
+use crate::call::{JOB_RA, Unwound, call_ptr, gvcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -68,7 +68,6 @@ const BUILTIN_DELETE: u32 = 0x0031_7e50;
 const WORLD_GET_SECONDS_PER_TICK: u32 = 0x002d_1c70;
 const WORLD_GET_NASH: u32 = 0x002d_1be0;
 const SPATIAL_HASH_UPDATE: u32 = 0x0032_91e0;
-const MULTI_SPLINE_DEBUG_DRAW_PATH: u32 = 0x0034_5430;
 
 // --- Guest data, constants and field offsets. -------------------------------------------------
 
@@ -634,13 +633,10 @@ pub fn multi_spline_modifier_v11(c: &mut Cpu, this: u32) -> R<()> {
         }
     }
     if c.read_object(this, |m: &MultiSplineModifier| m.draw_path) != 0 {
-        gcall(
+        crate::debouncenode_2::call_multi_spline_modifier_debug_draw_path(
             c,
-            MULTI_SPLINE_DEBUG_DRAW_PATH,
-            [
-                this.wrapping_add(MULTI_CURSOR_AT),
-                this.wrapping_add(MS_COLOUR),
-            ],
+            this.wrapping_add(MULTI_CURSOR_AT),
+            this.wrapping_add(MS_COLOUR),
         )?;
     }
     Ok(())
@@ -858,7 +854,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -963,7 +959,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                     fakes::may_unwind($c);
@@ -974,9 +970,7 @@ mod tests {
                 $(
                     hook(
                         ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
-                        $name,
-                        prev_cell($name),
-                    );
+                        $name);
                 )*
                 c.bus.write32(GATE, MAGIC);
             }

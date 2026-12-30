@@ -29,7 +29,7 @@
 //! incidental `v0` of the void paths. Kernel services: none.
 
 use crate::abi::{arg, arg64, ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -42,7 +42,6 @@ type Mat4 = [V4; 4];
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const TEX_MAN_UNLOCK_VRAM: u32 = 0x0036_7b60;
 const BUILTIN_DELETE: u32 = 0x0031_7e50;
 const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
 const GRAPHICS_MAN_CTOR: u32 = 0x0039_5288;
@@ -310,7 +309,7 @@ pub fn boader_shadow_dtor(c: &mut Cpu, this: u64, flags: u64) -> R<()> {
         let gp = c.g[GP][0] as u32;
         let mgr = c.lw(gp.wrapping_add(GP_GRAPHICS_MAN)) as u32;
         let tex_man = c.lw(mgr.wrapping_add(GM_TEX_MAN));
-        let _ = gcall(c, TEX_MAN_UNLOCK_VRAM, [tex_man as u32, handle as u32])?;
+        let _ = crate::ps2graphicsman::call_tex_man_unlock_vram(c, tex_man as u32, handle as u32)?;
         let mgr = c.lw(gp.wrapping_add(GP_GRAPHICS_MAN)) as u32;
         let handle = c.lw(at.wrapping_add(SHADOW_TEXTURE));
         let vt = c.lw(mgr.wrapping_add(GM_VPTR)) as u32;
@@ -1094,6 +1093,145 @@ fn a_ps2_graphics_man_create_grid_mesh(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// BoaderShadow_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_boader_shadow_ctor(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003758f8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_boader_shadow_ctor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [ssx3_ee_rt::cpu::sx(x0), 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = boader_shadow_ctor(c, ssx3_ee_rt::cpu::sx(x0));
+        c.g[V0][0] = v;
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// BoaderShadow_dtor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_boader_shadow_dtor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00375918;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_boader_shadow_dtor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = boader_shadow_dtor(c, ssx3_ee_rt::cpu::sx(x0), ssx3_ee_rt::cpu::sx(x1));
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// BoaderShadow_AllocTexture called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_boader_shadow_alloc_texture(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00375990;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_boader_shadow_alloc_texture)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = boader_shadow_alloc_texture(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// BoaderShadow_Submit called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_boader_shadow_submit(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00375890;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_boader_shadow_submit)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = boader_shadow_submit(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0037_5890, a_boader_shadow_submit, "BoaderShadow_Submit"),
     (0x0037_58f8, a_boader_shadow_ctor, "BoaderShadow_ctor"),
@@ -1177,7 +1315,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, SP as TEST_SP, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, SP as SP_REG, T0, T1, T2, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1250,7 +1388,7 @@ mod tests {
 
     fn fake_add_light(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_add_light));
+            return fall_back(c);
         }
         c.bus.write64(LOG_T0, c.g[T0][0]);
         if c.bus.read32(CFG_ADD_UNWIND) != 0 {
@@ -1262,7 +1400,7 @@ mod tests {
 
     fn fake_ea_mem_alloc_named(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ea_mem_alloc_named));
+            return fall_back(c);
         }
         if c.bus.read32(CFG_ALLOC_UNWIND) != 0 {
             unwind(c);
@@ -1274,7 +1412,7 @@ mod tests {
 
     fn fake_graphics_man_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_graphics_man_ctor));
+            return fall_back(c);
         }
         if c.bus.read32(CFG_CTOR_UNWIND) != 0 {
             unwind(c);
@@ -1286,7 +1424,7 @@ mod tests {
 
     fn fake_tex_man_unlock_vram(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_tex_man_unlock_vram));
+            return fall_back(c);
         }
         if c.bus.read32(CFG_TEX_UNWIND) != 0 {
             unwind(c);
@@ -1297,7 +1435,7 @@ mod tests {
 
     fn fake_free_texture(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_free_texture));
+            return fall_back(c);
         }
         if c.bus.read32(CFG_FREE_UNWIND) != 0 {
             unwind(c);
@@ -1308,7 +1446,7 @@ mod tests {
 
     fn fake_builtin_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_builtin_delete));
+            return fall_back(c);
         }
         if c.bus.read32(CFG_DELETE_UNWIND) != 0 {
             unwind(c);
@@ -1319,7 +1457,7 @@ mod tests {
 
     fn fake_lock_texture(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_lock_texture));
+            return fall_back(c);
         }
         if c.bus.read32(CFG_LOCK_UNWIND) != 0 {
             unwind(c);
@@ -1331,7 +1469,7 @@ mod tests {
 
     fn fake_select_matching_display_mode(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_select_matching_display_mode));
+            return fall_back(c);
         }
         c.bus.write64(LOG_SMD, c.g[T0][0]);
         c.bus.write64(LOG_SMD + 8, c.g[T1][0]);
@@ -1346,7 +1484,7 @@ mod tests {
 
     fn fake_find_display_mode(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_find_display_mode));
+            return fall_back(c);
         }
         c.bus.write64(LOG_FIND, c.g[T0][0]);
         c.bus.write64(LOG_FIND + 8, c.g[T1][0]);
@@ -1361,7 +1499,7 @@ mod tests {
 
     fn fake_select_display_mode(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_select_display_mode));
+            return fall_back(c);
         }
         if c.bus.read32(CFG_SELECT_UNWIND) != 0 {
             unwind(c);
@@ -1373,7 +1511,7 @@ mod tests {
 
     fn fake_get_screen_height(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_screen_height));
+            return fall_back(c);
         }
         if c.bus.read32(CFG_HEIGHT_UNWIND) != 0 {
             unwind(c);
@@ -1385,7 +1523,7 @@ mod tests {
 
     fn fake_set_scissor_clamped(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_set_scissor_clamped));
+            return fall_back(c);
         }
         c.bus.write64(LOG_SSC, c.g[T0][0]);
         c.bus.write32(LOG_SSC + 8, c.f[12]);
@@ -1401,7 +1539,7 @@ mod tests {
 
     fn fake_defer_man_set_scissor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_defer_man_set_scissor));
+            return fall_back(c);
         }
         if c.bus.read32(CFG_DEFER_UNWIND) != 0 {
             unwind(c);
@@ -1412,7 +1550,7 @@ mod tests {
 
     fn fake_update_view_matrices(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_update_view_matrices));
+            return fall_back(c);
         }
         if c.bus.read32(CFG_UPD_UNWIND) != 0 {
             unwind(c);
@@ -1423,7 +1561,7 @@ mod tests {
 
     fn fake_copy_view_state(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_copy_view_state));
+            return fall_back(c);
         }
         if c.bus.read32(CFG_COPY_UNWIND) != 0 {
             unwind(c);
@@ -1434,7 +1572,7 @@ mod tests {
 
     fn fake_is_valid(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_is_valid));
+            return fall_back(c);
         }
         if c.bus.read32(CFG_VALID_UNWIND) != 0 {
             unwind(c);
@@ -1446,7 +1584,7 @@ mod tests {
 
     fn fake_grid_mesh_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_grid_mesh_ctor));
+            return fall_back(c);
         }
         c.bus.write64(LOG_GRID_CTOR, c.g[T0][0]);
         if c.bus.read32(CFG_GRID_CTOR_UNWIND) != 0 {
@@ -1459,7 +1597,7 @@ mod tests {
 
     fn fake_grid_mesh_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_grid_mesh_dtor));
+            return fall_back(c);
         }
         if c.bus.read32(CFG_DTOR_UNWIND) != 0 {
             unwind(c);
@@ -1471,80 +1609,24 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0037_d758, fake_add_light, prev_cell(fake_add_light));
-            hook(
-                0x0031_7d70,
-                fake_ea_mem_alloc_named,
-                prev_cell(fake_ea_mem_alloc_named),
-            );
-            hook(
-                0x0031_7e50,
-                fake_builtin_delete,
-                prev_cell(fake_builtin_delete),
-            );
-            hook(
-                0x0036_7b60,
-                fake_tex_man_unlock_vram,
-                prev_cell(fake_tex_man_unlock_vram),
-            );
-            hook(
-                0x0039_5288,
-                fake_graphics_man_ctor,
-                prev_cell(fake_graphics_man_ctor),
-            );
-            hook(0x0037_cb50, fake_free_texture, prev_cell(fake_free_texture));
-            hook(0x0037_d738, fake_lock_texture, prev_cell(fake_lock_texture));
-            hook(
-                0x0037_6468,
-                fake_select_matching_display_mode,
-                prev_cell(fake_select_matching_display_mode),
-            );
-            hook(
-                0x0037_62f8,
-                fake_find_display_mode,
-                prev_cell(fake_find_display_mode),
-            );
-            hook(
-                0x0037_64c0,
-                fake_select_display_mode,
-                prev_cell(fake_select_display_mode),
-            );
-            hook(
-                0x0039_5350,
-                fake_get_screen_height,
-                prev_cell(fake_get_screen_height),
-            );
-            hook(
-                0x0037_6938,
-                fake_set_scissor_clamped,
-                prev_cell(fake_set_scissor_clamped),
-            );
-            hook(
-                0x0036_4b88,
-                fake_defer_man_set_scissor,
-                prev_cell(fake_defer_man_set_scissor),
-            );
-            hook(
-                0x0037_d968,
-                fake_update_view_matrices,
-                prev_cell(fake_update_view_matrices),
-            );
-            hook(
-                0x0039_50c0,
-                fake_copy_view_state,
-                prev_cell(fake_copy_view_state),
-            );
-            hook(0x0039_6108, fake_is_valid, prev_cell(fake_is_valid));
-            hook(
-                0x0038_5138,
-                fake_grid_mesh_ctor,
-                prev_cell(fake_grid_mesh_ctor),
-            );
-            hook(
-                0x0038_5290,
-                fake_grid_mesh_dtor,
-                prev_cell(fake_grid_mesh_dtor),
-            );
+            hook(0x0037_d758, fake_add_light);
+            hook(0x0031_7d70, fake_ea_mem_alloc_named);
+            hook(0x0031_7e50, fake_builtin_delete);
+            hook(0x0036_7b60, fake_tex_man_unlock_vram);
+            hook(0x0039_5288, fake_graphics_man_ctor);
+            hook(0x0037_cb50, fake_free_texture);
+            hook(0x0037_d738, fake_lock_texture);
+            hook(0x0037_6468, fake_select_matching_display_mode);
+            hook(0x0037_62f8, fake_find_display_mode);
+            hook(0x0037_64c0, fake_select_display_mode);
+            hook(0x0039_5350, fake_get_screen_height);
+            hook(0x0037_6938, fake_set_scissor_clamped);
+            hook(0x0036_4b88, fake_defer_man_set_scissor);
+            hook(0x0037_d968, fake_update_view_matrices);
+            hook(0x0039_50c0, fake_copy_view_state);
+            hook(0x0039_6108, fake_is_valid);
+            hook(0x0038_5138, fake_grid_mesh_ctor);
+            hook(0x0038_5290, fake_grid_mesh_dtor);
         });
     }
 

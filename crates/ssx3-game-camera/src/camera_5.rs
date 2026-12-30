@@ -45,16 +45,6 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `ChaseCameraAlgorithm_dtor(this, flags)`, the base destructor the chase variants chain to.
-const CHASE_ALGORITHM_DTOR: u32 = 0x0016_2458;
-/// `ChaseCameraAlgorithm_ctor(this)`.
-const CHASE_ALGORITHM_CTOR: u32 = 0x0016_2318;
-/// `operator delete(p)`.
-const BUILTIN_DELETE: u32 = 0x0031_7e50;
-/// `CamController_SetAlgorithmEx(controller, algorithm, arg)`: switch to an algorithm.
-const SET_ALGORITHM: u32 = 0x0015_d050;
-/// `ChaseCameraAlgorithm_StaticInit(initialize, priority)`.
-const STATIC_INIT: u32 = 0x0016_73f8;
 /// `GameCamera_InitShakePresets()`.
 const INIT_SHAKE_PRESETS: u32 = 0x0015_e2a8;
 /// `ChaseCameraAlgorithm_GatherRiderState(this, info, eight tuning floats in f12..f19)`.
@@ -65,9 +55,6 @@ const MATH_SIN: u32 = 0x0031_bf60;
 /// `cCSICubicSpline_ctor(spline)`, `_Init(spline, 4)`, `_AddPoint(spline)` (`f12` time, `f13`
 /// value), `_Evaluate(spline)` (`f12` in, `f0` out).
 const SPLINE_CTOR: u32 = 0x0031_d5e8;
-const SPLINE_INIT: u32 = 0x0031_d700;
-const SPLINE_ADD_POINT: u32 = 0x0031_d7e0;
-const SPLINE_EVALUATE: u32 = 0x0031_dee0;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -231,8 +218,7 @@ fn rig_quad(c: &mut Cpu, rig: u32, vt_off: u32) -> R<V4> {
 
 /// `cCSICubicSpline_Evaluate(spline, t)`.
 fn spline_eval(c: &mut Cpu, spline: u32, t: FpuF32) -> R<FpuF32> {
-    c.f[12] = t.0;
-    gcall(c, SPLINE_EVALUATE, [spline])?;
+    ssx3_game_bx::cubicspline::call_c_csi_cubic_spline_evaluate(c, spline, t.0)?;
     Ok(FpuF32(c.f[0]))
 }
 
@@ -250,7 +236,7 @@ fn spline_point(c: &mut Cpu, this: u32, t: FpuF32) -> R<V4> {
 /// with the same flags) after storing its own vtable at `this + 0x10`.
 fn chained_chase_dtor(c: &mut Cpu, this: u32, flags: u32, vtable: u32) -> R<()> {
     wr32(c, this + CA_VTABLE, vtable);
-    gcall(c, CHASE_ALGORITHM_DTOR, [this, flags])?;
+    crate::camera::call_chase_camera_algorithm_dtor(c, this, flags)?;
     Ok(())
 }
 
@@ -294,7 +280,7 @@ pub fn mid_left_chase_camera_algorithm_dtor(c: &mut Cpu, this: u32, flags: u32) 
 fn deleting_dtor(c: &mut Cpu, this: u32, flags: u32, vtable: u32, field: u32) -> R<()> {
     wr32(c, this + field, vtable);
     if flags & 1 != 0 {
-        gcall(c, BUILTIN_DELETE, [this, 1])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -336,7 +322,9 @@ pub fn camera_base_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
 /// algorithm stored at `+0x24`, immediately.
 pub fn chase_cam_controller_restore_default_algorithm(c: &mut Cpu, this: u32) -> R<()> {
     let algorithm = rd32(c, this + CC_DEFAULT);
-    gcall(c, SET_ALGORITHM, [this, algorithm, 0])?;
+    crate::cameracontroller::call_chase_cam_controller_set_algorithm_immediate(
+        c, this, algorithm, 0,
+    )?;
     Ok(())
 }
 
@@ -352,7 +340,9 @@ pub fn chase_cam_controller_end_script_camera(c: &mut Cpu, this: u32) -> R<()> {
         ALGORITHM_FIXED
     };
     let argument = rd32(c, this + CC_ARGUMENT);
-    gcall(c, SET_ALGORITHM, [this, algorithm, argument])?;
+    crate::cameracontroller::call_chase_cam_controller_set_algorithm_immediate(
+        c, this, algorithm, argument,
+    )?;
     Ok(())
 }
 
@@ -421,7 +411,7 @@ pub fn chase_camera_algorithm_static_init(c: &mut Cpu, initialize: u32, priority
 /// `void ChaseCameraAlgorithm_GlobalCtors(void)` (0x168298): the one-time static set-up with
 /// `initialize = 1`, `priority = 0xffff`.
 pub fn chase_camera_algorithm_global_ctors(c: &mut Cpu) -> R<()> {
-    gcall(c, STATIC_INIT, [1, 0xffff])?;
+    call_chase_camera_algorithm_static_init(c, 1, 0xffff)?;
     Ok(())
 }
 
@@ -800,6 +790,9 @@ pub fn matrix_chase_camera_update(c: &mut Cpu, this: u32) -> R<()> {
 
 // --- The spline camera. ------------------------------------------------------------------------
 
+/// The spline camera's four control points (guest addresses of `Vec3`s).
+pub type SplinePoints = [u32; 4];
+
 /// `SplineCameraAlgorithm* SplineCameraAlgorithm_ctor(this, p1, p2, p3, p4, duration, lead,
 /// height, fov)` (0x161060): the spline chase camera's constructor. It builds the chase base,
 /// sets the vtable `0x45b968` and the three cubic splines (x, y, z at `+0x390`, `+0x39c`,
@@ -811,14 +804,14 @@ pub fn matrix_chase_camera_update(c: &mut Cpu, this: u32) -> R<()> {
 pub fn spline_camera_ctor(
     c: &mut Cpu,
     this: u32,
-    points: [u32; 4],
+    points: SplinePoints,
     duration: FpuF32,
     lead: FpuF32,
     height: FpuF32,
     fov: FpuF32,
 ) -> R<u32> {
     let splines = [this + SC_SPLINE_X, this + SC_SPLINE_Y, this + SC_SPLINE_Z];
-    gcall(c, CHASE_ALGORITHM_CTOR, [this])?;
+    crate::cameratriggerfactory::call_chase_camera_algorithm_ctor(c, this)?;
     wr32(c, this + CA_VTABLE, VTABLE_BASE - 0x4698);
     for spline in splines {
         gcall(c, SPLINE_CTOR, [spline])?;
@@ -830,7 +823,7 @@ pub fn spline_camera_ctor(
         a.algorithm_type = 0x4b;
     });
     for spline in splines {
-        gcall(c, SPLINE_INIT, [spline, 4])?;
+        ssx3_game_bx::cubicspline_3::call_c_csi_cubic_spline_init(c, spline, 4)?;
     }
 
     // The control points: one spline per axis, one point per corner at its time.
@@ -839,9 +832,8 @@ pub fn spline_camera_ctor(
     let times = [FpuF32::ZERO, duration * first, duration * second, duration];
     for (axis, spline) in splines.into_iter().enumerate() {
         for (point, time) in points.into_iter().zip(times) {
-            c.f[12] = time.0;
-            c.f[13] = rd32(c, point + 4 * axis as u32);
-            gcall(c, SPLINE_ADD_POINT, [spline])?;
+            let value = rd32(c, point + 4 * axis as u32);
+            ssx3_game_bx::cubicspline::call_c_csi_cubic_spline_add_point(c, spline, time.0, value)?;
         }
     }
     wrf(c, this + SC_END, duration);
@@ -1017,6 +1009,39 @@ fn a_spline_camera_ctor(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// ChaseCameraAlgorithm_StaticInit called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_chase_camera_algorithm_static_init(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x001673f8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_chase_camera_algorithm_static_init)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = chase_camera_algorithm_static_init(c, x0, x1);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0016_07a0,
@@ -1107,7 +1132,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1218,7 +1243,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
@@ -1227,7 +1252,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

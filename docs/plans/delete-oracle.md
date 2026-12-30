@@ -19,9 +19,10 @@ changes them, and it changes nothing else.
 - **Code that re-hooks slots at run time.** About 44 production sites: plugins
   (`hookable.txt`), `career_guard`, `event_boot`, `capture`, `native_files`, `debug`,
   `pluginmenu`, the engine's LensFX hook, `shadow.rs` (`SSX3_SHADOW`, needs the oracle).
-- **Tests.** 4,863 `fakes::hook` calls on raw slots, about 19,600 slot names and 32,300
-  `f_X__generated` names (old sides), 6,049 gated-fake macro lines, 3,202 `fall_back`,
-  7,799 `prev_cell`.
+- **Tests.** Before stage 2: 4,863 `fakes::hook` calls on raw slots, about 19,600 slot names
+  and 32,300 `f_X__generated` names (old sides), 6,049 gated-fake macro lines, 3,202
+  `fall_back`, 7,799 `prev_cell`. Since stage 4b fakes intercept beside the slots and carry no
+  cells.
 - **Digests.** Calls are recorded at the dispatcher. `Digest::call` hashes a0-a3, f12/f13 and the
   extra lanes (t0-t3, f14/f15), which are not cleared in boundary mode. RAM digests hash guest
   RAM; register checks hash the register file. Stages 1 to 3 keep the recording point where
@@ -61,6 +62,60 @@ changes them, and it changes nothing else.
    map. (c) Constant-target calls become direct typed calls (scripted; writers where the
    arguments cannot be decoded). Fakes become interceptions, so `fall_back` and `prev_cell`
    go. A call into a crate that is not a dependency keeps address dispatch.
+   - (a) **Done.** `tools/signatures.py` writes `difftest/signatures.tsv` (12,362 ports whose
+     adapter, written out or built by a `macro_rules` call (`tools/rust_macros.py` expands
+     them), reads its arguments only through `arg`/`arg64`/`farg`, and whose typed function
+     reads no argument register itself (writing one, for a register-level callee, is no read); the
+     others keep every lane). A digest takes a call by
+     its declared lanes at their width (`w` 32 bits, `d` 64); the per-call result is left out,
+     the callee's own outcome covers it. The first re-key was one replay that checked the old
+     digest and wrote the new one beside it: every test matched, about 9,300 of 14,000 tests
+     changed. A later signature change is re-keyed the same way (`SSX3_VECTORS_REKEY`,
+     `vectors.py rekey`, `docs/porting/oracle-vectors.md`): the macro-built adapters added 3,216
+     signatures and changed 2,248 tests; counting argument-register writes as no reads added 601
+     and changed 1,964; signing every argument an adapter reads, the helpers it calls included,
+     changed 1,092. A float register a site hands whole to a direct call (`c.f[12]`) is the
+     register passed on as it is, as through `gcall`, and no read (12,788 signatures). An adapter that hands a0..a3 on unwritten to a
+     register-level call (`call_ptr`) has those lanes as `p`: digested whole, never a
+     parameter of the direct call, which may drop only a 0 there.
+   - (b, c) **Done for the calls a script can convert.** `tools/direct_calls.py` writes
+     `call_<name>` beside the adapter of each callee with a signature (3,041 wrappers; float
+     lanes are parameters, folded from the `c.f[12..15] = value;` lines above a site): the
+     adapter's body on the arguments, run as `gcall` runs it, recorded through `ports::Direct`
+     with the declared lanes. It still writes the argument registers `gcall` wrote, for
+     register-level code below the callee. When the slot holds anything but that adapter (a
+     fake, a plugin, the other copy of the crate in its own test binary), or the function table
+     is a fixture's own (`funcs::PortSlot::rehooked`), the call goes through the slot.
+     `SSX3_DIRECT=0` (or a list of hex addresses) turns direct calls off, to compare or bisect.
+     A site drops the arguments its callee does not declare when they are 0 or have no effect.
+     Constant-target `gcall` sites outside the wrappers: 4,030 before the last two rounds,
+     1,621 now. A site under a `// Stays on `gcall`: reason` line is left alone.
+     - The audit modules (`ssx3-game/src/game/native_audit_*`) moved to the crates that own
+       their functions, and the C library helpers to a new `ssx3-game-libc`, so their callers
+       can depend on them.
+     - 121 dependency edges between area crates were added where they make no cycle and lengthen
+       the critical path of the build by at most 0.5 s (40.8 s to 41.1 s for `ssx3-game-base`
+       and the area crates).
+     - Fakes are interceptions (4b): `ports::intercept` keeps a stack of fakes per function
+       beside its slot, which the slot's entry runs before the port and a direct call notices
+       (`PortSlot::rehooked`). `fakes::hook(addr, fake)` and `fakes::fall_back(c)` take no
+       cells: a fake hands the call to the one below it or to the port, by the address being
+       intercepted. 49 places that ran what is below another fake use
+       `fakes::fall_back_from(c, fake)`. `prev_cell` and the `PREV_*` statics are gone; tests no
+       longer write slots.
+     - The last round was re-keyed in two steps (signatures with the call sites unchanged, then
+       the conversions against that table; `docs/porting/oracle-vectors.md`). 111 sites
+       stay on `gcall` (marked) because a test fake or a fixture's stand-in target writes the argument
+       they would drop into guest RAM: the recorded outcome would change with nothing in the
+       game changed, and there is no oracle to record it again.
+     - Left (#412): 759 calls into a crate that is not a dependency (cycles: `sys` to `misc`
+       and `seg`, `util` to `fe`, `ai` to `misc`, `animation` to `ai`, ...), 712 into callees
+       with no signature (they read argument registers themselves: variadics, floats past f15,
+       forwarding fixtures), the 111 held sites, 107 that pass a `t` lane the signature leaves
+       out and 22 that pass a nonzero value in a `p` lane.
+     - The four `cLunoTable` functions that `direct_calls.py` kept on `gcall` (a typed view's
+       refcount differed in `lunovm::tests::vm_execute_boundary`) call directly now: the
+       difference no longer shows, in the tests or the game runs.
 5. **Indirect calls.** Guest function pointers stay in RAM until #403, so a static
    address-to-function table stays (about 1,300 sites), with an erased typed ABI in place of
    registers; an unwind becomes an error value.

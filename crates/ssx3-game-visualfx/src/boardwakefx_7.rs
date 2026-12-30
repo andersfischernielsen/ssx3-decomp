@@ -564,7 +564,7 @@ mod tests {
     const BOOST_FIRST: u32 = 0x39c;
     const BOOST_COUNT: u32 = 0x3a0;
     const BOOST_POINTS: u32 = 0x3ac;
-    use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, FAKE, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, adopt_stale};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -611,7 +611,7 @@ mod tests {
 
     fn fake_begin(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_begin));
+            return fall_back(c);
         }
         let cfg = c.bus.read32(CFG_BEGIN);
         if cfg & 2 != 0 {
@@ -630,7 +630,7 @@ mod tests {
 
     fn fake_end(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_end));
+            return fall_back(c);
         }
         c.bus.write32(JOURNAL + 0x2010, c.g[A0][0] as u32);
         if c.bus.read32(CFG_END) & 1 != 0 {
@@ -644,8 +644,8 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0037_a260, fake_begin, prev_cell(fake_begin));
-            hook(0x0037_a430, fake_end, prev_cell(fake_end));
+            hook(0x0037_a260, fake_begin);
+            hook(0x0037_a430, fake_end);
         });
         put32(c, GATE, MAGIC);
     }

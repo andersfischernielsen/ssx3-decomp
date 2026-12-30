@@ -103,8 +103,6 @@ const SUN_GREEN: u32 = 0x002e_e148;
 const SUN_BLUE: u32 = 0x002e_e190;
 const SUN_INTENSITY: u32 = 0x002e_e1d8;
 const SUN_SIZE: u32 = 0x002e_e2b0;
-const SUN_TEXTURE: u32 = 0x002e_e220;
-const DRAW_FLARE_SET: u32 = 0x002f_4690;
 
 /// Renderer fields (`*(gp + 0x2a90)`).
 const RENDERER_GP: u32 = 0x2a90;
@@ -157,7 +155,7 @@ pub fn lens_fx_draw_sun(c: &mut Cpu, fx: u32, vp: u32, second_view: u64) -> R<()
         let alpha = FpuF32::ONE * combined;
 
         let size_got = sun_getter(c, SUN_SIZE, view)?;
-        let tex = gcall(c, SUN_TEXTURE, [view])?;
+        let tex = ssx3_game_visualfx::view_colours::call_sun_texture(c, view)?;
         let size = if size_got.eq_s(FpuF32::ONE) {
             FpuF32(SIZE_320)
         } else {
@@ -290,7 +288,7 @@ pub fn lens_fx_draw_sun(c: &mut Cpu, fx: u32, vp: u32, second_view: u64) -> R<()
             Ok(())
         })?;
 
-        gcall(c, DRAW_FLARE_SET, [fx, vp])?;
+        ssx3_game_visualfx::boardwakefx_11::call_lens_fx_draw_flare_set(c, fx)?;
 
         // Pop the state; PopMatrix (slot 0x100), PopView (slot 0xb0).
         let st = rd32(c, rend.wrapping_add(RENDER_STATE));
@@ -345,12 +343,7 @@ const TRACK_STOP_AT: u32 = 0x4c;
 const TRACK_HANDLE: u32 = 0x54;
 
 const PATH_SERVICE_QUEUES: u32 = 0x003d_1e80;
-const PATH_VOLUME_FADE: u32 = 0x003d_5a98;
-const PATH_AUX_FADE: u32 = 0x003d_5cc0;
-const PATH_FADE3: u32 = 0x003d_5ee8;
 const PATH_QUEUED_COUNT: u32 = 0x003d_4950;
-const PATH_TRACK_ADVANCE: u32 = 0x003d_3d20;
-const PATH_RELEASE_HOLD: u32 = 0x002a_e9f8;
 const PATH_IS_BUSY: u32 = 0x002a_ebd0;
 const PATH_GET_VOLUME: u32 = 0x002a_f428;
 
@@ -367,13 +360,13 @@ fn path_update_track(c: &mut Cpu, t: u32, idx: u32, streamed: bool, tick: u64, h
     let active = node >= 0 && active;
     if active {
         if (read_track(c, t, |k| k.level[1]) as i8) >= 0 {
-            gcall(c, PATH_VOLUME_FADE, [t])?;
+            ssx3_game_sound::bankmonitor_18::call_path_track_update_volume_fade(c, t)?;
         }
         if (read_track(c, t, |k| k.dry[1]) as i8) >= 0 {
-            gcall(c, PATH_AUX_FADE, [t])?;
+            ssx3_game_sound::bankmonitor_19::call_path_track_update_aux_send_fade(c, t, 0)?;
         }
         if (read_track(c, t, |k| k.send[1]) as i8) >= 0 {
-            gcall(c, PATH_FADE3, [t])?;
+            ssx3_game_sound::bankmonitor_19::call_path_track_update_fade3(c, t, 0)?;
         }
     }
     let track_streamed = read_track(c, t, |k| k.streamed) != 0;
@@ -392,7 +385,7 @@ fn path_update_track(c: &mut Cpu, t: u32, idx: u32, streamed: bool, tick: u64, h
             return Ok(());
         }
         let handle = read_track(c, t, |k| k.handle);
-        gcall(c, PATH_RELEASE_HOLD, [handle, 0])?;
+        ssx3_game_sound::bankmonitor::call_path_plat_clear_prebuffer(c, handle, 0)?;
         with_track(c, t, |k| k.stop_at = 0);
         return Ok(());
     }
@@ -419,7 +412,7 @@ fn path_update_track(c: &mut Cpu, t: u32, idx: u32, streamed: bool, tick: u64, h
             with_track(c, t, |k| k.level[2] = 0xff);
         }
     }
-    gcall(c, PATH_TRACK_ADVANCE, [idx])?;
+    ssx3_game_sound::bankmonitor_6::call_path_track_advance(c, idx)?;
     Ok(())
 }
 
@@ -512,9 +505,6 @@ pub fn d_intr(c: &mut Cpu) -> u32 {
 
 // --- StreamFile_GetChunk (0x003e12e0). ---------------------------------------------------------
 
-/// `EAMutex_Lock` / `EAMutex_Unlock`.
-const EA_MUTEX_LOCK: u32 = 0x003e_5700;
-const EA_MUTEX_UNLOCK: u32 = 0x003e_5760;
 /// Stream block: its mutex and the start of the chunk ring.
 const SF_MUTEX: u32 = 0x4;
 const SF_RING: u32 = 0x30;
@@ -552,10 +542,10 @@ pub fn stream_file_get_chunk(c: &mut Cpu, handle: u64) -> R<u32> {
     let chunk = rd32(c, channel.wrapping_add(CH_NEXT));
     let size = rd32(c, chunk.wrapping_add(CHUNK_TAG_SIZE)) & CHUNK_SIZE_MASK;
     wr32(c, chunk.wrapping_add(CHUNK_TAG_SIZE), size);
-    gcall(c, EA_MUTEX_LOCK, [stream.wrapping_add(SF_MUTEX)])?;
+    ssx3_game_sys::ea_mutex::call_lock(c, stream.wrapping_add(SF_MUTEX))?;
     let left = rd32(c, channel.wrapping_add(CH_QUEUED)).wrapping_sub(size);
     wr32(c, channel.wrapping_add(CH_QUEUED), left);
-    gcall(c, EA_MUTEX_UNLOCK, [stream.wrapping_add(SF_MUTEX)])?;
+    ssx3_game_sys::ea_mutex::call_unlock(c, stream.wrapping_add(SF_MUTEX))?;
     let mut at = chunk.wrapping_add(size);
     if (left as i32) > 0 {
         let tag = rd32(c, channel.wrapping_add(CH_TAG)) << 24;
@@ -657,8 +647,6 @@ const SPD_GP_LABEL_OFFSET: u32 = 0x5310;
 /// Callees still register-level.
 const BE_GET_INSTANCE: u32 = 0x0014_dc80;
 const BE_GET_INTERFACE: u32 = 0x0014_dd58;
-const FONT_DRAW_TEXT: u32 = 0x0039_1cb0;
-const FONT_DRAW_TEXT_CENTERED: u32 = 0x0039_2908;
 
 const HALF: FpuF32 = FpuF32(0x3f00_0000);
 
@@ -755,9 +743,7 @@ pub fn hud_draw_speedometer(c: &mut Cpu, hud: u32, elems: u32, rider: u32, x: u3
         align_y,
     )?;
     let text = hud_font(c, hud);
-    c.f[12] = label_pos[0].0;
-    c.f[13] = label_pos[1].0;
-    gcall(c, FONT_DRAW_TEXT, [text, label])?;
+    ssx3_game_render::text_draw::call_draw_text(c, text, label, label_pos[0].0, label_pos[1].0)?;
 
     // The number: sprintf("%d", (int)(speed + 0.5)), smaller from three digits.
     let number = (speed + HALF).to_i32();
@@ -790,9 +776,13 @@ pub fn hud_draw_speedometer(c: &mut Cpu, hud: u32, elems: u32, rider: u32, x: u3
         for (i, b) in digits.iter().chain(&[0u8]).enumerate() {
             c.sb(buf.wrapping_add(i as u32), *b as u64);
         }
-        c.f[12] = label_pos[0].0;
-        c.f[13] = label_pos[1].0;
-        gcall(c, FONT_DRAW_TEXT_CENTERED, [text, buf])
+        ssx3_game_render::text_draw::call_draw_text_centered(
+            c,
+            text,
+            buf,
+            label_pos[0].0,
+            label_pos[1].0,
+        )
     })?;
 
     // The font's scale goes back to its base scale.
@@ -816,6 +806,38 @@ fn a_hud_draw_speedometer(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// PATH_UpdateTracks called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_path_update_tracks(c: &mut Cpu) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003d4f10;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_path_update_tracks)
+    {
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        if let Ok(v) = path_update_tracks(c) {
+            c.g[V0][0] = v;
+            c.g[RA][0] = ra;
+            ret(c);
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x003e_12e0, a_stream_file_get_chunk, "StreamFile_GetChunk"),
     (0x002f_4a08, a_lens_fx_draw_sun, "LensFX_DrawSun"),
@@ -833,7 +855,7 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[];
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
 
     /// This module's gate word and magic (`target/gate/native/n32/gates.tsv` row `misc_3`).
@@ -854,7 +876,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
@@ -866,9 +888,7 @@ mod tests {
                     $(
                         hook(
                             ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
-                            $name,
-                            prev_cell($name),
-                        );
+                            $name);
                     )*
                 });
                 c.bus.write32(GATE, MAGIC);
@@ -1364,7 +1384,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(SPD_GATE) != SPD_MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
@@ -1376,9 +1396,7 @@ mod tests {
                     $(
                         hook(
                             ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
-                            $name,
-                            prev_cell($name),
-                        );
+                            $name);
                     )*
                 });
                 c.bus.write32(SPD_GATE, SPD_MAGIC);
@@ -1583,7 +1601,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(SF_GATE) != SF_MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
@@ -1595,9 +1613,7 @@ mod tests {
                     $(
                         hook(
                             ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
-                            $name,
-                            prev_cell($name),
-                        );
+                            $name);
                     )*
                 });
                 c.bus.write32(SF_GATE, SF_MAGIC);

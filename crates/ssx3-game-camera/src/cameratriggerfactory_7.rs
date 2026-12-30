@@ -35,8 +35,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `EA_MemAllocNamed(size, name, flags, 0)`.
-const MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
 /// `operator delete(p)`.
 const BUILTIN_DELETE: u32 = 0x0031_7e50;
 /// `Serialize_ReadU32` (a float word), `Serialize_ReadU32_2` (the type word) and
@@ -44,13 +42,6 @@ const BUILTIN_DELETE: u32 = 0x0031_7e50;
 const READ_U32: u32 = 0x002d_2510;
 const READ_U32_2: u32 = 0x002d_2558;
 const READ_VEC3: u32 = 0x002d_25a0;
-/// The bound-object and volume field readers.
-const READ_BOUND_ELLIPSE: u32 = 0x0017_1a20;
-const READ_BOUND_BOX: u32 = 0x0017_1b10;
-const READ_BOUND_LINE: u32 = 0x0017_1c00;
-const READ_BOUND_POINT: u32 = 0x0017_1d10;
-const READ_VOLUME_ELLIPSE: u32 = 0x0017_2fe0;
-const READ_VOLUME_BOX: u32 = 0x0017_30d0;
 /// `ChaseCameraAlgorithm_dtor(this, flags)`.
 const CHASE_CAMERA_ALGORITHM_DTOR: u32 = 0x0016_2458;
 
@@ -131,11 +122,7 @@ fn read_type_word(c: &mut Cpu, reader: u32) -> R<(u32, u32)> {
 /// `EA_MemAllocNamed(size, name, 0, 0)`, where the name is the image string at
 /// `TABLE_BASE - back`.
 fn alloc_block(c: &mut Cpu, size: u32, back: u32) -> R<u32> {
-    gcall(
-        c,
-        MEM_ALLOC_NAMED,
-        [size, TABLE_BASE.wrapping_sub(back), 0, 0],
-    )
+    ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, size, TABLE_BASE.wrapping_sub(back), 0, 0)
 }
 
 /// Copy the three default words at `DEFAULT_VECTOR` into `dst`.
@@ -196,14 +183,16 @@ pub fn camera_trigger_read_bound_obj(c: &mut Cpu, reader: u32, out: u32) -> R<u3
         TYPE_ELLIPSE => {
             let obj = alloc_block(c, 0x2c, ELLIPSE_BOUND_NAME_BACK)?;
             init_ct_object(c, obj, ELLIPSE_BOUND_VTABLE, TYPE_ELLIPSE);
-            let bytes = gcall(c, READ_BOUND_ELLIPSE, [reader, obj])?;
+            let bytes =
+                crate::cameratriggerfactory_15::call_camera_ellipse_bound_obj_read(c, reader, obj)?;
             wr32(c, out, obj);
             Ok(n.wrapping_add(bytes))
         }
         TYPE_BOX => {
             let obj = alloc_block(c, 0x2c, BOX_BOUND_NAME_BACK)?;
             init_ct_object(c, obj, BOX_BOUND_VTABLE, TYPE_BOX);
-            let bytes = gcall(c, READ_BOUND_BOX, [reader, obj])?;
+            let bytes =
+                crate::cameratriggerfactory_15::call_camera_box_bound_obj_read_2(c, reader, obj)?;
             wr32(c, out, obj);
             Ok(n.wrapping_add(bytes))
         }
@@ -212,14 +201,15 @@ pub fn camera_trigger_read_bound_obj(c: &mut Cpu, reader: u32, out: u32) -> R<u3
             init_ct_object(c, obj, LINE_BOUND_VTABLE, TYPE_LINE);
             copy_default_vector(c, obj.wrapping_add(CT_LINE_POINT_0));
             copy_default_vector(c, obj.wrapping_add(CT_LINE_POINT_1));
-            let bytes = gcall(c, READ_BOUND_LINE, [reader, obj])?;
+            let bytes =
+                crate::cameratriggerfactory_15::call_camera_line_bound_obj_read(c, reader, obj)?;
             wr32(c, out, obj);
             Ok(n.wrapping_add(bytes))
         }
         TYPE_POINT => {
             let obj = alloc_block(c, 0x2c, POINT_BOUND_NAME_BACK)?;
             init_ct_object(c, obj, POINT_BOUND_VTABLE, TYPE_POINT);
-            let bytes = gcall(c, READ_BOUND_POINT, [reader, obj])?;
+            let bytes = call_camera_trigger_read_point_bound_obj(c, reader, obj)?;
             wr32(c, out, obj);
             Ok(n.wrapping_add(bytes))
         }
@@ -236,14 +226,14 @@ pub fn camera_trigger_read_sphere_trigger(c: &mut Cpu, reader: u32, out: u32) ->
         TYPE_ELLIPSE => {
             let obj = alloc_block(c, 0x2c, ELLIPSE_VOLUME_NAME_BACK)?;
             init_ct_object(c, obj, ELLIPSE_VOLUME_VTABLE, TYPE_ELLIPSE);
-            let bytes = gcall(c, READ_VOLUME_ELLIPSE, [reader, obj])?;
+            let bytes = call_camera_trigger_read_sphere_trigger_data(c, reader, obj)?;
             wr32(c, out, obj);
             Ok(n.wrapping_add(bytes))
         }
         TYPE_BOX => {
             let obj = alloc_block(c, 0x2c, BOX_VOLUME_NAME_BACK)?;
             init_ct_object(c, obj, BOX_VOLUME_VTABLE, TYPE_BOX);
-            let bytes = gcall(c, READ_VOLUME_BOX, [reader, obj])?;
+            let bytes = call_camera_trigger_read_box_trigger_data_2(c, reader, obj)?;
             wr32(c, out, obj);
             Ok(n.wrapping_add(bytes))
         }
@@ -442,6 +432,138 @@ fn a_target_script_camera_algo_dtor(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// CameraTrigger_ReadPointBoundObj called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_camera_trigger_read_point_bound_obj(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00171d10;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_camera_trigger_read_point_bound_obj)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = camera_trigger_read_point_bound_obj(c, x0, x1);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// CameraTrigger_ReadSphereTriggerData called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_camera_trigger_read_sphere_trigger_data(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00172fe0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_camera_trigger_read_sphere_trigger_data)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = camera_trigger_read_sphere_trigger_data(c, x0, x1);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// CameraTrigger_ReadBoxTriggerData called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_camera_trigger_read_box_trigger_data_2(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x001730d0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_camera_trigger_read_box_trigger_data_2)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = camera_trigger_read_box_trigger_data_2(c, x0, x1);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// Default_3ChaseCameraAlgorithm_dtor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_default_3_chase_camera_algorithm_dtor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00176da8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_default_3_chase_camera_algorithm_dtor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = default_3_chase_camera_algorithm_dtor(c, x0, x1);
+        done_u64(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0017_1690,
@@ -513,7 +635,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, FAKE, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::sx;
 
@@ -547,7 +669,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
@@ -556,7 +678,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open this machine's
             /// gate.
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

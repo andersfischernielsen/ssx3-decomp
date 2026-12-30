@@ -272,7 +272,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -370,7 +370,7 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_delete));
+            return fall_back(c);
         }
         note(c, J_DELETE, &[c.g[A0][0], c.g[A1][0]]);
         c.g[V0][0] = c.bus.read64(CFG_RET);
@@ -398,7 +398,7 @@ mod tests {
 
     fn fake_input_float(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_input_float));
+            return fall_back(c);
         }
         let vals = input_args(c);
         note(c, J_FLOAT, &vals);
@@ -409,7 +409,7 @@ mod tests {
 
     fn fake_input_bool(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_input_bool));
+            return fall_back(c);
         }
         let vals = input_args(c);
         note(c, J_BOOL, &vals);
@@ -421,9 +421,9 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
-            hook(0x0032_1010, fake_input_float, prev_cell(fake_input_float));
-            hook(0x0032_1188, fake_input_bool, prev_cell(fake_input_bool));
+            hook(0x0031_7e50, fake_delete);
+            hook(0x0032_1010, fake_input_float);
+            hook(0x0032_1188, fake_input_bool);
         });
         c.bus.write32(GATE, MAGIC);
     }

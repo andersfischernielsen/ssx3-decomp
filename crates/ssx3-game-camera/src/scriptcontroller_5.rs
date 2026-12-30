@@ -48,9 +48,6 @@ const CAMERA_HEADER: u32 = 0x0027_c6a0;
 const CAMERA_TRACKS: u32 = 0x0027_c6f8;
 /// `cSSXScriptEngine_GetSubjectRider(engine, subject, context)`.
 const SCRIPT_ENGINE_RIDER: u32 = 0x0027_9f18;
-/// `CameraWobble_UpdateTarget(jitterer, focus)` and `CameraWobble_UpdateRoll(jitterer, roll)`.
-const CAMERA_WOBBLE_TARGET: u32 = 0x0016_0028;
-const CAMERA_WOBBLE_ROLL: u32 = 0x0016_0130;
 /// `Math_Atan(x in f12)` (result in `f0`).
 const MATH_ATAN: u32 = 0x0031_c228;
 
@@ -431,10 +428,9 @@ pub fn algorithmic_script_camera_algo_reset_for_rider(c: &mut Cpu, this: u32) ->
     let focus = rdf(c, this.wrapping_add(SELF_R68));
     wrq(c, this.wrapping_add(SELF_TARGET), target);
 
-    c.f[12] = focus.0;
-    gcall(c, CAMERA_WOBBLE_TARGET, [this.wrapping_add(SELF_JITTERER)])?;
+    crate::camera::call_camera_wobble_update_target(c, this.wrapping_add(SELF_JITTERER), focus.0)?;
     c.f[12] = rdf(c, this.wrapping_add(SELF_R6C)).0;
-    gcall(c, CAMERA_WOBBLE_ROLL, [this.wrapping_add(SELF_JITTERER)])?;
+    crate::camera::call_camera_wobble_update_roll(c, this.wrapping_add(SELF_JITTERER), c.f[12])?;
     Ok(())
 }
 
@@ -614,7 +610,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back($c, fakes::prev_cell($name));
+                        return fakes::fall_back($c);
                     }
                     $body
                 }
@@ -625,9 +621,7 @@ mod tests {
                 ONCE.call_once(|| {
                     $(fakes::hook(
                         ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
-                        $name,
-                        fakes::prev_cell($name),
-                    );)*
+                        $name);)*
                 });
                 c.bus.write32(GATE, MAGIC);
             }

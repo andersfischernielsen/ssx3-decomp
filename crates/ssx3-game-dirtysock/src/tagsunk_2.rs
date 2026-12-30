@@ -1111,6 +1111,119 @@ fn a_buddy_man_clear_messages(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// LobbyMan_QueryOwnStats called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_lobby_man_query_own_stats(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0025cfe0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_lobby_man_query_own_stats)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [ssx3_ee_rt::cpu::sx(x0), 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = lobby_man_query_own_stats(c, ssx3_ee_rt::cpu::sx(x0));
+        done_u64(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// LobbyMan_SendPrivateMessage called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_lobby_man_send_private_message(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0025fb80;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_lobby_man_send_private_message)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            ssx3_ee_rt::cpu::sx(x2),
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = lobby_man_send_private_message(
+            c,
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            ssx3_ee_rt::cpu::sx(x2),
+        );
+        done_u64(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// BuddyMan_Create called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_buddy_man_create(c: &mut Cpu) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00260f80;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_buddy_man_create)
+    {
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = buddy_man_create(c);
+        done_u64(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0025_cfe0,
@@ -1230,7 +1343,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, FAKE, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0, V1};
     use ssx3_ee_rt::cpu::sx;
@@ -1322,7 +1435,7 @@ mod tests {
         ($name:ident, $shard:ident, $gen:ident, $off:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let v = c.bus.read64(CFG.wrapping_add($off));
                 clobber(c, v);
@@ -1345,7 +1458,7 @@ mod tests {
 
     fn fake_lookup(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_lookup));
+            return fall_back(c);
         }
         let v = c.bus.read64(CFG + CFG_LOOKUP);
         if c.bus.read32(CFG + CFG_LOOKUP_MUTATE) != 0 {
@@ -1358,7 +1471,7 @@ mod tests {
 
     fn fake_ping(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ping));
+            return fall_back(c);
         }
         let t0 = c.g[T0][0];
         let t1 = c.g[T1][0];
@@ -1370,7 +1483,7 @@ mod tests {
 
     fn fake_send(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_send));
+            return fall_back(c);
         }
         let t0 = c.g[T0][0];
         c.sd(JOURNAL + J_SEND_T0, t0);
@@ -1380,7 +1493,7 @@ mod tests {
 
     fn fake_priv(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_priv));
+            return fall_back(c);
         }
         let v = c.bus.read64(CFG + CFG_PRIV_RET);
         if c.bus.read32(CFG + CFG_PRIV_MUTATE) != 0 {
@@ -1393,7 +1506,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_alloc));
+            return fall_back(c);
         }
         let n = c.bus.read32(CFG + CFG_ALLOC_CNT);
         c.bus.write32(CFG + CFG_ALLOC_CNT, n.wrapping_add(1));
@@ -1421,7 +1534,7 @@ mod tests {
 
     fn fake_clear_login(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_clear_login));
+            return fall_back(c);
         }
         let v = destroy_step(c);
         clobber(c, v);
@@ -1429,7 +1542,7 @@ mod tests {
 
     fn fake_clear_messages(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_clear_messages));
+            return fall_back(c);
         }
         let v = destroy_step(c);
         clobber(c, v);
@@ -1437,7 +1550,7 @@ mod tests {
 
     fn fake_disconnect(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_disconnect));
+            return fall_back(c);
         }
         let v = destroy_step(c);
         clobber(c, v);
@@ -1445,7 +1558,7 @@ mod tests {
 
     fn fake_buddy_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_buddy_dtor));
+            return fall_back(c);
         }
         let v = destroy_step(c);
         clobber(c, v);
@@ -1454,30 +1567,22 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x003e_e560, fake_get_at, prev_cell(fake_get_at));
-            hook(0x003e_e558, fake_visible, prev_cell(fake_visible));
-            hook(0x003e_8a70, fake_get_text, prev_cell(fake_get_text));
-            hook(0x003e_8b10, fake_send, prev_cell(fake_send));
-            hook(0x003e_8dc0, fake_ping, prev_cell(fake_ping));
-            hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
-            hook(0x0031_80b8, fake_reset_string, prev_cell(fake_reset_string));
-            hook(0x0025_a730, fake_lookup, prev_cell(fake_lookup));
-            hook(0x0025_d860, fake_move_to_room, prev_cell(fake_move_to_room));
-            hook(
-                0x0025_f150,
-                fake_get_room_name,
-                prev_cell(fake_get_room_name),
-            );
-            hook(0x0025_fb80, fake_priv, prev_cell(fake_priv));
-            hook(0x0025_fc70, fake_lock_chal, prev_cell(fake_lock_chal));
-            hook(0x0026_1058, fake_clear_login, prev_cell(fake_clear_login));
-            hook(
-                0x0026_1070,
-                fake_clear_messages,
-                prev_cell(fake_clear_messages),
-            );
-            hook(0x0026_1408, fake_disconnect, prev_cell(fake_disconnect));
-            hook(0x0026_89b8, fake_buddy_dtor, prev_cell(fake_buddy_dtor));
+            hook(0x003e_e560, fake_get_at);
+            hook(0x003e_e558, fake_visible);
+            hook(0x003e_8a70, fake_get_text);
+            hook(0x003e_8b10, fake_send);
+            hook(0x003e_8dc0, fake_ping);
+            hook(0x0031_7d70, fake_alloc);
+            hook(0x0031_80b8, fake_reset_string);
+            hook(0x0025_a730, fake_lookup);
+            hook(0x0025_d860, fake_move_to_room);
+            hook(0x0025_f150, fake_get_room_name);
+            hook(0x0025_fb80, fake_priv);
+            hook(0x0025_fc70, fake_lock_chal);
+            hook(0x0026_1058, fake_clear_login);
+            hook(0x0026_1070, fake_clear_messages);
+            hook(0x0026_1408, fake_disconnect);
+            hook(0x0026_89b8, fake_buddy_dtor);
         });
         c.bus.write32(GATE, MAGIC);
     }
@@ -2515,14 +2620,13 @@ mod tests {
                 ($name:ident, $shard:ident, $slot:ident, $original:ident, $target:expr) => {
                     fn $name(c: &mut Cpu) {
                         if c.bus.read32(REQUEST_GATE) != REQUEST_MAGIC {
-                            return fall_back(c, prev_cell($name));
+                            return fall_back(c);
                         }
                         reply(c, $target);
                     }
                     hook(
                         ssx3_game_base::ports::named(stringify!($shard::$slot)),
                         $name,
-                        prev_cell($name),
                     );
                 };
             }

@@ -16,7 +16,7 @@
 //! old bodies left stale.
 
 use crate::abi::arg;
-use crate::call::{Unwound, gcall, gvcall};
+use crate::call::{Unwound, gvcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -31,9 +31,6 @@ use ssx3_game_base::vbase::vbase;
 type R<T> = Result<T, Unwound>;
 
 const GP_BASE: u32 = 0x004a_30f0;
-
-/// `mEmitter_Render(emitter, 7)`.
-const EMITTER_RENDER: u32 = 0x0037_1688;
 
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
@@ -99,7 +96,7 @@ pub fn spray_render(c: &mut Cpu, this: u32) -> R<()> {
         let wake = emitters.wrapping_add(i * WAKE_SIZE);
         let (enabled, live) = read_dyn_emitter(c, wake, |e| (e.enabled, e.enabled_count));
         if enabled != 0 && live > 0 {
-            gcall(c, EMITTER_RENDER, [wake, 7])?;
+            ssx3_game_render::particle::call_m_emitter_render(c, wake, 7)?;
         }
     }
     Ok(())
@@ -179,7 +176,7 @@ fn init_sprite_statics(c: &mut Cpu) {
 pub fn board_spark_render(c: &mut Cpu, this: u32) -> R<()> {
     let emitter = read_board_spark_fx(c, this, |s| s.emitter);
     if read_dyn_emitter(c, emitter, |e| e.enabled_count) > 0 {
-        gcall(c, EMITTER_RENDER, [emitter, 7])?;
+        ssx3_game_render::particle::call_m_emitter_render(c, emitter, 7)?;
     }
     if read_board_spark_fx(c, this, |s| s.render_sparks) != 0 {
         let words = read_board_spark_fx(c, this, |s| state_words(&s.spark_draw_state));
@@ -253,7 +250,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::race::rider_handler::BoardSparkFx;
@@ -337,7 +334,7 @@ mod tests {
     /// `mEmitter_Render`: the real body runs while the gate is off; with it on the call answers 0.
     fn fake_emitter_render(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_emitter_render));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -345,11 +342,7 @@ mod tests {
 
     /// Hook the fake into its override slot (once per process) and open the gate for this machine.
     fn arm(c: &mut Cpu) {
-        hook(
-            0x0037_1688,
-            fake_emitter_render,
-            prev_cell(fake_emitter_render),
-        );
+        hook(0x0037_1688, fake_emitter_render);
         c.bus.write32(GATE, MAGIC);
     }
 

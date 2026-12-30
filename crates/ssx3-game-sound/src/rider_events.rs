@@ -1,15 +1,12 @@
-//! Native versions of the callees the n8 dropped-argument audit of the AI crate read
-//! (`docs/porting/ai-dropped-args.tsv`, callees 0x0014d000..0x002d0000): `BELibrary_GetInterface`,
-//! `SectionMan_FindLogicalSection`, `GameModule_GetSplashManager`, `Replay_OnRiderReset`, the
-//! `SSXAudioSystem` wipeout, collision, paint, release and trick-meter functions and the
-//! `BankMonitor` instance search and stop. Their old bodies were register-level (`audio.rs`,
-//! `audio_system.rs`, `dispatch.rs`, `world.rs`, `game/sound/*`, `replay_script.rs`).
+//! The rider events of `SSXAudioSystem`, native: `UpdateRiderWorldPaint` (0x2898a8),
+//! `RiderRelease` (0x289af8), `PlayWipeoutImpact` (0x296310), `StartWipeoutLoop` (0x296868),
+//! `StartWipeoutLoop2` (0x296e80), `PlayRiderCollisionSound` (0x298488) and
+//! `StopTrickMeterSound` (0x29b3c0).
 //!
 //! The audio system, its sound manager and the bank monitor stay in guest RAM where the
 //! register-level code still reads them, through named offsets (`M_*` for the manager's words and
-//! arrays); the rider's named fields go through the typed rider (`read_rider` / `with_rider`). `Replay_OnRiderLand` and
-//! `Replay_OnRiderCheckpoint` are native already (`ssx3-game-replay`), and
-//! `Replay_FindRiderIndex` too: they are not repeated here and are called by address.
+//! arrays); the rider's named fields go through the typed rider (`read_rider` / `with_rider`).
+//! `BankMonitor_StopHandle` is the native one of `bank_lookup`.
 //!
 //! Calls into code that is still register-level stay `gcall` / `gvcall` by address; the float
 //! arguments of those calls are set where the old body set them (`f12` at the view-range checks,
@@ -18,66 +15,38 @@
 //! Not reproduced on purpose: cycle charges, stack frames and saved registers, the registers the
 //! old bodies left behind (`v0` / `v1` after early returns, `s` registers, the VU0 registers,
 //! `ACC`, `Q`, `LO` / `HI`, `f0` / `f1` / `f20`), the stack copies of the VU quadwords, the
-//! unaligned 8-byte copies of the manager's template (six word copies), the lowered `sp` that
-//! `BELibrary_GetInterface`'s method sees, and the loops' `wc == 0` case (the old body checked
-//! the pointer after it had already read through it: unreachable).
+//! unaligned 8-byte copies of the manager's template (six word copies), and the loops' `wc == 0`
+//! case (the old body checked the pointer after it had already read through it: unreachable).
 
-use crate::abi::{arg, arg64, farg, ret, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall, gvcall};
+use crate::abi::{arg, arg64};
+use crate::bank_lookup::bank_monitor_stop_handle;
+use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
-    BANK_MANAGER, BANK_MONITOR, SsxAudio, audio_vbase, read_audio, read_audio_base, with_audio,
-    with_audio_base,
+    BANK_MANAGER, SsxAudio, audio_vbase, read_audio, read_audio_base, with_audio, with_audio_base,
 };
-use ssx3_game_base::race::{GameModule, read_rider, with_rider};
-use ssx3_game_base::replay::{read_replay, replay_state};
+use ssx3_game_base::race::{read_rider, with_rider};
 use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
 // Callees that stay register-level (called by address).
-const BE_GET_INSTANCE: u32 = 0x0014_dc80;
-const BE_GET_INTERFACE: u32 = 0x0014_dd58;
-const REPLAY_FIND_RIDER_INDEX: u32 = 0x0027_0730;
-const REPLAY_CANCEL_HIGHLIGHT: u32 = 0x0027_0de0;
-const REPLAY_CANCEL_INSTANT_REPLAY: u32 = 0x0027_0628;
-const GET_CHANNEL_GAIN_PTR: u32 = 0x0028_7968;
-const GET_RIDER_LISTENER_INDEX: u32 = 0x0028_8a20;
 const IS_REPLAY_PLAYING: u32 = 0x0028_8ae0;
 const FIND_VIEW_IN_RANGE: u32 = 0x0028_8b40;
 const IS_ANY_VIEW_IN_RANGE: u32 = 0x0028_8c08;
 const IS_SOUND_MODE_2: u32 = 0x0028_99e8;
-const APPLY_MUSIC_TRIGGER_PAINT: u32 = 0x0028_99f8;
-const APPLY_MIX_PAINT: u32 = 0x0028_9c98;
 const IS_GAME_MUSIC_ENABLED: u32 = 0x0028_d960;
-const HANDLE_MUSIC_TRIGGER: u32 = 0x0028_d988;
-const PLAY_PUSHED_SOUND: u32 = 0x0029_06b8;
-const EVAL_CURVE5: u32 = 0x0029_0b58;
-const EVAL_CURVE_TABLE: u32 = 0x0029_0c10;
-const KILL_RIDER_TIMERS: u32 = 0x0029_2ae8;
 const IS_TRACKED_SOUND_PLAYING: u32 = 0x0029_5028;
 const TRACK_SOUND: u32 = 0x0029_5628;
-const SET_RADIUS_VANISH: u32 = 0x002a_9988;
-const BANK_RESET: u32 = 0x002a_bb38;
-const BANK_POLL_FREE: u32 = 0x002a_bb80;
-const BANK_FADE_VOLUME: u32 = 0x002a_cb80;
-const AUDIO_RAND: u32 = 0x002a_df60;
-const MEMSET: u32 = 0x0041_6210;
 
 // Game globals.
 const GP_BASE: u32 = 0x004a_30f0;
-/// The index of the BELibrary instance (`gp - 0x1efc`) and the table of the instances.
-const BE_INDEX: u32 = GP_BASE - 0x1efc;
-const BE_TABLE: u32 = 0x0053_08a8;
 /// The replay check of the loops and the impact applies while this byte is 2.
 const REPLAY_MODE_BYTE: u32 = 0x0053_5c11;
-/// Fifty `{.., world section, ..}` records of 16 bytes (the id at `+4`).
-const SECTION_TABLE: u32 = 0x0044_2168;
-const SECTION_COUNT: u32 = 50;
 /// The ten words of the volume curve that `EvalCurve5` is given on the stack.
 const CURVE_TEMPLATE: u32 = 0x0048_2da0;
 /// The two method-pointer words each wipeout loop stores in the manager's record.
@@ -174,12 +143,6 @@ const LAYER_SAMPLE_SLOT: u32 = 2;
 /// A wipeout loop's controller (`wc`, `cRiderWipeoutControl`): its `_vb$6cRider` word at
 /// `+0x80` names the rider.
 const WC_RIDER: u32 = 0x80;
-/// A replay's `AutoReplay` and `InstantReplay` words (the fixture writes them raw).
-#[cfg(test)]
-const REPLAY_BUSY_A: u32 = 0x61c;
-#[cfg(test)]
-const REPLAY_BUSY_B: u32 = 0x620;
-/// The bank monitor's array of 64 instances of 0xc0 bytes (`bank_monitor_instance`).
 /// The guest offsets of the typed fields, for the fixtures that lay them out as guest bytes.
 #[cfg(test)]
 mod guest_offsets {
@@ -209,8 +172,6 @@ mod guest_offsets {
 }
 #[cfg(test)]
 use guest_offsets::*;
-const INSTANCE_SIZE: u32 = 0xc0;
-const INSTANCE_COUNT: u32 = 64;
 const SIGNED_MINUS_ONE: u32 = 0xffff_ffff;
 
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
@@ -275,120 +236,10 @@ fn dot4(a: Quad, b: Quad) -> VuF32 {
     VuF32::madd(acc, VuF32::ONE, p[3])
 }
 
-// --- BELibrary, sections, splash managers, replay, the audio system's small functions. ---------
-
-/// `void* BELibrary_GetInterface(BELibrary*, kind)` (0x14dd58): the method in slot 1 of the
-/// current library's table, called with the library (adjusted by the slot's `this` delta), the
-/// kind in the 64-bit `a1` and the library itself in `a2`; its answer is the answer of this.
-/// `a3` reaches the method as the caller left it, like the old body (the method has two
-/// parameters: the `a3` listed by the audit is stale).
-pub fn be_library_get_interface(c: &mut Cpu, kind: u64) -> R<()> {
-    let index = rd32(c, BE_INDEX);
-    let lib = rd32(c, BE_TABLE.wrapping_add(index.wrapping_mul(4)));
-    let table = rd32(c, lib.wrapping_add(4));
-    let delta = c.lh(table.wrapping_add(8)) as u32;
-    let method = rd32(c, table.wrapping_add(0xc));
-    c.g[A0][0] = sx(lib.wrapping_add(delta));
-    c.g[A1][0] = kind;
-    c.g[A2][0] = sx(lib);
-    call_ptr(c, method, JOB_RA)
-}
-
-/// `int SectionMan_FindLogicalSection(SectionMan*, world_section)` (0x22e0e0): the index of
-/// the record whose id is the 64-bit `world_section`, or 50 (`a0` is not read).
-pub fn section_man_find_logical_section(c: &mut Cpu, world_section: u64) -> u32 {
-    for i in 0..SECTION_COUNT {
-        let id = c.lw(SECTION_TABLE.wrapping_add(16 * i + 4));
-        if id == world_section {
-            return i;
-        }
-    }
-    SECTION_COUNT
-}
-
-/// `void* GameModule_GetSplashManager(GameModule*, int index)` (0x2306a8).
-pub fn game_module_get_splash_manager(c: &mut Cpu, this: u32, index: u32) -> u32 {
-    let slot =
-        c.read_object::<GameModule, _>(this, |g| g.splash_manager.get(index as usize).copied());
-    match slot {
-        Some(v) => v,
-        None => {
-            let pc = c.pc;
-            (c.hooks.fatal)(
-                c,
-                pc,
-                "GameModule_GetSplashManager: index past the two splash managers",
-            );
-            0
-        }
-    }
-}
-
-/// `void Replay_OnRiderReset(Replay*, rider)` (0x270970): unless a replay is busy, the highlight
-/// of the rider's index is cancelled and the instant replay with it. The audit's `a2` / `a3` are
-/// stale.
-pub fn replay_on_rider_reset(c: &mut Cpu, replay: u32, rider: u32) -> R<()> {
-    let busy = read_replay(c, replay, |r| r.auto_replay != 0 || r.instant_replay != 0);
-    if busy || replay_state(c, replay) != 0 {
-        return Ok(());
-    }
-    let index = gcall64(c, REPLAY_FIND_RIDER_INDEX, [rider])?;
-    if (index as i64) < 0 {
-        return Ok(());
-    }
-    gcall(c, REPLAY_CANCEL_HIGHLIGHT, [replay, index as u32])?;
-    gcall(c, REPLAY_CANCEL_INSTANT_REPLAY, [replay])?;
-    Ok(())
-}
-
 /// `void SSXAudioSystem_RiderRelease(SSXAudioSystem*, Rider*)` (0x289af8): stops the sounds that
 /// belong to the rider.
 pub fn ssx_audio_system_rider_release(c: &mut Cpu, this: u32, rider: u32) -> R<()> {
-    gcall(c, KILL_RIDER_TIMERS, [this, rider])?;
-    Ok(())
-}
-
-// --- BankMonitor. -------------------------------------------------------------------------------
-
-/// `BankInstance* BankMonitor_FindInstance(BankMonitor*, id, kind)` (0x2ad550): the first of the
-/// 64 instances that `BankInstance_PollFree` reports 0 for and whose kind and id words are the
-/// 64-bit `kind` and `id`; 0 if none. The audit's `a3` is stale.
-pub fn bank_monitor_find_instance(c: &mut Cpu, bm: u32, id: u64, kind: u64) -> R<u32> {
-    let mut off = 0u32;
-    for _ in 0..INSTANCE_COUNT {
-        let base = read_audio_base(c, bm, BANK_MONITOR, |a| a.bank_monitor_instance);
-        let polled = gcall64(c, BANK_POLL_FREE, [base.wrapping_add(off)])?;
-        if polled == 0 {
-            let base = read_audio_base(c, bm, BANK_MONITOR, |a| a.bank_monitor_instance);
-            let p = base.wrapping_add(off);
-            let (inst_kind, inst_handle) = c
-                .read_object::<ssx3_game_sound::sound_state::BankMonitorInstance, _>(p, |i| {
-                    (i.kind, i.handle)
-                });
-            if sx(inst_kind) == kind && sx(inst_handle) == id {
-                return Ok(p);
-            }
-        }
-        off = off.wrapping_add(INSTANCE_SIZE);
-    }
-    Ok(0)
-}
-
-/// `void BankMonitor_StopHandle(BankMonitor*, id, kind, float fade)` (0x2ad5f0): the found
-/// instance is reset (`fade == 0`) or faded out. `fade` is in `f12`, which the search calls see
-/// too and may change, so it is loaded again for the fade. The audit's `a3` is stale.
-pub fn bank_monitor_stop_handle(c: &mut Cpu, bm: u32, id: u64, kind: u64, fade: FpuF32) -> R<()> {
-    c.f[12] = fade.0;
-    let instance = bank_monitor_find_instance(c, bm, id, kind)?;
-    if instance == 0 {
-        return Ok(());
-    }
-    if fade.eq_s(FpuF32::ZERO) {
-        gcall(c, BANK_RESET, [instance])?;
-    } else {
-        c.f[12] = fade.0;
-        gcall(c, BANK_FADE_VOLUME, [instance, SIGNED_MINUS_ONE, 1])?;
-    }
+    crate::soundsys::call_ssx_audio_system_kill_rider_timers(c, this, rider)?;
     Ok(())
 }
 
@@ -459,7 +310,7 @@ fn store_pos(c: &mut Cpu, this: u32, pos: u32) {
 /// the call, the viewer side after).
 fn view_of(c: &mut Cpu, this: u32, who: u32) -> R<()> {
     let holder = holder_of(c, this);
-    let view = gcall(c, GET_RIDER_LISTENER_INDEX, [this, who])?;
+    let view = crate::ssxaudio_3::call_ssx_audio_system_get_rider_listener_index(c, this, who)?;
     let vs = vbase(c, holder);
     put_cur(c, vs, Level::Viewport, view);
     Ok(())
@@ -492,7 +343,9 @@ fn sfx_begin(c: &mut Cpu, this: u32, bank: u32, patch: u32, vol: u32) -> R<()> {
     put_cur(c, mgr, Level::VolControl, 0);
     // The callback record is cleared by the guest `memset`: lent to it.
     let record = callback_record(mgr, cur);
-    c.lend_at(&[record], |c| gcall(c, MEMSET, [record, 0, 8]))?;
+    c.lend_at(&[record], |c| {
+        ssx3_game_libc::mem::call_memset(c, record, 0, 8)
+    })?;
     for level in [Level::Ptr, Level::Viewport, Level::Vanish, Level::Radius] {
         put_cur(c, mgr, level, 0);
     }
@@ -543,7 +396,7 @@ fn sfx_begin(c: &mut Cpu, this: u32, bank: u32, patch: u32, vol: u32) -> R<()> {
     );
 
     let holder = holder_of(c, this);
-    let gain = gcall(c, GET_CHANNEL_GAIN_PTR, [this, 5, 0])?;
+    let gain = crate::audio_update::call_get_channel_gain_ptr(c, this, 5, 0)?;
     let vs = vbase(c, holder);
     put_cur(c, vs, Level::VolControl, gain);
     Ok(())
@@ -578,7 +431,7 @@ fn curve_volume(c: &mut Cpu, rider: u32) -> R<u32> {
             let w = rd32(c, CURVE_TEMPLATE + 4 * i);
             wr32(c, buf + 4 * i, w);
         }
-        gcall(c, EVAL_CURVE5, [buf])
+        crate::soundsys::call_audio_eval_curve5(c, buf, c.f[12])
     })?;
     Ok(FpuF32(c.f[0]).to_i32().clamp(0, 127) as u32)
 }
@@ -589,8 +442,8 @@ fn replay_flag(c: &mut Cpu, this: u32, rider: u32) -> R<bool> {
     if !has_listener(c, rider) {
         return Ok(false);
     }
-    let be = gcall(c, BE_GET_INSTANCE, [0u32; 0])?;
-    gcall(c, BE_GET_INTERFACE, [be, 0])?;
+    let _be = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+    ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
     if c.lb(REPLAY_MODE_BYTE) != 2 {
         return Ok(false);
     }
@@ -613,8 +466,8 @@ pub fn play_wipeout_impact(c: &mut Cpu, this: u32, rider: u32) -> R<()> {
         // `Audio_Rand` gets the sound system the viewer side's play options name
         // (`cSndPlayOpts::_vb$9cSoundSys`, the vbase word at `M_PARAMS`).
         let vs = viewer_side(c, this);
-        let sound_sys = vbase(c, vs.wrapping_add(M_PARAMS));
-        let rand = gcall(c, AUDIO_RAND, [sound_sys])? & 0x7fff;
+        let _sound_sys = vbase(c, vs.wrapping_add(M_PARAMS));
+        let rand = crate::bankmonitor::call_audio_rand(c)? & 0x7fff;
         (0, rand.wrapping_mul(3) / 0x7fff + 0x30)
     };
     let flag = replay_flag(c, this, rider)?;
@@ -626,7 +479,7 @@ pub fn play_wipeout_impact(c: &mut Cpu, this: u32, rider: u32) -> R<()> {
         let player = read_rider(c, rider, |r| r.view_index) as u32;
         put_viewer(c, this, Level::TwoPlayerSide, player);
     }
-    gcall(c, PLAY_PUSHED_SOUND, [this])?;
+    crate::soundsys_15::call_audio_play_pushed_sound(c, this)?;
     Ok(())
 }
 
@@ -697,7 +550,7 @@ fn start_wipeout_loop_with(c: &mut Cpu, this: u32, wc: u32, l: &Loop) -> R<()> {
         let player = read_rider(c, rider, |r| r.view_index) as u32;
         put_viewer(c, this, Level::TwoPlayerSide, player);
     }
-    let handle = gcall(c, PLAY_PUSHED_SOUND, [this])?;
+    let handle = crate::soundsys_15::call_audio_play_pushed_sound(c, this)?;
     let rider = vbase(c, wc.wrapping_add(WC_RIDER));
     with_rider(c, rider, |r| {
         if l.tumble {
@@ -750,18 +603,22 @@ pub fn play_rider_collision_sound(c: &mut Cpu, this: u32, a: u32, b: u32) -> R<(
     let sum = [0, 1, 2, 3].map(|i| qa[i] + qb[i]);
     let length = VuF32::sqrt(dot4(sum, sum));
     let rounded = FpuF32(length.0).to_i32();
-    c.f[12] = FpuF32::from_i32(rounded).0;
-    gcall(c, EVAL_CURVE_TABLE, [1])?;
+    crate::soundsys_14::call_audio_eval_curve_table(c, 1, FpuF32::from_i32(rounded).0)?;
     let vol = FpuF32(c.f[0]).to_i32() as u32;
     sfx_begin(c, this, 0, 0x36, vol)?;
 
     c.f[12] = VIEW_RANGE;
     c.f[13] = MINUS_ONE;
     let vs = viewer_side(c, this);
-    gcall(c, SET_RADIUS_VANISH, [vs.wrapping_add(M_PARAMS)])?;
+    crate::ps2soundman::call_snd_play_params_set_radius_vanish(
+        c,
+        vs.wrapping_add(M_PARAMS),
+        c.f[12],
+        c.f[13],
+    )?;
     view_of(c, this, a)?;
     store_pos(c, this, a.wrapping_add(RIDER_POS));
-    let handle = gcall(c, PLAY_PUSHED_SOUND, [this])?;
+    let handle = crate::soundsys_15::call_audio_play_pushed_sound(c, this)?;
     c.g[T0][0] = 0;
     c.g[T1][0] = 0;
     let vs = viewer_side(c, this);
@@ -799,16 +656,16 @@ pub fn update_rider_world_paint(c: &mut Cpu, sys: u32, rider: u32) -> R<()> {
         let scale = rd32(c, PAINT_SCALE_MUSIC);
         let layer = read_audio(c, sys, |a| a.music_trigger_query[player as usize]);
         let v = sample(c, layer, x, y, scale)?;
-        gcall(c, HANDLE_MUSIC_TRIGGER, [sys, rider, v])?;
+        crate::bankmanager_3::call_ssx_audio_system_handle_music_trigger(c, sys, rider, v)?;
         let layer = read_audio(c, sys, |a| a.mix_query[player as usize]);
         let v = sample(c, layer, x, y, scale)?;
-        gcall(c, APPLY_MIX_PAINT, [sys, rider, v])?;
+        crate::audio_update::call_apply_mix_paint(c, sys, rider, v)?;
     }
     if gcall64(c, IS_SOUND_MODE_2, [sys])? != 0 {
         let layer = read_audio(c, sys, |a| a.ambience_query[player as usize]);
         let scale = rd32(c, PAINT_SCALE_SOUND);
         let v = sample(c, layer, x, y, scale)?;
-        gcall(c, APPLY_MUSIC_TRIGGER_PAINT, [sys, rider, v])?;
+        crate::ssxaudio_7::call_ssx_audio_system_apply_music_trigger_paint(c, sys, rider, v)?;
     }
     Ok(())
 }
@@ -824,56 +681,9 @@ fn done(c: &mut Cpu, ra: u64, r: R<()>) {
     }
 }
 
-/// As [`done`], with an integer result.
-fn done_v(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn a_be_library_get_interface(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let kind = arg64(c, 1);
-    let r = be_library_get_interface(c, kind);
-    done(c, ra, r);
-}
-
-fn a_section_man_find_logical_section(c: &mut Cpu) {
-    let v = section_man_find_logical_section(c, arg64(c, 1));
-    set_ret(c, v);
-    ret(c);
-}
-
-fn a_game_module_get_splash_manager(c: &mut Cpu) {
-    let v = game_module_get_splash_manager(c, arg(c, 0), arg(c, 1));
-    set_ret(c, v);
-    ret(c);
-}
-
-fn a_replay_on_rider_reset(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = replay_on_rider_reset(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
-}
-
 fn a_ssx_audio_system_rider_release(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = ssx_audio_system_rider_release(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
-}
-
-fn a_bank_monitor_find_instance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bank_monitor_find_instance(c, arg(c, 0), arg64(c, 1), arg64(c, 2));
-    done_v(c, ra, r);
-}
-
-fn a_bank_monitor_stop_handle(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let fade = farg(c, 0);
-    let r = bank_monitor_stop_handle(c, arg(c, 0), arg64(c, 1), arg64(c, 2), fade);
     done(c, ra, r);
 }
 
@@ -914,23 +724,43 @@ fn a_play_rider_collision_sound(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// SSXAudioSystem_StopTrickMeterSound called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_stop_trick_meter_sound(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0029b3c0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_stop_trick_meter_sound)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, ssx3_ee_rt::cpu::sx(x1), 0, 0, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = stop_trick_meter_sound(c, x0, ssx3_ee_rt::cpu::sx(x1));
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
-    (
-        0x0014_dd58,
-        a_be_library_get_interface,
-        "BELibrary_GetInterface",
-    ),
-    (
-        0x0022_e0e0,
-        a_section_man_find_logical_section,
-        "SectionMan_FindLogicalSection",
-    ),
-    (
-        0x0023_06a8,
-        a_game_module_get_splash_manager,
-        "GameModule_GetSplashManager",
-    ),
-    (0x0027_0970, a_replay_on_rider_reset, "Replay_OnRiderReset"),
     (
         0x0028_98a8,
         a_update_rider_world_paint,
@@ -966,24 +796,13 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         a_stop_trick_meter_sound,
         "SSXAudioSystem_StopTrickMeterSound",
     ),
-    (
-        0x002a_d550,
-        a_bank_monitor_find_instance,
-        "BankMonitor_FindInstance",
-    ),
-    (
-        0x002a_d5f0,
-        a_bank_monitor_stop_handle,
-        "BankMonitor_StopHandle",
-    ),
 ];
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
-    use ssx3_game_base::replay::adopt_replay;
     use ssx3_game_base::vbase::adopt_vbases;
 
     const SEEDS: u32 = 200;
@@ -991,6 +810,9 @@ mod tests {
     const GATE: u32 = DATA + 0x7f0;
     const MAGIC: u32 = 0x4e38_4301;
     const SALT: u64 = 0x4e38_4301;
+
+    /// The size of a bank monitor instance (the `PollFree` fake's index).
+    const INSTANCE_SIZE: u32 = 0xc0;
 
     // Rider fields the fixtures write raw.
     const RIDER_STATE: u32 = 0x438;
@@ -1018,7 +840,6 @@ mod tests {
     const POLLS: u32 = W + 0x200;
     /// The answers of the fakes (one word each).
     const ANS: u32 = W + 0x400;
-    const RES: u32 = W + 0x600;
     const RIDER_A: u32 = W + 0x1000;
     const VT: u32 = W + 0x1a00;
     const RIDER_B: u32 = W + 0x2000;
@@ -1038,10 +859,6 @@ mod tests {
     const INST: u32 = W + 0x5000;
     const THIS: u32 = W + 0x8000;
     const VS: u32 = W + 0x9000;
-    const REPLAY: u32 = W + 0x9c00;
-    const BM: u32 = W + 0xa400;
-    const LIBS: u32 = W + 0xb000;
-    const LIB_VTS: u32 = W + 0xc000;
 
     // The cells of `ANS`.
     const A_BE_GET: u32 = 0;
@@ -1060,12 +877,11 @@ mod tests {
     const A_CURVE_TABLE: u32 = 13;
 
     /// The method-table targets (`FAKE + off`): the rider's quad (2), position (5) and computer
-    /// (9) methods, a layer's sampler and a library's interface method.
+    /// (9) methods and a layer's sampler.
     const T_QUAD: u32 = fakes::FAKE + 0x20;
     const T_POS: u32 = fakes::FAKE + 0x50;
     const T_COMPUTER: u32 = fakes::FAKE + 0x90;
     const T_SAMPLE: u32 = fakes::FAKE + 0xa0;
-    const T_LIBRARY: u32 = fakes::FAKE + 0xb0;
 
     /// The manager's array pointers: (offset, array index).
     const ARRAY_PTRS: [(u32, u32); 14] = [
@@ -1146,7 +962,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     let f: fn(&mut Cpu) -> u32 = $ans;
                     let v = f(c);
@@ -1157,7 +973,7 @@ mod tests {
             // Hook the fakes into the override slots (once per process) and open the gate for
             // this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -1231,16 +1047,6 @@ mod tests {
             0x002a_d550 | 0x002a_d5f0 => Map::Drop(0),
             _ => vmap(c, r),
         }
-    }
-
-    macro_rules! store_v0 {
-        ($name:ident, $f:expr) => {
-            fn $name(c: &mut Cpu) {
-                ($f)(c);
-                let v = c.g[V0][0] as u32;
-                c.bus.write32(RES, v);
-            }
-        };
     }
 
     /// A machine for the function at `entry`: scrambled registers, `pc` at the entry (the old
@@ -1432,122 +1238,6 @@ mod tests {
         put_vec(c, at, v);
     }
 
-    /// The method answers (kind 1 = BE library 1) of `BELibrary_GetInterface`: any of nine
-    /// libraries, the table's delta, a 64-bit `kind` with and without sign extension, the answer
-    /// of the library's method passed back as it is.
-    #[test]
-    fn be_library_get_interface_boundary() {
-        store_v0!(t, a_be_library_get_interface);
-        fakes::boundary_mapped(
-            t,
-            SEEDS,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, SALT ^ 0x14dd58, 0);
-                c.pc = 0x0014_dd58;
-                let index = r.next_u32() % 9;
-                put32(c, BE_INDEX, index);
-                for i in 0..9 {
-                    put32(c, BE_TABLE + 4 * i, LIBS + 0x100 * i);
-                    put32(c, LIBS + 0x100 * i + 4, LIB_VTS + 0x40 * i);
-                    let delta = (r.next_u32() % 16 * 4) as u16;
-                    c.bus.write16(LIB_VTS + 0x40 * i + 8, delta);
-                    put32(c, LIB_VTS + 0x40 * i + 0xc, T_LIBRARY);
-                }
-                let v = r.next_u32();
-                script(c, &[v]);
-                let be = pick(&mut r, &[0, 0x1234_5678, LIBS]);
-                let kind = pick(&mut r, &[0, 1, 5, 0x8000_0000]);
-                args(c, &[be, kind]);
-                if seed % 3 == 0 {
-                    c.g[A1][0] = 0x1_0000_0000 | kind as u64;
-                }
-            },
-            vmap,
-            &[],
-        );
-    }
-
-    /// Found at several indices, not found (50), and a 64-bit id that matches no sign-extended
-    /// table word.
-    #[test]
-    fn section_man_find_logical_section_boundary() {
-        store_v0!(t, a_section_man_find_logical_section);
-        fakes::boundary_mapped(
-            t,
-            SEEDS,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, SALT ^ 0x22e0e0, 0);
-                c.pc = 0x0022_e0e0;
-                for i in 0..50 {
-                    let id = r.next_u32() % 64;
-                    put32(c, SECTION_TABLE + 16 * i + 4, id);
-                }
-                let want = r.next_u32() % 64;
-                let id = match seed % 4 {
-                    0 => 0x1234,
-                    _ => want,
-                };
-                args(c, &[0, id]);
-                if seed % 7 == 0 {
-                    c.g[A1][0] = 0x1_0000_0000 | id as u64;
-                }
-            },
-            fakes::kernel_map,
-            &[],
-        );
-    }
-
-    /// Both indices of the table (the typed port halts past it: a state the game never reaches).
-    #[test]
-    fn game_module_get_splash_manager_boundary() {
-        store_v0!(t, a_game_module_get_splash_manager);
-        fakes::boundary_mapped(
-            t,
-            SEEDS,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, SALT ^ 0x2306a8, 0);
-                c.pc = 0x0023_06a8;
-                fill(c, &mut r, THIS, 0x40);
-                let index = pick(&mut r, &[0, 1]);
-                args(c, &[THIS, index]);
-            },
-            fakes::kernel_map,
-            &[],
-        );
-    }
-
-    /// The three busy words (each clear in three quarters of the seeds: all clear reaches the
-    /// calls), the rider index answers (negative, 0, 3, large): highlight and instant replay
-    /// only for a non-negative index.
-    #[test]
-    fn replay_on_rider_reset_boundary() {
-        fakes::boundary_mapped(
-            a_replay_on_rider_reset,
-            SEEDS,
-            &|c, seed| {
-                let mut r = start(c, seed, 0x0027_0970);
-                answers(c, &mut r);
-                fill(c, &mut r, REPLAY, 0x20);
-                let b = r.next_u32();
-                for (n, off) in [REPLAY_BUSY_A, REPLAY_BUSY_B, 0].into_iter().enumerate() {
-                    let v = if (b >> (2 * n)) & 3 == 0 {
-                        r.next_u32() | 1
-                    } else {
-                        0
-                    };
-                    put32(c, REPLAY + off, v);
-                }
-                let rider = pick(&mut r, &[1, 2, 0x1234_5678, 0xffff_fff0]);
-                if seed % 2 == 1 {
-                    adopt_replay(c, REPLAY);
-                }
-                args(c, &[REPLAY, rider]);
-            },
-            vmap,
-            &[],
-        );
-    }
-
     /// One call with both arguments passed on.
     #[test]
     fn ssx_audio_system_rider_release_boundary() {
@@ -1560,51 +1250,6 @@ mod tests {
                 args(c, &[this, rider]);
             },
             vmap,
-            &[],
-        );
-    }
-
-    /// 64 instances with kinds and ids from small sets: a match at some index, none (0), a
-    /// poll answer that rejects an instance, a 64-bit id without sign extension.
-    #[test]
-    fn bank_monitor_find_instance_boundary() {
-        store_v0!(t, a_bank_monitor_find_instance);
-        fakes::boundary_mapped(
-            t,
-            SEEDS,
-            &|c, seed| {
-                let mut r = start(c, seed, 0x002a_d550);
-                instances(c, &mut r);
-                put32(c, BM + BM_INSTANCES, INST);
-                let id = pick(&mut r, &[5, 6, 0x8000_0001, 9]);
-                let kind = pick(&mut r, &[1, 2, 3, 4]);
-                args(c, &[BM, id, kind]);
-                if seed % 5 == 0 {
-                    c.g[A1][0] = 0x1_0000_0000 | id as u64;
-                }
-            },
-            vmap,
-            &[],
-        );
-    }
-
-    /// The same instances; the fade `0.0`, `-0.0` (reset), `0.5`, a denormal and `-2.0` (fade
-    /// out) in `f12`, which the search's poll calls see.
-    #[test]
-    fn bank_monitor_stop_handle_boundary() {
-        fakes::boundary_mapped(
-            a_bank_monitor_stop_handle,
-            SEEDS,
-            &|c, seed| {
-                let mut r = start(c, seed, 0x002a_d5f0);
-                instances(c, &mut r);
-                put32(c, BM + BM_INSTANCES, INST);
-                let id = pick(&mut r, &[5, 6, 0x8000_0001, 9]);
-                let kind = pick(&mut r, &[1, 2, 3, 4]);
-                args(c, &[BM, id, kind]);
-                c.f[12] = pickf(&mut r, &[0.0, -0.0, 0.5, 1e-40, -2.0]);
-            },
-            smap,
             &[],
         );
     }

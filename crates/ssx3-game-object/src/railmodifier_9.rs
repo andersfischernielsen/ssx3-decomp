@@ -614,7 +614,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -690,7 +690,7 @@ mod tests {
 
     fn fake_apply_impulse(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_apply_impulse));
+            return fall_back(c);
         }
         if c.bus.read32(CFG + CFG_MUTATE) != 0 {
             let body = c.g[A0][0] as u32;
@@ -709,23 +709,15 @@ mod tests {
 
     fn fake_set_angular_momentum(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_set_angular_momentum));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
     }
 
     fn arm(c: &mut Cpu) {
-        hook(
-            0x0035_d908,
-            fake_apply_impulse,
-            prev_cell(fake_apply_impulse),
-        );
-        hook(
-            0x0035_cff0,
-            fake_set_angular_momentum,
-            prev_cell(fake_set_angular_momentum),
-        );
+        hook(0x0035_d908, fake_apply_impulse);
+        hook(0x0035_cff0, fake_set_angular_momentum);
         c.bus.write32(GATE, MAGIC);
     }
 

@@ -23,7 +23,7 @@
 //! `TYPED`.
 
 use crate::abi::{arg, set_ret};
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
@@ -36,13 +36,6 @@ use ssx3_game_base::emitter_rings::ring_quads;
 type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
-
-/// `PS2GraphicsMan_UpdateViewMatrices(self)` (0x0037_d968).
-const UPDATE_VIEW_MATRICES: u32 = 0x0037_d968;
-/// `SprStream_BeginBlock(stream, buf, -1, 0)` (0x0038_f460).
-const SPR_STREAM_BEGIN_BLOCK: u32 = 0x0038_f460;
-/// `SprStream_EndBlockAligned(stream, end, 4)` (0x0038_f668).
-const SPR_STREAM_END_BLOCK: u32 = 0x0038_f668;
 
 // --- GP-relative globals. ---------------------------------------------------------------------
 
@@ -250,7 +243,7 @@ pub fn ps2_graphics_man_draw_emitter(c: &mut Cpu, gm: u32, emitter: u32) -> R<u3
     wr32(c, t.wrapping_add(RS_W2), w2b);
 
     let pkt = rd32(c, gm.wrapping_add(GM_CURSOR));
-    let block = gcall(c, SPR_STREAM_BEGIN_BLOCK, [stream, pkt, 0xffff_ffff, 0])?;
+    let block = crate::scratchpad::call_begin(c, stream, pkt, 0xffff_ffff)?;
 
     // Block header and the emitter descriptor (21 quads from emitter + 0).
     c.sd(block, EMITTER_BLOCK_KIND);
@@ -268,12 +261,12 @@ pub fn ps2_graphics_man_draw_emitter(c: &mut Cpu, gm: u32, emitter: u32) -> R<u3
     c.sd(data_end.wrapping_add(8), BLOCK_TAIL_TAG);
     let stream_end = rd32(c, gp.wrapping_add(GP_SPR_STREAM));
     let end_block = data_end.wrapping_add(0x10);
-    let next = gcall(c, SPR_STREAM_END_BLOCK, [stream_end, end_block, 4])?;
+    let next = crate::scratchpad::call_end_aligned(c, stream_end, end_block, 4)?;
 
     let valid = rd32(c, gm.wrapping_add(GM_MATRICES_VALID));
     wr32(c, gm.wrapping_add(GM_CURSOR), next);
     if valid == 0 {
-        gcall(c, UPDATE_VIEW_MATRICES, [gm])?;
+        crate::particle_4::call_ps2_graphics_man_update_view_matrices(c, gm)?;
     }
 
     let ring = rd32(c, gm.wrapping_add(GM_RING));
@@ -320,7 +313,7 @@ pub fn ps2_graphics_man_draw_dynamic_emitter(c: &mut Cpu, gm: u32, emitter: u32)
     let wc = rd32(c, top.wrapping_add(RS_W3)) & 0xc000_0000;
     wr32(c, top.wrapping_add(RS_W3), wc);
     if c.lw(gm.wrapping_add(GM_MATRICES_VALID)) == 0 {
-        gcall(c, UPDATE_VIEW_MATRICES, [gm])?;
+        crate::particle_4::call_ps2_graphics_man_update_view_matrices(c, gm)?;
     }
 
     // 'b_380844: step and batch count.
@@ -348,11 +341,7 @@ pub fn ps2_graphics_man_draw_dynamic_emitter(c: &mut Cpu, gm: u32, emitter: u32)
             let pkt_start = rd32(c, gm.wrapping_add(GM_CURSOR));
             let stream = rd32(c, gp.wrapping_add(GP_SPR_STREAM));
             let next_index = index.wrapping_add(1);
-            let block = gcall(
-                c,
-                SPR_STREAM_BEGIN_BLOCK,
-                [stream, pkt_start, 0xffff_ffff, 0],
-            )?;
+            let block = crate::scratchpad::call_begin(c, stream, pkt_start, 0xffff_ffff)?;
 
             // Block header.
             c.sd(block, DYNAMIC_BLOCK_KIND);
@@ -484,7 +473,7 @@ pub fn ps2_graphics_man_draw_dynamic_emitter(c: &mut Cpu, gm: u32, emitter: u32)
             c.sd(tail_dest.wrapping_add(8), BLOCK_TAIL_TAG);
             let stream_end = rd32(c, gp.wrapping_add(GP_SPR_STREAM));
             let end_block = tail_dest.wrapping_add(0x10);
-            let next = gcall(c, SPR_STREAM_END_BLOCK, [stream_end, end_block, 4])?;
+            let next = crate::scratchpad::call_end_aligned(c, stream_end, end_block, 4)?;
 
             let ring = rd32(c, gm.wrapping_add(GM_RING));
             wr32(c, gm.wrapping_add(GM_CURSOR), next);
@@ -561,7 +550,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -606,7 +595,7 @@ mod tests {
     /// Gated `PS2GraphicsMan_UpdateViewMatrices` fake; leaves `v0 = 0`.
     fn fake_update(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_update));
+            return fall_back(c);
         }
         let n = c.bus.read32(CTRL_UPDATE).wrapping_add(1);
         c.bus.write32(CTRL_UPDATE, n);
@@ -621,7 +610,7 @@ mod tests {
     /// Gated `SprStream_BeginBlock` fake; hands out a rotating block pointer in the fixture.
     fn fake_begin(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_begin));
+            return fall_back(c);
         }
         let n = c.bus.read32(CTRL_BEGIN).wrapping_add(1);
         c.bus.write32(CTRL_BEGIN, n);
@@ -637,7 +626,7 @@ mod tests {
     /// Gated `SprStream_EndBlockAligned` fake; returns a rotating next pointer in the fixture.
     fn fake_end(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_end));
+            return fall_back(c);
         }
         let n = c.bus.read32(CTRL_END).wrapping_add(1);
         c.bus.write32(CTRL_END, n);
@@ -653,9 +642,9 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0037_d968, fake_update, prev_cell(fake_update));
-            hook(0x0038_f460, fake_begin, prev_cell(fake_begin));
-            hook(0x0038_f668, fake_end, prev_cell(fake_end));
+            hook(0x0037_d968, fake_update);
+            hook(0x0038_f460, fake_begin);
+            hook(0x0038_f668, fake_end);
         });
     }
 

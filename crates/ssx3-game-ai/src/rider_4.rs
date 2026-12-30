@@ -28,7 +28,7 @@
 //! (six entries at 0x456cc0) is a `match` on the event code: its arms are fixed. Kernel
 //! services: none.
 
-use crate::abi::{arg, ret};
+use crate::abi::{arg, farg, ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
@@ -49,39 +49,18 @@ const NO_ARGS: [u32; 0] = [];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `float Rider_GetBumpStrength(Rider*)` (`f0`).
-const GET_BUMP_STRENGTH: u32 = 0x0011_ff98;
-/// `int AnimController_GetLayerAnimEntry(AnimController*, int layer)`.
-const GET_LAYER_ENTRY: u32 = 0x0031_1ae8;
-/// `Sequence* AnimController_GetLayerSequence(AnimController*, int layer)`.
-const GET_LAYER_SEQUENCE: u32 = 0x0031_1b20;
-/// `bool Flags64_Test(u64* flags, int bit)`.
-const FLAGS64_TEST: u32 = 0x0014_46a0;
 /// `int AI_GetFrameCounter()`.
 const FRAME_COUNTER: u32 = 0x0012_98c8;
-/// `int RiderSphereTree_Intersect(tree, other, Vec4* push, Vec4* point)`.
-const SPHERE_TREE_INTERSECT: u32 = 0x0032_9f98;
-/// `int Rider_IsOnGround(Rider*)`.
-const IS_ON_GROUND: u32 = 0x0012_31a8;
-/// `void Rider_Translate(Rider*, Vec4* by)`.
-const TRANSLATE: u32 = 0x0010_6538;
-/// `void Rider_ResolveRiderCollision(Rider*, Rider* other, Vec4* dir, int knock)`, the impulse in
-/// `f12`.
-const RESOLVE_RIDER_COLLISION: u32 = 0x0010_7e70;
 /// `BELibrary* BELibrary_GetInstance()`.
 const BE_GET_INSTANCE: u32 = 0x0014_dc80;
 /// `BEInterface* BELibrary_GetInterface(BELibrary*, int)`.
 const BE_GET_INTERFACE: u32 = 0x0014_dd58;
 /// `float BECharInt_GetAttrib5Factor(iface, int rider_index, int attrib)` (`f0`).
 const BE_ATTRIB5_FACTOR: u32 = 0x0014_9038;
-/// `void AnimController_PlayAnim(AnimController*, int anim, int)`, the blend in `f12`.
-const PLAY_ANIM: u32 = 0x0031_28e8;
 /// `Audio* SSXAudioSystem_GetInstance()`.
 const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
 /// `void SSXAudioSystem_RiderSay(Audio*, Rider*, int which)`.
 const AUDIO_RIDER_SAY: u32 = 0x0029_ff80;
-/// `int Rider_GetSubState(Rider*)`.
-const GET_SUB_STATE: u32 = 0x0011_fee8;
 
 // --- Guest data and struct offsets. ------------------------------------------------------------
 
@@ -252,9 +231,11 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 /// `FLAGS64_TEST(sequence(anim, 1) + 0xb0, flag)` for the rider's animation controller.
 fn layer_flag(c: &mut Cpu, rider: u32, flag: u32) -> R<bool> {
     let anim = read_rider(c, rider, |x| x.rider_anim);
-    let seq = gcall(c, GET_LAYER_SEQUENCE, [anim, LAYER])?;
+    let seq = ssx3_game_animation::anim_layers::call_anim_get_layer_sequence(c, anim, LAYER)?;
     let flags = seq.wrapping_add(SEQ_FLAGS);
-    let set = c.peek_at(&[flags], |c| gcall(c, FLAGS64_TEST, [flags, flag]))?;
+    let set = c.peek_at(&[flags], |c| {
+        crate::handplantcontrol_6::call_flags64_test(c, flags, flag)
+    })?;
     Ok(set != 0)
 }
 
@@ -284,12 +265,12 @@ pub fn rider_check_rider_collisions(c: &mut Cpu, r: u32) -> R<()> {
 }
 
 fn collisions(c: &mut Cpu, r: u32) -> R<()> {
-    gcall(c, GET_BUMP_STRENGTH, [r])?;
+    crate::rider_8::call_rider_get_mass(c, r)?;
     let strength_self = FpuF32(c.f[0]);
 
     // Protected: not in the protected pose, or flag 1 set, or flag 0 clear.
     let anim = read_rider(c, r, |x| x.rider_anim);
-    let entry = gcall(c, GET_LAYER_ENTRY, [anim, LAYER])?;
+    let entry = ssx3_game_animation::root_rotation::call_layer_anim_entry(c, anim, LAYER)?;
     let protected = if entry != ENTRY_PROTECTED {
         true
     } else if layer_flag(c, r, FLAG_1)? {
@@ -362,10 +343,12 @@ fn pair_bump(c: &mut Cpu, p: Pair) -> R<()> {
     let tree = read_rider(c, r, |x| x.sphere_tree);
     let other_tree = read_rider(c, other, |x| x.sphere_tree);
     let (hit, push) = lend(c, 0x20, |c, at| {
-        let hit = gcall(
+        let hit = ssx3_game_intersect::riderspheretree::call_rider_sphere_tree_intersect(
             c,
-            SPHERE_TREE_INTERSECT,
-            [tree, other_tree, at + ISECT_PUSH, at + ISECT_POINT],
+            tree,
+            other_tree,
+            at + ISECT_PUSH,
+            at + ISECT_POINT,
         )?;
         Ok::<_, Unwound>((hit, rdq(c, at + ISECT_PUSH)))
     })?;
@@ -375,27 +358,27 @@ fn pair_bump(c: &mut Cpu, p: Pair) -> R<()> {
 
     // The push vectors: the intersection's push scaled by the bump factors, flattened on the
     // ground.
-    gcall(c, GET_BUMP_STRENGTH, [other])?;
+    crate::rider_8::call_rider_get_mass(c, other)?;
     let strength_other = FpuF32(c.f[0]);
     let mut self_shift = vscale(push, vu(factor_self));
     let mut other_shift = vscale(push, vu(factor_other));
-    if gcall(c, IS_ON_GROUND, [r])? != 0 {
+    if crate::rider_transitions::call_rider_is_on_ground(c, r)? != 0 {
         let up = quad(read_rider(c, r, |x| x.ground_normal));
         let along = fp(vdot(self_shift, up));
         self_shift = vsub(self_shift, vscale(up, vu(along)));
     }
-    if gcall(c, IS_ON_GROUND, [other])? != 0 {
+    if crate::rider_transitions::call_rider_is_on_ground(c, other)? != 0 {
         let up = quad(read_rider(c, other, |x| x.ground_normal));
         let along = fp(vdot(other_shift, up));
         other_shift = vsub(other_shift, vscale(up, vu(along)));
     }
     lend(c, 0x10, |c, at| {
         wrq(c, at, self_shift);
-        gcall(c, TRANSLATE, [r, at])
+        crate::rider_motion::call_translate(c, r, at)
     })?;
     lend(c, 0x10, |c, at| {
         wrq(c, at, other_shift);
-        gcall(c, TRANSLATE, [other, at])
+        crate::rider_motion::call_translate(c, other, at)
     })?;
 
     // Resolve the relative velocity when the pair's resolve timer allows.
@@ -412,10 +395,22 @@ fn pair_bump(c: &mut Cpu, p: Pair) -> R<()> {
     // Both resolve calls read the one direction vector.
     lend(c, 0x10, |c, at| {
         wrq(c, at, normal);
-        c.f[12] = (strength_other * impulse).0;
-        gcall(c, RESOLVE_RIDER_COLLISION, [r, other, at, 0])?;
-        c.f[12] = ((-strength_self) * impulse).0;
-        gcall(c, RESOLVE_RIDER_COLLISION, [other, r, at, 0])
+        crate::rider_17::call_rider_resolve_rider_collision(
+            c,
+            r,
+            other,
+            at,
+            0,
+            (strength_other * impulse).0,
+        )?;
+        crate::rider_17::call_rider_resolve_rider_collision(
+            c,
+            other,
+            r,
+            at,
+            0,
+            ((-strength_self) * impulse).0,
+        )
     })?;
     let t = gcall(c, FRAME_COUNTER, NO_ARGS)?;
     with_rider(c, r, |x| x.relations[ours].collide_tick = t as i32);
@@ -437,7 +432,7 @@ fn pair_knock_down(c: &mut Cpu, p: Pair) -> R<()> {
     }
     // Not while tumbling: layer-1 entry 3 with flag 0 set and flag 1 clear.
     let anim = read_rider(c, other, |x| x.rider_anim);
-    let entry = gcall(c, GET_LAYER_ENTRY, [anim, LAYER])?;
+    let entry = ssx3_game_animation::root_rotation::call_layer_anim_entry(c, anim, LAYER)?;
     if entry == ENTRY_TUMBLING && layer_flag(c, other, FLAG_0)? && !layer_flag(c, other, FLAG_1)? {
         return Ok(());
     }
@@ -464,8 +459,10 @@ fn pair_knock_down(c: &mut Cpu, p: Pair) -> R<()> {
 
     // The attribute factor of this rider, and the impulse.
     let instance = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let iface = gcall(c, BE_GET_INTERFACE, [instance, 3])?;
     let (index, attrib) = read_rider(c, r, |x| (x.ai_index as u32, x.stats_index as u32));
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     gcall(c, BE_ATTRIB5_FACTOR, [iface, index, attrib])?;
     let factor = FpuF32(c.f[0]);
     let attrib_scale = lit(c, LIT_ATTRIB_FACTOR);
@@ -486,7 +483,7 @@ fn pair_knock_down(c: &mut Cpu, p: Pair) -> R<()> {
     };
     lend(c, 0x10, |c, at| {
         wrq(c, at, knock_dir);
-        gcall(c, RESOLVE_RIDER_COLLISION, [other, r, at, 1])
+        crate::rider_17::call_rider_resolve_rider_collision(c, other, r, at, 1, c.f[12])
     })?;
     let t = gcall(c, FRAME_COUNTER, NO_ARGS)?;
     with_rider(c, other, |x| x.relations[slot].punch_tick = t as i32);
@@ -524,7 +521,7 @@ pub fn rider_set_slew5_target(c: &mut Cpu, rider: u32, target: FpuF32) {
 }
 
 fn a_rider_set_slew5_target(c: &mut Cpu) {
-    let target = FpuF32(c.f[12]);
+    let target = farg(c, 0);
     rider_set_slew5_target(c, arg(c, 0), target);
     ret(c);
 }
@@ -546,7 +543,9 @@ fn play_landing(c: &mut Cpu, rider: u32, anim: u32) -> R<()> {
     c.f[12] = MINUS_ONE_BITS;
     with_anim(c, controller, |a| a.graft_mask = source);
     let controller = read_rider(c, rider, |x| x.rider_anim);
-    gcall(c, PLAY_ANIM, [controller, anim, 0])?;
+    ssx3_game_animation::anim_play::call_anim_controller_play_anim(
+        c, controller, anim, 0, c.f[12],
+    )?;
     let controller = read_rider(c, rider, |x| x.rider_anim);
     with_anim(c, controller, |a| a.graft_mask = u64::MAX);
     Ok(())
@@ -567,12 +566,17 @@ fn land_soft(c: &mut Cpu, rider: u32) -> R<()> {
     if !blend.lt(THREE_QUARTERS) {
         return Ok(());
     }
-    if gcall(c, GET_SUB_STATE, [rider])? != 0 {
+    if crate::rider_accessors::call_get_sub_state(c, rider)? != 0 {
         return Ok(());
     }
     let controller = read_rider(c, rider, |x| x.rider_anim);
-    c.f[12] = MINUS_ONE_BITS;
-    gcall(c, PLAY_ANIM, [controller, ANIM_LAND_SOFT, 0])?;
+    ssx3_game_animation::anim_play::call_anim_controller_play_anim(
+        c,
+        controller,
+        ANIM_LAND_SOFT,
+        0,
+        MINUS_ONE_BITS,
+    )?;
     Ok(())
 }
 
@@ -587,15 +591,19 @@ pub fn rider_update_timed_event_anim(c: &mut Cpu, rider: u32) -> R<()> {
     if event == 0 {
         return Ok(());
     }
-    if gcall(c, GET_LAYER_ENTRY, [anim, LAYER_BUSY])? == ENTRY_LAYER2_WAIT {
+    if ssx3_game_animation::root_rotation::call_layer_anim_entry(c, anim, LAYER_BUSY)?
+        == ENTRY_LAYER2_WAIT
+    {
         return Ok(());
     }
     let anim = read_rider(c, rider, |x| x.rider_anim);
-    if gcall(c, GET_LAYER_ENTRY, [anim, LAYER])? != 0 {
+    if ssx3_game_animation::root_rotation::call_layer_anim_entry(c, anim, LAYER)? != 0 {
         return Ok(());
     }
     let anim = read_rider(c, rider, |x| x.rider_anim);
-    if gcall(c, GET_LAYER_ENTRY, [anim, LAYER_BUSY])? == ENTRY_LAYER2_BUSY {
+    if ssx3_game_animation::root_rotation::call_layer_anim_entry(c, anim, LAYER_BUSY)?
+        == ENTRY_LAYER2_BUSY
+    {
         return Ok(());
     }
 
@@ -635,6 +643,106 @@ fn a_rider_update_timed_event_anim(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// Rider_CheckRiderCollisions called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_check_rider_collisions(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00107888;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_check_rider_collisions)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = rider_check_rider_collisions(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// Rider_UpdateTimedEventAnim called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_update_timed_event_anim(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00115b58;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_update_timed_event_anim)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = rider_update_timed_event_anim(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// Rider_SetSlew5Target called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_set_slew5_target(
+    c: &mut Cpu,
+    x0: u32,
+    f0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00113f38;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_set_slew5_target)
+    {
+        c.f[12] = f0;
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter_f(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0], [f0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.f[12] = f0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let target = ssx3_game_base::ps2f::FpuF32(f0);
+        rider_set_slew5_target(c, x0, target);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0010_7888,
@@ -656,7 +764,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image};
     use ssx3_ee_rt::cpu::sx;
 
@@ -776,7 +884,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     let v: u32 = $body;
                     $c.g[V0][0] = sx(v);
@@ -787,7 +895,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate
             /// for this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

@@ -44,53 +44,18 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `Rider_TryEnterFinishLine(rider)`, `Rider_CheckResetPath(rider, pressed, 0)`,
-/// `Rider_TryStartRailslide(rider)`.
-const TRY_ENTER_FINISH_LINE: u32 = 0x0011_6378;
-const CHECK_RESET_PATH: u32 = 0x0011_6120;
-const TRY_START_RAILSLIDE: u32 = 0x0010_6848;
-/// `Input_QuantizeStickDirection(rider, &slew5.value, &slew0.value, f12, f13)`.
-const QUANTIZE_STICK_DIRECTION: u32 = 0x0011_58b8;
-/// `Rider_GetMainState(rider)`, `Rider_SetMainState(rider, state)`,
-/// `Rider_SetSubState(rider, state)`.
-const RIDER_GET_MAIN_STATE: u32 = 0x0011_fe98;
-const RIDER_SET_MAIN_STATE: u32 = 0x0011_fe78;
-const RIDER_SET_SUB_STATE: u32 = 0x0011_fec8;
 /// `Rider_LaunchIntoAir(rider, speed in f12)`, `Rider_EmptyStanceHook(rider)`.
 const RIDER_LAUNCH_INTO_AIR: u32 = 0x0011_4298;
-const RIDER_EMPTY_STANCE_HOOK: u32 = 0x0011_6930;
 /// `SSXAudioSystem_PlayTakeoffSound(audio, rider)`.
 const PLAY_TAKEOFF_SOUND: u32 = 0x0029_4170;
 /// `Rider_SetSlew0Target(rider, f12)`, `Rider_SetSlew5Target(rider, f12)`,
 /// `Rider_SetSlew3And4Targets(rider, f12, f13)`.
 const RIDER_SET_SLEW0_TARGET: u32 = 0x0011_3e80;
-const RIDER_SET_SLEW5_TARGET: u32 = 0x0011_3f38;
-const RIDER_SET_SLEW3_AND4_TARGETS: u32 = 0x0011_3f88;
-/// `Rider_HandleBoostInput(rider, boost, trick)`.
-const RIDER_HANDLE_BOOST_INPUT: u32 = 0x0011_4130;
 /// `Rider_TurnAroundIfBackward(rider)`.
 const RIDER_TURN_AROUND_IF_BACKWARD: u32 = 0x0011_4cc0;
-/// `RiderPrewindSub_PlayDirectionalAnim(sub, table)`.
-const PREWIND_PLAY_DIRECTIONAL_ANIM: u32 = 0x0012_ee30;
-/// The animation controller: `GetLayerAnimEntry(ctrl, layer)`, `GetLayerAnimId(ctrl, layer)`,
-/// `PlayAnim(ctrl, anim, flags, blend in f12)`.
-const ANIM_GET_LAYER_ANIM_ENTRY: u32 = 0x0031_1ae8;
-const ANIM_GET_LAYER_ANIM_ID: u32 = 0x0031_2aa0;
-const ANIM_PLAY_ANIM: u32 = 0x0031_28e8;
 /// `Math_SinCos(angle in f12, float* sin, float* cos)`.
 const MATH_SIN_COS: u32 = 0x0031_be50;
-/// The cruise handler's callees: `RiderCruiseSub_CheckAirborne(sub)`,
-/// `Rider_TryStartHandplant(rider, high)`, `Rider_TryEnterPrewind(rider, a, b)`,
-/// `Rider_TryEnterBoardPress(rider, f12)`, `Rider_UpdateTweakLayerAnim(rider, a, b)`,
-/// `Rider_UpdateTimedEventAnim(rider)`, `Rider_UpdateIdleLookAnim(rider)`, `AIrand()`.
-const CRUISE_CHECK_AIRBORNE: u32 = 0x0013_1cc0;
-const RIDER_TRY_START_HANDPLANT: u32 = 0x0010_7578;
-const RIDER_TRY_ENTER_PREWIND: u32 = 0x0011_62c8;
 const RIDER_TRY_ENTER_BOARD_PRESS: u32 = 0x0011_61d0;
-const RIDER_UPDATE_TWEAK_LAYER_ANIM: u32 = 0x0011_63b0;
-const RIDER_UPDATE_TIMED_EVENT_ANIM: u32 = 0x0011_5b58;
-const RIDER_UPDATE_IDLE_LOOK_ANIM: u32 = 0x0011_5d48;
-const AI_RAND: u32 = 0x0031_7810;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -211,11 +176,14 @@ fn clamp_half(v: FpuF32) -> FpuF32 {
 /// `+0x220`, main state 1, the take-off sound); the slews are zeroed and sub-state 5 entered.
 fn prewind_release(c: &mut Cpu, this: u32, rider: u32) -> R<()> {
     c.f[12] = lit(c, -0x7790).0;
-    c.f[13] = lit(c, -0x778c).0;
-    gcall(
+    let f13 = lit(c, -0x778c).0;
+    crate::rider_motion::call_quantize_stick_direction(
         c,
-        QUANTIZE_STICK_DIRECTION,
-        [rider, rider + R_SLEW5_VALUE, rider + R_SLEW0_VALUE],
+        rider,
+        rider + R_SLEW5_VALUE,
+        rider + R_SLEW0_VALUE,
+        c.f[12],
+        f13,
     )?;
     let dir = prewind_dir(c, rider);
     if dir.wrapping_sub(3) < 2 {
@@ -236,22 +204,20 @@ fn prewind_release(c: &mut Cpu, this: u32, rider: u32) -> R<()> {
         }
         with_anim(c, anim, |a| a.orientation_offset[1] = yaw);
     }
-    gcall(c, PREWIND_PLAY_DIRECTIONAL_ANIM, [this, ANIM_TABLE_RELEASE])?;
+    crate::ai_9::call_rider_prewind_sub_play_directional_anim(c, this, ANIM_TABLE_RELEASE)?;
     with_rider(c, rider, |x| x.railslide_mode = 0);
-    gcall(c, RIDER_EMPTY_STANCE_HOOK, [rider])?;
-    if gcall(c, RIDER_GET_MAIN_STATE, [rider])? != 1 {
+    crate::rider_5::call_rider_empty_stance_hook(c, rider)?;
+    if crate::rider_accessors::call_get_main_state(c, rider)? != 1 {
         c.f[12] = read_rider(c, rider, |x| x.slewed[SLEW_C].cur.to_bits());
         gcall(c, RIDER_LAUNCH_INTO_AIR, [rider])?;
-        gcall(c, RIDER_SET_MAIN_STATE, [rider, 1])?;
+        crate::rider_main_state::call_rider_set_main_state(c, rider, 1)?;
         let audio = rd32(c, GP_BASE + GP_AUDIO);
         gcall(c, PLAY_TAKEOFF_SOUND, [audio, rider])?;
     }
     c.f[12] = 0;
     gcall(c, RIDER_SET_SLEW0_TARGET, [rider])?;
-    c.f[12] = 0;
-    c.f[13] = c.f[12];
-    gcall(c, RIDER_SET_SLEW3_AND4_TARGETS, [rider])?;
-    gcall(c, RIDER_SET_SUB_STATE, [rider, 5])?;
+    crate::rider_13::call_rider_set_slew3_and4_targets(c, rider, 0, c.f[12])?;
+    crate::rider_main_state::call_rider_set_sub_state(c, rider, 5)?;
     Ok(())
 }
 
@@ -262,10 +228,8 @@ fn prewind_release(c: &mut Cpu, this: u32, rider: u32) -> R<()> {
 /// the slew targets with rates by the distance, and the steering animation plays.
 fn prewind_held(c: &mut Cpu, this: u32, rider: u32, input: u32, buttons: u32) -> R<()> {
     let zero = FpuF32::ZERO;
-    gcall(c, RIDER_HANDLE_BOOST_INPUT, [rider, bit(buttons, 14), 0])?;
-    c.f[12] = 0x3f80_0000;
-    c.f[13] = zero.0;
-    gcall(c, RIDER_SET_SLEW3_AND4_TARGETS, [rider])?;
+    crate::rider_13::call_rider_handle_boost_input(c, rider, bit(buttons, 14), 0)?;
+    crate::rider_13::call_rider_set_slew3_and4_targets(c, rider, 0x3f80_0000, zero.0)?;
     // The pad sticks: lean (`sx`) and pitch (`sy`).
     let sticks = rd32(c, input + PAD_STICKS);
     let scale = lit(c, -0x7788);
@@ -273,10 +237,9 @@ fn prewind_held(c: &mut Cpu, this: u32, rider: u32, input: u32, buttons: u32) ->
     let pitch = clamp_half(stick(field6(sticks, 20), scale));
     // A kind-10 layer-2 animation: park the slews at the stick values.
     let anim = anim_ctrl(c, rider);
-    if gcall(c, ANIM_GET_LAYER_ANIM_ENTRY, [anim, 2])? == 0xa {
+    if ssx3_game_animation::root_rotation::call_layer_anim_entry(c, anim, 2)? == 0xa {
         if prewind_dir(c, rider) != 0 {
-            c.f[12] = pitch.0;
-            gcall(c, RIDER_SET_SLEW5_TARGET, [rider])?;
+            crate::rider_4::call_rider_set_slew5_target(c, rider, pitch.0)?;
         } else {
             c.f[12] = lean.0;
             gcall(c, RIDER_SET_SLEW0_TARGET, [rider])?;
@@ -288,7 +251,7 @@ fn prewind_held(c: &mut Cpu, this: u32, rider: u32, input: u32, buttons: u32) ->
     }
     // Anim id 0x15: park the slews at zero.
     let anim = anim_ctrl(c, rider);
-    if gcall(c, ANIM_GET_LAYER_ANIM_ID, [anim, 2])? == 0x15 {
+    if ssx3_game_animation::track_blend::call_get_layer_anim_id(c, anim, 2)? == 0x15 {
         c.f[12] = zero.0;
         gcall(c, RIDER_SET_SLEW0_TARGET, [rider])?;
         let rate = lit(c, -0x7780);
@@ -302,8 +265,9 @@ fn prewind_held(c: &mut Cpu, this: u32, rider: u32, input: u32, buttons: u32) ->
         && gcall(c, RIDER_TURN_AROUND_IF_BACKWARD, [rider])? != 0
     {
         let anim = anim_ctrl(c, rider);
-        c.f[12] = MINUS_ONE;
-        gcall(c, ANIM_PLAY_ANIM, [anim, 0x15, 0])?;
+        ssx3_game_animation::anim_play::call_anim_controller_play_anim(
+            c, anim, 0x15, 0, MINUS_ONE,
+        )?;
         return Ok(());
     }
     // The trick stick's axes to -1/0/1, the slew targets and the rates by the distance.
@@ -349,13 +313,12 @@ fn prewind_held(c: &mut Cpu, this: u32, rider: u32, input: u32, buttons: u32) ->
         ty.0,
     );
     if prewind_dir(c, rider) != 0 {
-        c.f[12] = pitch.0;
-        gcall(c, RIDER_SET_SLEW5_TARGET, [rider])?;
+        crate::rider_4::call_rider_set_slew5_target(c, rider, pitch.0)?;
     } else {
         c.f[12] = lean.0;
         gcall(c, RIDER_SET_SLEW0_TARGET, [rider])?;
     }
-    gcall(c, PREWIND_PLAY_DIRECTIONAL_ANIM, [this, ANIM_TABLE_STEER])?;
+    crate::ai_9::call_rider_prewind_sub_play_directional_anim(c, this, ANIM_TABLE_STEER)?;
     Ok(())
 }
 
@@ -364,14 +327,14 @@ fn prewind_held(c: &mut Cpu, this: u32, rider: u32, input: u32, buttons: u32) ->
 /// rider over; then the released path (bit 13 of the buttons clear) or the held path.
 pub fn rider_prewind_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> R<()> {
     let rider = vbase(c, this + SUB_RIDER);
-    if gcall(c, TRY_ENTER_FINISH_LINE, [rider])? != 0 {
+    if crate::race_state::call_rider_try_enter_finish_line(c, rider)? != 0 {
         return Ok(());
     }
     let buttons = rd32(c, input + PAD_BUTTONS);
-    if gcall(c, CHECK_RESET_PATH, [rider, bit(buttons, 12), 0])? != 0 {
+    if crate::race_state::call_rider_check_reset_path(c, rider, bit(buttons, 12), 0)? != 0 {
         return Ok(());
     }
-    if gcall(c, TRY_START_RAILSLIDE, [rider])? != 0 {
+    if crate::rider_2::call_rider_try_start_railslide(c, rider)? != 0 {
         return Ok(());
     }
     let buttons = rd32(c, input + PAD_BUTTONS);
@@ -416,36 +379,37 @@ pub fn rider_cruise_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> R<()
         cc = zero;
     }
 
-    if gcall(c, TRY_ENTER_FINISH_LINE, [rider])? != 0 {
+    if crate::race_state::call_rider_try_enter_finish_line(c, rider)? != 0 {
         return Ok(());
     }
     let buttons = rd32(c, input + PAD_BUTTONS);
-    if gcall(c, CHECK_RESET_PATH, [rider, bit(buttons, 12), 0])? != 0 {
+    if crate::race_state::call_rider_check_reset_path(c, rider, bit(buttons, 12), 0)? != 0 {
         return Ok(());
     }
-    if gcall(c, CRUISE_CHECK_AIRBORNE, [this])? != 0 {
+    if crate::rider_transitions::call_rider_cruise_sub_check_airborne(c, this)? != 0 {
         return Ok(());
     }
     if rd32(c, input + PAD_BUTTONS) & 0x2000 != 0 {
         // The handplant, then the clamped lean with the pitch pinned.
-        let high = HALF.lt(y) as u32;
-        if gcall(c, RIDER_TRY_START_HANDPLANT, [rider, high])? != 0 {
+        let _high = HALF.lt(y) as u32;
+        if crate::rider_17::call_rider_try_start_handplant(c, rider)? != 0 {
             return Ok(());
         }
         x = clamp_half(x);
         y = FpuF32::ONE;
         cc = zero;
     } else {
-        if gcall(c, TRY_START_RAILSLIDE, [rider])? != 0 {
+        if crate::rider_2::call_rider_try_start_railslide(c, rider)? != 0 {
             return Ok(());
         }
     }
 
     let buttons = rd32(c, input + PAD_BUTTONS);
-    if gcall(
+    if crate::rider_transitions::call_rider_try_enter_prewind(
         c,
-        RIDER_TRY_ENTER_PREWIND,
-        [rider, bit(buttons, 15), bit(buttons, 14)],
+        rider,
+        bit(buttons, 15),
+        bit(buttons, 14),
     )? != 0
     {
         return Ok(());
@@ -462,32 +426,27 @@ pub fn rider_cruise_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> R<()
         return Ok(());
     }
     let buttons = rd32(c, input + PAD_BUTTONS);
-    if gcall(
+    if crate::rider_13::call_rider_update_tweak_layer_anim(
         c,
-        RIDER_UPDATE_TWEAK_LAYER_ANIM,
-        [rider, bit(buttons, 18), bit(buttons, 19)],
+        rider,
+        bit(buttons, 18),
+        bit(buttons, 19),
     )? != 0
     {
         x = clamp_half(x);
     }
 
     let buttons = rd32(c, input + PAD_BUTTONS);
-    gcall(
-        c,
-        RIDER_HANDLE_BOOST_INPUT,
-        [rider, bit(buttons, 17), bit(buttons, 16)],
-    )?;
+    crate::rider_13::call_rider_handle_boost_input(c, rider, bit(buttons, 17), bit(buttons, 16))?;
     c.f[12] = x.0;
     gcall(c, RIDER_SET_SLEW0_TARGET, [rider])?;
-    c.f[13] = cc.0;
-    c.f[12] = y.0;
-    gcall(c, RIDER_SET_SLEW3_AND4_TARGETS, [rider])?;
-    gcall(c, RIDER_UPDATE_TIMED_EVENT_ANIM, [rider])?;
-    gcall(c, RIDER_UPDATE_IDLE_LOOK_ANIM, [rider])?;
+    crate::rider_13::call_rider_set_slew3_and4_targets(c, rider, y.0, cc.0)?;
+    crate::rider_4::call_rider_update_timed_event_anim(c, rider)?;
+    crate::rider_5::call_rider_update_idle_look_anim(c, rider)?;
 
     // The animation of the layer-2 id.
     let ctrl = anim_ctrl(c, rider);
-    let cur = gcall(c, ANIM_GET_LAYER_ANIM_ID, [ctrl, 2])?;
+    let cur = ssx3_game_animation::track_blend::call_get_layer_anim_id(c, ctrl, 2)?;
     let mut target = cur;
     if cur == 0x16 {
         let rate = lit(c, -0x75ec).0;
@@ -506,13 +465,13 @@ pub fn rider_cruise_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> R<()
             set_slew(c, rider, SLEW_B, rate, 0);
         } else {
             let ctrl = anim_ctrl(c, rider);
-            let kind = gcall(c, ANIM_GET_LAYER_ANIM_ENTRY, [ctrl, 2])?;
+            let kind = ssx3_game_animation::root_rotation::call_layer_anim_entry(c, ctrl, 2)?;
             if kind == 0xa {
                 let rate = lit(c, -0x75e4).0;
                 set_slew(c, rider, SLEW_A, rate, 0);
             } else {
                 let ctrl = anim_ctrl(c, rider);
-                let kind = gcall(c, ANIM_GET_LAYER_ANIM_ENTRY, [ctrl, 2])?;
+                let kind = ssx3_game_animation::root_rotation::call_layer_anim_entry(c, ctrl, 2)?;
                 if kind == 5 {
                     let rate = lit(c, -0x75e0).0;
                     let steer = slew_cur(c, rider, 0).0;
@@ -526,8 +485,9 @@ pub fn rider_cruise_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> R<()
     }
     if target != cur {
         let ctrl = anim_ctrl(c, rider);
-        c.f[12] = MINUS_ONE;
-        gcall(c, ANIM_PLAY_ANIM, [ctrl, target, 0])?;
+        ssx3_game_animation::anim_play::call_anim_controller_play_anim(
+            c, ctrl, target, 0, MINUS_ONE,
+        )?;
     }
     Ok(())
 }
@@ -586,7 +546,7 @@ fn cruise_pick(c: &mut Cpu, rider: u32, cur: u32, x: FpuF32, y: FpuF32) -> R<u32
     let lean = slew_cur(c, rider, SLEW_A).abs();
     if lit(c, -0x75cc).lt(lean) {
         let trick = FpuF32::from_f32(read_rider(c, rider, |x| x.ground_side[2])).abs();
-        if lit(c, -0x75c8).lt(trick) && gcall(c, AI_RAND, [0u32; 0])? & 1 == 0 {
+        if lit(c, -0x75c8).lt(trick) && ssx3_game_bx::bxrandom::call_rand_next_game(c)? & 1 == 0 {
             let flag = read_rider(c, rider, |x| x.is_riding_fakie) != 0;
             let mut v = slew_cur(c, rider, SLEW_A);
             if flag {
@@ -653,7 +613,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill, put_floats};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::vbase::VbPtr;
@@ -769,7 +729,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     if unwinds(c) {
                         return;
@@ -783,7 +743,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

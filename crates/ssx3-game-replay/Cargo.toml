@@ -11,6 +11,12 @@ ssx3-ee-rt = { path = "../ssx3-ee-rt" }
 ssx3-core = { path = "../ssx3-core" }
 ssx3-game-base = { path = "../ssx3-game-base" }
 ssx3-game-input = { path = "../ssx3-game-input", default-features = false }
+ssx3-game-mem = { path = "../ssx3-game-mem", default-features = false }
+ssx3-game-libc = { path = "../ssx3-game-libc", default-features = false }
+ssx3-game-bx = { path = "../ssx3-game-bx", default-features = false }
+ssx3-game-be = { path = "../ssx3-game-be", default-features = false }
+ssx3-game-sys = { path = "../ssx3-game-sys", default-features = false }
+ssx3-game-ui = { path = "../ssx3-game-ui", default-features = false }
 
 [features]
 

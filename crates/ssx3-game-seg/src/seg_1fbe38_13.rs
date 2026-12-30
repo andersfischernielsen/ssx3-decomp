@@ -621,11 +621,7 @@ pub fn world_obj_factory_avalanche(c: &mut Cpu, out_full: u64, count: u64, param
         c.f[13] = block[25 + i];
         c.f[14] = block[33 + i];
         c.f[15] = block[41 + i];
-        gcall(
-            c,
-            AVALANCHE_ADD_NODE,
-            &[block[0], inst as u32, block[9 + i]][..],
-        )?;
+        gcall(c, AVALANCHE_ADD_NODE, [block[0], inst as u32, block[9 + i]])?;
         if i < 7 && event_due(c) {
             deliver_event_here(c, AVA_NODE_LOOP_HEAD);
         }
@@ -669,7 +665,7 @@ pub fn wscript_start_avalanche(c: &mut Cpu, out_full: u64, count: u64, params: u
         START_FILL_HEAD,
     );
     if rd32(c, gp.wrapping_add(GP_AVALANCHE_BAD_COOKIE)) == 0 {
-        gcall(c, AVALANCHE_TRIGGER, &[block[0]][..])?;
+        gcall(c, AVALANCHE_TRIGGER, [block[0]])?;
     }
     write_nil(c, out);
     Ok(out_full)
@@ -735,11 +731,7 @@ pub fn wscript_add_ava_spline_modifier(
             let this = sx(node_low.wrapping_add(delta));
             let movable = call_full(c, target, [this, 0, 0, 0, 0, 0, 0, 0])?;
             if movable != 0 {
-                gcall(
-                    c,
-                    MOVE_NODE_ADD_AVA_SPLINE,
-                    &[node as u32, instance as u32][..],
-                )?;
+                gcall(c, MOVE_NODE_ADD_AVA_SPLINE, [node as u32, instance as u32])?;
             }
         }
     }
@@ -837,7 +829,7 @@ mod tests {
     const AI_PLAYER_COUNT: u32 = 0x7c;
     const AI_RIDERS: u32 = 0x28;
 
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
 
@@ -909,7 +901,7 @@ mod tests {
             c.pc = c.g[RA][0] as u32;
             return;
         }
-        fall_back(c, prev_cell(fake_bool));
+        fall_back(c);
     }
 
     fn fake_ai_index(c: &mut Cpu) {
@@ -921,7 +913,7 @@ mod tests {
             c.pc = c.g[RA][0] as u32;
             return;
         }
-        fall_back(c, prev_cell(fake_ai_index));
+        fall_back(c);
     }
 
     fn fake_position(c: &mut Cpu) {
@@ -930,7 +922,7 @@ mod tests {
             c.pc = c.g[RA][0] as u32;
             return;
         }
-        fall_back(c, prev_cell(fake_position));
+        fall_back(c);
     }
 
     fn fake_root_transform(c: &mut Cpu) {
@@ -939,7 +931,7 @@ mod tests {
             c.pc = c.g[RA][0] as u32;
             return;
         }
-        fall_back(c, prev_cell(fake_root_transform));
+        fall_back(c);
     }
 
     fn fake_camera_shake(c: &mut Cpu) {
@@ -948,7 +940,7 @@ mod tests {
             c.pc = c.g[RA][0] as u32;
             return;
         }
-        fall_back(c, prev_cell(fake_camera_shake));
+        fall_back(c);
     }
 
     fn fake_do_flash(c: &mut Cpu) {
@@ -957,7 +949,7 @@ mod tests {
             c.pc = c.g[RA][0] as u32;
             return;
         }
-        fall_back(c, prev_cell(fake_do_flash));
+        fall_back(c);
     }
 
     fn fake_add_node(c: &mut Cpu) {
@@ -977,7 +969,7 @@ mod tests {
             c.pc = c.g[RA][0] as u32;
             return;
         }
-        fall_back(c, prev_cell(fake_add_node));
+        fall_back(c);
     }
 
     fn fake_trigger(c: &mut Cpu) {
@@ -986,7 +978,7 @@ mod tests {
             c.pc = c.g[RA][0] as u32;
             return;
         }
-        fall_back(c, prev_cell(fake_trigger));
+        fall_back(c);
     }
 
     fn fake_add_spline(c: &mut Cpu) {
@@ -995,7 +987,7 @@ mod tests {
             c.pc = c.g[RA][0] as u32;
             return;
         }
-        fall_back(c, prev_cell(fake_add_spline));
+        fall_back(c);
     }
 
     fn put_gate(c: &mut Cpu) -> bool {
@@ -1005,19 +997,15 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0014_06c0, fake_bool, prev_cell(fake_bool));
-            hook(0x0014_06c8, fake_ai_index, prev_cell(fake_ai_index));
-            hook(0x0014_06d0, fake_position, prev_cell(fake_position));
-            hook(
-                0x0014_06e0,
-                fake_root_transform,
-                prev_cell(fake_root_transform),
-            );
-            hook(0x0015_e360, fake_camera_shake, prev_cell(fake_camera_shake));
-            hook(0x0039_0ec8, fake_do_flash, prev_cell(fake_do_flash));
-            hook(0x002d_92d0, fake_add_node, prev_cell(fake_add_node));
-            hook(0x002d_97a8, fake_trigger, prev_cell(fake_trigger));
-            hook(0x0035_5a78, fake_add_spline, prev_cell(fake_add_spline));
+            hook(0x0014_06c0, fake_bool);
+            hook(0x0014_06c8, fake_ai_index);
+            hook(0x0014_06d0, fake_position);
+            hook(0x0014_06e0, fake_root_transform);
+            hook(0x0015_e360, fake_camera_shake);
+            hook(0x0039_0ec8, fake_do_flash);
+            hook(0x002d_92d0, fake_add_node);
+            hook(0x002d_97a8, fake_trigger);
+            hook(0x0035_5a78, fake_add_spline);
         });
         put32(c, GATE, MAGIC);
     }

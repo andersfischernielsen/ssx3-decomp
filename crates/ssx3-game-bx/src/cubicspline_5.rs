@@ -986,7 +986,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1053,7 +1053,7 @@ mod tests {
         ($name:ident, $target:expr, $gen:path, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name));
+                    return fall_back($c);
                 }
                 if $c.bus.read32(CFG + CFG_UNWIND) == $target {
                     $c.g[V0][0] = 0;
@@ -1266,37 +1266,29 @@ mod tests {
     fn install() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x003e_5700, fake_lock, prev_cell(fake_lock));
-            hook(0x003e_5760, fake_unlock, prev_cell(fake_unlock));
-            hook(0x0025_2658, fake_name, prev_cell(fake_name));
-            hook(0x0025_2960, fake_overhead, prev_cell(fake_overhead));
-            hook(0x0031_9b98, fake_get_size, prev_cell(fake_get_size));
-            hook(0x003e_6188, fake_move, prev_cell(fake_move));
-            hook(
-                0x0025_16d0,
-                fake_init_block_header,
-                prev_cell(fake_init_block_header),
-            );
-            hook(0x0032_0b68, fake_ceil_log2, prev_cell(fake_ceil_log2));
-            hook(0x0031_7e30, fake_operator_new, prev_cell(fake_operator_new));
-            hook(0x0025_2980, fake_alloc_named, prev_cell(fake_alloc_named));
-            hook(0x0025_2a10, fake_alloc_heap, prev_cell(fake_alloc_heap));
-            hook(
-                0x0031_9b48,
-                fake_free_internal,
-                prev_cell(fake_free_internal),
-            );
-            hook(0x0041_605c, fake_memcpy, prev_cell(fake_memcpy));
-            hook(0x0031_7d70, fake_ea_alloc, prev_cell(fake_ea_alloc));
-            hook(0x0032_00e8, fake_pool8_init, prev_cell(fake_pool8_init));
-            hook(0x0032_0120, fake_pool16_init, prev_cell(fake_pool16_init));
-            hook(0x0032_0158, fake_pool32_init, prev_cell(fake_pool32_init));
-            hook(0x0032_0190, fake_pool64_init, prev_cell(fake_pool64_init));
-            hook(0x0032_01d8, fake_pool128_init, prev_cell(fake_pool128_init));
-            hook(0x0032_0220, fake_pool256_init, prev_cell(fake_pool256_init));
-            hook(0x0032_0270, fake_pool512_init, prev_cell(fake_pool512_init));
-            hook(0x0031_f4e8, fake_memalign, prev_cell(fake_memalign));
-            hook(0x0031_9e48, fake_pool_alloc, prev_cell(fake_pool_alloc));
+            hook(0x003e_5700, fake_lock);
+            hook(0x003e_5760, fake_unlock);
+            hook(0x0025_2658, fake_name);
+            hook(0x0025_2960, fake_overhead);
+            hook(0x0031_9b98, fake_get_size);
+            hook(0x003e_6188, fake_move);
+            hook(0x0025_16d0, fake_init_block_header);
+            hook(0x0032_0b68, fake_ceil_log2);
+            hook(0x0031_7e30, fake_operator_new);
+            hook(0x0025_2980, fake_alloc_named);
+            hook(0x0025_2a10, fake_alloc_heap);
+            hook(0x0031_9b48, fake_free_internal);
+            hook(0x0041_605c, fake_memcpy);
+            hook(0x0031_7d70, fake_ea_alloc);
+            hook(0x0032_00e8, fake_pool8_init);
+            hook(0x0032_0120, fake_pool16_init);
+            hook(0x0032_0158, fake_pool32_init);
+            hook(0x0032_0190, fake_pool64_init);
+            hook(0x0032_01d8, fake_pool128_init);
+            hook(0x0032_0220, fake_pool256_init);
+            hook(0x0032_0270, fake_pool512_init);
+            hook(0x0031_f4e8, fake_memalign);
+            hook(0x0031_9e48, fake_pool_alloc);
         });
     }
 

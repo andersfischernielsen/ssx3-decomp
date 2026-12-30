@@ -23,7 +23,7 @@
 //! registers for callees that ignore them. Kernel services: none.
 
 use crate::abi::{arg, arg64, set_ret};
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
 use crate::guest::Addr;
 use crate::tags_4::binary_words;
 use ssx3_ee_rt::Cpu;
@@ -33,9 +33,6 @@ use ssx3_ee_rt::funcs::GuestFn;
 type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
-
-const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
-const STRCPY: u32 = 0x0041_66f4;
 
 // --- Guest state and offsets. ------------------------------------------------------------------
 
@@ -169,10 +166,12 @@ pub fn lobby_man_static_init(c: &mut Cpu, a0: u64, a1: u64) -> u32 {
 /// tail word, loaded before any store as the old `ldl`/`ldr`/`sdl`/`sdr` sequence does), then
 /// return the whole `v0` allocator answer.
 pub fn net_event10d_clone(c: &mut Cpu, self_: u32) -> R<u64> {
-    gcall(
+    ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
         c,
-        EA_MEM_ALLOC_NAMED,
-        [NET_EVENT_CLONE_SIZE, NET_EVENT_TAG, 0x2000_0000, 0],
+        NET_EVENT_CLONE_SIZE,
+        NET_EVENT_TAG,
+        0x2000_0000,
+        0,
     )?;
     let copy64 = c.g[V0][0];
     let copy = copy64 as u32;
@@ -182,31 +181,20 @@ pub fn net_event10d_clone(c: &mut Cpu, self_: u32) -> R<u64> {
     wr32(c, copy.wrapping_add(CLONE_X), x);
     wr32(c, copy.wrapping_add(CLONE_Y), y);
     wr32(c, copy, NET_EVENT_CLONE_TYPE);
-    gcall(
+    ssx3_game_libc::mem::call_strcpy(
         c,
-        STRCPY,
-        [
-            copy.wrapping_add(CLONE_STRING_A),
-            self_.wrapping_add(CLONE_STRING_A),
-            x,
-            y,
-        ],
+        copy.wrapping_add(CLONE_STRING_A),
+        self_.wrapping_add(CLONE_STRING_A),
     )?;
-    gcall(
+    ssx3_game_libc::mem::call_strcpy(
         c,
-        STRCPY,
-        [
-            copy.wrapping_add(CLONE_STRING_B),
-            self_.wrapping_add(CLONE_STRING_B),
-        ],
+        copy.wrapping_add(CLONE_STRING_B),
+        self_.wrapping_add(CLONE_STRING_B),
     )?;
-    gcall(
+    ssx3_game_libc::mem::call_strcpy(
         c,
-        STRCPY,
-        [
-            copy.wrapping_add(CLONE_STRING_C),
-            self_.wrapping_add(CLONE_STRING_C),
-        ],
+        copy.wrapping_add(CLONE_STRING_C),
+        self_.wrapping_add(CLONE_STRING_C),
     )?;
     let q0 = Addr(self_.wrapping_add(CLONE_BLOB)).read_u64_unaligned(c);
     let q1 = Addr(self_.wrapping_add(CLONE_BLOB + 8)).read_u64_unaligned(c);
@@ -302,7 +290,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, elf_image, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -340,7 +328,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_alloc));
+            return fall_back(c);
         }
         let idx = next_call(c);
         if idx == c.bus.read32(CFG + CFG_UNWIND) {
@@ -354,7 +342,7 @@ mod tests {
 
     fn fake_strcpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_strcpy));
+            return fall_back(c);
         }
         let idx = next_call(c);
         let dst = c.g[A0][0] as u32;
@@ -381,8 +369,8 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
-        hook(0x0041_66f4, fake_strcpy, prev_cell(fake_strcpy));
+        hook(0x0031_7d70, fake_alloc);
+        hook(0x0041_66f4, fake_strcpy);
         c.bus.write32(GATE, MAGIC);
     }
 

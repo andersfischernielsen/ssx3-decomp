@@ -24,7 +24,7 @@
 //! do not read them. Kernel services: none (all calls are guest calls).
 
 use crate::abi::arg;
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
 use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::RA;
@@ -37,7 +37,7 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const MEMSET: u32 = 0x0041_6210;
+#[cfg(test)]
 const AUDIO_PLAY_PUSHED_SOUND: u32 = 0x0029_06b8;
 
 // --- Guest state and offsets. ------------------------------------------------------------------
@@ -167,7 +167,7 @@ fn push_play_record(c: &mut Cpu, monitor: u32) -> R<()> {
     let slot = queue
         .wrapping_add(count.wrapping_shl(3))
         .wrapping_add(Q_SLOTS);
-    c.lend_at(&[slot], |c| gcall(c, MEMSET, [slot, 0, 8, t38_entry]))?;
+    c.lend_at(&[slot], |c| ssx3_game_libc::mem::call_memset(c, slot, 0, 8))?;
 
     store_param(c, monitor, |a| a.opts_ptr, 2, 0, 0);
     store_param(c, monitor, |a| a.opts_viewport, 2, 0, 0);
@@ -245,7 +245,7 @@ pub fn audio_play_sound(c: &mut Cpu, handle: u32, bank: u32, sound: u32) -> R<()
     push_play_record(c, monitor)?;
     store_id_array(c, handle, |a| a.bank_sys_bank, bank);
     store_id_array(c, handle, |a| a.bank_sys_patch, sound);
-    let _ = gcall(c, AUDIO_PLAY_PUSHED_SOUND, [handle])?;
+    let _ = crate::soundsys_15::call_audio_play_pushed_sound(c, handle)?;
     Ok(())
 }
 
@@ -269,7 +269,7 @@ pub fn audio_play_sound_volume(
     let monitor = audio_vbase(c, handle, SsxAudio::BANK_SYS_VBASE);
     set_volume(c, monitor, volume);
 
-    let _ = gcall(c, AUDIO_PLAY_PUSHED_SOUND, [handle])?;
+    let _ = crate::soundsys_15::call_audio_play_pushed_sound(c, handle)?;
     Ok(())
 }
 
@@ -320,7 +320,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -367,7 +367,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
@@ -379,9 +379,7 @@ mod tests {
                     $(
                         hook(
                             ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
-                            $name,
-                            prev_cell($name),
-                        );
+                            $name);
                     )*
                 });
                 c.bus.write32(GATE, MAGIC);

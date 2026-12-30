@@ -51,12 +51,8 @@ const EA_MUTEX_UNLOCK: u32 = 0x003e_5760;
 const EA_RUN_FATAL_HANDLERS: u32 = 0x003e_49b8;
 const EA_MEM_COPY: u32 = 0x003e_6574;
 const STRLEN: u32 = 0x0041_6810;
-const SERIALIZE_WRITE_U32: u32 = 0x002d_21d0;
 const SERIALIZE_WRITE_U32_2: u32 = 0x002d_2210;
-const SERIALIZE_WRITE_U8: u32 = 0x002d_23c8;
-const SERIALIZE_READ_U32: u32 = 0x002d_2510;
 const SERIALIZE_READ_U32_2: u32 = 0x002d_2558;
-const SERIALIZE_READ_U8: u32 = 0x002d_2790;
 
 // --- Guest data and named offsets. -------------------------------------------------------------
 
@@ -134,7 +130,6 @@ const ABORT_FILE_NAME: u32 = 0x0045_100c;
 const ABORT_LINE_NUM: u32 = 0x0045_1010;
 const FATAL_CHANNEL: u32 = 2;
 const DEBUG_PRINTF: u32 = 0x003e_5d30;
-const EA_ABORT: u32 = 0x003e_4a10;
 const READ_MATRIX_HEAD: u32 = 0x002d_26b8;
 
 // --- Helpers. ----------------------------------------------------------------------------------
@@ -551,7 +546,7 @@ fn serialize_write_floats(
     c.f[12] = c.lw(ptr) as u32;
     let mut remaining = count as i32;
     loop {
-        let _ = gcall(c, SERIALIZE_WRITE_U32, [stream])?;
+        let _ = ssx3_game_seg::seg_1d3510::call_serialize_write_u32(c, stream, c.f[12])?;
         ptr = ptr.wrapping_add(4);
         remaining = remaining.wrapping_sub(1);
         if remaining >= 0 {
@@ -619,8 +614,8 @@ fn a_serialize_write_matrix(c: &mut Cpu) {
 /// in the order `q[3]`, `q[0]`, `q[1]`, `q[2]`.
 pub fn serialize_write_quat(c: &mut Cpu, stream: u32, quat: u32) -> R<u64> {
     for off in [0xcu32, 0, 4, 8] {
-        c.f[12] = c.lw(quat.wrapping_add(off)) as u32;
-        let _ = gcall(c, SERIALIZE_WRITE_U32, [stream])?;
+        let arg0 = c.lw(quat.wrapping_add(off)) as u32;
+        let _ = ssx3_game_seg::seg_1d3510::call_serialize_write_u32(c, stream, arg0)?;
     }
     Ok(0x10)
 }
@@ -679,7 +674,7 @@ pub fn serialize_write_string(c: &mut Cpu) -> R<Option<u64>> {
             sum = st.sum;
             cursor = sx(cursor.wrapping_add(1)) as u32;
             index = sx(index.wrapping_add(1)) as u32;
-            let ret = gcall(c, SERIALIZE_WRITE_U8, [stream, st.ch])?;
+            let ret = ssx3_game_seg::seg_1d3510::call_serialize_write_u8(c, stream, st.ch)?;
             sum = sx(sum.wrapping_add(ret)) as u32;
         }
         pc => {
@@ -707,10 +702,10 @@ pub fn serialize_write_string(c: &mut Cpu) -> R<Option<u64>> {
             }
             cursor = sx(cursor.wrapping_add(1)) as u32;
             index = sx(index.wrapping_add(1)) as u32;
-            let ret = gcall(c, SERIALIZE_WRITE_U8, [stream, ch])?;
+            let ret = ssx3_game_seg::seg_1d3510::call_serialize_write_u8(c, stream, ch)?;
             sum = sx(sum.wrapping_add(ret)) as u32;
         } else {
-            let _ = gcall(c, SERIALIZE_WRITE_U8, [stream, 0])?;
+            let _ = ssx3_game_seg::seg_1d3510::call_serialize_write_u8(c, stream, 0)?;
             return Ok(Some(sx(sum.wrapping_add(1))));
         }
     }
@@ -748,7 +743,7 @@ pub fn serialize_write_data_block(c: &mut Cpu, stream: u32, pp: u32) -> R<u64> {
         let addr = data.wrapping_add(cursor);
         let byte = c.lb(addr) as u32;
         cursor = sx(cursor.wrapping_add(1)) as u32;
-        let ret = gcall(c, SERIALIZE_WRITE_U8, [stream, byte])?;
+        let ret = ssx3_game_seg::seg_1d3510::call_serialize_write_u8(c, stream, byte)?;
         let block_iter = c.lw(pp) as u32;
         total = sx((total as u32).wrapping_add(ret));
         let size_now = c.lw(block_iter.wrapping_add(COMM_BLOCK_SIZE));
@@ -781,7 +776,7 @@ fn serialize_read_words(c: &mut Cpu, stream: u32, out: u32, count: u32, head: u3
     let mut cursor = out;
     let mut sum = 0u32;
     for i in 0..count {
-        let v = gcall(c, SERIALIZE_READ_U32, [stream, cursor])?;
+        let v = ssx3_game_seg::seg_1d3510::call_serialize_read_u32(c, stream, cursor)?;
         cursor = sx(cursor.wrapping_add(4)) as u32;
         sum = sx(sum.wrapping_add(v)) as u32;
         if i + 1 < count && event_due(c) {
@@ -855,7 +850,7 @@ pub fn serialize_read_data_block(c: &mut Cpu, stream: u32, out: u32) -> R<u64> {
     let mut data_ptr = c.lw(current.wrapping_add(COMM_BLOCK_DATA)) as u32;
     loop {
         let addr = data_ptr.wrapping_add(i);
-        let ret = gcall(c, SERIALIZE_READ_U8, [stream, addr])?;
+        let ret = ssx3_game_seg::seg_1d3510::call_serialize_read_u8(c, stream, addr)?;
         i = sx(i.wrapping_add(1)) as u32;
         let current_now = c.lw(out) as u32;
         total = sx((total as u32).wrapping_add(ret));
@@ -1097,7 +1092,7 @@ pub fn ea_fatal_error(c: &mut Cpu, fmt_full: u64, regs: &[u64; 7], sp: u32) -> R
             let line = c.lw(ABORT_LINE_NUM) as u32;
             gcall(c, DEBUG_PRINTF, [FATAL_CHANNEL, FATAL_FILE_FMT, file, line])?;
         }
-        gcall(c, EA_ABORT, [0u32; 0])?;
+        call_ea_abort(c)?;
         Ok(())
     })
 }
@@ -1113,6 +1108,35 @@ fn a_ea_fatal_error(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// EA_Abort called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ea_abort(c: &mut Cpu) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003e4a10;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ea_abort)
+    {
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        if let Ok(v) = ea_abort(c) {
+            c.g[V0][0] = v;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0031_7d20, a_ea_mem_alloc_default, "EA_MemAllocDefault"),
     (0x0031_7d48, a_ea_mem_alloc_tagged, "EA_MemAllocTagged"),
@@ -1172,7 +1196,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1218,7 +1242,7 @@ mod tests {
 
     fn fake_mem_alloc_named(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_mem_alloc_named));
+            return fall_back(c);
         }
         let size = c.g[A0][0] as u32;
         let name = c.g[A1][0] as u32;
@@ -1233,7 +1257,7 @@ mod tests {
 
     fn fake_operator_new_named(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_operator_new_named));
+            return fall_back(c);
         }
         c.g[V0][0] = ALLOC_DATA as u64;
         c.pc = c.g[RA][0] as u32;
@@ -1241,7 +1265,7 @@ mod tests {
 
     fn fake_report_stats(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_report_stats));
+            return fall_back(c);
         }
         c.g[V0][0] = 0x2222_3333_4444_5555;
         c.pc = c.g[RA][0] as u32;
@@ -1249,7 +1273,7 @@ mod tests {
 
     fn fake_mutex_lock(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_mutex_lock));
+            return fall_back(c);
         }
         c.g[V0][0] = 0x1111_2222_3333_4444;
         c.pc = c.g[RA][0] as u32;
@@ -1257,7 +1281,7 @@ mod tests {
 
     fn fake_mutex_unlock(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_mutex_unlock));
+            return fall_back(c);
         }
         c.g[V0][0] = 0x5555_6666_7777_8888;
         c.pc = c.g[RA][0] as u32;
@@ -1271,28 +1295,28 @@ mod tests {
         if mode(c, MODE_READERS) {
             return fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
         }
-        fall_back(c, prev_cell(fake_read_u32));
+        fall_back(c);
     }
 
     fn fake_read_u8(c: &mut Cpu) {
         if mode(c, MODE_READERS) {
             return fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
         }
-        fall_back(c, prev_cell(fake_read_u8));
+        fall_back(c);
     }
 
     fn fake_vsprintf(c: &mut Cpu) {
         if mode(c, MODE_MESSAGES) {
             return fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
         }
-        fall_back(c, prev_cell(fake_vsprintf));
+        fall_back(c);
     }
 
     /// `Debug_Printf(2, fmt, message, ..)` and the abort hook `(fmt, message)`: journal the
     /// message text (the buffer both sides lend), answer and return.
     fn fake_debug_printf(c: &mut Cpu) {
         if !mode(c, MODE_MESSAGES) {
-            return fall_back(c, prev_cell(fake_debug_printf));
+            return fall_back(c);
         }
         let text = if c.g[A0][0] == 2 {
             c.g[A2][0]
@@ -1319,23 +1343,15 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x002d_2510, fake_read_u32, prev_cell(fake_read_u32));
-            hook(0x002d_2790, fake_read_u8, prev_cell(fake_read_u8));
-            hook(0x0041_86c8, fake_vsprintf, prev_cell(fake_vsprintf));
-            hook(0x003e_5d30, fake_debug_printf, prev_cell(fake_debug_printf));
-            hook(
-                0x0031_7d70,
-                fake_mem_alloc_named,
-                prev_cell(fake_mem_alloc_named),
-            );
-            hook(
-                0x0031_7e30,
-                fake_operator_new_named,
-                prev_cell(fake_operator_new_named),
-            );
-            hook(0x0031_9cc8, fake_report_stats, prev_cell(fake_report_stats));
-            hook(0x003e_5700, fake_mutex_lock, prev_cell(fake_mutex_lock));
-            hook(0x003e_5760, fake_mutex_unlock, prev_cell(fake_mutex_unlock));
+            hook(0x002d_2510, fake_read_u32);
+            hook(0x002d_2790, fake_read_u8);
+            hook(0x0041_86c8, fake_vsprintf);
+            hook(0x003e_5d30, fake_debug_printf);
+            hook(0x0031_7d70, fake_mem_alloc_named);
+            hook(0x0031_7e30, fake_operator_new_named);
+            hook(0x0031_9cc8, fake_report_stats);
+            hook(0x003e_5700, fake_mutex_lock);
+            hook(0x003e_5760, fake_mutex_unlock);
         });
     }
 

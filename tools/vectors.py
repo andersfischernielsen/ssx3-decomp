@@ -14,6 +14,16 @@
       --shard K/N runs the K-th of N groups of crates (1-based), balanced by each crate's
       build and test time (tools/vectors-slow.tsv): CI's matrix jobs. This is what CI runs.
 
+  vectors.py rekey [CRATE...]
+      After a replay with SSX3_VECTORS_REKEY=<the old signatures.tsv> (which checks every
+      recorded digest by the old signatures and writes the new one to target/vectors-rekey/),
+      write the new digests into each crate's vectors.bin. Fails on a test whose re-keyed
+      digests do not cover every recorded one.
+  vectors.py rename MAP
+      Move recorded outcomes to new test names (a test moved to another module or crate keeps
+      its digests): MAP has one tab-separated line per test, `old_crate old_test new_crate
+      new_test`. Renames the entries of vectors.bin, vectors-pending.txt and
+      tools/vectors-slow.tsv; fails on a test with no entry or a name already taken.
 The outcomes were recorded against the generated code for the last time at the tag
 `oracle-final`; they are the only oracle now and can no longer be recorded.
 
@@ -225,8 +235,94 @@ def read_slow() -> dict:
     return out
 
 
+def rename(map_file: Path) -> None:
+    moves = []
+    for line in map_file.read_text().splitlines():
+        if line.strip() and not line.startswith("#"):
+            oc, ot, nc, nt = line.split("\t")
+            moves.append((oc, ot, nc, nt))
+    packs = {}
+
+    def pack(krate: str) -> dict:
+        if krate not in packs:
+            packs[krate] = read_pack(ROOT / "crates" / krate / "vectors.bin")
+        return packs[krate]
+
+    pending = {}
+
+    def pend(krate: str) -> list:
+        if krate not in pending:
+            f = ROOT / "crates" / krate / "vectors-pending.txt"
+            pending[krate] = f.read_text().splitlines() if f.exists() else None
+        return pending[krate]
+
+    moved = 0
+    for oc, ot, nc, nt in moves:
+        src, dst = pack(oc), pack(nc)
+        p = pend(oc)
+        if ot in src:
+            if nt in dst:
+                sys.exit(f"{nc} {nt}: already recorded")
+            dst[nt] = src.pop(ot)
+            moved += 1
+        elif p is not None and ot in p:
+            p.remove(ot)
+            q = pend(nc)
+            pending[nc] = (q or []) + [nt]
+        else:
+            sys.exit(f"{oc} {ot}: no recorded outcome and not pending")
+    for krate, tests in packs.items():
+        write_pack(ROOT / "crates" / krate / "vectors.bin", tests)
+    for krate, lines in pending.items():
+        if lines is not None:
+            f = ROOT / "crates" / krate / "vectors-pending.txt"
+            f.write_text("".join(f"{x}\n" for x in sorted(set(lines))))
+    if SLOW.exists():
+        names = {f"{oc} {ot}": f"{nc} {nt}" for oc, ot, nc, nt in moves}
+        out = []
+        for line in SLOW.read_text().splitlines():
+            if line.strip() and not line.startswith("#"):
+                secs, name = line.split("\t", 1)
+                line = f"{secs}\t{names.get(name.strip(), name.strip())}"
+            out.append(line)
+        SLOW.write_text("".join(f"{x}\n" for x in out))
+    print(f"{moved} recorded tests renamed, {len(moves) - moved} pending")
+
+
+def rekey(crates: list) -> None:
+    src = ROOT / "target" / "vectors-rekey"
+    crates = crates or sorted(p.name for p in src.iterdir() if p.is_dir())
+    changed = 0
+    for krate in crates:
+        new = {}
+        for f in (src / krate).iterdir():
+            for line in f.read_text().splitlines():
+                i, v = line.split("\t")
+                new.setdefault(f.name, {})[int(i)] = int(v, 16)
+        dest = ROOT / "crates" / krate / "vectors.bin"
+        tests = read_pack(dest)
+        for test, by_index in new.items():
+            old = tests.get(test)
+            if old is None:
+                sys.exit(f"{krate} {test}: re-keyed but not recorded")
+            n = len(old) // 4
+            if sorted(by_index) != list(range(n)):
+                sys.exit(f"{krate} {test}: {len(by_index)} re-keyed digests for {n} recorded")
+            d = b"".join(struct.pack("<I", by_index[i]) for i in range(n))
+            if d != old:
+                changed += 1
+            tests[test] = d
+        write_pack(dest, tests)
+        print(f"{krate}: {len(new)} tests re-keyed")
+    print(f"{changed} tests changed")
+
+
 def main() -> None:
     args = sys.argv[1:]
+    if args[:1] == ["rekey"]:
+        return rekey(args[1:])
+    if args[:1] == ["rename"] and len(args) == 2:
+        return rename(Path(args[1]))
     if not args or args[0] not in ("stats", "replay"):
         sys.exit(__doc__)
     rest = []

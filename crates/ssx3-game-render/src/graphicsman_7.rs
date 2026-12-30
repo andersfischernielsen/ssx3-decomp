@@ -21,7 +21,7 @@
 //! services: none.
 
 use crate::abi::{arg, farg, set_ret};
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
@@ -32,11 +32,6 @@ use ssx3_ee_rt::funcs::GuestFn;
 type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
-
-/// `SprStream_BeginBlock(stream, handle, -1, 0)` (0x0038f460).
-const SPR_STREAM_BEGIN_BLOCK: u32 = 0x0038_f460;
-/// `SprStream_EndBlockAligned(stream, end, 4)` (0x0038f668).
-const SPR_STREAM_END_BLOCK_ALIGNED: u32 = 0x0038_f668;
 
 // --- Guest globals, fields and packet constants. -----------------------------------------------
 
@@ -256,11 +251,7 @@ pub fn ps2_graphics_man_emit_blur_downsample(
         (sx(dw_i.wrapping_sub(1) as u32) << 16) | (sx(dh_i.wrapping_sub(1) as u32) << 48);
     let tex = sx(src_i as u32) | (sx(tbw as u32) << 14) | TEX_FIXED;
 
-    let p = gcall(
-        c,
-        SPR_STREAM_BEGIN_BLOCK,
-        [stream, handle_buf, 0xffff_ffff, 0],
-    )?;
+    let p = crate::scratchpad::call_begin(c, stream, handle_buf, 0xffff_ffff)?;
     c.bus.write64(p, sx(t2.wrapping_add(0xe) as u32) | CNT);
     c.bus.write64(p.wrapping_add(0x08), 0);
     c.bus.write64(
@@ -297,15 +288,11 @@ pub fn ps2_graphics_man_emit_blur_downsample(
     c.bus.write64(p.wrapping_add(0xd0), grey_word);
     c.bus.write64(p.wrapping_add(0xd8), 1);
 
-    let mut last = gcall(
-        c,
-        SPR_STREAM_END_BLOCK_ALIGNED,
-        [stream, p.wrapping_add(0xe0), 4],
-    )?;
+    let mut last = crate::scratchpad::call_end_aligned(c, stream, p.wrapping_add(0xe0), 4)?;
     c.sw(handle_ptr, last as u64);
 
     // Pass 1: (-off, -off).
-    let mut block = gcall(c, SPR_STREAM_BEGIN_BLOCK, [stream, last, 0xffff_ffff, 0])?;
+    let mut block = crate::scratchpad::call_begin(c, stream, last, 0xffff_ffff)?;
     if n > 0 {
         block = blur_strips(
             c,
@@ -327,16 +314,12 @@ pub fn ps2_graphics_man_emit_blur_downsample(
     }
     c.bus.write64(block, BLUR_TRAILER);
     c.bus.write64(block.wrapping_add(0x08), 0);
-    last = gcall(
-        c,
-        SPR_STREAM_END_BLOCK_ALIGNED,
-        [stream, block.wrapping_add(0x10), 4],
-    )?;
+    last = crate::scratchpad::call_end_aligned(c, stream, block.wrapping_add(0x10), 4)?;
     c.sw(handle_ptr, last as u64);
 
     if passes_i >= 2 {
         // Pass 2: (+off, +off).
-        let mut block = gcall(c, SPR_STREAM_BEGIN_BLOCK, [stream, last, 0xffff_ffff, 0])?;
+        let mut block = crate::scratchpad::call_begin(c, stream, last, 0xffff_ffff)?;
         let stop_after = passes_i < 3;
         if n > 0 {
             block = blur_strips(
@@ -357,12 +340,12 @@ pub fn ps2_graphics_man_emit_blur_downsample(
                 },
             );
         }
-        last = gcall(c, SPR_STREAM_END_BLOCK_ALIGNED, [stream, block, 4])?;
+        last = crate::scratchpad::call_end_aligned(c, stream, block, 4)?;
         c.sw(handle_ptr, last as u64);
 
         if !stop_after {
             // Pass 3: (+off, -off).
-            let mut block = gcall(c, SPR_STREAM_BEGIN_BLOCK, [stream, last, 0xffff_ffff, 0])?;
+            let mut block = crate::scratchpad::call_begin(c, stream, last, 0xffff_ffff)?;
             let stop_after = passes_i < 4;
             if n > 0 {
                 block = blur_strips(
@@ -383,12 +366,12 @@ pub fn ps2_graphics_man_emit_blur_downsample(
                     },
                 );
             }
-            last = gcall(c, SPR_STREAM_END_BLOCK_ALIGNED, [stream, block, 4])?;
+            last = crate::scratchpad::call_end_aligned(c, stream, block, 4)?;
             c.sw(handle_ptr, last as u64);
 
             if !stop_after {
                 // Pass 4: (-off, +off).
-                let mut block = gcall(c, SPR_STREAM_BEGIN_BLOCK, [stream, last, 0xffff_ffff, 0])?;
+                let mut block = crate::scratchpad::call_begin(c, stream, last, 0xffff_ffff)?;
                 if n > 0 {
                     block = blur_strips(
                         c,
@@ -408,7 +391,7 @@ pub fn ps2_graphics_man_emit_blur_downsample(
                         },
                     );
                 }
-                last = gcall(c, SPR_STREAM_END_BLOCK_ALIGNED, [stream, block, 4])?;
+                last = crate::scratchpad::call_end_aligned(c, stream, block, 4)?;
                 c.sw(handle_ptr, last as u64);
             }
         }
@@ -446,11 +429,7 @@ pub fn ps2_graphics_man_emit_blended_fill(
     let grey_u = sx(grey);
     let grey_word = grey_u | (grey_u << 8) | (grey_u << 16) | GREY_HIGH;
 
-    let p = gcall(
-        c,
-        SPR_STREAM_BEGIN_BLOCK,
-        [stream, handle_buf, 0xffff_ffff, 0],
-    )?;
+    let p = crate::scratchpad::call_begin(c, stream, handle_buf, 0xffff_ffff)?;
     c.bus
         .write64(p, sx(m.wrapping_shl(1).wrapping_add(7) as u32) | CNT);
     c.bus.write64(p.wrapping_add(0x08), 0);
@@ -501,7 +480,7 @@ pub fn ps2_graphics_man_emit_blended_fill(
         }
     }
 
-    let next = gcall(c, SPR_STREAM_END_BLOCK_ALIGNED, [stream, end, 4])?;
+    let next = crate::scratchpad::call_end_aligned(c, stream, end, 4)?;
     c.sw(handle_ptr, next as u64);
     Ok(next)
 }
@@ -583,7 +562,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, SP as TEST_SP};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, SP as SP_REG, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
@@ -615,7 +594,7 @@ mod tests {
     /// fixture range, unique per block (calls alternate Begin, End).
     fn fake_begin_block(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_begin_block));
+            return fall_back(c);
         }
         let n = next_call(c);
         let block = F + 0x2000 + ((n / 2) % 16) * 0x400;
@@ -627,7 +606,7 @@ mod tests {
     /// `SprStream_EndBlockAligned` gated fake: returns the next handle word.
     fn fake_end_block_aligned(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_end_block_aligned));
+            return fall_back(c);
         }
         let n = next_call(c);
         let next = F + 0x800 + ((n / 2) % 16) * 8;
@@ -639,12 +618,8 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0038_f460, fake_begin_block, prev_cell(fake_begin_block));
-            hook(
-                0x0038_f668,
-                fake_end_block_aligned,
-                prev_cell(fake_end_block_aligned),
-            );
+            hook(0x0038_f460, fake_begin_block);
+            hook(0x0038_f668, fake_end_block_aligned);
         });
     }
 

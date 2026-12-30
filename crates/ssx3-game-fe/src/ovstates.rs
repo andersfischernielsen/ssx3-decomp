@@ -693,7 +693,7 @@ mod tests {
     use super::*;
     use crate::difftest;
     use crate::difftest::DATA;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
 
     const GATE: u32 = DATA + 0x3f110;
@@ -782,7 +782,7 @@ mod tests {
         ($name:ident, $old:path, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name));
+                    return fall_back($c);
                 }
                 $body
             }
@@ -1237,11 +1237,7 @@ mod tests {
         c.pc = entry;
         macro_rules! install {
             ($slot:path, $fake:ident) => {
-                hook(
-                    ssx3_game_base::ports::named(stringify!($slot)),
-                    $fake,
-                    prev_cell($fake),
-                );
+                hook(ssx3_game_base::ports::named(stringify!($slot)), $fake);
             };
         }
         install!(ssx3_ee::s10::OVERRIDE_00317670, hash);

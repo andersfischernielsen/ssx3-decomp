@@ -20,17 +20,13 @@
 //! temporaries, and event delivery inside the vtable copy loops. Kernel services: none.
 
 use crate::abi::arg;
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
-
-/// `cRider::~cRider(rider, 0)` and `__builtin_delete(this)`.
-const RIDER_DTOR: u32 = 0x0011_b978;
-const DELETE: u32 = 0x0031_7e50;
 
 /// The base the vtables are addressed from (`lui 0x46`).
 const VT_BASE: u32 = 0x46_0000;
@@ -147,10 +143,10 @@ fn sub_dtor(c: &mut Cpu, this: u32, flags: u32, l: &Layout) -> R<()> {
     }
     if flags & 2 != 0 {
         let rider = rd32(c, this.wrapping_add(l.rider_ptr));
-        gcall(c, RIDER_DTOR, [rider, 0])?;
+        crate::rider_25::call_rider_dtor(c, rider, 0)?;
     }
     if flags & 1 != 0 {
-        gcall(c, DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -244,7 +240,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng};
     use ssx3_ee_rt::cpu::sx;
 
@@ -269,7 +265,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE_WORD) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
@@ -278,7 +274,7 @@ mod tests {
             // Hook the fakes into the override slots (once per process) and open the gate for
             // this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE_WORD, MAGIC);
             }
         };

@@ -26,7 +26,7 @@
 //! constructors' incidental `v0` (all four constructors return their whole incoming `this`; the
 //! transition start returns `0`/`1`). Kernel services: none.
 
-use crate::abi::{arg64, ret};
+use crate::abi::{arg64, farg, ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::ps2f::FpuF32;
 use crate::snowstate::SnowFall;
@@ -45,12 +45,8 @@ type R<T> = Result<T, Unwound>;
 const RIDER_CTOR: u32 = 0x0011_b698;
 const PLAYER_PULSE_FX_RESET: u32 = 0x002e_3930;
 const SPEED_BOOST_FX_RESET: u32 = 0x002e_6640;
-const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
 const TRANSITION_MAN_STOP: u32 = 0x002e_4578;
 const GAME_PROCESS_CTOR: u32 = 0x0035_4648;
-const MEM_REPORT_STATS_LOCKED: u32 = 0x0031_9cc8;
-const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
-const SNOW_BOX_CTOR: u32 = 0x002e_4d88;
 
 // --- Rider-wrapper layouts and static vtable tables. -------------------------------------------
 
@@ -370,8 +366,10 @@ fn place_snow_box(
     for (i, f) in floats.into_iter().enumerate() {
         c.f[12 + i] = f.0;
     }
-    let made = gcall(c, SNOW_BOX_CTOR, [snow_box, a1, a2])?;
-    c.object::<SnowFall>(this).boxes[index] = made as u32;
+    let made = crate::boardwakefx_4::call_snow_box_ctor(
+        c, snow_box, a1, a2, c.f[12], c.f[13], c.f[14], c.f[15],
+    )?;
+    c.object::<SnowFall>(this).boxes[index] = made;
     Ok(())
 }
 
@@ -384,7 +382,7 @@ pub fn snow_fall_ctor(c: &mut Cpu, this_full: u64, a1_full: u64) -> R<u64> {
     let _ = call_full(c, GAME_PROCESS_CTOR, [this_full, a1_full, 0, 0, 0, 0, 0, 0])?;
     c.bus
         .write32(this.wrapping_add(SNOW_FALL_VTABLE_OFF), SNOW_FALL_VTABLE);
-    let _ = gcall(c, MEM_REPORT_STATS_LOCKED, [0xffff_ffff])?;
+    let _ = ssx3_game_bx::memblockman::call_mem_report_stats_locked(c)?;
 
     {
         let fall = c.object::<SnowFall>(this);
@@ -395,7 +393,8 @@ pub fn snow_fall_ctor(c: &mut Cpu, this_full: u64, a1_full: u64) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let first = FpuF32(c.bus.read32(gp.wrapping_sub(GP_SNOW_FIRST)));
 
-    let snow_box = gcall(c, EA_MEM_ALLOC_NAMED, [SNOW_BOX_SIZE, SNOW_BOX_NAME])?;
+    let snow_box =
+        ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, SNOW_BOX_SIZE, SNOW_BOX_NAME, 0, 0)?;
     let fourth = FpuF32(c.bus.read32(gp.wrapping_sub(GP_SNOW_FOURTH)));
     place_snow_box(
         c,
@@ -407,7 +406,8 @@ pub fn snow_fall_ctor(c: &mut Cpu, this_full: u64, a1_full: u64) -> R<u64> {
         snow_box,
     )?;
 
-    let snow_box = gcall(c, EA_MEM_ALLOC_NAMED, [SNOW_BOX_SIZE, SNOW_BOX_NAME])?;
+    let snow_box =
+        ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, SNOW_BOX_SIZE, SNOW_BOX_NAME, 0, 0)?;
     let dense = FpuF32(c.bus.read32(gp.wrapping_sub(GP_SNOW_DENSE)));
     place_snow_box(
         c,
@@ -419,7 +419,8 @@ pub fn snow_fall_ctor(c: &mut Cpu, this_full: u64, a1_full: u64) -> R<u64> {
         snow_box,
     )?;
 
-    let snow_box = gcall(c, EA_MEM_ALLOC_NAMED, [SNOW_BOX_SIZE, SNOW_BOX_NAME])?;
+    let snow_box =
+        ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, SNOW_BOX_SIZE, SNOW_BOX_NAME, 0, 0)?;
     place_snow_box(
         c,
         this,
@@ -430,7 +431,8 @@ pub fn snow_fall_ctor(c: &mut Cpu, this_full: u64, a1_full: u64) -> R<u64> {
         snow_box,
     )?;
 
-    let snow_box = gcall(c, EA_MEM_ALLOC_NAMED, [SNOW_BOX_SIZE, SNOW_BOX_NAME])?;
+    let snow_box =
+        ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, SNOW_BOX_SIZE, SNOW_BOX_NAME, 0, 0)?;
     place_snow_box(
         c,
         this,
@@ -441,7 +443,8 @@ pub fn snow_fall_ctor(c: &mut Cpu, this_full: u64, a1_full: u64) -> R<u64> {
         snow_box,
     )?;
 
-    let snow_box = gcall(c, EA_MEM_ALLOC_NAMED, [SNOW_BOX_SIZE, SNOW_BOX_NAME])?;
+    let snow_box =
+        ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, SNOW_BOX_SIZE, SNOW_BOX_NAME, 0, 0)?;
     place_snow_box(
         c,
         this,
@@ -452,7 +455,8 @@ pub fn snow_fall_ctor(c: &mut Cpu, this_full: u64, a1_full: u64) -> R<u64> {
         snow_box,
     )?;
 
-    let snow_box = gcall(c, EA_MEM_ALLOC_NAMED, [SNOW_BOX_SIZE, SNOW_BOX_NAME])?;
+    let snow_box =
+        ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, SNOW_BOX_SIZE, SNOW_BOX_NAME, 0, 0)?;
     place_snow_box(
         c,
         this,
@@ -468,7 +472,13 @@ pub fn snow_fall_ctor(c: &mut Cpu, this_full: u64, a1_full: u64) -> R<u64> {
     let cfg = c.read_object::<GameModule, _>(gfx, |g| g.ai);
     let level = c.read_object::<Ai, _>(cfg, |a| a.players_allocated);
     if level >= DETAIL_THRESHOLD {
-        let snow_box = gcall(c, EA_MEM_ALLOC_NAMED, [SNOW_BOX_SIZE, SNOW_BOX_NAME])?;
+        let snow_box = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
+            c,
+            SNOW_BOX_SIZE,
+            SNOW_BOX_NAME,
+            0,
+            0,
+        )?;
         place_snow_box(
             c,
             this,
@@ -479,7 +489,13 @@ pub fn snow_fall_ctor(c: &mut Cpu, this_full: u64, a1_full: u64) -> R<u64> {
             snow_box,
         )?;
 
-        let snow_box = gcall(c, EA_MEM_ALLOC_NAMED, [SNOW_BOX_SIZE, SNOW_BOX_NAME])?;
+        let snow_box = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
+            c,
+            SNOW_BOX_SIZE,
+            SNOW_BOX_NAME,
+            0,
+            0,
+        )?;
         place_snow_box(
             c,
             this,
@@ -490,7 +506,13 @@ pub fn snow_fall_ctor(c: &mut Cpu, this_full: u64, a1_full: u64) -> R<u64> {
             snow_box,
         )?;
 
-        let snow_box = gcall(c, EA_MEM_ALLOC_NAMED, [SNOW_BOX_SIZE, SNOW_BOX_NAME])?;
+        let snow_box = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
+            c,
+            SNOW_BOX_SIZE,
+            SNOW_BOX_NAME,
+            0,
+            0,
+        )?;
         place_snow_box(
             c,
             this,
@@ -501,7 +523,13 @@ pub fn snow_fall_ctor(c: &mut Cpu, this_full: u64, a1_full: u64) -> R<u64> {
             snow_box,
         )?;
 
-        let snow_box = gcall(c, EA_MEM_ALLOC_NAMED, [SNOW_BOX_SIZE, SNOW_BOX_NAME])?;
+        let snow_box = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
+            c,
+            SNOW_BOX_SIZE,
+            SNOW_BOX_NAME,
+            0,
+            0,
+        )?;
         place_snow_box(
             c,
             this,
@@ -512,7 +540,13 @@ pub fn snow_fall_ctor(c: &mut Cpu, this_full: u64, a1_full: u64) -> R<u64> {
             snow_box,
         )?;
 
-        let snow_box = gcall(c, EA_MEM_ALLOC_NAMED, [SNOW_BOX_SIZE, SNOW_BOX_NAME])?;
+        let snow_box = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
+            c,
+            SNOW_BOX_SIZE,
+            SNOW_BOX_NAME,
+            0,
+            0,
+        )?;
         place_snow_box(
             c,
             this,
@@ -523,7 +557,13 @@ pub fn snow_fall_ctor(c: &mut Cpu, this_full: u64, a1_full: u64) -> R<u64> {
             snow_box,
         )?;
 
-        let snow_box = gcall(c, EA_MEM_ALLOC_NAMED, [SNOW_BOX_SIZE, SNOW_BOX_NAME])?;
+        let snow_box = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
+            c,
+            SNOW_BOX_SIZE,
+            SNOW_BOX_NAME,
+            0,
+            0,
+        )?;
         place_snow_box(
             c,
             this,
@@ -535,7 +575,7 @@ pub fn snow_fall_ctor(c: &mut Cpu, this_full: u64, a1_full: u64) -> R<u64> {
         )?;
     }
 
-    let _ = gcall(c, MEM_REPORT_STATS_LOCKED, [])?;
+    let _ = ssx3_game_bx::memblockman::call_mem_report_stats_locked(c)?;
     Ok(this_full)
 }
 
@@ -558,7 +598,13 @@ pub fn c_speed_boost_streamer_fx_ctor(c: &mut Cpu, this_full: u64, in_charge_ful
     // addresses are published in the owner's hooks), lent for the body.
     let body = |c: &mut Cpu, frame: Option<u32>| -> R<()> {
         install_rider_tables(c, this, &SPEED_TABLES, frame);
-        let buffer = gcall(c, OPERATOR_NEW_NAMED, [SPEED_POINT_POOL_SIZE, SPEED_NAME])?;
+        let buffer = ssx3_game_mem::allocate::call_operator_new_named_a(
+            c,
+            SPEED_POINT_POOL_SIZE,
+            SPEED_NAME,
+            0,
+            0,
+        )?;
         with_speed_boost_fx(c, this, |s| s.stream_buf = buffer);
         let _ = call_full(c, SPEED_BOOST_FX_RESET, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
         Ok(())
@@ -597,9 +643,9 @@ fn a_c_transition_man_start(c: &mut Cpu) {
         arg64(c, 3),
         arg64(c, 4),
         arg64(c, 5),
-        FpuF32(c.f[12]),
-        FpuF32(c.f[13]),
-        FpuF32(c.f[14]),
+        farg(c, 0),
+        farg(c, 1),
+        farg(c, 2),
     );
     done_u64(c, ra, r);
 }
@@ -617,6 +663,51 @@ fn a_c_speed_boost_streamer_fx_ctor(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// SnowFall_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_snow_fall_ctor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002e5920;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_snow_fall_ctor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = snow_fall_ctor(c, ssx3_ee_rt::cpu::sx(x0), ssx3_ee_rt::cpu::sx(x1));
+        done_u64(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x002e_3680, a_player_pulse_fx_ctor, "cPlayerPulseFX_ctor"),
     (
@@ -637,7 +728,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -679,7 +770,7 @@ mod tests {
         ($name:ident, $addr:expr, $slot:path, $gen:path;) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $addr, ra);
@@ -746,7 +837,7 @@ mod tests {
     /// texture id into `ref + 4` (`self + 0x6c` passed as `a1`), then logs the call.
     fn fake_screen_grab(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_screen_grab));
+            return fall_back(c);
         }
         let reference = c.g[A1][0] as u32;
         c.bus.write32(reference.wrapping_add(4), 0x1234_5678);
@@ -757,48 +848,16 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0011_b698, fake_rider_ctor, prev_cell(fake_rider_ctor));
-            hook(
-                0x002e_3930,
-                fake_player_pulse_reset,
-                prev_cell(fake_player_pulse_reset),
-            );
-            hook(
-                0x002e_4578,
-                fake_transition_stop,
-                prev_cell(fake_transition_stop),
-            );
-            hook(
-                0x002e_4d88,
-                fake_snow_box_ctor,
-                prev_cell(fake_snow_box_ctor),
-            );
-            hook(
-                0x002e_6640,
-                fake_speed_boost_reset,
-                prev_cell(fake_speed_boost_reset),
-            );
-            hook(0x002e_2860, fake_screen_grab, prev_cell(fake_screen_grab));
-            hook(
-                0x0031_7d70,
-                fake_mem_alloc_named,
-                prev_cell(fake_mem_alloc_named),
-            );
-            hook(
-                0x0031_7e30,
-                fake_operator_new_named,
-                prev_cell(fake_operator_new_named),
-            );
-            hook(
-                0x0031_9cc8,
-                fake_mem_report_stats,
-                prev_cell(fake_mem_report_stats),
-            );
-            hook(
-                0x0035_4648,
-                fake_game_process_ctor,
-                prev_cell(fake_game_process_ctor),
-            );
+            hook(0x0011_b698, fake_rider_ctor);
+            hook(0x002e_3930, fake_player_pulse_reset);
+            hook(0x002e_4578, fake_transition_stop);
+            hook(0x002e_4d88, fake_snow_box_ctor);
+            hook(0x002e_6640, fake_speed_boost_reset);
+            hook(0x002e_2860, fake_screen_grab);
+            hook(0x0031_7d70, fake_mem_alloc_named);
+            hook(0x0031_7e30, fake_operator_new_named);
+            hook(0x0031_9cc8, fake_mem_report_stats);
+            hook(0x0035_4648, fake_game_process_ctor);
         });
         c.bus.write32(GATE, MAGIC);
     }

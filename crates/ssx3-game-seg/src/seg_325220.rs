@@ -41,11 +41,7 @@ const DINTR: u32 = 0x0042_c078;
 const EINTR: u32 = 0x0042_c0c0;
 const SCE_SIF_BIND_RPC: u32 = 0x0042_6b48;
 const SCE_SIF_CALL_RPC: u32 = 0x0042_6d18;
-const SCE_SIF_FREE_PACKET: u32 = 0x0042_6678;
-const SCE_SIF_SEND_CMD_INNER: u32 = 0x0042_6078;
-const SCE_SIF_PATH_CMD: u32 = 0x0042_8e18;
 const MEMCMP: u32 = 0x0041_5fc8;
-const MEMSET: u32 = 0x0041_6210;
 
 // --- Guest data and named offsets. -------------------------------------------------------------
 
@@ -187,11 +183,7 @@ pub fn sce_sif_send_cmd(
     dest: u32,
     size: u32,
 ) -> R<u32> {
-    gcall(
-        c,
-        SCE_SIF_SEND_CMD_INNER,
-        [cid, 0, pkt, pktsize, src, dest, size],
-    )
+    ssx3_game_sys::sif::call_sce_sif_send_cmd_inner_a(c, cid, 0, pkt, pktsize, src, dest, size)
 }
 
 // --- 6. sceSifWriteBackDCache. -----------------------------------------------------------------
@@ -286,7 +278,7 @@ pub fn sce_sif_rpc_request_end(c: &mut Cpu, reply: u32) -> R<()> {
     }
     let client = rd32(c, reply.wrapping_add(REQUEST_CLIENT));
     let packet = rd32(c, client.wrapping_add(CLIENT_PACKET));
-    gcall(c, SCE_SIF_FREE_PACKET, [packet])?;
+    call_sce_sif_rpc_free_packet(c, packet)?;
     wr32(c, client.wrapping_add(CLIENT_PACKET), 0);
     Ok(())
 }
@@ -314,14 +306,14 @@ pub fn sce_fs_needs_rebind(c: &mut Cpu) -> R<u32> {
 /// 4-byte server stamp (`memset`), returning 0.
 pub fn sce_fs_reset(c: &mut Cpu) -> R<u32> {
     wr32(c, FS_INITIALISED, 0);
-    gcall(c, MEMSET, [FS_STAMP, 0, 4])?;
+    ssx3_game_libc::mem::call_memset(c, FS_STAMP, 0, 4)?;
     Ok(0)
 }
 
 // --- 12-15. Path-command wrappers. -------------------------------------------------------------
 
 fn fs_path_command(c: &mut Cpu, path: u32, cmd: u32) -> R<u32> {
-    gcall(c, SCE_SIF_PATH_CMD, [path, cmd])
+    ssx3_game_sys::fs::call_sce_fs_path_cmd(c, path, cmd)
 }
 
 /// `int sceRemove(const char *path)` (0x00428fc0): path command 6.
@@ -615,6 +607,148 @@ fn a_i_suspend_thread_checked(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// sceSifSendCmd called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_sce_sif_send_cmd(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+    x4: u32,
+    x5: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x004261b0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_sce_sif_send_cmd)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3, x4, x5]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            x0 as u64, x1 as u64, x2 as u64, x3 as u64, x4 as u64, x5 as u64, 0, 0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::T0][0] = ssx3_ee_rt::cpu::sx(x4);
+    c.g[ssx3_ee_rt::cpu::reg::T1][0] = ssx3_ee_rt::cpu::sx(x5);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = sce_sif_send_cmd(c, x0, x1, x2, x3, x4, x5);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// sceSifWriteBackDCache called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_sce_sif_write_back_d_cache(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00426358;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_sce_sif_write_back_d_cache)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, ssx3_ee_rt::cpu::sx(x1), 0, 0, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        sce_sif_write_back_d_cache(x0, ssx3_ee_rt::cpu::sx(x1) as i64);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// sceSifRpc_GetPacket called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_sce_sif_rpc_get_packet(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x004265d0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_sce_sif_rpc_get_packet)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = sce_sif_rpc_get_packet(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// sceSifRpc_FreePacket called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_sce_sif_rpc_free_packet(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00426678;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_sce_sif_rpc_free_packet)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        sce_sif_rpc_free_packet(c, x0);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0042_5cc0,
@@ -667,9 +801,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{
-        self, Map, boundary_mapped, fall_back, hook, kernel_map, prev_cell,
-    };
+    use crate::difftest::fakes::{self, Map, boundary_mapped, fall_back, hook, kernel_map};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::sx;
 
@@ -711,7 +843,7 @@ mod tests {
 
     fn fake_send_cmd_inner(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_send_cmd_inner));
+            return fall_back(c);
         }
         let regs = [A0, A1, A2, A3, T0, T1, T2];
         let mut h = 0u32;
@@ -726,7 +858,7 @@ mod tests {
 
     fn fake_path_cmd(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_path_cmd));
+            return fall_back(c);
         }
         let a0 = arg(c, 0);
         let a1 = arg(c, 1);
@@ -741,7 +873,7 @@ mod tests {
 
     fn fake_bind_rpc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_bind_rpc));
+            return fall_back(c);
         }
         let idx = c.bus.read32(SCRIPT_IDX);
         c.bus.write32(SCRIPT_IDX, idx.wrapping_add(1));
@@ -756,7 +888,7 @@ mod tests {
 
     fn fake_call_rpc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_call_rpc));
+            return fall_back(c);
         }
         let regs = [A0, A1, A2, A3, T0, T1, T2, T3];
         for (i, reg) in regs.into_iter().enumerate() {
@@ -773,7 +905,7 @@ mod tests {
 
     fn fake_callback(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_callback));
+            return fall_back(c);
         }
         c.bus.write32(JOURNAL_CB, arg(c, 0));
         let alt = c.bus.read32(CB_ALT);
@@ -787,15 +919,11 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x0042_6078,
-                fake_send_cmd_inner,
-                prev_cell(fake_send_cmd_inner),
-            );
-            hook(0x0042_8e18, fake_path_cmd, prev_cell(fake_path_cmd));
-            hook(0x0042_6b48, fake_bind_rpc, prev_cell(fake_bind_rpc));
-            hook(0x0042_6d18, fake_call_rpc, prev_cell(fake_call_rpc));
-            hook(0x0042_6050, fake_callback, prev_cell(fake_callback));
+            hook(0x0042_6078, fake_send_cmd_inner);
+            hook(0x0042_8e18, fake_path_cmd);
+            hook(0x0042_6b48, fake_bind_rpc);
+            hook(0x0042_6d18, fake_call_rpc);
+            hook(0x0042_6050, fake_callback);
         });
     }
 

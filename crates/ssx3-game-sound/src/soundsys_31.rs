@@ -51,9 +51,7 @@ const SNDPLAY_RADIUS_VANISH: u32 = 0x002a_9988;
 const GET_CLOSEST_CAMERA: u32 = 0x0028_8a20;
 const PLAY_PUSHED: u32 = 0x0029_06b8;
 const BANK_MONITOR_STOP_HANDLE: u32 = 0x002a_d5f0;
-const MEMSET: u32 = 0x0041_6210;
 pub(crate) const GET_RACE_MAN: u32 = 0x0028_b1d8;
-const ARCADE_SAY: u32 = 0x002a_3c00;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -209,7 +207,7 @@ fn push_common_entry(c: &mut Cpu, monitor: u32) -> R<()> {
     // memset(&queue->slots[count] (8 bytes at queue+0x40), 0, 8): the callback slot.
     let count = bm(c, monitor, |a| a.opts_inst as u32);
     let slot = queue.wrapping_add(count.wrapping_shl(3)).wrapping_add(0x40);
-    c.lend_at(&[slot], |c| gcall(c, MEMSET, [slot, 0, 8, dst38]))?;
+    c.lend_at(&[slot], |c| ssx3_game_libc::mem::call_memset(c, slot, 0, 8))?;
     queue_store(c, monitor, |a| a.opts_ptr, 2, 0, 0);
     queue_store(c, monitor, |a| a.opts_viewport, 2, 0, 0);
     queue_store(c, monitor, |a| a.opts_vanish, 2, 0, 0);
@@ -250,12 +248,12 @@ fn push_voice_and_play(c: &mut Cpu, this: u32, sample: u32) -> R<()> {
     // The holder cell is read before the gain call; the gain call returns the pointer stored in
     // the root monitor's handle array.
     let holder = audio_vbase(c, this, SsxAudio::MUSIC_SYS_VBASE);
-    let gain = gcall(c, GET_CHANNEL_GAIN, [this, 9, 0, push_sample_tbl])?;
+    let gain = crate::audio_update::call_get_channel_gain_ptr(c, this, 9, 0)?;
     let owner = vbase(c, holder);
     let count = bm(c, owner, |a| a.opts_inst as u32);
     let handles = bm(c, owner, |a| a.opts_vol_control);
     wr32(c, handles.wrapping_add(count.wrapping_shl(2)), gain);
-    gcall(c, PLAY_PUSHED, [this, owner, handles, push_sample_tbl])?;
+    crate::soundsys_15::call_audio_play_pushed_sound(c, this)?;
     Ok(())
 }
 
@@ -280,9 +278,9 @@ pub fn ssx_audio_system_on_mission_start(c: &mut Cpu, this: u32) -> R<()> {
         });
     }
     push_voice_and_play(c, this, 0x6d)?;
-    let race = gcall(c, GET_RACE_MAN, [])?;
+    let race = crate::audio_update::call_get_race_man(c)?;
     let rider = c.read_object::<Ai, _>(race, |a| a.riders[0]);
-    gcall(c, ARCADE_SAY, [this, rider, 1])?;
+    ssx3_game_ai::rider_12::call_ssx_audio_system_arcade_say20a8(c, this, rider, 1)?;
     Ok(())
 }
 
@@ -492,6 +490,38 @@ fn a_ssxaudio_calc_avalanche_volume(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// SSXAudioSystem_OnMissionStart called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ssx_audio_system_on_mission_start(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0029d8e0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ssx_audio_system_on_mission_start)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = ssx_audio_system_on_mission_start(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0029_d8e0,
@@ -520,7 +550,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -586,7 +616,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
@@ -667,25 +697,17 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
-            hook(0x0028_7968, fake_gain, prev_cell(fake_gain));
-            hook(0x0029_06b8, fake_play_pushed, prev_cell(fake_play_pushed));
-            hook(0x0028_b1d8, fake_get_race_man, prev_cell(fake_get_race_man));
-            hook(0x002a_3c00, fake_arcade_say, prev_cell(fake_arcade_say));
-            hook(0x0028_8ae0, fake_replay, prev_cell(fake_replay));
-            hook(0x0028_5d98, fake_find_rider, prev_cell(fake_find_rider));
-            hook(0x002d_a1c0, fake_proximity, prev_cell(fake_proximity));
-            hook(
-                0x002a_9988,
-                fake_sndplay_radius,
-                prev_cell(fake_sndplay_radius),
-            );
-            hook(
-                0x0028_8a20,
-                fake_closest_camera,
-                prev_cell(fake_closest_camera),
-            );
-            hook(0x002a_d5f0, fake_stop_handle, prev_cell(fake_stop_handle));
+            hook(0x0041_6210, fake_memset);
+            hook(0x0028_7968, fake_gain);
+            hook(0x0029_06b8, fake_play_pushed);
+            hook(0x0028_b1d8, fake_get_race_man);
+            hook(0x002a_3c00, fake_arcade_say);
+            hook(0x0028_8ae0, fake_replay);
+            hook(0x0028_5d98, fake_find_rider);
+            hook(0x002d_a1c0, fake_proximity);
+            hook(0x002a_9988, fake_sndplay_radius);
+            hook(0x0028_8a20, fake_closest_camera);
+            hook(0x002a_d5f0, fake_stop_handle);
         });
         c.bus.write32(GATE, MAGIC);
     }

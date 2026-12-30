@@ -493,7 +493,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_words};
 
     /// This module's gate word and magic (`target/gate/native/n22/gates.tsv` row `railmodifier_16`).
@@ -524,7 +524,7 @@ mod tests {
         ($name:ident, $shard:ident, $generated:ident, $target:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $target, ra);
@@ -592,7 +592,6 @@ mod tests {
                 hook(
                     ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                     $fake,
-                    prev_cell($fake),
                 );
             };
         }

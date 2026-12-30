@@ -957,6 +957,46 @@ fn a_gs_calc_buffer_size_in_pages(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// DynamicEmitter_Setup called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_dynamic_emitter_setup(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    f0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00370dc8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_dynamic_emitter_setup)
+    {
+        c.f[12] = f0;
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter_f(
+        AT,
+        [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0],
+        [f0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.f[12] = f0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = dynamic_emitter_setup(c, x0, x1, ssx3_game_base::ps2f::FpuF32(f0));
+        done_ret(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0037_c8c0, a_ps2_graphics_man_v46, "PS2GraphicsMan_v46"),
     (0x0037_0dc8, a_dynamic_emitter_setup, "DynamicEmitter_Setup"),
@@ -1000,7 +1040,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, SP as TEST_SP, elf_image, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP as SP_REG, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1066,7 +1106,7 @@ mod tests {
 
     fn fake_upload(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_upload));
+            return fall_back(c);
         }
         let n = c.bus.read32(CFG_UPLOAD_COUNT).wrapping_add(1);
         c.bus.write32(CFG_UPLOAD_COUNT, n);
@@ -1091,7 +1131,7 @@ mod tests {
 
     fn fake_new_named(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_new_named));
+            return fall_back(c);
         }
         let n = c.bus.read32(CFG_NEW_COUNT).wrapping_add(1);
         c.bus.write32(CFG_NEW_COUNT, n);
@@ -1111,7 +1151,7 @@ mod tests {
 
     fn fake_mem_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mem_free));
+            return fall_back(c);
         }
         let n = c.bus.read32(CFG_FREE_COUNT).wrapping_add(1);
         c.bus.write32(CFG_FREE_COUNT, n);
@@ -1125,7 +1165,7 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_delete));
+            return fall_back(c);
         }
         let n = c.bus.read32(CFG_DELETE_COUNT).wrapping_add(1);
         c.bus.write32(CFG_DELETE_COUNT, n);
@@ -1139,7 +1179,7 @@ mod tests {
 
     fn fake_stream_write(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_stream_write));
+            return fall_back(c);
         }
         let n = c.bus.read32(CFG_SAVE_COUNT).wrapping_add(1);
         c.bus.write32(CFG_SAVE_COUNT, n);
@@ -1158,7 +1198,7 @@ mod tests {
 
     fn fake_reset_method(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_reset_method));
+            return fall_back(c);
         }
         let n = c.bus.read32(CFG_RESET_COUNT).wrapping_add(1);
         c.bus.write32(CFG_RESET_COUNT, n);
@@ -1174,7 +1214,7 @@ mod tests {
         ($name:ident, $shard:ident, $slot:ident, $gen:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let n = c.bus.read32(CFG_TESS_COUNT).wrapping_add(1);
                 c.bus.write32(CFG_TESS_COUNT, n);
@@ -1201,20 +1241,16 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0037_c8a0, fake_upload, prev_cell(fake_upload));
-            hook(0x0037_cb90, fake_reset_method, prev_cell(fake_reset_method));
-            hook(0x0031_7e30, fake_new_named, prev_cell(fake_new_named));
-            hook(0x0031_7e98, fake_mem_free, prev_cell(fake_mem_free));
-            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
-            hook(0x0026_e9d0, fake_stream_write, prev_cell(fake_stream_write));
-            hook(
-                0x0037_4180,
-                fake_tess_positions,
-                prev_cell(fake_tess_positions),
-            );
-            hook(0x0037_4298, fake_tess_uvs, prev_cell(fake_tess_uvs));
-            hook(0x0037_4440, fake_tess_uv2, prev_cell(fake_tess_uv2));
-            hook(0x0037_4518, fake_tess_alt, prev_cell(fake_tess_alt));
+            hook(0x0037_c8a0, fake_upload);
+            hook(0x0037_cb90, fake_reset_method);
+            hook(0x0031_7e30, fake_new_named);
+            hook(0x0031_7e98, fake_mem_free);
+            hook(0x0031_7e50, fake_delete);
+            hook(0x0026_e9d0, fake_stream_write);
+            hook(0x0037_4180, fake_tess_positions);
+            hook(0x0037_4298, fake_tess_uvs);
+            hook(0x0037_4440, fake_tess_uv2);
+            hook(0x0037_4518, fake_tess_alt);
         });
         c.bus.write32(GATE, MAGIC);
     }

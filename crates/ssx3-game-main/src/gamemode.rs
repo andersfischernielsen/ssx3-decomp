@@ -1108,7 +1108,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::gamemode::{BigAirHandler, MpSlopeHandler, RaceHandler};
@@ -1173,7 +1173,7 @@ mod tests {
         ($fake:ident, $target:expr, $shard:ident, $generated:ident) => {
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($fake));
+                    return fall_back(c);
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $target, ra);
@@ -1196,17 +1196,17 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
-            hook(0x0014_dc80, fake_be_get, prev_cell(fake_be_get));
-            hook(0x0014_dd58, fake_be_iface, prev_cell(fake_be_iface));
-            hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
-            hook(0x0014_54f8, fake_race_mode, prev_cell(fake_race_mode));
-            hook(0x0041_8ef8, fake_qsort, prev_cell(fake_qsort));
-            hook(0x0023_9938, fake_pick, prev_cell(fake_pick));
-            hook(0x0023_9aa0, fake_init, prev_cell(fake_init));
-            hook(0x0023_8b70, fake_sort_score, prev_cell(fake_sort_score));
-            hook(0x0014_7488, fake_player_char, prev_cell(fake_player_char));
-            hook(0x0014_74c8, fake_player_name, prev_cell(fake_player_name));
+            hook(0x0031_7e50, fake_delete);
+            hook(0x0014_dc80, fake_be_get);
+            hook(0x0014_dd58, fake_be_iface);
+            hook(0x0041_6210, fake_memset);
+            hook(0x0014_54f8, fake_race_mode);
+            hook(0x0041_8ef8, fake_qsort);
+            hook(0x0023_9938, fake_pick);
+            hook(0x0023_9aa0, fake_init);
+            hook(0x0023_8b70, fake_sort_score);
+            hook(0x0014_7488, fake_player_char);
+            hook(0x0014_74c8, fake_player_name);
         });
         c.bus.write32(GATE, MAGIC);
     }

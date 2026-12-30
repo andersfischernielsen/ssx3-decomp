@@ -628,7 +628,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -787,7 +787,7 @@ mod tests {
         ($name:ident, $target:expr, $shard:ident, $generated:ident, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name));
+                    return fall_back($c);
                 }
                 let ra = $c.g[RA][0] as u32;
                 fakes::fake($c, $target, ra);
@@ -948,81 +948,21 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x0039_8038,
-                fake_ui_engine_update,
-                prev_cell(fake_ui_engine_update),
-            );
-            hook(
-                0x0023_1cb0,
-                fake_app_module_update,
-                prev_cell(fake_app_module_update),
-            );
-            hook(
-                0x0023_1d60,
-                fake_app_module_render_fade,
-                prev_cell(fake_app_module_render_fade),
-            );
-            hook(
-                0x0039_7df8,
-                fake_ui_engine_render,
-                prev_cell(fake_ui_engine_render),
-            );
-            hook(
-                0x0023_1cd0,
-                fake_app_module_ctor,
-                prev_cell(fake_app_module_ctor),
-            );
-            hook(
-                0x0023_1c70,
-                fake_app_module_try_exit_when_loaded,
-                prev_cell(fake_app_module_try_exit_when_loaded),
-            );
-            hook(
-                0x0022_82d0,
-                fake_ssx_app_initload,
-                prev_cell(fake_ssx_app_initload),
-            );
-            hook(
-                0x0031_7d70,
-                fake_mem_alloc_named,
-                prev_cell(fake_mem_alloc_named),
-            );
-            hook(
-                0x0014_dc80,
-                fake_be_get_instance,
-                prev_cell(fake_be_get_instance),
-            );
-            hook(
-                0x0014_dd58,
-                fake_be_get_interface,
-                prev_cell(fake_be_get_interface),
-            );
-            hook(
-                0x0039_7b08,
-                fake_ui_engine_ctor,
-                prev_cell(fake_ui_engine_ctor),
-            );
-            hook(
-                0x0039_7c40,
-                fake_ui_engine_load_file,
-                prev_cell(fake_ui_engine_load_file),
-            );
-            hook(
-                0x0039_e2a0,
-                fake_ui_state_ctor,
-                prev_cell(fake_ui_state_ctor),
-            );
-            hook(
-                0x0039_f400,
-                fake_ui_state_mgr_push,
-                prev_cell(fake_ui_state_mgr_push),
-            );
-            hook(
-                0x0023_3048,
-                fake_game_load_screen_load_pictures,
-                prev_cell(fake_game_load_screen_load_pictures),
-            );
+            hook(0x0039_8038, fake_ui_engine_update);
+            hook(0x0023_1cb0, fake_app_module_update);
+            hook(0x0023_1d60, fake_app_module_render_fade);
+            hook(0x0039_7df8, fake_ui_engine_render);
+            hook(0x0023_1cd0, fake_app_module_ctor);
+            hook(0x0023_1c70, fake_app_module_try_exit_when_loaded);
+            hook(0x0022_82d0, fake_ssx_app_initload);
+            hook(0x0031_7d70, fake_mem_alloc_named);
+            hook(0x0014_dc80, fake_be_get_instance);
+            hook(0x0014_dd58, fake_be_get_interface);
+            hook(0x0039_7b08, fake_ui_engine_ctor);
+            hook(0x0039_7c40, fake_ui_engine_load_file);
+            hook(0x0039_e2a0, fake_ui_state_ctor);
+            hook(0x0039_f400, fake_ui_state_mgr_push);
+            hook(0x0023_3048, fake_game_load_screen_load_pictures);
         });
     }
 
@@ -1319,7 +1259,7 @@ mod tests {
     /// side formats natively.
     fn fold_sprintf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fold_sprintf));
+            return fall_back(c);
         }
         fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
     }
@@ -1327,29 +1267,13 @@ mod tests {
     fn arm_pictures() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0014_7488, fake_pic_char_id, prev_cell(fake_pic_char_id));
-            hook(
-                0x0014_4be0,
-                fake_pic_event_level,
-                prev_cell(fake_pic_event_level),
-            );
-            hook(
-                0x0031_68b0,
-                fake_pic_big_file_ctor,
-                prev_cell(fake_pic_big_file_ctor),
-            );
-            hook(
-                0x0031_68e8,
-                fake_pic_big_file_close,
-                prev_cell(fake_pic_big_file_close),
-            );
-            hook(
-                0x003e_2190,
-                fake_pic_loadpackz,
-                prev_cell(fake_pic_loadpackz),
-            );
-            hook(0x0031_7e98, fake_pic_mem_free, prev_cell(fake_pic_mem_free));
-            hook(0x0041_7828, fold_sprintf, prev_cell(fold_sprintf));
+            hook(0x0014_7488, fake_pic_char_id);
+            hook(0x0014_4be0, fake_pic_event_level);
+            hook(0x0031_68b0, fake_pic_big_file_ctor);
+            hook(0x0031_68e8, fake_pic_big_file_close);
+            hook(0x003e_2190, fake_pic_loadpackz);
+            hook(0x0031_7e98, fake_pic_mem_free);
+            hook(0x0041_7828, fold_sprintf);
         });
     }
 

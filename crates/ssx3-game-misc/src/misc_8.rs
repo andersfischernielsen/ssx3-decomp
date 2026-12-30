@@ -16,6 +16,12 @@
 //! to `sceSifSetDma` in the old frame size (`0x150`). Kernel services: none. No function is
 //! held out of `TYPED`.
 
+#[cfg(test)]
+const STREAM_FILE_PARSE_CHUNKS: u32 = 0x003d_fed0;
+#[cfg(test)]
+const EA_MUTEX_LOCK: u32 = 0x003e_5700;
+#[cfg(test)]
+const EA_MUTEX_UNLOCK: u32 = 0x003e_5760;
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
@@ -29,26 +35,32 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `StreamFile_ClassifyChunk`, `EAMutex_Lock` / `EAMutex_Unlock`, `StreamFile_ParseChunks`,
-/// `StreamFile_IssueRead`, `StreamFile_StartNextRequest` and `EAFile_ReleaseRequest`.
-const STREAM_FILE_CLASSIFY_CHUNK: u32 = 0x003d_fe88;
-const EA_MUTEX_LOCK: u32 = 0x003e_5700;
-const EA_MUTEX_UNLOCK: u32 = 0x003e_5760;
-const STREAM_FILE_PARSE_CHUNKS: u32 = 0x003d_fed0;
+#[cfg(test)]
 const STREAM_FILE_ISSUE_READ: u32 = 0x003e_03d0;
+#[cfg(test)]
 const STREAM_FILE_START_NEXT_REQUEST: u32 = 0x003e_0270;
+#[cfg(test)]
 const EA_FILE_RELEASE_REQUEST: u32 = 0x003d_d310;
+#[cfg(test)]
 const EA_FILE_QUEUE_OPEN: u32 = 0x003d_d4e8;
+#[cfg(test)]
 const EA_FILE_QUEUE_CLOSE: u32 = 0x003d_d5a0;
 const EA_FILE_SET_REQUEST_CALLBACK: u32 = 0x003d_cf70;
+#[cfg(test)]
 const STR_CMP: u32 = 0x0041_65a8;
+#[cfg(test)]
 const STR_CPY: u32 = 0x0041_66f4;
 /// The SIF/DMA layer and the libpad helpers.
+#[cfg(test)]
 const SCE_SIF_DMA_STAT: u32 = 0x0042_4140;
+#[cfg(test)]
 const SCE_SIF_SET_DMA: u32 = 0x0042_4160;
+#[cfg(test)]
 const SYNC_DCACHE: u32 = 0x0042_4698;
 const SCE_PRINTF: u32 = 0x0042_5c60;
+#[cfg(test)]
 const LIBPAD_GET_DMA_BUFFER: u32 = 0x003f_f9a8;
+#[cfg(test)]
 const LIBPAD_SEND_ACT_DMA: u32 = 0x003f_f390;
 
 // --- Helpers. ---------------------------------------------------------------------------------
@@ -332,14 +344,14 @@ fn sfpc_process_chunk(
     if chunk_type == end_id {
         len = sfpc_align64(len, cursor);
     }
-    let _ = gcall(c, STREAM_FILE_CLASSIFY_CHUNK, [this, chunk])?;
+    let _ = crate::misc_7::call_stream_file_classify_chunk(c, this, chunk)?;
     let tap_full = c.g[V0][0];
     let tap_negative = (tap_full as i64) < 0;
     let tap = tap_full as u32;
     if tap_negative {
         // Unknown chunk: mark it dead and skip it (under the mutex, unless shutting down).
         let mutex = this.wrapping_add(SFPC_MUTEX);
-        gcall(c, EA_MUTEX_LOCK, [mutex])?;
+        ssx3_game_sys::ea_mutex::call_lock(c, mutex)?;
         let state = rd32(c, header.wrapping_add(SFPC_HDR_STATE));
         let busy = (state ^ SFPC_STATE_CLOSING) == 0;
         if !busy {
@@ -347,7 +359,7 @@ fn sfpc_process_chunk(
             let cursor = rd32(c, this.wrapping_add(SFPC_CURSOR)).wrapping_add(len);
             wr32(c, this.wrapping_add(SFPC_CURSOR), cursor);
         }
-        gcall(c, EA_MUTEX_UNLOCK, [mutex])?;
+        ssx3_game_sys::ea_mutex::call_unlock(c, mutex)?;
         if !busy {
             let ctype = rd32(c, chunk);
             let end_id = rd32(c, header.wrapping_add(SFPC_HDR_END_ID));
@@ -372,7 +384,7 @@ fn sfpc_process_chunk(
         // Known chunk: tag it with its class, tally it and advance the cursors.
         wr32(c, chunk.wrapping_add(SFPC_CHUNK_BYTES), len | (tap << 24));
         let mutex = this.wrapping_add(SFPC_MUTEX);
-        gcall(c, EA_MUTEX_LOCK, [mutex])?;
+        ssx3_game_sys::ea_mutex::call_lock(c, mutex)?;
         let state = rd32(c, header.wrapping_add(SFPC_HDR_STATE));
         let busy = (state ^ SFPC_STATE_CLOSING) == 0;
         if !busy {
@@ -398,7 +410,7 @@ fn sfpc_process_chunk(
                 }
             }
         }
-        gcall(c, EA_MUTEX_UNLOCK, [mutex])?;
+        ssx3_game_sys::ea_mutex::call_unlock(c, mutex)?;
         if !busy {
             let ctype = rd32(c, chunk);
             let end_id = rd32(c, header.wrapping_add(SFPC_HDR_END_ID));
@@ -429,15 +441,16 @@ fn sfpc_process_chunk(
 /// byte count (clearing the "needs refill" flag when that crosses the low-water mark), and the
 /// cursor moves past it. The end-of-stream chunk (or one whose length already carries a class
 /// tag) is padded to 64-byte alignment and ends the walk with 1; a shutdown or an incomplete
-/// chunk ends it with 0. Dispatcher-shaped: resumes at [`SFPC_HEAD`].
-pub fn stream_file_parse_chunks(c: &mut Cpu) -> R<Option<u32>> {
+/// chunk ends it with 0. Dispatcher-shaped: resumes at [`SFPC_HEAD`]. `stream` (the incoming
+/// `self`) counts only at the entry; a resume takes its own from the saved state.
+pub fn stream_file_parse_chunks(c: &mut Cpu, stream: u32) -> R<Option<u32>> {
     let entry = c.pc;
     let this;
     let header;
     let mut resume = None;
     match entry {
         SFPC_ENTRY => {
-            this = arg(c, 0);
+            this = stream;
             header = rd32(c, this.wrapping_add(SFPC_HEADER));
         }
         SFPC_HEAD => {
@@ -503,7 +516,8 @@ pub fn stream_file_parse_chunks(c: &mut Cpu) -> R<Option<u32>> {
 
 fn a_stream_file_parse_chunks(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    if let Ok(Some(v)) = stream_file_parse_chunks(c) {
+    let stream = arg(c, 0);
+    if let Ok(Some(v)) = stream_file_parse_chunks(c, stream) {
         set_ret(c, v);
         c.g[RA][0] = ra;
         c.pc = ra as u32;
@@ -552,7 +566,7 @@ pub fn stream_file_on_read(c: &mut Cpu, file: u32) -> R<()> {
         bytes_read = read;
     } else {
         let request = rd32(c, file.wrapping_add(SFR_REQUEST));
-        let released_low = gcall(c, EA_FILE_RELEASE_REQUEST, [request])?;
+        let released_low = ssx3_game_sys::eafile::call_adapt_release_request(c, request)?;
         let released_full = c.g[V0][0];
         let len = rd32(c, file.wrapping_add(SFR_REQUEST_LEN));
         finished = (released_full as i64) < (sx(len) as i64);
@@ -564,27 +578,27 @@ pub fn stream_file_on_read(c: &mut Cpu, file: u32) -> R<()> {
     let new_fill = fill.wrapping_add(arrived);
     wr32(c, file.wrapping_add(SFR_BYTES_READ), new_read);
     wr32(c, file.wrapping_add(SFR_FILL), new_fill);
-    let _ = gcall(c, STREAM_FILE_PARSE_CHUNKS, [file])?;
+    let _ = call_stream_file_parse_chunks(c, file)?;
     let parsed = c.g[V0][0];
     let closing = rd32(c, header.wrapping_add(SFR_HDR_STATE)) == SFR_STATE_CLOSING;
     if closing {
         let priority = rd32(c, file.wrapping_add(SFR_FIELD_40));
-        gcall(c, STREAM_FILE_START_NEXT_REQUEST, [file, priority])?;
+        call_stream_file_start_next_request(c, file, priority)?;
         return Ok(());
     }
     if !finished && parsed == 0 {
         let priority = rd32(c, file.wrapping_add(SFR_FIELD_40));
-        gcall(c, STREAM_FILE_ISSUE_READ, [file, priority.wrapping_sub(1)])?;
+        ssx3_game_sys::ealib::call_adapt_issue_read(c, file, priority.wrapping_sub(1))?;
         return Ok(());
     }
     let mutex = file.wrapping_add(SFR_MUTEX);
-    gcall(c, EA_MUTEX_LOCK, [mutex])?;
+    ssx3_game_sys::ea_mutex::call_lock(c, mutex)?;
     if rd32(c, header.wrapping_add(SFR_HDR_STATE)) != SFR_STATE_CLOSING {
         wr32(c, header.wrapping_add(SFR_HDR_STATE), SFR_STATE_DONE);
     }
-    gcall(c, EA_MUTEX_UNLOCK, [mutex])?;
+    ssx3_game_sys::ea_mutex::call_unlock(c, mutex)?;
     let priority = rd32(c, file.wrapping_add(SFR_FIELD_40));
-    gcall(c, STREAM_FILE_START_NEXT_REQUEST, [file, priority])?;
+    call_stream_file_start_next_request(c, file, priority)?;
     Ok(())
 }
 
@@ -630,7 +644,7 @@ const SNR_REQ_START: u32 = 0x120;
 /// `StreamFile_OnOpen` / `OnClose` as callbacks.
 pub fn stream_file_start_next_request(c: &mut Cpu, this: u32, priority: u32) -> R<()> {
     let mutex = this.wrapping_add(SNR_MUTEX);
-    gcall(c, EA_MUTEX_LOCK, [mutex])?;
+    ssx3_game_sys::ea_mutex::call_lock(c, mutex)?;
     let mut idle = true;
     let request = rd32(c, this.wrapping_add(SNR_REQUEST));
     if request != 0 {
@@ -654,7 +668,7 @@ pub fn stream_file_start_next_request(c: &mut Cpu, this: u32, priority: u32) -> 
         wr32(c, job.wrapping_add(SNR_REQ_STATE), 2);
         wr32(c, job.wrapping_add(SNR_REQ_START), cursor);
     }
-    gcall(c, EA_MUTEX_UNLOCK, [mutex])?;
+    ssx3_game_sys::ea_mutex::call_unlock(c, mutex)?;
     if idle {
         return Ok(());
     }
@@ -667,17 +681,18 @@ pub fn stream_file_start_next_request(c: &mut Cpu, this: u32, priority: u32) -> 
         let this_name = this.wrapping_add(SNR_NAME);
         let req_name = job.wrapping_add(SNR_REQ_NAME);
         wr32(c, this.wrapping_add(SNR_LEFT), size);
-        let _ = gcall(c, STR_CMP, [req_name, this_name])?;
+        let _ = ssx3_game_libc::mem::call_strcmp(c, req_name, this_name)?;
         let same = c.g[V0][0] == 0;
         if !same {
             read_now = false;
-            gcall(c, STR_CPY, [this_name, req_name])?;
+            ssx3_game_libc::mem::call_strcpy(c, this_name, req_name)?;
             let file = rd32(c, this.wrapping_add(SNR_FILE));
             let (queued_full, callback) = if file == 0 {
-                let _ = gcall(c, EA_FILE_QUEUE_OPEN, [this_name, 1, priority, this])?;
+                let _ =
+                    ssx3_game_sys::eafile::call_adapt_queue_open(c, this_name, 1, priority, this)?;
                 (c.g[V0][0], SNR_ON_OPEN)
             } else {
-                let _ = gcall(c, EA_FILE_QUEUE_CLOSE, [file, priority, this])?;
+                let _ = ssx3_game_sys::eafile::call_adapt_queue_close(c, file, priority, this)?;
                 (c.g[V0][0], SNR_ON_CLOSE)
             };
             wr32(c, this.wrapping_add(SNR_FILE_REQUEST), queued_full as u32);
@@ -690,7 +705,7 @@ pub fn stream_file_start_next_request(c: &mut Cpu, this: u32, priority: u32) -> 
         wr32(c, this.wrapping_add(SNR_LEFT), 0);
     }
     if read_now {
-        gcall(c, STREAM_FILE_ISSUE_READ, [this, priority])?;
+        ssx3_game_sys::ealib::call_adapt_issue_read(c, this, priority)?;
     }
     Ok(())
 }
@@ -735,7 +750,7 @@ pub fn libpad_send_act_dma(c: &mut Cpu, port: u32, slot: u32) -> R<u32> {
     let dma_id = rd32(c, slot_entry.wrapping_add(PAD_DMA_ID));
     let mut busy = false;
     if dma_id != 0 {
-        let _ = gcall(c, SCE_SIF_DMA_STAT, [dma_id])?;
+        let _ = ssx3_game_sys::sif::call_sce_sif_dma_stat_a(c, dma_id)?;
         let stat = c.g[V0][0];
         busy = (stat as i64) >= 0;
     }
@@ -744,15 +759,15 @@ pub fn libpad_send_act_dma(c: &mut Cpu, port: u32, slot: u32) -> R<u32> {
         let dest_base = rd32(c, slot_entry.wrapping_add(PAD_IOP_DEST));
         let half = (counter & 1) << 5;
         let dest = dest_base.wrapping_add(half);
-        let buf_end = act.wrapping_add(0x1f);
+        let _buf_end = act.wrapping_add(0x1f);
         wr32(c, act, counter);
-        gcall(c, SYNC_DCACHE, [act, buf_end])?;
+        ssx3_game_sys::kernel::call_dcache_guarded_a_424698(c)?;
         let (id_low, id_full) = lend(c, PAD_DMA_RECORD, |c, base| -> R<(u32, u64)> {
             wr32(c, base, act);
             wr32(c, base.wrapping_add(4), dest);
             wr32(c, base.wrapping_add(8), 0x20);
             wr32(c, base.wrapping_add(0xc), 0);
-            let low = gcall(c, SCE_SIF_SET_DMA, [base, 1])?;
+            let low = ssx3_game_sys::sif::call_sce_sif_set_dma_a(c, base, 1)?;
             Ok((low, c.g[V0][0]))
         })?;
         if id_full != 0 {
@@ -794,7 +809,7 @@ const PAD_ACT_BYTES: u32 = 6;
 /// actuator bytes into the slot's actuator packet (command 1, length 6) and sends it
 /// (`libpad_SendActDma`), returning 1 when that succeeded.
 pub fn sce_pad_set_act_direct(c: &mut Cpu, port: u32, slot: u32, data: u32) -> R<u32> {
-    let dma = gcall(c, LIBPAD_GET_DMA_BUFFER, [port, slot])?;
+    let dma = crate::misc_5::call_libpad_get_dma_buffer(c, port, slot)?;
     if rd8(c, dma.wrapping_add(PAD_DMA_STATE)) != PAD_STATE_STABLE {
         return Ok(0);
     }
@@ -818,7 +833,7 @@ pub fn sce_pad_set_act_direct(c: &mut Cpu, port: u32, slot: u32, data: u32) -> R
     }
     wr32(c, packet.wrapping_add(PAD_ACT_CMD), 1);
     wr32(c, packet.wrapping_add(PAD_ACT_LEN), PAD_ACT_BYTES);
-    let _ = gcall(c, LIBPAD_SEND_ACT_DMA, [port, slot])?;
+    let _ = call_libpad_send_act_dma(c, port, slot)?;
     let sent = c.g[V0][0];
     Ok(((sent ^ 1) == 0) as u32)
 }
@@ -836,6 +851,117 @@ fn a_sce_pad_set_act_direct(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// StreamFile_StartNextRequest called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_stream_file_start_next_request(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003e0270;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_stream_file_start_next_request)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let this = x0;
+        let priority = x1;
+        if stream_file_start_next_request(c, this, priority).is_ok() {
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// libpad_SendActDma called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_libpad_send_act_dma(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003ff390;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_libpad_send_act_dma)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let port = x0;
+        let slot = x1;
+        if let Ok(v) = libpad_send_act_dma(c, port, slot) {
+            set_ret(c, v);
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// StreamFile_ParseChunks called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_stream_file_parse_chunks(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003dfed0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_stream_file_parse_chunks)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let stream = x0;
+        if let Ok(Some(v)) = stream_file_parse_chunks(c, stream) {
+            set_ret(c, v);
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x003b_49d0, a_refpack_decode, "RefPack_Decode"),
     (
@@ -858,7 +984,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, S0, S1, S2, S6, S7, SP, V0, V1};
     use ssx3_ee_rt::cpu::sx;
@@ -909,14 +1035,14 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

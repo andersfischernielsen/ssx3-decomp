@@ -39,38 +39,19 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `CamController_ctor(this, a1)` and `CamController_dtor(this, flags)`.
-const CAMERA_CONTROLLER_CTOR: u32 = 0x0015_cba0;
-const CAMERA_CONTROLLER_DTOR: u32 = 0x0015_cc10;
-/// `operator new(size, tag, flags, 0)`, `EA_MemAllocNamed(...)`, `operator delete[]`.
-const OPERATOR_NEW: u32 = 0x0031_7e30;
+#[cfg(test)]
 const MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
-const OPERATOR_DELETE_ARRAY: u32 = 0x0031_7e98;
 /// The script object constructor, register and unregister.
 const SCRIPT_OBJ_CTOR: u32 = 0x0027_d5e8;
 const SCRIPT_OBJ_REGISTER: u32 = 0x0028_3298;
 const SCRIPT_OBJ_UNREGISTER: u32 = 0x0028_32d8;
-/// `AlgorithmList_Remove(list, node)` and `AlgorithmList_Push(list, algo, arg, blend)`.
-const ALGORITHM_LIST_REMOVE: u32 = 0x0015_ca50;
-const ALGORITHM_LIST_INSERT: u32 = 0x0015_c988;
 /// `CameraAlgorithm_DefaultFov()`, `ScriptCameraAlgo_ctor(this)`, `CameraWobble_Init(this)`.
 const DEFAULT_FOV: u32 = 0x0016_7e30;
-const SCRIPT_CAMERA_ALGO_CTOR: u32 = 0x0016_9418;
-const CAMERA_WOBBLE_INIT: u32 = 0x0015_fff0;
 /// The manual track and key block queries.
 const SCRIPT_CAM_KEY: u32 = 0x0027_c098;
 const SCRIPT_CAM_TRACK: u32 = 0x0027_c0f0;
 /// `Math_Atan(x)` (`f12` in, `f0` out).
 const MATH_ATAN: u32 = 0x0031_c228;
-/// The camera wobble's per-frame jitter updates (`this` in `a0`, amount in `f12`).
-const WOBBLE_JITTER_POS: u32 = 0x0016_0028;
-const WOBBLE_JITTER_ROLL: u32 = 0x0016_0130;
-/// `CameraWobble_GetOffset(out, wobble)` (`f12`, `f13` angles) and `_Phase(wobble)`.
-const WOBBLE_GET_OFFSET: u32 = 0x0016_0228;
-const WOBBLE_PHASE: u32 = 0x0016_03f0;
-/// `fSinCos(sin_out, cos_out, angle)` and `Mat4_ToPosQuat(out, matrix)`.
-const SIN_COS: u32 = 0x0031_be50;
-const MAT4_TO_POS_QUAT: u32 = 0x0031_b748;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -281,7 +262,7 @@ fn axis_rotation(
 /// lent guest words, read once. Returns (sin, cos).
 pub(crate) fn sin_cos(c: &mut Cpu) -> R<(FpuF32, FpuF32)> {
     lend(c, 0x10, |c, at| -> R<(FpuF32, FpuF32)> {
-        gcall(c, SIN_COS, [at, at + 4])?;
+        ssx3_game_util::math_sincos::call_sin_cos(c, at, at + 4, c.f[12])?;
         Ok((rdf(c, at), rdf(c, at + 4)))
     })
 }
@@ -290,7 +271,7 @@ pub(crate) fn sin_cos(c: &mut Cpu) -> R<(FpuF32, FpuF32)> {
 /// and read once.
 pub(crate) fn wobble_offset(c: &mut Cpu, wobble: u32) -> R<V4> {
     lend(c, 0x10, |c, at| -> R<V4> {
-        gcall(c, WOBBLE_GET_OFFSET, [at, wobble])?;
+        crate::camera::call_camera_wobble_get_offset(c, at, wobble, c.f[12], c.f[13])?;
         Ok(rdq(c, at))
     })
 }
@@ -301,7 +282,7 @@ pub(crate) fn mat4_to_pos_quat(c: &mut Cpu, out: u32, m: &[V4; 4]) -> R<()> {
         for (i, row) in m.iter().enumerate() {
             wrq(c, at + 0x10 * i as u32, *row);
         }
-        gcall(c, MAT4_TO_POS_QUAT, [out, at])?;
+        ssx3_game_bx::matrix_math::call_to_pos_quat(c, out, at)?;
         Ok(())
     })
 }
@@ -360,13 +341,15 @@ fn script_camera(c: &mut Cpu, controller: u32, index: usize) -> u32 {
 /// camera controller and allocate its two script object slots (`+0x1c`), each a script camera
 /// bound to the script handle.
 pub fn script_cam_controller_ctor(c: &mut Cpu, this: u32, info: u32, script: u32) -> R<u32> {
-    gcall(c, CAMERA_CONTROLLER_CTOR, [this, script])?;
+    crate::cameracontroller::call_cam_controller_ctor(c, this, script)?;
     wr32(c, this + CTRL_VTABLE, SCRIPT_CONTROLLER_VTABLE);
     wr32(c, this, 3);
-    let array = gcall(
+    let array = ssx3_game_mem::allocate::call_operator_new_named_a(
         c,
-        OPERATOR_NEW,
-        [ScriptCameras::SIZE, ARRAY_ALLOC_TAG, 0, 0],
+        ScriptCameras::SIZE,
+        ARRAY_ALLOC_TAG,
+        0,
+        0,
     )?;
     wr32(c, this + CTRL_SCRIPT_OBJECTS, array);
     // On allocation failure the original still accesses the two words at zero.
@@ -377,7 +360,13 @@ pub fn script_cam_controller_ctor(c: &mut Cpu, this: u32, info: u32, script: u32
     for i in 0..SCRIPT_CAMERAS {
         // The original takes the slot's address before these calls.
         let base = rd32(c, this + CTRL_SCRIPT_OBJECTS);
-        let buf = gcall(c, MEM_ALLOC_NAMED, [0x80, SCRIPT_OBJECT_ALLOC_TAG, 0, 0])?;
+        let buf = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
+            c,
+            0x80,
+            SCRIPT_OBJECT_ALLOC_TAG,
+            0,
+            0,
+        )?;
         let obj = gcall(c, SCRIPT_OBJ_CTOR, [buf, info])?;
         c.with_view::<ScriptCameras, _>(base, |pair| pair.slots[i] = obj);
         let elem = script_camera(c, this, i);
@@ -406,9 +395,9 @@ pub fn script_cam_controller_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     }
     let array = rd32(c, this + CTRL_SCRIPT_OBJECTS);
     if array != 0 {
-        gcall(c, OPERATOR_DELETE_ARRAY, [array])?;
+        ssx3_game_mem::delete::call_ea_mem_free_a(c, array)?;
     }
-    gcall(c, CAMERA_CONTROLLER_DTOR, [this, flags])?;
+    crate::cameracontroller::call_cam_controller_dtor(c, this, flags)?;
     Ok(())
 }
 
@@ -426,7 +415,7 @@ pub fn script_cam_controller_stop_script_camera(c: &mut Cpu, this: u32, cam: u32
         let key = read_script_obj_camera(c, cam, |o| o.algorithm);
         while node != 0 {
             if rd32(c, node + NODE_KEY) == key {
-                gcall(c, ALGORITHM_LIST_REMOVE, [list, node])?;
+                crate::cameraalgolist::call_algorithm_list_remove(c, list, node)?;
                 break;
             }
             node = rd32(c, node + NODE_NEXT);
@@ -444,8 +433,7 @@ pub fn script_cam_controller_stop_script_camera(c: &mut Cpu, this: u32, cam: u32
 /// `arg` (the caller passes 1) and the blend in `f12`.
 pub fn script_cam_controller_push_algorithm(c: &mut Cpu, this: u32, algo: u32, arg2: u32) -> R<()> {
     let list = rd32(c, this + CTRL_LIST);
-    c.f[12] = FpuF32::ONE.0;
-    gcall(c, ALGORITHM_LIST_INSERT, [list, algo, arg2])?;
+    crate::cameraalgolist::call_algorithm_list_push(c, list, algo, arg2, FpuF32::ONE.0)?;
     Ok(())
 }
 
@@ -478,9 +466,9 @@ pub fn script_camera_algo_ctor(c: &mut Cpu, this: u32) -> R<u32> {
 /// `ManualScriptCameraAlgo* ManualScriptCameraAlgo_ctor(this)` (0x1694b8): base algorithm
 /// constructor, manual vtable, wobble init and the manual default axis.
 pub fn manual_script_camera_algo_ctor(c: &mut Cpu, this: u32) -> R<u32> {
-    gcall(c, SCRIPT_CAMERA_ALGO_CTOR, [this])?;
+    call_script_camera_algo_ctor(c, this)?;
     wr32(c, this + ALGO_VTABLE, MANUAL_ALGORITHM_VTABLE);
-    gcall(c, CAMERA_WOBBLE_INIT, [this + ALGO_WOBBLE])?;
+    crate::camera::call_camera_wobble_init(c, this + ALGO_WOBBLE)?;
     wr32(c, this + ALGO_TAG, MANUAL_ALGORITHM_TAG);
     let axis = rdq(c, DEFAULT_AXIS);
     wrq(c, this + ALGO_TARGET, axis);
@@ -571,9 +559,9 @@ pub fn manual_script_camera_algo_update(c: &mut Cpu, this: u32) -> R<()> {
     let angle2 = atan2_ps2(c, dz, h, LIT_ATAN_E, LIT_ATAN_F, LIT_ATAN_G, LIT_ATAN_H)?;
     c.f[12] = rdf(c, this + ALGO_JITTER_POS).0;
     wrf(c, this + ALGO_ANGLE_Z, angle2);
-    gcall(c, WOBBLE_JITTER_POS, [this + ALGO_WOBBLE])?;
-    c.f[12] = rdf(c, this + ALGO_JITTER_ROLL).0;
-    gcall(c, WOBBLE_JITTER_ROLL, [this + ALGO_WOBBLE])?;
+    crate::camera::call_camera_wobble_update_target(c, this + ALGO_WOBBLE, c.f[12])?;
+    let roll = rdf(c, this + ALGO_JITTER_ROLL).0;
+    crate::camera::call_camera_wobble_update_roll(c, this + ALGO_WOBBLE, roll)?;
     Ok(())
 }
 
@@ -590,7 +578,7 @@ pub fn manual_script_camera_get_view(c: &mut Cpu, out: u32, cam: u32) -> R<u32> 
     let moved = vecmat(&m, pos);
     m[3] = moved;
 
-    gcall(c, WOBBLE_PHASE, [wobble])?;
+    crate::camera_shake::call_wobble_angle(c, wobble)?;
     let phase = FpuF32(c.f[0]);
     let pitch = rdf(c, cam + CAMERA_ANGLE_X) + phase;
     c.f[12] = pitch.0;
@@ -629,9 +617,9 @@ pub fn manual_script_camera_get_view(c: &mut Cpu, out: u32, cam: u32) -> R<u32> 
 /// `TargetScriptCameraAlgo* TargetScriptCameraAlgo_ctor(this)` (0x169cf8): base algorithm
 /// constructor, target vtable, wobble init and the target default axis/tag.
 pub fn target_script_camera_algo_ctor(c: &mut Cpu, this: u32) -> R<u32> {
-    gcall(c, SCRIPT_CAMERA_ALGO_CTOR, [this])?;
+    call_script_camera_algo_ctor(c, this)?;
     wr32(c, this + ALGO_VTABLE, TARGET_ALGORITHM_VTABLE);
-    gcall(c, CAMERA_WOBBLE_INIT, [this + ALGO_WOBBLE])?;
+    crate::camera::call_camera_wobble_init(c, this + ALGO_WOBBLE)?;
     wr32(c, this + ALGO_TAG, TARGET_ALGORITHM_TAG);
     let axis = rdq(c, DEFAULT_AXIS);
     wrq(c, this + ALGO_TARGET, axis);
@@ -745,6 +733,141 @@ fn a_target_script_camera_algo_reset(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// ScriptCameraAlgo_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_script_camera_algo_ctor(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00169418;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_script_camera_algo_ctor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = script_camera_algo_ctor(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ScriptCamController_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_script_cam_controller_ctor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00168fe8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_script_cam_controller_ctor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = script_cam_controller_ctor(c, x0, x1, x2);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ScriptCamController_StopScriptCamera called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_script_cam_controller_stop_script_camera(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x001692d8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_script_cam_controller_stop_script_camera)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = script_cam_controller_stop_script_camera(c, x0, x1);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ScriptCamController_PushAlgorithm called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_script_cam_controller_push_algorithm(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00169340;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_script_cam_controller_push_algorithm)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = script_cam_controller_push_algorithm(c, x0, x1, x2);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0016_8fe8,
@@ -816,7 +939,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill, put_vec};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::script_engine::ScriptObjCamera;
@@ -945,14 +1068,14 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
                 for at in [CNT_A, CNT_B, FAIL_ARRAY_ALLOC] {
                     c.bus.write32(at, 0);

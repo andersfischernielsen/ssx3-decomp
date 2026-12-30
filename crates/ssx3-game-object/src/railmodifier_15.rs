@@ -369,7 +369,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -418,7 +418,7 @@ mod tests {
 
     fn fake_sync(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_sync));
+            return fall_back(c);
         }
         c.g[V0][0] = 0x1234_5678_9abc_def0;
         c.pc = c.g[RA][0] as u32;
@@ -429,7 +429,7 @@ mod tests {
     /// it between chunk iterations).
     fn fake_begin_upload(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_begin_upload));
+            return fall_back(c);
         }
         let src = c.g[A1][0] as u32;
         let idx = src
@@ -443,7 +443,7 @@ mod tests {
 
     fn fake_next_index(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_next_index));
+            return fall_back(c);
         }
         c.g[V0][0] = 0x1111_2222_3333_4444;
         c.pc = c.g[RA][0] as u32;
@@ -451,7 +451,7 @@ mod tests {
 
     fn fake_wait(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_wait));
+            return fall_back(c);
         }
         c.g[V0][0] = 0x5555_6666_7777_8888;
         c.pc = c.g[RA][0] as u32;
@@ -461,7 +461,7 @@ mod tests {
     /// arguments (`self`, record pointer, hash).
     fn fake_intern_state(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_intern_state));
+            return fall_back(c);
         }
         let h = fakes::mix(c.g[A0][0] ^ c.g[A1][0].rotate_left(17) ^ c.g[A2][0]);
         c.g[V0][0] = h;
@@ -472,7 +472,7 @@ mod tests {
     /// (full lane) selected by the whole argument hash.
     fn fake_find_bucket(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_find_bucket));
+            return fall_back(c);
         }
         let h = fakes::mix(
             c.g[A0][0] ^ c.g[A1][0].rotate_left(13) ^ c.g[A2][0] ^ c.g[A3][0] ^ c.g[T0][0],
@@ -491,7 +491,7 @@ mod tests {
 
     fn fake_compute_sort_key(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_compute_sort_key));
+            return fall_back(c);
         }
         let h = fakes::mix(c.g[A0][0] ^ c.g[A1][0].rotate_left(7) ^ 0x1234_5678_9abc_def0);
         c.g[V0][0] = h;
@@ -501,7 +501,7 @@ mod tests {
     /// `DeferMan_AppendPacket`: journals the whole argument lanes into fixture RAM.
     fn fake_append_packet(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_append_packet));
+            return fall_back(c);
         }
         let h = fakes::mix(c.g[A0][0] ^ c.g[A1][0].rotate_left(7) ^ c.g[A2][0].rotate_left(29));
         let prev = c.bus.read64(CFG_APPEND_JOURNAL);
@@ -513,22 +513,14 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0042_4698, fake_sync, prev_cell(fake_sync));
-            hook(0x0038_f4f8, fake_begin_upload, prev_cell(fake_begin_upload));
-            hook(0x0038_f6a8, fake_next_index, prev_cell(fake_next_index));
-            hook(0x0038_f7b0, fake_wait, prev_cell(fake_wait));
-            hook(0x0039_4ed0, fake_intern_state, prev_cell(fake_intern_state));
-            hook(0x0039_5000, fake_find_bucket, prev_cell(fake_find_bucket));
-            hook(
-                0x0036_4240,
-                fake_compute_sort_key,
-                prev_cell(fake_compute_sort_key),
-            );
-            hook(
-                0x0036_2978,
-                fake_append_packet,
-                prev_cell(fake_append_packet),
-            );
+            hook(0x0042_4698, fake_sync);
+            hook(0x0038_f4f8, fake_begin_upload);
+            hook(0x0038_f6a8, fake_next_index);
+            hook(0x0038_f7b0, fake_wait);
+            hook(0x0039_4ed0, fake_intern_state);
+            hook(0x0039_5000, fake_find_bucket);
+            hook(0x0036_4240, fake_compute_sort_key);
+            hook(0x0036_2978, fake_append_packet);
         });
         c.bus.write32(GATE, MAGIC);
     }

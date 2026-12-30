@@ -580,6 +580,57 @@ fn a_world_obj_factory_mesh_anim(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// WorldObjFactory_AttachModifier called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_world_obj_factory_attach_modifier(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002fae38;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_world_obj_factory_attach_modifier)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            ssx3_ee_rt::cpu::sx(x2),
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = world_obj_factory_attach_modifier(
+            c,
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            ssx3_ee_rt::cpu::sx(x2),
+        );
+        done_u64(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x002f_ae38,
@@ -613,7 +664,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
@@ -716,7 +767,7 @@ mod tests {
 
     fn fake_memcpy(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_memcpy));
+            return fall_back(c);
         }
         let dst = c.g[A0][0] as u32;
         let src = c.g[A1][0] as u32;
@@ -736,7 +787,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_alloc));
+            return fall_back(c);
         }
         let ret = c.bus.read64(CTRL_ALLOC_RET);
         c.bus.write64(JOURNAL_CTOR + 0x80, ret);
@@ -746,7 +797,7 @@ mod tests {
 
     fn fake_attach(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_attach));
+            return fall_back(c);
         }
         let ty = c.g[A1][0] as u32;
         let buf = c.g[A2][0] as u32;
@@ -764,7 +815,7 @@ mod tests {
 
     fn fake_anim_teeter_ctor(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_anim_teeter_ctor));
+            return fall_back(c);
         }
         journal_buffer(c, c.g[A3][0] as u32, JOURNAL_CTOR, 11);
         journal_args(c, JOURNAL_CTOR, &[A0, A1, A2, A3]);
@@ -774,7 +825,7 @@ mod tests {
 
     fn fake_debounce_ctor(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_debounce_ctor));
+            return fall_back(c);
         }
         journal_buffer(c, c.g[A3][0] as u32, JOURNAL_CTOR, 5);
         journal_args(c, JOURNAL_CTOR, &[A0, A1, A2, A3, T0]);
@@ -784,7 +835,7 @@ mod tests {
 
     fn fake_mesh_ctor(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_mesh_ctor));
+            return fall_back(c);
         }
         journal_buffer(c, c.g[A3][0] as u32, JOURNAL_CTOR, 16);
         journal_args(c, JOURNAL_CTOR, &[A0, A1, A2, A3, T0, T1]);
@@ -794,7 +845,7 @@ mod tests {
 
     fn fake_particle_ctor(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_particle_ctor));
+            return fall_back(c);
         }
         journal_buffer(c, c.g[A3][0] as u32, JOURNAL_CTOR, 11);
         journal_args(c, JOURNAL_CTOR, &[A0, A1, A2, A3, T0]);
@@ -804,7 +855,7 @@ mod tests {
 
     fn fake_deadfade_ctor(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_deadfade_ctor));
+            return fall_back(c);
         }
         journal_buffer(c, c.g[A3][0] as u32, JOURNAL_CTOR, 16);
         journal_args(c, JOURNAL_CTOR, &[A0, A1, A2, A3, T0]);
@@ -814,7 +865,7 @@ mod tests {
 
     fn fake_dead_node_ctor(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_dead_node_ctor));
+            return fall_back(c);
         }
         c.bus.write64(JOURNAL_CTOR, c.g[A0][0]);
         c.bus.write64(JOURNAL_CTOR + 8, c.g[A1][0]);
@@ -824,7 +875,7 @@ mod tests {
 
     fn fake_restore_node_ctor(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_restore_node_ctor));
+            return fall_back(c);
         }
         c.bus.write64(JOURNAL_CTOR, c.g[A0][0]);
         c.bus.write64(JOURNAL_CTOR + 8, c.g[A1][0]);
@@ -834,7 +885,7 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_delete));
+            return fall_back(c);
         }
         c.bus.write64(JOURNAL_DELETE, c.g[A0][0]);
         c.bus.write64(JOURNAL_DELETE + 8, c.g[A1][0]);
@@ -845,41 +896,17 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x003e_6574, fake_memcpy, prev_cell(fake_memcpy));
-            hook(0x002f_ae38, fake_attach, prev_cell(fake_attach));
-            hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
-            hook(
-                0x0034_21a0,
-                fake_anim_teeter_ctor,
-                prev_cell(fake_anim_teeter_ctor),
-            );
-            hook(
-                0x0034_2c08,
-                fake_debounce_ctor,
-                prev_cell(fake_debounce_ctor),
-            );
-            hook(0x0035_1b40, fake_mesh_ctor, prev_cell(fake_mesh_ctor));
-            hook(
-                0x0035_78a8,
-                fake_particle_ctor,
-                prev_cell(fake_particle_ctor),
-            );
-            hook(
-                0x0035_0750,
-                fake_deadfade_ctor,
-                prev_cell(fake_deadfade_ctor),
-            );
-            hook(
-                0x0035_06d8,
-                fake_dead_node_ctor,
-                prev_cell(fake_dead_node_ctor),
-            );
-            hook(
-                0x0035_0f60,
-                fake_restore_node_ctor,
-                prev_cell(fake_restore_node_ctor),
-            );
-            hook(0x0035_4808, fake_delete, prev_cell(fake_delete));
+            hook(0x003e_6574, fake_memcpy);
+            hook(0x002f_ae38, fake_attach);
+            hook(0x0031_7d70, fake_alloc);
+            hook(0x0034_21a0, fake_anim_teeter_ctor);
+            hook(0x0034_2c08, fake_debounce_ctor);
+            hook(0x0035_1b40, fake_mesh_ctor);
+            hook(0x0035_78a8, fake_particle_ctor);
+            hook(0x0035_0750, fake_deadfade_ctor);
+            hook(0x0035_06d8, fake_dead_node_ctor);
+            hook(0x0035_0f60, fake_restore_node_ctor);
+            hook(0x0035_4808, fake_delete);
         });
         c.bus.write32(GATE, MAGIC);
     }

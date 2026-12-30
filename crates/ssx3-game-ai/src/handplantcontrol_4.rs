@@ -64,15 +64,6 @@ const NO_ARGS: [u32; 0] = [];
 const UPDATE_BOUNDS: u32 = 0x0011_e150;
 /// `Rider_LaunchIntoAir(rider)` (the slew step in `f12`).
 const LAUNCH_INTO_AIR: u32 = 0x0011_4298;
-/// `Rider_GetSubState(rider)` / `Rider_GetMainState(rider)` / `Rider_SetMainState(rider, s)`.
-const GET_SUB_STATE: u32 = 0x0011_fee8;
-const GET_MAIN_STATE: u32 = 0x0011_fe98;
-const SET_MAIN_STATE: u32 = 0x0011_fe78;
-/// `Rider_HandleWallCollision(rider, push-or-0)` / `Rider_CheckRiderCollisions(rider)`.
-const HANDLE_WALL_COLLISION: u32 = 0x0010_5398;
-const CHECK_RIDER_COLLISIONS: u32 = 0x0010_7888;
-/// `RiderRailslideState_CollideWalls(state)` (the old body leaves `a1 = 3`).
-const RAIL_COLLIDE_WALLS: u32 = 0x0013_c140;
 /// `SSXAudioSystem_PlayTakeoffSound(audio, rider)`.
 const PLAY_TAKEOFF_SOUND: u32 = 0x0029_4170;
 /// `AI_GetFrameCounter()`.
@@ -80,12 +71,6 @@ const AI_GET_FRAME_COUNTER: u32 = 0x0012_98c8;
 /// `BELibrary_GetInstance()` / `BELibrary_GetInterface(be, index)` /
 /// `BECharInt_GetAttrib3Factor_2(iface, a, b)` (float in `f0`, unused by the caller).
 const BE_INSTANCE: u32 = 0x0014_dc80;
-const BE_INTERFACE: u32 = 0x0014_dd58;
-const ATTRIB3_FACTOR: u32 = 0x0014_8e68;
-/// `CollSegment_ctor(seg, a, b, 2)` (the radius in `f12`) and
-/// `OverlapList_CollideVolume(list, seg, out, 64, hint)`.
-const COLL_SEGMENT_CTOR: u32 = 0x0032_e100;
-const OVERLAP_COLLIDE_VOLUME: u32 = 0x0033_3ef8;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -287,7 +272,7 @@ pub fn rider_railslide_state_post_update(c: &mut Cpu, this: u32) -> R<()> {
         rd32(c, STANCE_MASKS + 12),
     ];
     let rider = vbase(c, this + RS_RIDER);
-    let sub = gcall(c, GET_SUB_STATE, [rider])?;
+    let sub = crate::rider_accessors::call_get_sub_state(c, rider)?;
     let rider = vbase(c, this + RS_RIDER);
     let hull = read_rider(c, rider, |x| x.sphere_tree);
     if sub == 12 {
@@ -301,23 +286,23 @@ pub fn rider_railslide_state_post_update(c: &mut Cpu, this: u32) -> R<()> {
     }
 
     let rider = vbase(c, this + RS_RIDER);
-    gcall(c, HANDLE_WALL_COLLISION, [rider, 0])?;
+    crate::rider_3::call_rider_handle_wall_collision(c, rider, 0)?;
     let rider = vbase(c, this + RS_RIDER);
     let hull = read_rider(c, rider, |x| x.sphere_tree);
     with_sphere_tree(c, hull, |x| x.sph_mask = 3);
-    gcall(c, RAIL_COLLIDE_WALLS, [this, 3])?;
+    crate::handplantcontrol_8::call_rider_railslide_state_collide_walls(c, this)?;
     let rider = vbase(c, this + RS_RIDER);
     let hull = read_rider(c, rider, |x| x.sphere_tree);
     with_sphere_tree(c, hull, |x| x.sph_mask = 0xffff_ffff);
     let rider = vbase(c, this + RS_RIDER);
-    gcall(c, CHECK_RIDER_COLLISIONS, [rider])?;
+    crate::rider_4::call_rider_check_rider_collisions(c, rider)?;
 
     if read_railslide_motion(c, this, |m| m.force_natural_air) != 0 {
         let rider = vbase(c, this + RS_RIDER);
-        let main = gcall(c, GET_MAIN_STATE, [rider])?;
+        let main = crate::rider_accessors::call_get_main_state(c, rider)?;
         if main == 4 {
             let rider = vbase(c, this + RS_RIDER);
-            gcall(c, SET_MAIN_STATE, [rider, 1])?;
+            crate::rider_main_state::call_rider_set_main_state(c, rider, 1)?;
             let audio = rd32(c, GP_BASE + GP_AUDIO);
             let rider = vbase(c, this + RS_RIDER);
             gcall(c, PLAY_TAKEOFF_SOUND, [audio, rider])?;
@@ -542,11 +527,11 @@ pub fn rider_ground_state_compute_carve_accel(
     r = r * (-v2);
 
     // The back-end's attribute query (the answer is dropped).
-    let be = gcall(c, BE_INSTANCE, NO_ARGS)?;
-    let iface = gcall(c, BE_INTERFACE, [be, 3])?;
+    let _be = gcall(c, BE_INSTANCE, NO_ARGS)?;
+    let _iface = ssx3_game_be::library::call_be_library_get_interface(c, 3)?;
     let rider = vbase(c, gs + GS_RIDER);
     let (attrib_a, attrib_b) = read_rider(c, rider, |x| (x.ai_index as u32, x.stats_index as u32));
-    gcall(c, ATTRIB3_FACTOR, [iface, attrib_a, attrib_b])?;
+    ssx3_game_be::rider_attributes::call_attrib3_factor_148e68(c, attrib_a, attrib_b)?;
 
     // The speed factor's damping.
     let rider = vbase(c, gs + GS_RIDER);
@@ -688,15 +673,24 @@ fn probe_body(c: &mut Cpu, this: u32, out: u32, height: u32, lent: u32) -> R<boo
     let b = vadd(start, vscale(up, VuF32::from_f32(200.0)));
     wrq(c, end_a, a);
     wrq(c, end_b, b);
-    c.f[12] = 0.5f32.to_bits();
-    gcall(c, COLL_SEGMENT_CTOR, [seg, end_a, end_b, 2])?;
+    ssx3_game_intersect::riderspheretree_3::call_coll_segment_ctor(
+        c,
+        seg,
+        end_a,
+        end_b,
+        2,
+        0.5f32.to_bits(),
+    )?;
 
     let rider = vbase(c, this + GS_RIDER);
     let (list, hint) = read_rider(c, rider, |x| (x.overlap_list, x.line_hint));
-    let n = gcall(
+    let n = ssx3_game_intersect::worldsphtree::call_overlap_list_collide_volume(
         c,
-        OVERLAP_COLLIDE_VOLUME,
-        [list, seg, contacts, PROBE_CONTACT_COUNT, hint],
+        list,
+        seg,
+        contacts,
+        PROBE_CONTACT_COUNT,
+        hint,
     )? as i32;
 
     let rider = vbase(c, this + GS_RIDER);
@@ -830,6 +824,145 @@ fn a_rider_ground_state_probe_ground(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// RiderGroundState_ProbeGround called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_ground_state_probe_ground(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0013d1b8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_ground_state_probe_ground)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        if let Ok(hit) = rider_ground_state_probe_ground(c, x0, x1, x2) {
+            set_ret(c, hit as u32);
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// RiderGroundState_ComputeFrictionAccel called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_ground_state_compute_friction_accel(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    f0: u32,
+    f1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0013c878;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_ground_state_compute_friction_accel)
+    {
+        c.f[12] = f0;
+        c.f[13] = f1;
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter_f(
+        AT,
+        [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0],
+        [f0, f1, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.f[12] = f0;
+    c.f[13] = f1;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let (a, b) = (
+            ssx3_game_base::ps2f::FpuF32(f0),
+            ssx3_game_base::ps2f::FpuF32(f1),
+        );
+        let r = rider_ground_state_compute_friction_accel(c, x0, x1, a, b);
+        c.f[0] = r.0;
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// RiderGroundState_ComputeCarveAccel called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_ground_state_compute_carve_accel(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    f0: u32,
+    f1: u32,
+    f2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0013d028;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_ground_state_compute_carve_accel)
+    {
+        c.f[12] = f0;
+        c.f[13] = f1;
+        c.f[14] = f2;
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter_f(
+        AT,
+        [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0],
+        [f0, f1, f2, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.f[12] = f0;
+    c.f[13] = f1;
+    c.f[14] = f2;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let (a, b, carve) = (
+            ssx3_game_base::ps2f::FpuF32(f0),
+            ssx3_game_base::ps2f::FpuF32(f1),
+            ssx3_game_base::ps2f::FpuF32(f2),
+        );
+        if let Ok(r) = rider_ground_state_compute_carve_accel(c, x0, x1, a, b, carve) {
+            c.f[0] = r.0;
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0013_bfa8,
@@ -908,7 +1041,7 @@ mod tests {
     // The game module's guest layout the fixture writes (the code reads `race::GameModule`).
     const WORLD_MATERIALS: u32 = 0x44;
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, put_vec};
     use ssx3_ee_rt::cpu::sx;
@@ -1004,7 +1137,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     record($addr, $c.g[A1][0] as u32);
                     $body
@@ -1014,7 +1147,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

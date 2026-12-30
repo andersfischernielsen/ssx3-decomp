@@ -433,7 +433,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -467,7 +467,7 @@ mod tests {
 
     fn fake_world_static_init_destroy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_world_static_init_destroy));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, WORLD_STATIC_INIT_DESTROY, ra);
@@ -476,11 +476,7 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x003a_d290,
-                fake_world_static_init_destroy,
-                prev_cell(fake_world_static_init_destroy),
-            );
+            hook(0x003a_d290, fake_world_static_init_destroy);
         });
         c.bus.write32(GATE, MAGIC);
     }

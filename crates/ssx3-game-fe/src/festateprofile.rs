@@ -1460,15 +1460,14 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name));
+                        return fakes::fall_back(c);
                     }
                     fake(c, $target);
                 }
             )*
             fn install_fakes() {
                 $(fakes::hook(
-                    ssx3_game_base::ports::named(stringify!(ee::$module::$slot)), $name, fakes::prev_cell($name),
-                );)*
+                    ssx3_game_base::ports::named(stringify!(ee::$module::$slot)), $name);)*
                 install_real();
             }
         };
@@ -1998,20 +1997,17 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name));
+                        return fakes::fall_back(c);
                     }
                     ssx3_game_base::difftest::fakes::deleted_body(c);
                 }
             )*
             fn install_real() {
                 $(fakes::hook(
-                    ssx3_game_base::ports::named(stringify!(ee::$module::$slot)), $name, fakes::prev_cell($name),
-                );)*
+                    ssx3_game_base::ports::named(stringify!(ee::$module::$slot)), $name);)*
                 fakes::hook(
                     0x0041_b658,
-                    vfprintf_f,
-                    fakes::prev_cell(vfprintf_f),
-                );
+                    vfprintf_f);
             }
         };
     }
@@ -2039,7 +2035,7 @@ mod tests {
 
     fn vfprintf_f(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(vfprintf_f));
+            return fakes::fall_back(c);
         }
         let file = c.g[A0][0] as u32;
         let format = c.g[A1][0] as u32;

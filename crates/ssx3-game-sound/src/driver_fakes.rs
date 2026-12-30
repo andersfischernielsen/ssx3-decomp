@@ -10,7 +10,7 @@
 //! due at every loop head, with the fixtures' answers for the installed producers
 //! ([`Script::installed`]), and with every call unwinding in turn.
 
-use crate::difftest::fakes::{self, Map, fall_back, hook, mix, prev_cell};
+use crate::difftest::fakes::{self, Map, fall_back, hook, mix};
 use crate::difftest::{DATA, Rng, vectors};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -18,7 +18,6 @@ use ssx3_ee_rt::funcs::GuestFn;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
-use std::sync::atomic::AtomicUsize;
 
 /// Fixture memory: `BASE .. BASE + SPAN`. The harness owns the first `0x1000` bytes.
 pub(crate) const BASE: u32 = DATA + 0x6e_0000;
@@ -357,17 +356,16 @@ fn virtual_call(c: &mut Cpu, target: u32) {
 /// `frame` is how much further down than the value form's its calls run.
 fn produce(
     c: &mut Cpu,
-    prev: &AtomicUsize,
     generated: fn(&mut Cpu),
     target: u32,
     frame: i32,
     table: &[(u32, GuestFn, &str)],
 ) {
     if table.is_empty() && !parser_frames() {
-        return fall_back(c, prev);
+        return fall_back(c);
     }
     if !active() {
-        return fall_back(c, prev);
+        return fall_back(c);
     }
     assert_eq!(c.pc, target, "a call into {target:#x}");
     let ra = c.g[RA][0] as u32;
@@ -398,20 +396,19 @@ macro_rules! callees {
     ) => {
         $(fn $fake(c: &mut Cpu) {
             if !active() || is_folded($target) {
-                return fall_back(c, prev_cell($fake));
+                return fall_back(c);
             }
             answer(c, $target, $lanes, $floats);
         })*
         $(fn $stand_in(c: &mut Cpu) {
             if !active() {
-                return fall_back(c, prev_cell($stand_in));
+                return fall_back(c);
             }
             $body(c);
         })*
         $(fn $producer(c: &mut Cpu) {
             produce(
                 c,
-                prev_cell($producer),
                 ssx3_game_base::difftest::fakes::deleted_body,
                 $ptarget,
                 $frame,
@@ -423,9 +420,9 @@ macro_rules! callees {
         fn arm() {
             static ONCE: std::sync::Once = std::sync::Once::new();
             ONCE.call_once(|| {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $fake, prev_cell($fake));)*
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$sshard::$sslot)), $stand_in, prev_cell($stand_in));)*
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$pshard::$pslot)), $producer, prev_cell($producer));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $fake);)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$sshard::$sslot)), $stand_in);)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$pshard::$pslot)), $producer);)*
             });
         }
     };

@@ -853,6 +853,109 @@ fn a_c_csi_cubic_spline_sample_range(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// cCSICubicSpline_dtor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ccsi_cubic_spline_dtor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0031d618;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ccsi_cubic_spline_dtor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let this = ssx3_ee_rt::cpu::sx(x0);
+        let flags = ssx3_ee_rt::cpu::sx(x1);
+        let r = ccsi_cubic_spline_dtor(c, this, flags);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// cCSICubicSpline_InitWithStartSlope called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_c_csi_cubic_spline_init_with_start_slope(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    f0: u32,
+    f1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0031d738;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_c_csi_cubic_spline_init_with_start_slope)
+    {
+        c.f[12] = f0;
+        c.f[13] = f1;
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter_f(
+        AT,
+        [
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+        [f0, f1, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.f[12] = f0;
+    c.f[13] = f1;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let spline = ssx3_ee_rt::cpu::sx(x0);
+        let count = ssx3_ee_rt::cpu::sx(x1);
+        let start = ssx3_game_base::ps2f::FpuF32(f0);
+        let end = ssx3_game_base::ps2f::FpuF32(f1);
+        let r = c_csi_cubic_spline_init_with_start_slope(c, spline, count, start, end);
+        done_u64(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0031_d618,
@@ -904,7 +1007,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::DATA;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, V0};
 
     /// This module's gate word and magic (`target/gate/native/n29/gates.tsv` row `cubicspline_7`).
@@ -963,7 +1066,7 @@ mod tests {
         ($name:ident, $target:expr, $gen:path, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name));
+                    return fall_back($c);
                 }
                 if $c.bus.read32(CFG + CFG_UNWIND) == $target {
                     $c.g[V0][0] = 0;
@@ -1113,18 +1216,18 @@ mod tests {
     fn install() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0031_eee8, fake_consolidate, prev_cell(fake_consolidate));
-            hook(0x0031_e818, fake_malloc, prev_cell(fake_malloc));
-            hook(0x0031_ed60, fake_free, prev_cell(fake_free));
-            hook(0x0041_5fb8, fake_getreent, prev_cell(fake_getreent));
-            hook(0x003e_6448, fake_memset, prev_cell(fake_memset));
-            hook(0x0031_f2c8, fake_memalign, prev_cell(fake_memalign));
-            hook(0x0031_e6d8, fake_systrim, prev_cell(fake_systrim));
-            hook(0x0031_f858, fake_ialloc, prev_cell(fake_ialloc));
-            hook(0x0031_d660, fake_alloc, prev_cell(fake_alloc));
-            hook(0x0031_d790, fake_spline_free, prev_cell(fake_spline_free));
-            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
-            hook(0x0031_dee0, fake_evaluate, prev_cell(fake_evaluate));
+            hook(0x0031_eee8, fake_consolidate);
+            hook(0x0031_e818, fake_malloc);
+            hook(0x0031_ed60, fake_free);
+            hook(0x0041_5fb8, fake_getreent);
+            hook(0x003e_6448, fake_memset);
+            hook(0x0031_f2c8, fake_memalign);
+            hook(0x0031_e6d8, fake_systrim);
+            hook(0x0031_f858, fake_ialloc);
+            hook(0x0031_d660, fake_alloc);
+            hook(0x0031_d790, fake_spline_free);
+            hook(0x0031_7e50, fake_delete);
+            hook(0x0031_dee0, fake_evaluate);
         });
     }
 

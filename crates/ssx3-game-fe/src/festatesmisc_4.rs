@@ -2731,6 +2731,61 @@ value_adapter!(
 
 /// Nothing is installed yet: the orchestrator registers the entries of `CANDIDATES` after
 /// qualification.
+/// cFEStateUberTrick_SetButtonIcon called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_uber_trick_set_button_icon_a(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    f0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00183d08;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(uber_trick_set_button_icon_a)
+    {
+        c.f[12] = f0;
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter_f(
+        AT,
+        [
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+        [f0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.f[12] = f0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let this = ssx3_ee_rt::cpu::sx(x0);
+        let element = ssx3_ee_rt::cpu::sx(x1);
+        let scale = ssx3_game_base::ps2f::FpuF32(f0);
+        if let Ok(value) = uber_trick_set_button_icon(c, this, element, scale) {
+            c.g[V0][0] = value;
+            c.g[RA][0] = ra;
+            abi::ret(c);
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0018_49b0, uber_trick_init_a, "cFEStateUberTrick_Init"),
     (
@@ -3319,7 +3374,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name));
+                        return fakes::fall_back(c);
                     }
                     fake(c, $target);
                 }
@@ -3327,8 +3382,7 @@ mod tests {
 
             fn install_fakes() {
                 $(fakes::hook(
-                    ssx3_game_base::ports::named(stringify!(ee::$module::$slot)), $name, fakes::prev_cell($name),
-                );)*
+                    ssx3_game_base::ports::named(stringify!(ee::$module::$slot)), $name);)*
             }
         };
     }
@@ -4235,45 +4289,45 @@ mod tests {
         // as a counted fake: the arena blocks the fake allocator hands out are not a heap).
         // "Real code" is the callee's port (the slot's body before the hook), on both sides: a
         // generated body is not there in replay.
-        use crate::difftest::fakes::{fall_back, prev_cell};
+        use crate::difftest::fakes::fall_back_from;
         if c.bus.read32(N47) != 0 {
             match target {
                 BX_CTOR_CSTR => {
-                    return fall_back(c, prev_cell(fake_003182d8));
+                    return fall_back_from(c, fake_003182d8);
                 }
                 BX_APPEND_CSTR => {
-                    return fall_back(c, prev_cell(fake_00318910));
+                    return fall_back_from(c, fake_00318910);
                 }
                 BX_DTOR => {
-                    return fall_back(c, prev_cell(fake_00318260));
+                    return fall_back_from(c, fake_00318260);
                 }
                 SESSION_INFO => {
-                    return fall_back(c, prev_cell(fake_00154678));
+                    return fall_back_from(c, fake_00154678);
                 }
                 _ => {}
             }
         } else if target == EA_MEM_FREE {
-            return fall_back(c, prev_cell(fake_00317e98));
+            return fall_back_from(c, fake_00317e98);
         }
         if c.bus.read32(N37) != 0 {
             match target {
                 FORMAT_ASCII_2 => {
-                    return fall_back(c, prev_cell(fake_002c27c0));
+                    return fall_back_from(c, fake_002c27c0);
                 }
                 FROM_ASCII_2 => {
-                    return fall_back(c, prev_cell(fake_002c2540));
+                    return fall_back_from(c, fake_002c2540);
                 }
                 TO_ASCII_2 => {
-                    return fall_back(c, prev_cell(fake_002c2580));
+                    return fall_back_from(c, fake_002c2580);
                 }
                 SET_WIDE => {
-                    return fall_back(c, prev_cell(fake_003a0e90));
+                    return fall_back_from(c, fake_003a0e90);
                 }
                 SET_STRING => {
-                    return fall_back(c, prev_cell(fake_003a0c50));
+                    return fall_back_from(c, fake_003a0c50);
                 }
                 ASCII_LENGTH => {
-                    return fall_back(c, prev_cell(fake_00416810));
+                    return fall_back_from(c, fake_00416810);
                 }
                 _ => {}
             }

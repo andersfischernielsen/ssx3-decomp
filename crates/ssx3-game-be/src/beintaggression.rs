@@ -526,6 +526,108 @@ fn a_be_aggression_int_reset_00155aa8(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// BEAggressionInt_GetRivalState called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_be_aggression_int_get_rival_state(
+    c: &mut Cpu,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00155ab0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_be_aggression_int_get_rival_state)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [0, x1, x2]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            0,
+            ssx3_ee_rt::cpu::sx(x1),
+            ssx3_ee_rt::cpu::sx(x2),
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let rider = ssx3_ee_rt::cpu::sx(x1);
+        let rival = ssx3_ee_rt::cpu::sx(x2);
+        if let Ok(v) = be_aggression_int_get_rival_state(c, rider, rival) {
+            set_ret(c, v);
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// BEAggressionInt_AddAggression called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_be_aggression_int_add_aggression(
+    c: &mut Cpu,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00155bf0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_be_aggression_int_add_aggression)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            0,
+            ssx3_ee_rt::cpu::sx(x1),
+            ssx3_ee_rt::cpu::sx(x2),
+            ssx3_ee_rt::cpu::sx(x3),
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let rider = ssx3_ee_rt::cpu::sx(x1);
+        let rival = ssx3_ee_rt::cpu::sx(x2);
+        let event = ssx3_ee_rt::cpu::sx(x3);
+        if let Ok(off) = be_aggression_int_add_aggression(c, rider, rival, event) {
+            set_ret(c, off);
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0015_5ab0,
@@ -579,7 +681,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng};
 
     /// Gate word and magic for this module (`target/gate/native/n23/gates.tsv` row
@@ -649,7 +751,7 @@ mod tests {
 
     fn fake_get_profile(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_profile));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         let idx = (a0 as u32) & 7;
@@ -661,7 +763,7 @@ mod tests {
 
     fn fake_get_character(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_character));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         let idx = (a0 as u32) & 7;
@@ -673,7 +775,7 @@ mod tests {
 
     fn fake_new_race_get_instance(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_new_race_get_instance));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG_NR_INSTANCE);
         c.pc = c.g[RA][0] as u32;
@@ -681,7 +783,7 @@ mod tests {
 
     fn fake_get_peak_rival_character(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_peak_rival_character));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         c.bus.write64(JOURNAL_PEAK, a0);
@@ -691,7 +793,7 @@ mod tests {
 
     fn fake_message_center(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_message_center));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -704,7 +806,7 @@ mod tests {
 
     fn fake_operator_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_operator_delete));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         c.bus.write64(JOURNAL_DELETE, a0);
@@ -715,32 +817,12 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0014_a0e0, fake_get_profile, prev_cell(fake_get_profile));
-            hook(
-                0x0014_a080,
-                fake_get_character,
-                prev_cell(fake_get_character),
-            );
-            hook(
-                0x0014_48d8,
-                fake_new_race_get_instance,
-                prev_cell(fake_new_race_get_instance),
-            );
-            hook(
-                0x0014_5750,
-                fake_get_peak_rival_character,
-                prev_cell(fake_get_peak_rival_character),
-            );
-            hook(
-                0x001e_2a08,
-                fake_message_center,
-                prev_cell(fake_message_center),
-            );
-            hook(
-                0x0031_7e50,
-                fake_operator_delete,
-                prev_cell(fake_operator_delete),
-            );
+            hook(0x0014_a0e0, fake_get_profile);
+            hook(0x0014_a080, fake_get_character);
+            hook(0x0014_48d8, fake_new_race_get_instance);
+            hook(0x0014_5750, fake_get_peak_rival_character);
+            hook(0x001e_2a08, fake_message_center);
+            hook(0x0031_7e50, fake_operator_delete);
         });
     }
 

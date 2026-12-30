@@ -1195,7 +1195,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, FAKE, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1274,7 +1274,7 @@ mod tests {
         ($name:ident, $gen:path, $cell:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 maybe_mutate(c);
                 let v = c.bus.read64($cell);
@@ -1352,7 +1352,7 @@ mod tests {
 
     fn fake_encrypt(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_encrypt));
+            return fall_back(c);
         }
         maybe_mutate(c);
         let idx = c.bus.read32(ENC_IDX);
@@ -1368,7 +1368,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_alloc));
+            return fall_back(c);
         }
         let idx = c.bus.read32(ALLOC_IDX);
         c.bus.write32(ALLOC_IDX, idx.wrapping_add(1));
@@ -1383,7 +1383,7 @@ mod tests {
 
     fn fake_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_free));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1391,7 +1391,7 @@ mod tests {
 
     fn fake_memcpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_memcpy));
+            return fall_back(c);
         }
         let dst = c.g[A0][0] as u32;
         let src = c.g[A1][0] as u32;
@@ -1406,7 +1406,7 @@ mod tests {
 
     fn fake_memcmp(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_memcmp));
+            return fall_back(c);
         }
         let a = c.g[A0][0] as u32;
         let b = c.g[A1][0] as u32;
@@ -1426,7 +1426,7 @@ mod tests {
 
     fn fake_get_checksum(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_checksum));
+            return fall_back(c);
         }
         let dst = c.g[A0][0] as u32;
         let table = c.bus.read32(CHECKSUM_TABLE);
@@ -1437,7 +1437,7 @@ mod tests {
 
     fn fake_alloc_block(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_alloc_block));
+            return fall_back(c);
         }
         let v = c.bus.read64(RET_ALLOCBLOCK);
         if v == 0 {
@@ -1457,7 +1457,6 @@ mod tests {
                     hook(
                         ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                         $fake,
-                        prev_cell($fake),
                     );
                 };
             }

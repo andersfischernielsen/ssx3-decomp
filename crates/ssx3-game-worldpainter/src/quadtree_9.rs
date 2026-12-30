@@ -1313,6 +1313,36 @@ fn a_ps2_mem_card_v21(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// GameModule_UnloadStub called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_game_module_unload_stub(c: &mut Cpu) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002c3fa0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_game_module_unload_stub)
+    {
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        game_module_unload_stub(c);
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x002c_64f8, a_c_ps2_mem_card_v17, "cPS2MemCard_v17"),
     (0x002c_6718, a_c_ps2_mem_card_v62, "cPS2MemCard_v62"),
@@ -1410,7 +1440,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, V0};
     use ssx3_ee_rt::cpu::sx as sx_test;
@@ -1552,7 +1582,7 @@ mod tests {
         ($name:ident, $target:expr, $mail:expr, $gen:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let (n, unwind) = begin_fake(c);
                 fakes::fake_call(c, $target);
@@ -1626,7 +1656,7 @@ mod tests {
     /// every test but `QuadTree_Compact`'s, which allocates two blocks).
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_alloc));
+            return fall_back(c);
         }
         let (n, unwind) = begin_fake(c);
         fakes::fake_call(c, MEM_ALLOC_317E30);
@@ -1641,7 +1671,7 @@ mod tests {
     /// float from its argument bits, as a callee that returns a float must).
     fn fake_fix_f(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_fix_f));
+            return fall_back(c);
         }
         fakes::fake_call(c, 0x002c_4748);
         c.f[0] = c.f[12] ^ 0x1234_5678 ^ (c.g[A0][0] as u32);
@@ -1649,7 +1679,7 @@ mod tests {
 
     fn fake_fix_w(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_fix_w));
+            return fall_back(c);
         }
         fakes::fake_call(c, 0x002c_4858);
         c.g[V0][0] = sx_test((c.g[A0][0] as u32) ^ 0x5a5a_5a5a);
@@ -1657,7 +1687,7 @@ mod tests {
 
     fn fake_fix_h(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_fix_h));
+            return fall_back(c);
         }
         fakes::fake_call(c, 0x002c_4720);
         c.g[V0][0] = sx_test((c.g[A0][0] as u32) ^ 0x1357);
@@ -1740,7 +1770,7 @@ mod tests {
 
     fn fake_has_name(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_has_name));
+            return fall_back(c);
         }
         let (n, unwind) = begin_fake(c);
         fakes::fake_call(c, 0x002c_6708);
@@ -1753,37 +1783,33 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x002c_48c0, fake_set_state, prev_cell(fake_set_state));
-            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
-            hook(0x002c_53c8, fake_changed, prev_cell(fake_changed));
-            hook(
-                0x002c_53e0,
-                fake_free_space_str,
-                prev_cell(fake_free_space_str),
-            );
-            hook(0x002c_51d0, fake_port_error, prev_cell(fake_port_error));
-            hook(0x002c_6dc0, fake_resolve, prev_cell(fake_resolve));
-            hook(0x003d_bb68, fake_get_ptr, prev_cell(fake_get_ptr));
-            hook(0x003e_18c8, fake_file_load, prev_cell(fake_file_load));
-            hook(0x003d_b9d8, fake_get_info, prev_cell(fake_get_info));
-            hook(0x0041_6b18, fake_compare, prev_cell(fake_compare));
-            hook(0x0031_7e30, fake_alloc, prev_cell(fake_alloc));
-            hook(0x0041_605c, fake_memcpy, prev_cell(fake_memcpy));
-            hook(0x0031_7e98, fake_free, prev_cell(fake_free));
-            hook(0x002c_1a00, fake_insert_rec, prev_cell(fake_insert_rec));
-            hook(0x002c_6700, fake_v55, prev_cell(fake_v55));
-            hook(0x002c_4400, fake_v23, prev_cell(fake_v23));
-            hook(0x002c_4408, fake_v62, prev_cell(fake_v62));
-            hook(0x002c_4758, fake_v51, prev_cell(fake_v51));
-            hook(0x002c_3fa0, fake_v52, prev_cell(fake_v52));
-            hook(0x002c_6710, fake_not_ps2, prev_cell(fake_not_ps2));
-            hook(0x002c_6748, fake_v50, prev_cell(fake_v50));
-            hook(0x002c_6750, fake_formatted, prev_cell(fake_formatted));
-            hook(0x002c_6708, fake_has_name, prev_cell(fake_has_name));
-            hook(0x002c_4890, fake_slot_name, prev_cell(fake_slot_name));
-            hook(0x002c_4748, fake_fix_f, prev_cell(fake_fix_f));
-            hook(0x002c_4858, fake_fix_w, prev_cell(fake_fix_w));
-            hook(0x002c_4720, fake_fix_h, prev_cell(fake_fix_h));
+            hook(0x002c_48c0, fake_set_state);
+            hook(0x0031_7e50, fake_delete);
+            hook(0x002c_53c8, fake_changed);
+            hook(0x002c_53e0, fake_free_space_str);
+            hook(0x002c_51d0, fake_port_error);
+            hook(0x002c_6dc0, fake_resolve);
+            hook(0x003d_bb68, fake_get_ptr);
+            hook(0x003e_18c8, fake_file_load);
+            hook(0x003d_b9d8, fake_get_info);
+            hook(0x0041_6b18, fake_compare);
+            hook(0x0031_7e30, fake_alloc);
+            hook(0x0041_605c, fake_memcpy);
+            hook(0x0031_7e98, fake_free);
+            hook(0x002c_1a00, fake_insert_rec);
+            hook(0x002c_6700, fake_v55);
+            hook(0x002c_4400, fake_v23);
+            hook(0x002c_4408, fake_v62);
+            hook(0x002c_4758, fake_v51);
+            hook(0x002c_3fa0, fake_v52);
+            hook(0x002c_6710, fake_not_ps2);
+            hook(0x002c_6748, fake_v50);
+            hook(0x002c_6750, fake_formatted);
+            hook(0x002c_6708, fake_has_name);
+            hook(0x002c_4890, fake_slot_name);
+            hook(0x002c_4748, fake_fix_f);
+            hook(0x002c_4858, fake_fix_w);
+            hook(0x002c_4720, fake_fix_h);
         });
         c.bus.write32(GATE, MAGIC);
     }

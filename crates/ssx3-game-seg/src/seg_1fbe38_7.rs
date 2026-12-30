@@ -27,7 +27,7 @@
 //! old stack buffer (unreached by fixtures and real script data).
 
 use crate::abi::{arg64, ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
@@ -42,7 +42,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const MEM_COPY: u32 = 0x003e_6574;
 const MOD_OBJ_ADD_PARENT: u32 = 0x0035_5978;
 const MOVE_ADD_TEX_FLIP: u32 = 0x0035_5bf0;
 const MOVE_ADD_BOOST: u32 = 0x0035_5c50;
@@ -270,7 +269,7 @@ pub fn wscript_fn_add_parent_modifier(
     }
     let mut rec = copy_template(c, PARENT_TEMPLATE, 7);
     lend(c, 0x1c, |c, buf_ptr| {
-        gcall(c, MEM_COPY, [buf_ptr, PARENT_TEMPLATE, 0x1c])
+        ssx3_game_libc::mem::call_ea_mem_copy(c, buf_ptr, PARENT_TEMPLATE, 0x1c)
     })?;
     fill_record(c, &mut rec, count, params, PARENT_TYPES, PARENT_FILL_HEAD)?;
 
@@ -386,7 +385,7 @@ fn wsm_add_modifier(c: &mut Cpu, site: &ModSite, out_full: u64, count: u64, para
             c.sw(gp.wrapping_add(site.flag_gp), 1);
         }
         let mut rec = copy_template(c, site.template, site.words);
-        gcall(c, MEM_COPY, [buf_ptr, site.template, site.copy_len])?;
+        ssx3_game_libc::mem::call_ea_mem_copy(c, buf_ptr, site.template, site.copy_len)?;
         fill_record(c, &mut rec, count, params, site.types, site.fill_head)?;
         let inst = lookup_instance(c, rec[0]);
         let node = rd32(c, inst.wrapping_add(INSTANCE_ACTIVE_NODE));
@@ -482,7 +481,7 @@ fn wsc_rail_factory(
             c.sw(gp.wrapping_add(site.flag_gp), 1);
         }
         let mut rec = copy_template(c, site.template, 22);
-        gcall(c, MEM_COPY, [buf_ptr, site.template, 0x58])?;
+        ssx3_game_libc::mem::call_ea_mem_copy(c, buf_ptr, site.template, 0x58)?;
         fill_record(c, &mut rec, count, params, site.types, site.fill_head)?;
         let inst = lookup_instance(c, rec[0]);
         if inst != 0 {
@@ -599,7 +598,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
@@ -653,7 +652,7 @@ mod tests {
 
     fn fake_query(c: &mut Cpu) {
         if rd32(c, GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_query));
+            return fall_back(c);
         }
         let this = c.g[A0][0] as u32;
         let res = if this == rd32(c, CFG_Q0_THIS) {
@@ -669,7 +668,7 @@ mod tests {
 
     fn fake_attach(c: &mut Cpu) {
         if rd32(c, GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_attach));
+            return fall_back(c);
         }
         let buf = c.g[A2][0] as u32;
         for i in 0..22u32 {
@@ -682,7 +681,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if rd32(c, GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_alloc));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG_ALLOC_RET);
         c.pc = c.g[RA][0] as u32;
@@ -690,7 +689,7 @@ mod tests {
 
     fn fake_float_ctor(c: &mut Cpu) {
         if rd32(c, GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_float_ctor));
+            return fall_back(c);
         }
         let buf = c.g[A2][0] as u32;
         for i in 0..22u32 {
@@ -703,7 +702,7 @@ mod tests {
 
     fn fake_spring_ctor(c: &mut Cpu) {
         if rd32(c, GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_spring_ctor));
+            return fall_back(c);
         }
         let buf = c.g[A2][0] as u32;
         for i in 0..22u32 {
@@ -716,7 +715,7 @@ mod tests {
 
     fn fake_parent_mod(c: &mut Cpu) {
         if rd32(c, GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_parent_mod));
+            return fall_back(c);
         }
         let off = c.g[A3][0] as u32;
         for i in 0..4u32 {
@@ -729,7 +728,7 @@ mod tests {
 
     fn fake_move_tex(c: &mut Cpu) {
         if rd32(c, GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_move_tex));
+            return fall_back(c);
         }
         let buf = c.g[A1][0] as u32;
         for i in 0..6u32 {
@@ -742,7 +741,7 @@ mod tests {
 
     fn fake_move_boost(c: &mut Cpu) {
         if rd32(c, GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_move_boost));
+            return fall_back(c);
         }
         let buf = c.g[A1][0] as u32;
         for i in 0..9u32 {
@@ -756,14 +755,14 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0014_06c0, fake_query, prev_cell(fake_query));
-            hook(0x002f_ae38, fake_attach, prev_cell(fake_attach));
-            hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
-            hook(0x0034_8d98, fake_float_ctor, prev_cell(fake_float_ctor));
-            hook(0x0034_9b48, fake_spring_ctor, prev_cell(fake_spring_ctor));
-            hook(0x0035_5978, fake_parent_mod, prev_cell(fake_parent_mod));
-            hook(0x0035_5bf0, fake_move_tex, prev_cell(fake_move_tex));
-            hook(0x0035_5c50, fake_move_boost, prev_cell(fake_move_boost));
+            hook(0x0014_06c0, fake_query);
+            hook(0x002f_ae38, fake_attach);
+            hook(0x0031_7d70, fake_alloc);
+            hook(0x0034_8d98, fake_float_ctor);
+            hook(0x0034_9b48, fake_spring_ctor);
+            hook(0x0035_5978, fake_parent_mod);
+            hook(0x0035_5bf0, fake_move_tex);
+            hook(0x0035_5c50, fake_move_boost);
         });
         c.bus.write32(GATE, MAGIC);
     }

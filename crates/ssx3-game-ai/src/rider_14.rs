@@ -62,16 +62,8 @@ const MATH_ASIN: u32 = 0x0031_c128;
 const MATH_SIN: u32 = 0x0031_bf60;
 /// `void Math_SinCos(float x /*f12*/, float* sin, float* cos)`.
 const MATH_SIN_COS: u32 = 0x0031_be50;
-/// `void Rider_BuildWorldMatrix(Rider*)`.
-const BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
-/// `int Rider_GetMainState(Rider*)`.
-const GET_MAIN_STATE: u32 = 0x0011_fe98;
 /// `BoaderShadow_ComputeProjection(shadow, centre, up, light_dir, bones /*t0*/, 0 /*t1*/)`.
 const SHADOW_COMPUTE_PROJECTION: u32 = 0x0037_4d00;
-/// `BoaderShadow_Submit(shadow)`.
-const SHADOW_SUBMIT: u32 = 0x0037_5890;
-/// `RiderModel_RenderShadow(model, 3, &colour_a, &colour_b)`.
-const RIDER_MODEL_RENDER_SHADOW: u32 = 0x0031_0948;
 
 // --- Guest data and struct offsets. ------------------------------------------------------------
 
@@ -407,7 +399,7 @@ pub fn rider_update_orientation(
     let cur = rider_rotation(c, rider);
     let new = qmul(step_quat, cur);
     with_rider(c, rider, |r| r.rotation = floats(new));
-    gcall(c, BUILD_WORLD_MATRIX, [rider])?;
+    crate::rider_orientation::call_rider_build_world_matrix(c, rider)?;
     Ok(())
 }
 
@@ -553,7 +545,7 @@ fn draw_shadow_setup(c: &mut Cpu, rider: u32, buf: u32) -> R<()> {
     gm_call(c, VT_SET_UV, &[texture, scratch])?;
 
     // Darkness: 0.3 unless the rider has no main state.
-    let state = gcall(c, GET_MAIN_STATE, [rider])?;
+    let state = crate::rider_accessors::call_get_main_state(c, rider)?;
     let darkness = if state != 0 { darkness } else { FpuF32::ZERO };
 
     // The projection matrix (copied to the scratch frame) and corners to the manager.
@@ -594,15 +586,12 @@ fn draw_shadow_setup(c: &mut Cpu, rider: u32, buf: u32) -> R<()> {
             colour_b[i as usize].0,
         );
     }
-    gcall(
+    ssx3_game_animation::animmodel::call_render_shadow(
         c,
-        RIDER_MODEL_RENDER_SHADOW,
-        [
-            model,
-            3,
-            buf.wrapping_add(FR_COLOUR_A),
-            buf.wrapping_add(FR_COLOUR_B),
-        ],
+        model,
+        3,
+        buf.wrapping_add(FR_COLOUR_A),
+        buf.wrapping_add(FR_COLOUR_B),
     )?;
 
     gm_call(c, VT_AFTER_MODEL, &[])?;
@@ -627,7 +616,7 @@ pub fn rider_draw_shadow(c: &mut Cpu, rider: u32) -> R<()> {
         lend(c, SHADOW_FRAME, |c, buf| draw_shadow_setup(c, rider, buf))?;
     }
     let shadow = read_rider(c, rider, |r| r.shadow);
-    gcall(c, SHADOW_SUBMIT, [shadow])?;
+    ssx3_game_render::particle_3::call_boader_shadow_submit(c, shadow)?;
     Ok(())
 }
 
@@ -638,6 +627,55 @@ fn a_rider_draw_shadow(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// Rider_UpdateOrientation called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_update_orientation(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    f0: u32,
+    f1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00121aa0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_update_orientation)
+    {
+        c.f[12] = f0;
+        c.f[13] = f1;
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter_f(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0],
+        [f0, f1, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.f[12] = f0;
+    c.f[13] = f1;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let (rider, up, heading) = (x0, x1, x2);
+        let (rate, max_turn) = (
+            ssx3_game_base::ps2f::FpuF32(f0),
+            ssx3_game_base::ps2f::FpuF32(f1),
+        );
+        let r = rider_update_orientation(c, rider, up, heading, rate, max_turn);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0012_1aa0,
@@ -650,7 +688,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, elf_image};
     use ssx3_game_base::difftest::Portable as _;
 
@@ -717,7 +755,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     let v: u32 = $body;
                     $c.g[V0][0] = sx(v);
@@ -726,7 +764,7 @@ mod tests {
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

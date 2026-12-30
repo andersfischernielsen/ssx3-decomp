@@ -51,30 +51,8 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `AnimController_SampleAnimPose(out, anim, id, word, f12 = 0.0)`.
-const ANIM_SAMPLE_POSE: u32 = 0x0031_2660;
-/// `RiderModel_SamplePartTransform(pose_out, model, sample, 0)`.
-const MODEL_SAMPLE_PART: u32 = 0x0030_ecd8;
-/// `Rider_BuildWorldMatrix(rider)`.
-const RIDER_BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
-/// `AnimController_TransformRoots(anim, &pose, rider)`.
-const ANIM_TRANSFORM_ROOTS: u32 = 0x0031_1bf0;
-/// `AnimController_PlayAnim(anim, id, 0, f12 = -1.0)`.
-const ANIM_PLAY_ANIM: u32 = 0x0031_28e8;
-/// `AnimController_GetLayerAnimId(anim, 2)`.
-const ANIM_GET_LAYER_ID: u32 = 0x0031_2aa0;
 /// `Rider_GetMainState(rider)`, `Rider_SetSubState(rider, state)`.
 const RIDER_GET_MAIN_STATE: u32 = 0x0011_fe98;
-const RIDER_SET_SUB_STATE: u32 = 0x0011_fec8;
-/// `Rider_EmptyStanceHook(rider)`.
-const RIDER_EMPTY_STANCE_HOOK: u32 = 0x0011_6930;
-/// `Rider_AddBoost(rider, 1, f12)`.
-const RIDER_ADD_BOOST: u32 = 0x0010_e098;
-/// `RiderMetrix_StartBoardPress(metrix, mode)`, `_SetPressSpin(metrix, mode)`,
-/// `_FinishBoardPress(metrix)`.
-const METRIX_START_BOARD_PRESS: u32 = 0x0011_99f8;
-const METRIX_SET_PRESS_SPIN: u32 = 0x0011_9ad8;
-const METRIX_FINISH_BOARD_PRESS: u32 = 0x0011_9a38;
 /// The rider checks of the input handling: `Rider_TryEnterFinishLine(rider)`,
 /// `Rider_CheckResetPath(rider, a, 0)`, `Rider_TryStartRailslide(rider)`,
 /// `Rider_TryEnterPrewind(rider, a, b)`.
@@ -82,21 +60,9 @@ const RIDER_TRY_ENTER_FINISH_LINE: u32 = 0x0011_6378;
 const RIDER_CHECK_RESET_PATH: u32 = 0x0011_6120;
 const RIDER_TRY_START_RAILSLIDE: u32 = 0x0010_6848;
 const RIDER_TRY_ENTER_PREWIND: u32 = 0x0011_62c8;
-/// `Rider_HandleBoostInput(rider, a, b)`, `Rider_SetSlew3And4Targets(rider, f12, f13)`,
-/// `Rider_SetSlew5Target(rider, f12)`, `Rider_SetSlew0Target(rider, f12)`.
-const RIDER_HANDLE_BOOST_INPUT: u32 = 0x0011_4130;
-const RIDER_SET_SLEW34: u32 = 0x0011_3f88;
-const RIDER_SET_SLEW5: u32 = 0x0011_3f38;
 const RIDER_SET_SLEW0: u32 = 0x0011_3e80;
-/// `Rider_UpdateTimedEventAnim(rider)`, `Rider_UpdateIdleLookAnim(rider)`.
-const RIDER_UPDATE_TIMED_EVENT_ANIM: u32 = 0x0011_5b58;
-const RIDER_UPDATE_IDLE_LOOK_ANIM: u32 = 0x0011_5d48;
 /// The press sub-state's own functions, all `(self, input)`.
 const PRESS_HANDLE_AIRBORNE: u32 = 0x0012_fff8;
-const PRESS_UPDATE_START: u32 = 0x0013_0228;
-const PRESS_UPDATE_PRESS: u32 = 0x0013_03e0;
-const PRESS_UPDATE_PHASE2: u32 = 0x0013_04d0;
-const PRESS_UPDATE_END: u32 = 0x0013_04e0;
 const PRESS_CHECK_SWITCH: u32 = 0x0013_06b0;
 const PRESS_CHECK_JUMP: u32 = 0x0013_07b8;
 const PRESS_CHECK_SPIN: u32 = 0x0013_08d8;
@@ -284,13 +250,17 @@ pub fn rider_wipeout_sub_start_get_up(c: &mut Cpu, this: u32) -> R<()> {
         let anim = read_rider(c, rider, |x| x.rider_anim);
         let gp = c.g[GP][0] as u32;
         let word = rd32(c, gp.wrapping_add(GP_SAMPLE_WORD));
-        gcall(c, ANIM_SAMPLE_POSE, [buf, anim, id, word])?;
+        ssx3_game_animation::rideranimbase::call_anim_controller_sample_anim_pose(
+            c, buf, anim, id, word, c.f[12],
+        )?;
         let rider = vbase(c, this.wrapping_add(WIPEOUT_RIDER));
         let model = read_rider(c, rider, |x| x.anim_model);
-        gcall(
+        ssx3_game_animation::animmodel::call_sample_part_transform(
             c,
-            MODEL_SAMPLE_PART,
-            [buf.wrapping_add(GET_UP_PART), model, buf, 0],
+            buf.wrapping_add(GET_UP_PART),
+            model,
+            buf,
+            0,
         )?;
 
         // The sampled pose (position quadword, rotation quadword) against the model's node.
@@ -341,7 +311,7 @@ pub fn rider_wipeout_sub_start_get_up(c: &mut Cpu, this: u32) -> R<()> {
             x.position = floats(z);
             x.rotation = floats(w);
         });
-        gcall(c, RIDER_BUILD_WORLD_MATRIX, [rider])?;
+        crate::rider_orientation::call_rider_build_world_matrix(c, rider)?;
 
         // The inverse of the anchored pose for the roots transform.
         let n = conjugate(u);
@@ -350,15 +320,15 @@ pub fn rider_wipeout_sub_start_get_up(c: &mut Cpu, this: u32) -> R<()> {
         wrq(c, buf.wrapping_add(GET_UP_ROOTS + 0x10), n);
         let rider = vbase(c, this.wrapping_add(WIPEOUT_RIDER));
         let anim = read_rider(c, rider, |x| x.rider_anim);
-        gcall(
+        ssx3_game_animation::rideranimbase::call_anim_controller_transform_roots(
             c,
-            ANIM_TRANSFORM_ROOTS,
-            [anim, buf.wrapping_add(GET_UP_ROOTS), rider],
+            anim,
+            buf.wrapping_add(GET_UP_ROOTS),
         )?;
         let rider = vbase(c, this.wrapping_add(WIPEOUT_RIDER));
         c.f[12] = MINUS_ONE_BITS;
         let anim = read_rider(c, rider, |x| x.rider_anim);
-        gcall(c, ANIM_PLAY_ANIM, [anim, id, 0])?;
+        ssx3_game_animation::anim_play::call_anim_controller_play_anim(c, anim, id, 0, c.f[12])?;
         Ok(())
     })
 }
@@ -401,11 +371,11 @@ pub fn rider_board_press_sub_handle_input(c: &mut Cpu, this: u32, input: u32) ->
     let rider = vbase(c, this.wrapping_add(PRESS_RIDER));
     let a = ((buttons as i32) >> 14) as u32 & 1;
     let b = ((buttons as i32) >> 13) as u32 & 1;
-    gcall(c, RIDER_HANDLE_BOOST_INPUT, [rider, a, b])?;
+    crate::rider_13::call_rider_handle_boost_input(c, rider, a, b)?;
     c.f[12] = 0;
     c.f[13] = c.f[12];
     let rider = vbase(c, this.wrapping_add(PRESS_RIDER));
-    gcall(c, RIDER_SET_SLEW34, [rider])?;
+    crate::rider_13::call_rider_set_slew3_and4_targets(c, rider, c.f[12], c.f[13])?;
     let rider = vbase(c, this.wrapping_add(PRESS_RIDER));
     if read_rider(c, rider, |x| x.railslide_mode as u32) != 0 {
         // Slew 5 follows the pivot stick (bits 24..29 of the command), clamped to +-0.5.
@@ -418,7 +388,7 @@ pub fn rider_board_press_sub_handle_input(c: &mut Cpu, this: u32, input: u32) ->
         } else {
             MINUS_HALF.0
         };
-        gcall(c, RIDER_SET_SLEW5, [rider])?;
+        crate::rider_4::call_rider_set_slew5_target(c, rider, c.f[12])?;
     } else {
         // Slew 0 follows the press stick (bits 18..23) up to what is left of 0.5 around the
         // current slew value.
@@ -438,22 +408,30 @@ pub fn rider_board_press_sub_handle_input(c: &mut Cpu, this: u32, input: u32) ->
         gcall(c, RIDER_SET_SLEW0, [rider])?;
     }
     let rider = vbase(c, this.wrapping_add(PRESS_RIDER));
-    gcall(c, RIDER_UPDATE_TIMED_EVENT_ANIM, [rider])?;
+    crate::rider_4::call_rider_update_timed_event_anim(c, rider)?;
     let rider = vbase(c, this.wrapping_add(PRESS_RIDER));
-    gcall(c, RIDER_UPDATE_IDLE_LOOK_ANIM, [rider])?;
+    crate::rider_5::call_rider_update_idle_look_anim(c, rider)?;
     let state = press_state(c, this) as i32;
     match state {
         0 => {
-            c.lend_at(&[this], |c| gcall(c, PRESS_UPDATE_START, [this, input]))?;
+            c.lend_at(&[this], |c| {
+                call_rider_board_press_sub_update_start(c, this, input)
+            })?;
         }
         1 => {
-            c.lend_at(&[this], |c| gcall(c, PRESS_UPDATE_PRESS, [this, input]))?;
+            c.lend_at(&[this], |c| {
+                call_rider_board_press_sub_update_press(c, this, input)
+            })?;
         }
         2 => {
-            c.lend_at(&[this], |c| gcall(c, PRESS_UPDATE_PHASE2, [this, input]))?;
+            c.lend_at(&[this], |c| {
+                crate::ai_3::call_rider_board_press_sub_update_phase2(c, this)
+            })?;
         }
         3 => {
-            c.lend_at(&[this], |c| gcall(c, PRESS_UPDATE_END, [this, input]))?;
+            c.lend_at(&[this], |c| {
+                crate::ai_17::call_rider_board_press_sub_update_end(c, this, input)
+            })?;
         }
         _ => {}
     }
@@ -480,11 +458,11 @@ pub fn rider_board_press_sub_handle_airborne(c: &mut Cpu, this: u32) -> R<u32> {
     if read_rider(c, rider, |x| x.railslide_mode as u32) != 0 {
         with_rider(c, rider, |x| x.railslide_mode = 0);
         let rider = vbase(c, this.wrapping_add(PRESS_RIDER));
-        gcall(c, RIDER_EMPTY_STANCE_HOOK, [rider])?;
+        crate::rider_5::call_rider_empty_stance_hook(c, rider)?;
     }
     let rider = vbase(c, this.wrapping_add(PRESS_RIDER));
     let anim = read_rider(c, rider, |x| x.rider_anim);
-    let id = gcall(c, ANIM_GET_LAYER_ID, [anim, 2])?;
+    let id = ssx3_game_animation::track_blend::call_get_layer_anim_id(c, anim, 2)?;
     let state = press_state(c, this);
     if state != 2 {
         // Not in state 2: a spin or trick animation moves to state 2, any other lands.
@@ -497,9 +475,9 @@ pub fn rider_board_press_sub_handle_airborne(c: &mut Cpu, this: u32) -> R<u32> {
         let anim = read_rider(c, rider, |x| x.rider_anim);
         c.f[12] = MINUS_ONE_BITS;
         let land = if mode != 1 { 0x23 } else { 0x1b };
-        gcall(c, ANIM_PLAY_ANIM, [anim, land, 0])?;
+        ssx3_game_animation::anim_play::call_anim_controller_play_anim(c, anim, land, 0, c.f[12])?;
         let rider = vbase(c, this.wrapping_add(PRESS_RIDER));
-        gcall(c, RIDER_SET_SUB_STATE, [rider, 5])?;
+        crate::rider_main_state::call_rider_set_sub_state(c, rider, 5)?;
         return Ok(1);
     }
     // State 2: the spin animations set the slew targets; `spun` says slew 0 passed its limit.
@@ -543,22 +521,25 @@ pub fn rider_board_press_sub_handle_airborne(c: &mut Cpu, this: u32) -> R<u32> {
     let rider = vbase(c, this.wrapping_add(PRESS_RIDER));
     let mode = read_rider(c, rider, |x| x.press_mode as u32);
     let metrix = read_rider(c, rider, |x| x.metrix);
-    gcall(c, METRIX_SET_PRESS_SPIN, [metrix, mode])?;
+    crate::ridermetrix_3::call_set_press_spin(c, metrix, mode)?;
     let rider = vbase(c, this.wrapping_add(PRESS_RIDER));
-    c.f[12] = c.f[0];
-    gcall(c, RIDER_ADD_BOOST, [rider, 1])?;
+    crate::computer_3::call_rider_add_boost(c, rider, 1, c.f[0])?;
     let rider = vbase(c, this.wrapping_add(PRESS_RIDER));
     let metrix = read_rider(c, rider, |x| x.metrix);
-    gcall(c, METRIX_FINISH_BOARD_PRESS, [metrix])?;
+    crate::ridermetrix_3::call_finish_board_press(c, metrix)?;
     let rider = vbase(c, this.wrapping_add(PRESS_RIDER));
-    c.f[12] = c.f[0];
-    gcall(c, RIDER_ADD_BOOST, [rider, 1])?;
+    crate::computer_3::call_rider_add_boost(c, rider, 1, c.f[0])?;
     let rider = vbase(c, this.wrapping_add(PRESS_RIDER));
     let anim = read_rider(c, rider, |x| x.rider_anim);
-    c.f[12] = MINUS_ONE_BITS;
-    gcall(c, ANIM_PLAY_ANIM, [anim, 0x11f, 0])?;
+    ssx3_game_animation::anim_play::call_anim_controller_play_anim(
+        c,
+        anim,
+        0x11f,
+        0,
+        MINUS_ONE_BITS,
+    )?;
     let rider = vbase(c, this.wrapping_add(PRESS_RIDER));
-    gcall(c, RIDER_SET_SUB_STATE, [rider, 5])?;
+    crate::rider_main_state::call_rider_set_sub_state(c, rider, 5)?;
     Ok(1)
 }
 
@@ -594,8 +575,13 @@ pub fn rider_board_press_sub_update_start(c: &mut Cpu, this: u32, input: u32) ->
         let mode = read_rider(c, rider, |x| x.press_mode as u32);
         let anim = read_rider(c, rider, |x| x.rider_anim);
         let id = if mode != 2 { 0x19 } else { 0x21 };
-        c.f[12] = MINUS_ONE_BITS;
-        gcall(c, ANIM_PLAY_ANIM, [anim, id, 0])?;
+        ssx3_game_animation::anim_play::call_anim_controller_play_anim(
+            c,
+            anim,
+            id,
+            0,
+            MINUS_ONE_BITS,
+        )?;
         return Ok(());
     }
     let rider = vbase(c, this.wrapping_add(PRESS_RIDER));
@@ -620,17 +606,16 @@ pub fn rider_board_press_sub_update_start(c: &mut Cpu, this: u32, input: u32) ->
     let mode = read_rider(c, rider, |x| x.press_mode as u32);
     let metrix = read_rider(c, rider, |x| x.metrix);
     c.f[0] = value.0;
-    gcall(c, METRIX_START_BOARD_PRESS, [metrix, mode])?;
+    crate::ridermetrix_3::call_start_board_press(c, metrix, mode)?;
     let rider = vbase(c, this.wrapping_add(PRESS_RIDER));
-    c.f[12] = c.f[0];
-    gcall(c, RIDER_ADD_BOOST, [rider, 1])?;
+    crate::computer_3::call_rider_add_boost(c, rider, 1, c.f[0])?;
     let rider = vbase(c, this.wrapping_add(PRESS_RIDER));
     set_press_state(c, this, 1);
     let mode = read_rider(c, rider, |x| x.press_mode as u32);
     let anim = read_rider(c, rider, |x| x.rider_anim);
     c.f[12] = MINUS_ONE_BITS;
     if mode != 2 {
-        gcall(c, ANIM_PLAY_ANIM, [anim, 0x1c, 0])?;
+        ssx3_game_animation::anim_play::call_anim_controller_play_anim(c, anim, 0x1c, 0, c.f[12])?;
         let rider = vbase(c, this.wrapping_add(PRESS_RIDER));
         with_rider(c, rider, |x| {
             x.slewed[12].rate = 0.0;
@@ -638,7 +623,7 @@ pub fn rider_board_press_sub_update_start(c: &mut Cpu, this: u32, input: u32) ->
             x.slewed[12].cur = 0.0;
         });
     } else {
-        gcall(c, ANIM_PLAY_ANIM, [anim, 0x24, 0])?;
+        ssx3_game_animation::anim_play::call_anim_controller_play_anim(c, anim, 0x24, 0, c.f[12])?;
         let rider = vbase(c, this.wrapping_add(PRESS_RIDER));
         with_rider(c, rider, |x| {
             x.slewed[12].cur = 1.0;
@@ -681,8 +666,7 @@ pub fn rider_board_press_sub_update_press(c: &mut Cpu, this: u32, input: u32) ->
     let mode = read_rider(c, rider, |x| x.press_mode as u32);
     let anim = read_rider(c, rider, |x| x.rider_anim);
     let id = if mode == 2 { 0x21 } else { 0x19 };
-    c.f[12] = MINUS_ONE_BITS;
-    gcall(c, ANIM_PLAY_ANIM, [anim, id, 0])?;
+    ssx3_game_animation::anim_play::call_anim_controller_play_anim(c, anim, id, 0, MINUS_ONE_BITS)?;
     set_press_state(c, this, 3);
     Ok(())
 }
@@ -744,6 +728,104 @@ fn a_rider_board_press_sub_handle_airborne(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// RiderWipeoutSub_StartGetUp called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_wipeout_sub_start_get_up(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0012e010;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_wipeout_sub_start_get_up)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = rider_wipeout_sub_start_get_up(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// RiderBoardPressSub_UpdateStart called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_board_press_sub_update_start(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00130228;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_board_press_sub_update_start)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = rider_board_press_sub_update_start(c, x0, x1);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// RiderBoardPressSub_UpdatePress called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_board_press_sub_update_press(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x001303e0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_board_press_sub_update_press)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = rider_board_press_sub_update_press(c, x0, x1);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0012_e010,
@@ -797,7 +879,7 @@ mod tests {
     const RIDER_ANIM: u32 = 0x784;
     const RIDER_METRIX: u32 = 0x790;
     const RIDER_NODE: u32 = 0x89c;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale};
     use ssx3_game_base::vbase::VbPtr;
 
@@ -898,7 +980,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     let f: fn(&mut Cpu) -> u32 = $ans;
                     let v = f(c);
@@ -909,7 +991,7 @@ mod tests {
             // Hook the fakes into the override slots (once per process) and open the gate for
             // this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

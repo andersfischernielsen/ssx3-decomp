@@ -312,7 +312,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::maybe_stale;
     use crate::difftest::{DATA, GAME_GP, Rng};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
@@ -369,7 +369,7 @@ mod tests {
 
     fn fake_is_hull_resident(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_is_hull_resident));
+            return fall_back(c);
         }
         let id = c.g[A1][0] as u32;
         let mask = c.bus.read32(CFG + CFG_RESIDENT);
@@ -379,7 +379,7 @@ mod tests {
 
     fn fake_logf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_logf));
+            return fall_back(c);
         }
         c.f[0] = c.f[12] ^ c.bus.read32(CFG + CFG_LOG_XOR);
         c.pc = c.g[RA][0] as u32;
@@ -387,7 +387,7 @@ mod tests {
 
     fn fake_expf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_expf));
+            return fall_back(c);
         }
         c.f[0] = c.f[12] ^ c.bus.read32(CFG + CFG_EXP_XOR);
         c.pc = c.g[RA][0] as u32;
@@ -396,13 +396,9 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x003a_8618,
-                fake_is_hull_resident,
-                prev_cell(fake_is_hull_resident),
-            );
-            hook(0x0040_da10, fake_logf, prev_cell(fake_logf));
-            hook(0x0040_d758, fake_expf, prev_cell(fake_expf));
+            hook(0x003a_8618, fake_is_hull_resident);
+            hook(0x0040_da10, fake_logf);
+            hook(0x0040_d758, fake_expf);
         });
         c.bus.write32(GATE, MAGIC);
     }

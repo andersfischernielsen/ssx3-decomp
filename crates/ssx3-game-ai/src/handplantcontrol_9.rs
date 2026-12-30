@@ -56,12 +56,6 @@ const NO_ARGS: [u32; 0] = [];
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-/// `cRider::cRider(rider)`.
-const RIDER_CTOR: u32 = 0x0011_b698;
-/// `AnimController::~AnimController(this, flags)`.
-const ANIM_CONTROLLER_DTOR: u32 = 0x0031_1958;
-/// `RiderHandplantState_UpdateVelocity(this)`.
-const UPDATE_VELOCITY: u32 = 0x0013_9548;
 /// `Math_Asin(f12)` (the result in `f0`), `Math_SinCos(&sin, &cos)` (the angle in `f12`) and
 /// `Math_Sin(f12)` (the result in `f0`).
 const MATH_ASIN: u32 = 0x0031_c128;
@@ -116,7 +110,7 @@ fn rider_ctor(c: &mut Cpu, this: u32, in_chrg: u32, l: &CtorLayout) -> R<u32> {
     if in_chrg != 0 {
         let rider = this.wrapping_add(l.rider_at);
         set_vbase(c, this.wrapping_add(l.rider_ptr), rider);
-        gcall(c, RIDER_CTOR, [rider, in_chrg])?;
+        crate::rider_24::call_rider_ctor(c, rider)?;
     }
     let rider = vbase(c, this.wrapping_add(l.rider_ptr));
     let script_vt = VT_BASE.wrapping_sub(l.script_vt);
@@ -171,7 +165,7 @@ pub fn rider_handplant_state_ctor(c: &mut Cpu, this: u32, in_chrg: u32) -> R<u32
 /// `void cRiderAnim::~cRiderAnim(this, flags)` (0x144610): runs the `AnimController` destructor
 /// on `this`; the flags register goes on to it untouched. Returns what it returned.
 pub fn rider_anim_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<u32> {
-    gcall(c, ANIM_CONTROLLER_DTOR, [this, flags])
+    ssx3_game_animation::rideranimbase::call_anim_controller_dtor(c, this, flags)
 }
 
 // --- RiderHandplantState_Exit. -----------------------------------------------------------------
@@ -184,7 +178,9 @@ const S_RIDER: u32 = 0xa0;
 /// `RiderHandplantState_UpdateVelocity` and stores the quad it leaves at `this+0x10` into the
 /// rider's velocity.
 pub fn rider_handplant_state_exit(c: &mut Cpu, this: u32) -> R<()> {
-    c.lend_whole(&[this], |c| gcall(c, UPDATE_VELOCITY, [this]))?;
+    c.lend_whole(&[this], |c| {
+        crate::handplantcontrol_15::call_update_velocity(c, this)
+    })?;
     let q = lanes(read_handplant_motion(c, this, |m| m.exit_vel));
     let rider = vbase(c, this.wrapping_add(S_RIDER));
     with_rider(c, rider, |x| x.velocity = floats(q));
@@ -538,6 +534,47 @@ fn a_rider_handplant_state_exit(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// RiderHandplantState_Setup called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_handplant_state_setup(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    f0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00138ba0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_handplant_state_setup)
+    {
+        c.f[12] = f0;
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter_f(
+        AT,
+        [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0],
+        [f0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.f[12] = f0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let duration = ssx3_game_base::ps2f::FpuF32(f0);
+        let r = rider_handplant_state_setup(c, x0, x1, duration);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0014_1480,
@@ -565,7 +602,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, adopt_stale, elf_image, put_vec};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::difftest::Portable as _;
@@ -645,7 +682,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     record($addr);
                     $body
@@ -655,7 +692,7 @@ mod tests {
             // Hook the fakes into the override slots (once per process) and open the gate for
             // this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

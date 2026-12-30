@@ -36,21 +36,6 @@ type V4 = [VuF32; 4];
 
 /// `void cReplay_eventReset(void* replay, int key)` (`Replay_OnRiderReset`).
 const REPLAY_ON_RIDER_RESET: u32 = 0x0027_0970;
-/// `void cRiderMetrix_evReset(void* metrix, int mode)`.
-const METRIX_ON_RIDER_RESET: u32 = 0x0011_9368;
-/// `void cRider_setMotionState(cRider*, int)` (`Rider_SetMainState`).
-const RIDER_SET_MAIN_STATE: u32 = 0x0011_fe78;
-/// `void cRider_setControlState(cRider*, int)` (`Rider_SetSubState`).
-const RIDER_SET_SUB_STATE: u32 = 0x0011_fec8;
-/// `void cRider_putAt(cRider*, const Vec4* pos, const Vec4* dir, int mode, float t /*f12*/)`
-/// (`Rider_Place`).
-const RIDER_PLACE: u32 = 0x0011_d660;
-/// `void cRider_cancelRiderTransitions(cRider*)` (`Rider_StopTransition`).
-const RIDER_STOP_TRANSITION: u32 = 0x0012_5038;
-/// `void cRiderHandler_resetRiderFX(void*)` (`RiderBase_ResetFX`).
-const RIDER_BASE_RESET_FX: u32 = 0x0011_1890;
-/// `void cAttachedEmitterFX_clearDisableSnowTrailSpray(void*)` (`AttachedEmitterFX_Reset`).
-const EMITTER_FX_RESET: u32 = 0x002f_1a00;
 
 // --- Guest data and struct offsets. ------------------------------------------------------------
 
@@ -145,24 +130,24 @@ pub fn rider_place_at_matrix(c: &mut Cpu, r: u32, m: u32) -> R<()> {
     }
 
     let metrix = read_rider(c, r, |x| x.metrix);
-    gcall(c, METRIX_ON_RIDER_RESET, [metrix, 1])?;
-    gcall(c, RIDER_SET_MAIN_STATE, [r, MAIN_STATE])?;
-    gcall(c, RIDER_SET_SUB_STATE, [r, SUB_STATE_PLACE])?;
+    crate::ridermetrix_3::call_on_rider_reset(c, metrix, 1)?;
+    crate::rider_main_state::call_rider_set_main_state(c, r, MAIN_STATE)?;
+    crate::rider_main_state::call_rider_set_sub_state(c, r, SUB_STATE_PLACE)?;
     c.f[12] = 0;
     lend(c, PLACE_BLOCK, |c, buf| {
         wrq(c, buf + F_POS, row3);
         wrq(c, buf + F_DIR, dir);
-        gcall(c, RIDER_PLACE, [r, buf + F_POS, buf + F_DIR, PLACE_MODE])
+        crate::rider_23::call_rider_place(c, r, buf + F_POS, buf + F_DIR, PLACE_MODE, c.f[12])
     })?;
 
     let fx = read_rider(c, r, |x| x.rider_handler);
     with_gate_control(c, fx.wrapping_add(GATE_CONTROL), |g| g.gate_state = 2);
-    gcall(c, RIDER_SET_SUB_STATE, [r, SUB_STATE_DONE])?;
-    gcall(c, RIDER_STOP_TRANSITION, [r])?;
+    crate::rider_main_state::call_rider_set_sub_state(c, r, SUB_STATE_DONE)?;
+    crate::rider_12::call_rider_stop_transition(c, r)?;
     let fx = read_rider(c, r, |x| x.rider_handler);
-    gcall(c, RIDER_BASE_RESET_FX, [fx])?;
+    crate::computer_3::call_rider_base_reset_fx(c, fx)?;
     let emitter = read_rider(c, r, |x| x.attached_emitter_fx);
-    gcall(c, EMITTER_FX_RESET, [emitter])?;
+    ssx3_game_visualfx::attachedemitterfx::call_attached_emitter_fx_reset(c, emitter)?;
 
     let index = read_rider(c, r, |x| x.view_index) as u32;
     if index < 2 {
@@ -191,7 +176,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP};
     use ssx3_ee_rt::cpu::sx;
@@ -269,7 +254,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     let v: u32 = $body;
                     $c.g[V0][0] = sx(v);
@@ -278,7 +263,7 @@ mod tests {
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

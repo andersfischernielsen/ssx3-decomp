@@ -1104,75 +1104,23 @@ mod tests {
                 return;
             }
             i.set(true);
-            fakes::hook(0x0014_06c0, fake_get_ai, fakes::prev_cell(fake_get_ai));
-            fakes::hook(0x0014_06c8, fake_is_human, fakes::prev_cell(fake_is_human));
-            fakes::hook(
-                0x002f_2810,
-                fake_update_drop,
-                fakes::prev_cell(fake_update_drop),
-            );
-            fakes::hook(
-                0x002f_2c30,
-                fake_render_drop,
-                fakes::prev_cell(fake_render_drop),
-            );
-            fakes::hook(
-                0x002f_3030,
-                fake_update_crystal,
-                fakes::prev_cell(fake_update_crystal),
-            );
-            fakes::hook(
-                0x002f_3418,
-                fake_render_crystal,
-                fakes::prev_cell(fake_render_crystal),
-            );
-            fakes::hook(0x002f_37a8, fake_add_drop, fakes::prev_cell(fake_add_drop));
-            fakes::hook(
-                0x002f_3810,
-                fake_emit_pending,
-                fakes::prev_cell(fake_emit_pending),
-            );
-            fakes::hook(
-                0x0031_77f0,
-                fake_rand_next_main,
-                fakes::prev_cell(fake_rand_next_main),
-            );
-            fakes::hook(
-                0x0037_65b8,
-                fake_push_view,
-                fakes::prev_cell(fake_push_view),
-            );
-            fakes::hook(0x0037_6768, fake_pop_view, fakes::prev_cell(fake_pop_view));
-            fakes::hook(
-                0x0037_6b90,
-                fake_get_viewport,
-                fakes::prev_cell(fake_get_viewport),
-            );
-            fakes::hook(
-                0x0037_7458,
-                fake_set_ortho,
-                fakes::prev_cell(fake_set_ortho),
-            );
-            fakes::hook(
-                0x0037_9860,
-                fake_draw_tri_strip,
-                fakes::prev_cell(fake_draw_tri_strip),
-            );
-            fakes::hook(
-                0x0039_56e8,
-                fake_push_matrix,
-                fakes::prev_cell(fake_push_matrix),
-            );
-            fakes::hook(
-                0x0039_5730,
-                fake_pop_matrix,
-                fakes::prev_cell(fake_pop_matrix),
-            );
-            fakes::hook(
-                0x0039_5c38,
-                fake_load_matrix,
-                fakes::prev_cell(fake_load_matrix),
-            );
+            fakes::hook(0x0014_06c0, fake_get_ai);
+            fakes::hook(0x0014_06c8, fake_is_human);
+            fakes::hook(0x002f_2810, fake_update_drop);
+            fakes::hook(0x002f_2c30, fake_render_drop);
+            fakes::hook(0x002f_3030, fake_update_crystal);
+            fakes::hook(0x002f_3418, fake_render_crystal);
+            fakes::hook(0x002f_37a8, fake_add_drop);
+            fakes::hook(0x002f_3810, fake_emit_pending);
+            fakes::hook(0x0031_77f0, fake_rand_next_main);
+            fakes::hook(0x0037_65b8, fake_push_view);
+            fakes::hook(0x0037_6768, fake_pop_view);
+            fakes::hook(0x0037_6b90, fake_get_viewport);
+            fakes::hook(0x0037_7458, fake_set_ortho);
+            fakes::hook(0x0037_9860, fake_draw_tri_strip);
+            fakes::hook(0x0039_56e8, fake_push_matrix);
+            fakes::hook(0x0039_5730, fake_pop_matrix);
+            fakes::hook(0x0039_5c38, fake_load_matrix);
         });
     }
 
@@ -1181,7 +1129,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name));
+                        return fakes::fall_back(c);
                     }
                     log_call(c, $address);
                 }
@@ -1244,7 +1192,7 @@ mod tests {
 
     fn fake_get_ai(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(fake_get_ai));
+            return fakes::fall_back(c);
         }
         log_call(c, GET_AI_INDEX);
         let me = c.bus.read32(ME_WORD);
@@ -1253,7 +1201,7 @@ mod tests {
 
     fn fake_is_human(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(fake_is_human));
+            return fakes::fall_back(c);
         }
         let n = c.bus.read32(HUMAN_COUNT);
         c.bus.write32(HUMAN_COUNT, n.wrapping_add(1));
@@ -1265,7 +1213,7 @@ mod tests {
 
     fn fake_rand_next_main(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(fake_rand_next_main));
+            return fakes::fall_back(c);
         }
         let n = c.bus.read32(RNG_COUNT);
         c.bus.write32(RNG_COUNT, n.wrapping_add(1));
@@ -1276,7 +1224,7 @@ mod tests {
 
     fn fake_get_viewport(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(fake_get_viewport));
+            return fakes::fall_back(c);
         }
         // The typed body calls the owned-result core directly: run the real getter folded, so
         // both sides do the same work and the RAM diff checks its effects.
@@ -1285,7 +1233,7 @@ mod tests {
 
     fn fake_draw_tri_strip(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(fake_draw_tri_strip));
+            return fakes::fall_back(c);
         }
         log_call(c, DRAW_TRI_STRIP);
         let n = c.bus.read32(STRIP_COUNT);
@@ -1316,7 +1264,7 @@ mod tests {
 
     fn fake_render_drop(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(fake_render_drop));
+            return fakes::fall_back(c);
         }
         log_call(c, 0x002f_2c30);
         journal_camera(c);
@@ -1324,7 +1272,7 @@ mod tests {
 
     fn fake_render_crystal(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(fake_render_crystal));
+            return fakes::fall_back(c);
         }
         log_call(c, 0x002f_3418);
         journal_camera(c);

@@ -596,7 +596,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, Rng};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A3, RA, V0};
@@ -643,7 +643,7 @@ mod tests {
     /// `CFG_RET`; falls back to the generated body when the gate is off.
     fn fake_world_get_instance(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_world_get_instance));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG_RET);
         c.pc = c.g[RA][0] as u32;
@@ -652,11 +652,7 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x002d_1bd8,
-                fake_world_get_instance,
-                prev_cell(fake_world_get_instance),
-            );
+            hook(0x002d_1bd8, fake_world_get_instance);
         });
     }
 

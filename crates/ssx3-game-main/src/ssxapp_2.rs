@@ -992,7 +992,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, FAKE, fall_back, hook};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
     use crate::nash_culling::{
@@ -1070,7 +1070,7 @@ mod tests {
         ($name:ident, $target:expr, $shard:ident, $slot:ident, $gen:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $target, ra);
@@ -1088,7 +1088,7 @@ mod tests {
 
     fn fake_world_get_instance(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_world_get_instance));
+            return fall_back(c);
         }
         let gp = c.g[GP][0] as u32;
         c.g[V0][0] = c.lw(gp.wrapping_add(GP_WORLD_INSTANCE));
@@ -1098,16 +1098,8 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x002b_5988,
-                fake_world_trigger_dtor,
-                prev_cell(fake_world_trigger_dtor),
-            );
-            hook(
-                0x002d_1bd8,
-                fake_world_get_instance,
-                prev_cell(fake_world_get_instance),
-            );
+            hook(0x002b_5988, fake_world_trigger_dtor);
+            hook(0x002d_1bd8, fake_world_get_instance);
         });
     }
 
@@ -2100,7 +2092,7 @@ mod gather_tests {
     //! when its turn comes, as the old body did; with the real cull that needs the roots laid
     //! inside the visible set's lists, which this fixture does not build).
     use super::*;
-    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, hold_live, put_vec};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, V0};
 
@@ -2124,9 +2116,9 @@ mod gather_tests {
         c.bus.write32(a, v);
     }
 
-    fn gated(c: &mut Cpu, me: impl Fn(&mut Cpu) + Copy + 'static, target: u32) -> bool {
+    fn gated(c: &mut Cpu, target: u32) -> bool {
         if c.bus.read32(GATE) != MAGIC {
-            fall_back(c, prev_cell(me));
+            fall_back(c);
             return false;
         }
         let ra = c.g[RA][0] as u32;
@@ -2141,7 +2133,7 @@ mod gather_tests {
 
     fn fake_ensure(c: &mut Cpu) {
         let manager = c.g[A0][0] as u32;
-        if gated(c, fake_ensure, ENSURE_VIEW_MATRICES) {
+        if gated(c, ENSURE_VIEW_MATRICES) {
             // The refresh: the matrix is read after it.
             let at = manager.wrapping_add(0x58a0 + 4);
             let v = c.bus.read32(at);
@@ -2150,27 +2142,27 @@ mod gather_tests {
     }
 
     fn fake_build_visible(c: &mut Cpu) {
-        if gated(c, fake_build_visible, OCCLUSION_MAN_BUILD_VISIBLE) {
+        if gated(c, OCCLUSION_MAN_BUILD_VISIBLE) {
             c.with_view::<OcclusionMan, _>(OCC, |man| man.mask = man.mask.wrapping_add(1));
         }
     }
 
     fn fake_upload(c: &mut Cpu) {
         let view = c.g[A0][0] as u32;
-        if gated(c, fake_upload, VU0_UPLOAD_MATRIX_PAIR) {
+        if gated(c, VU0_UPLOAD_MATRIX_PAIR) {
             bump(c, view.wrapping_sub(NASH_VIEW_MATRIX) + NASH_HOOK_ARG);
         }
     }
 
     fn fake_empty_hook(c: &mut Cpu) {
-        gated(c, fake_empty_hook, NASH_EMPTY_HOOK);
+        gated(c, NASH_EMPTY_HOOK);
     }
 
     macro_rules! list_fake {
         ($name:ident, $target:expr, $gen:ident) => {
             fn $name(c: &mut Cpu) {
                 let this = c.g[A0][0] as u32;
-                if gated(c, $name, $target) {
+                if gated(c, $target) {
                     bump(c, this.wrapping_add(NASH_VISIBLE_COUNT));
                     bump(c, this.wrapping_add(NASH_PARTIAL_COUNT));
                 }
@@ -2212,44 +2204,16 @@ mod gather_tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0039_56b0, fake_ensure, prev_cell(fake_ensure));
-            hook(
-                0x0024_25c0,
-                fake_build_visible,
-                prev_cell(fake_build_visible),
-            );
-            hook(0x0022_9f30, fake_upload, prev_cell(fake_upload));
-            hook(0x0022_9f80, fake_empty_hook, prev_cell(fake_empty_hook));
-            hook(
-                0x0022_a698,
-                fake_collect_patches,
-                prev_cell(fake_collect_patches),
-            );
-            hook(
-                0x0022_a5a0,
-                fake_collect_instances,
-                prev_cell(fake_collect_instances),
-            );
-            hook(
-                0x0022_a770,
-                fake_collect_effects,
-                prev_cell(fake_collect_effects),
-            );
-            hook(
-                0x0022_a408,
-                fake_classify_patches,
-                prev_cell(fake_classify_patches),
-            );
-            hook(
-                0x0022_a368,
-                fake_classify_instances,
-                prev_cell(fake_classify_instances),
-            );
-            hook(
-                0x0022_a4a8,
-                fake_classify_effects,
-                prev_cell(fake_classify_effects),
-            );
+            hook(0x0039_56b0, fake_ensure);
+            hook(0x0024_25c0, fake_build_visible);
+            hook(0x0022_9f30, fake_upload);
+            hook(0x0022_9f80, fake_empty_hook);
+            hook(0x0022_a698, fake_collect_patches);
+            hook(0x0022_a5a0, fake_collect_instances);
+            hook(0x0022_a770, fake_collect_effects);
+            hook(0x0022_a408, fake_classify_patches);
+            hook(0x0022_a368, fake_classify_instances);
+            hook(0x0022_a4a8, fake_classify_effects);
         });
     }
 

@@ -17,6 +17,130 @@ use ssx3_ee_rt::{
 use ssx3_game_base::race::{GameModule, read_rider, with_rider};
 use ssx3_game_base::scratch::lend;
 
+/// Rider_UpdateAttachedFX called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_update_attached_fx(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00120e88;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(rider_update_attached_fx)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [ssx3_ee_rt::cpu::sx(x0), 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        adapt(c, ssx3_ee_rt::cpu::sx(x0), update_attached_fx);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// Rider_RefreshPose called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_refresh_pose(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00120ed8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(rider_refresh_pose)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [ssx3_ee_rt::cpu::sx(x0), 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        adapt(c, ssx3_ee_rt::cpu::sx(x0), refresh_pose);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// Rider_FindNearbyLights called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_find_nearby_lights(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00122088;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(rider_find_nearby_lights)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [ssx3_ee_rt::cpu::sx(x0), 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let gp = c.g[GP][0] as u32;
+        adapt(c, ssx3_ee_rt::cpu::sx(x0), |c, rider| {
+            find_nearby_lights(c, gp, rider)
+        });
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// Rider_RenderAttachedFX called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_render_attached_fx(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00122638;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(rider_render_attached_fx)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [ssx3_ee_rt::cpu::sx(x0), 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        adapt(c, ssx3_ee_rt::cpu::sx(x0), render_attached_fx);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0012_0e88,
@@ -108,9 +232,8 @@ fn is_puppet(c: &mut Cpu, rider: u32) -> u64 {
     read_rider(c, rider, |r| r.is_in_nis) as i64 as u64
 }
 
-/// Run `body` on the object whose whole register is in `a0`.
-fn adapt(c: &mut Cpu, body: impl FnOnce(&mut Cpu, u64) -> R<u64>) {
-    let object = arg64(c, 0);
+/// Run `body` on `object` (the whole register `a0`).
+fn adapt(c: &mut Cpu, object: u64, body: impl FnOnce(&mut Cpu, u64) -> R<u64>) {
     answer(c, |c| body(c, object));
 }
 
@@ -137,7 +260,7 @@ fn update_attached_fx(c: &mut Cpu, rider: u64) -> R<u64> {
 }
 
 fn rider_update_attached_fx(c: &mut Cpu) {
-    adapt(c, update_attached_fx);
+    adapt(c, arg64(c, 0), update_attached_fx);
 }
 
 /// Rebuild the world matrix and, unless the rider is a puppet, advance the
@@ -155,7 +278,7 @@ fn refresh_pose(c: &mut Cpu, rider: u64) -> R<u64> {
 }
 
 fn rider_refresh_pose(c: &mut Cpu) {
-    adapt(c, refresh_pose);
+    adapt(c, arg64(c, 0), refresh_pose);
 }
 
 /// Advance the animation by the rider's time scale, unless it is a puppet.
@@ -170,7 +293,7 @@ fn update_animation(c: &mut Cpu, rider: u64) -> R<u64> {
 }
 
 fn rider_update_animation(c: &mut Cpu) {
-    adapt(c, update_animation);
+    adapt(c, arg64(c, 0), update_animation);
 }
 
 /// Pose the skeleton, unless the rider is a puppet.
@@ -184,7 +307,7 @@ fn update_pose(c: &mut Cpu, rider: u64) -> R<u64> {
 }
 
 fn rider_update_pose(c: &mut Cpu) {
-    adapt(c, update_pose);
+    adapt(c, arg64(c, 0), update_pose);
 }
 
 /// Build the bone matrices of the rider's model.
@@ -195,7 +318,7 @@ fn update_model(c: &mut Cpu, rider: u64) -> R<u64> {
 }
 
 fn rider_update_model(c: &mut Cpu) {
-    adapt(c, update_model);
+    adapt(c, arg64(c, 0), update_model);
 }
 
 /// Fire the trigger of the object the rider is attached to (its own handler,
@@ -241,7 +364,7 @@ fn update_progress(c: &mut Cpu, gp: u32, rider: u64) -> R<u64> {
 
 fn rider_update_progress(c: &mut Cpu) {
     let gp = c.g[GP][0] as u32;
-    adapt(c, |c, rider| update_progress(c, gp, rider));
+    adapt(c, arg64(c, 0), |c, rider| update_progress(c, gp, rider));
 }
 
 /// Look up the material under the rider, move the world painter's view for
@@ -284,7 +407,7 @@ fn update_surface_fx(c: &mut Cpu, gp: u32, rider: u64) -> R<u64> {
 
 fn rider_update_surface_fx(c: &mut Cpu) {
     let gp = c.g[GP][0] as u32;
-    adapt(c, |c, rider| update_surface_fx(c, gp, rider));
+    adapt(c, arg64(c, 0), |c, rider| update_surface_fx(c, gp, rider));
 }
 
 /// Find the strongest world lights around the rider's hips. The callee reads
@@ -321,7 +444,7 @@ fn find_nearby_lights(c: &mut Cpu, gp: u32, rider: u64) -> R<u64> {
 
 fn rider_find_nearby_lights(c: &mut Cpu) {
     let gp = c.g[GP][0] as u32;
-    adapt(c, |c, rider| find_nearby_lights(c, gp, rider));
+    adapt(c, arg64(c, 0), |c, rider| find_nearby_lights(c, gp, rider));
 }
 
 /// Build the light set of a rider that is lit. Always answers 1.
@@ -335,7 +458,7 @@ fn prepare_lighting(c: &mut Cpu, rider: u64) -> R<u64> {
 }
 
 fn rider_prepare_lighting(c: &mut Cpu) {
-    adapt(c, prepare_lighting);
+    adapt(c, arg64(c, 0), prepare_lighting);
 }
 
 /// Draw the shadow of a rider that casts one.
@@ -349,7 +472,7 @@ fn render_shadow(c: &mut Cpu, rider: u64) -> R<u64> {
 }
 
 fn rider_render_shadow(c: &mut Cpu) {
-    adapt(c, render_shadow);
+    adapt(c, arg64(c, 0), render_shadow);
 }
 
 /// Draw the attached emitters.
@@ -360,7 +483,7 @@ fn render_attached_fx(c: &mut Cpu, rider: u64) -> R<u64> {
 }
 
 fn rider_render_attached_fx(c: &mut Cpu) {
-    adapt(c, render_attached_fx);
+    adapt(c, arg64(c, 0), render_attached_fx);
 }
 
 /// Forget the lights found around the rider.
@@ -378,7 +501,7 @@ fn clear_nearby_lights(c: &mut Cpu, rider: u64) -> R<u64> {
 }
 
 fn rider_clear_nearby_lights(c: &mut Cpu) {
-    adapt(c, clear_nearby_lights);
+    adapt(c, arg64(c, 0), clear_nearby_lights);
 }
 
 /// Scripted callees for the rider tests. A fixture lists the calls it expects;
@@ -387,7 +510,7 @@ fn rider_clear_nearby_lights(c: &mut Cpu) {
 #[cfg(test)]
 pub(crate) mod scripted {
     use super::{FIND_STRONGEST_LIGHTS, MEM_SET};
-    use crate::difftest::fakes::{self, MapFn, fall_back, hook, mix, prev_cell};
+    use crate::difftest::fakes::{self, MapFn, fall_back, hook, mix};
     use crate::difftest::{DATA, RA as CALLER, Rng, fresh};
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, T0, V0, V1};
@@ -559,7 +682,7 @@ pub(crate) mod scripted {
                 "a guest call for the hips"
             );
         }
-        fall_back(c, prev_cell(get_hips_position))
+        fall_back(c)
     }
 
     macro_rules! callees {
@@ -567,19 +690,17 @@ pub(crate) mod scripted {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != OPEN {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     callee(c, $target)
                 }
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 hook(
                     0x0011_ff48,
-                    get_hips_position,
-                    prev_cell(get_hips_position),
-                );
+                    get_hips_position);
                 c.bus.write32(GATE, OPEN);
                 c.hooks.miss = callee;
             }

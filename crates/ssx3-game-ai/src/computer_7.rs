@@ -28,7 +28,7 @@
 //! applies: the `5.0` of the wipeout's animation speed scales an impact speed, the `60.0` of the
 //! uber timer is a duration in seconds.
 
-use crate::abi::{arg, set_fret};
+use crate::abi::{arg, farg, set_fret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
@@ -59,64 +59,21 @@ const PLAY_COLLISION_SOUND: u32 = 0x0029_8488;
 const SPEECH_COLLISION: u32 = 0x002a_0a30;
 /// `BEAggressionInt_GetInstance()` (0x155a50).
 const AGGRESSION_GET_INSTANCE: u32 = 0x0015_5a50;
-/// `BEAggressionInt_AddAggression(iface, from, to, 0)` (0x155bf0).
-const ADD_AGGRESSION: u32 = 0x0015_5bf0;
 /// `BELibrary_GetInstance()` (0x14dc80).
 const BE_GET_INSTANCE: u32 = 0x0014_dc80;
-/// `BELibrary_GetInterface(be, kind)` (0x14dd58).
-const BE_GET_INTERFACE: u32 = 0x0014_dd58;
-/// `ComputerActorRider_GetHumanRider(self)` (0x10deb0).
-const GET_HUMAN_RIDER: u32 = 0x0010_deb0;
-/// `float Rider_GetDistToFinish(rider)` (0x113128): answers in `f0`.
-const GET_DIST_TO_FINISH: u32 = 0x0011_3128;
 /// `float RiderMetrix_LandTrick(metrix, differs, a1, a2, a3 /*t0*/)` (0x119d40): the boost, in
 /// `f0` (`f12` is the caller's own).
 const LAND_TRICK: u32 = 0x0011_9d40;
-/// `Replay_OnRiderLand(replay, target, metrix + 0xfc)` (0x270870).
-const REPLAY_ON_RIDER_LAND: u32 = 0x0027_0870;
-/// `RiderBase_TriggerDynamicSpray(spray, info, info + 0x10 /* or +0x20 */, word, f12 = amount)`
-/// (0x111aa0).
-const TRIGGER_DYNAMIC_SPRAY: u32 = 0x0011_1aa0;
-/// `Rider_SetTimedEvent(rider, kind, f12 = 0.0)` (0x10e028).
-const SET_TIMED_EVENT: u32 = 0x0010_e028;
-/// `BECharInt_IsTrickScoreAboveRating(iface, target, score)` (0x149778).
-const IS_TRICK_SCORE_ABOVE: u32 = 0x0014_9778;
-/// `Rider_AddBoost(rider, 1, f12 = boost)` (0x10e098).
-const ADD_BOOST: u32 = 0x0010_e098;
 /// `SSXAudioSystem_PlayLandingSound(audio, rider, f12 = boost)` (0x2948d0).
 const PLAY_LANDING_SOUND: u32 = 0x0029_48d0;
-/// `float RiderMetrix_OnWipeout(metrix, kind)` (0x119b08): the boost, in `f0`.
-const METRIX_ON_WIPEOUT: u32 = 0x0011_9b08;
 /// `SSXAudioSystem_PlayWipeoutImpact(audio, rider)` (0x296310).
 const PLAY_WIPEOUT_IMPACT: u32 = 0x0029_6310;
 /// `SSXAudioSystem_PlayRiderGrunt(audio, rider, 0, 0)` (0x29f660).
 const PLAY_RIDER_GRUNT: u32 = 0x0029_f660;
 /// `SSXAudioSystem_PlayWipeoutCrowdReaction(audio, rider, f12 = boost)` (0x2961f0).
 const PLAY_CROWD_REACTION: u32 = 0x0029_61f0;
-/// `Rider_SetSubState(rider, state)` (0x11fec8).
-const SET_SUB_STATE: u32 = 0x0011_fec8;
-/// `Rider_SetMainState(rider, state)` (0x11fe78).
-const SET_MAIN_STATE: u32 = 0x0011_fe78;
-/// `Rider_RotateAroundAxis(rider, quad *axis, f12 = angle)` (0x11dfe0).
-const ROTATE_AROUND_AXIS: u32 = 0x0011_dfe0;
-/// `AnimController_RotateRoots(ctl, f12 = angle)` (0x311b48).
-const ROTATE_ROOTS: u32 = 0x0031_1b48;
 /// `Math_SinCos(float *sin, float *cos, f12 = angle)` (0x31be50).
 const SIN_COS: u32 = 0x0031_be50;
-/// `Rider_EmptyStanceHook(rider)` (0x116930).
-const EMPTY_STANCE_HOOK: u32 = 0x0011_6930;
-/// `Rider_UpdateBoardLean(rider, rider + 0x110)` (0x11fa10).
-const UPDATE_BOARD_LEAN: u32 = 0x0011_fa10;
-/// `Rider_BuildWorldMatrix(rider)` (0x11e098).
-const BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
-/// `AnimController_SampleAnimPose(out, ctl, anim, word)` (0x312660).
-const SAMPLE_ANIM_POSE: u32 = 0x0031_2660;
-/// `RiderModel_SamplePartTransform(out, model, pose, 0)` (0x30ecd8).
-const SAMPLE_PART_TRANSFORM: u32 = 0x0030_ecd8;
-/// `AnimController_TransformRoots(ctl, transform)` (0x311bf0): `transform` is `{ pos; quat }`.
-const TRANSFORM_ROOTS: u32 = 0x0031_1bf0;
-/// `AnimController_PlayAnim(ctl, anim, 0, f12 = -1.0)` (0x3128e8).
-const PLAY_ANIM: u32 = 0x0031_28e8;
 
 // --- Guest data. ---------------------------------------------------------------------------------
 
@@ -302,10 +259,10 @@ pub fn rider_report_rider_hit0(c: &mut Cpu, a: u32, b: u32) -> R<()> {
     let audio = gcall(c, AUDIO_GET_INSTANCE, NO_ARGS)?;
     c.g[T0][0] = 0;
     gcall(c, SPEECH_COLLISION, [audio, b, a, 1])?;
-    let aggression = gcall(c, AGGRESSION_GET_INSTANCE, NO_ARGS)?;
+    let _aggression = gcall(c, AGGRESSION_GET_INSTANCE, NO_ARGS)?;
     let index_b = gvcall(c, b.wrapping_add(R_IFACE), 0, SLOT_INDEX, &[])?;
     let index_a = gvcall(c, a.wrapping_add(R_IFACE), 0, SLOT_INDEX, &[])?;
-    gcall(c, ADD_AGGRESSION, [aggression, index_b, index_a, 0])?;
+    ssx3_game_be::beintaggression::call_be_aggression_int_add_aggression(c, index_b, index_a, 0)?;
     Ok(())
 }
 
@@ -354,7 +311,7 @@ pub fn rider_bank_trick_boost(
     let replay = c.read_object::<GameModule, _>(holder, |g| g.replay);
     let block = metrix.wrapping_add(M_LAND_BLOCK);
     c.peek_span(block, M_LAND_BLOCK_SIZE, |c| {
-        gcall(c, REPLAY_ON_RIDER_LAND, [replay, target, block])
+        ssx3_game_replay::replaycache::call_on_rider_land(c, replay, target, block)
     })?;
 
     // The ten-trick chain: the count grows by the new tricks, up to ten; full starts the timer.
@@ -379,38 +336,37 @@ pub fn rider_bank_trick_boost(
     c.f[12] = amount.0;
     let spray = read_rider(c, rider, |r| r.rider_handler);
     let word = rd32(c, info + HIT_SPRAY_WORD);
-    gcall(
+    crate::computer_6::call_rider_base_trigger_dynamic_spray(
         c,
-        TRIGGER_DYNAMIC_SPRAY,
-        [spray, info, info.wrapping_add(HIT_SPRAY_A), word],
+        spray,
+        info,
+        info.wrapping_add(HIT_SPRAY_A),
+        word,
     )?;
     let attacking = gvcall(c, rider.wrapping_add(R_IFACE), 0, SLOT_ATTACKING, &[])?;
     if attacking != 0 {
         if chain_before < chain_after {
-            c.f[12] = 0;
-            gcall(c, SET_TIMED_EVENT, [rider, 3])?;
+            crate::computer_2::call_rider_set_timed_event(c, rider, 3, 0)?;
         } else if more_tricks {
-            c.f[12] = 0;
-            gcall(c, SET_TIMED_EVENT, [rider, 2])?;
+            crate::computer_2::call_rider_set_timed_event(c, rider, 2, 0)?;
         } else {
-            let be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
-            let iface = gcall(c, BE_GET_INTERFACE, [be, 3])?;
+            let _be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
+            let iface = ssx3_game_be::library::call_be_library_get_interface(c, 3)?;
             let target = read_rider(c, rider, |r| r.ai_index) as u32;
-            let above = gcall(
+            let above = ssx3_game_be::beintstat::call_bechar_int_is_trick_score_above_rating(
                 c,
-                IS_TRICK_SCORE_ABOVE,
-                [iface, target, score_after.wrapping_sub(score_before)],
+                iface,
+                target,
+                score_after.wrapping_sub(score_before),
             )?;
             if above != 0 {
-                c.f[12] = 0;
-                gcall(c, SET_TIMED_EVENT, [rider, 1])?;
+                crate::computer_2::call_rider_set_timed_event(c, rider, 1, 0)?;
             }
         }
     }
 
     // The boost, and what follows from it.
-    c.f[12] = boost.0;
-    gcall(c, ADD_BOOST, [rider, 1])?;
+    crate::computer_3::call_rider_add_boost(c, rider, 1, boost.0)?;
     if FpuF32::ZERO.lt(boost) {
         with_rider(c, rider, |r| r.power_up_trick_timer = 0.0);
     }
@@ -433,9 +389,11 @@ pub fn rider_bank_trick_boost(
 /// it slows by `1 / ((d - k2) / k2 + 1) * 0.909` (`d` = the human's distance to the finish minus
 /// the rider's).
 pub fn computer_actor_rider_compute_rubber_band(c: &mut Cpu, this: u32) -> R<FpuF32> {
-    let be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
-    gcall(c, BE_GET_INTERFACE, [be, 0])?;
-    let human = c.peek_at(&[this], |c| gcall(c, GET_HUMAN_RIDER, [this]))?;
+    let _be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
+    ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
+    let human = c.peek_at(&[this], |c| {
+        crate::rider_motion::call_get_human_rider(c, this)
+    })?;
     let one = FpuF32::ONE;
     if human == 0 {
         return Ok(one);
@@ -454,7 +412,7 @@ pub fn computer_actor_rider_compute_rubber_band(c: &mut Cpu, this: u32) -> R<Fpu
     }
 
     // d = the human's distance to the finish minus ours.
-    gcall(c, GET_DIST_TO_FINISH, [human])?;
+    crate::computer_4::call_rider_get_dist_to_finish(c, human)?;
     let human_dist = FpuF32(c.f[0]);
     let params = vbase(c, this + R_PARAMS);
     let (own, catch_up) = read_rider(c, params, |r| (r.dist_to_finish, r.rubber_band_behind));
@@ -490,11 +448,9 @@ fn wipeout_spin(c: &mut Cpu, rider: u32, s: u32, angle_off: u32) -> R<()> {
     let axis = lanes(read_rider(c, rider, |r| r.matrix[2]));
     wrq(c, s + F_AXIS, axis);
     let angle = lit(c, angle_off);
-    c.f[12] = angle.0;
-    gcall(c, ROTATE_AROUND_AXIS, [rider, s + F_AXIS])?;
+    crate::rider_orientation::call_rider_rotate_around_axis(c, rider, s + F_AXIS, angle.0)?;
     let ctl = read_rider(c, rider, |r| r.rider_anim);
-    c.f[12] = angle.0;
-    gcall(c, ROTATE_ROOTS, [ctl])?;
+    ssx3_game_animation::root_rotation::call_rotate_roots(c, ctl, angle.0)?;
     c.f[12] = 0;
     let origin = c.bus.read128(ORIGIN);
     let ctl = read_rider(c, rider, |r| r.rider_anim);
@@ -541,10 +497,9 @@ pub fn rider_start_wipeout(
         c.f[12] = (speed * FpuF32::from_f32(5.0)).0;
         gvcall(c, rider, R_IFACE, SLOT_SPEED, &[])?;
         let metrix = read_rider(c, rider, |r| r.metrix);
-        gcall(c, METRIX_ON_WIPEOUT, [metrix, kind])?;
+        crate::ridermetrix_5::call_on_wipeout(c, metrix, kind)?;
         let boost = FpuF32(c.f[0]);
-        c.f[12] = boost.0;
-        gcall(c, ADD_BOOST, [rider, 1])?;
+        crate::computer_3::call_rider_add_boost(c, rider, 1, boost.0)?;
 
         // The sounds.
         let audio = gcall(c, AUDIO_GET_INSTANCE, NO_ARGS)?;
@@ -558,12 +513,14 @@ pub fn rider_start_wipeout(
         // The spray at the impact, and the fallen sub-state.
         let spray = read_rider(c, rider, |r| r.rider_handler);
         c.f[12] = rdf(c, hit + HIT_SPEED).0;
-        gcall(
+        crate::computer_6::call_rider_base_trigger_dynamic_spray(
             c,
-            TRIGGER_DYNAMIC_SPRAY,
-            [spray, hit, hit.wrapping_add(HIT_SPRAY_B), word],
+            spray,
+            hit,
+            hit.wrapping_add(HIT_SPRAY_B),
+            word,
         )?;
-        gcall(c, SET_SUB_STATE, [rider, 0xd])?;
+        crate::rider_main_state::call_rider_set_sub_state(c, rider, 0xd)?;
 
         // Sub-states 3 and 4 spin the animation roots.
         match read_rider(c, rider, |r| r.railslide_mode) {
@@ -575,13 +532,9 @@ pub fn rider_start_wipeout(
         // The rider's motion is cleared and its pose resampled.
         with_rider(c, rider, |r| r.railslide_mode = 0);
         let minus_one = FpuF32(0xbf80_0000);
-        gcall(c, EMPTY_STANCE_HOOK, [rider])?;
-        gcall(
-            c,
-            UPDATE_BOARD_LEAN,
-            [rider, rider.wrapping_add(R_POSITION)],
-        )?;
-        gcall(c, BUILD_WORLD_MATRIX, [rider])?;
+        crate::rider_5::call_rider_empty_stance_hook(c, rider)?;
+        crate::rider_8::call_rider_update_board_lean(c, rider, rider.wrapping_add(R_POSITION))?;
+        crate::rider_orientation::call_rider_build_world_matrix(c, rider)?;
         let speed_source = with_rider(c, rider, |r| {
             for k in [0, 2, 8] {
                 r.slewed[k].cur = 0.0;
@@ -594,9 +547,22 @@ pub fn rider_start_wipeout(
         c.f[12] = speed_source.to_bits();
         let ctl = read_rider(c, rider, |r| r.rider_anim);
         let word_gp = rd32(c, POSE_WORD_PTR);
-        gcall(c, SAMPLE_ANIM_POSE, [s + F_POSE, ctl, anim, word_gp])?;
+        ssx3_game_animation::rideranimbase::call_anim_controller_sample_anim_pose(
+            c,
+            s + F_POSE,
+            ctl,
+            anim,
+            word_gp,
+            c.f[12],
+        )?;
         let model = read_rider(c, rider, |r| r.anim_model);
-        gcall(c, SAMPLE_PART_TRANSFORM, [s + F_PART, model, s + F_POSE, 0])?;
+        ssx3_game_animation::animmodel::call_sample_part_transform(
+            c,
+            s + F_PART,
+            model,
+            s + F_POSE,
+            0,
+        )?;
 
         // The model's quads for the rider's pose index.
         let (model, index) = read_rider(c, rider, |r| (r.anim_model, r.bone_hips as u32));
@@ -657,7 +623,7 @@ pub fn rider_start_wipeout(
             r.position = new_pos;
             r.rotation = new_rot;
         });
-        gcall(c, BUILD_WORLD_MATRIX, [rider])?;
+        crate::rider_orientation::call_rider_build_world_matrix(c, rider)?;
 
         // The inverse of the fallen model's transform goes to the animation roots.
         let quat_conj: V4 = [neg(quat_f[0]), neg(quat_f[1]), neg(quat_f[2]), quat_f[3]];
@@ -676,12 +642,21 @@ pub fn rider_start_wipeout(
         wrq(c, s + F_TRANSFORM + 0x30, quat_conj);
         wrq(c, s + F_TRANSFORM + 0x40, pos_u);
         let ctl = read_rider(c, rider, |r| r.rider_anim);
-        gcall(c, TRANSFORM_ROOTS, [ctl, s + F_TRANSFORM])?;
+        ssx3_game_animation::rideranimbase::call_anim_controller_transform_roots(
+            c,
+            ctl,
+            s + F_TRANSFORM,
+        )?;
         let ctl = read_rider(c, rider, |r| r.rider_anim);
-        c.f[12] = minus_one.0;
-        gcall(c, PLAY_ANIM, [ctl, anim, 0])?;
-        gcall(c, SET_SUB_STATE, [rider, 8])?;
-        gcall(c, SET_MAIN_STATE, [rider, 2])?;
+        ssx3_game_animation::anim_play::call_anim_controller_play_anim(
+            c,
+            ctl,
+            anim,
+            0,
+            minus_one.0,
+        )?;
+        crate::rider_main_state::call_rider_set_sub_state(c, rider, 8)?;
+        crate::rider_main_state::call_rider_set_main_state(c, rider, 2)?;
         Ok(())
     })
 }
@@ -704,7 +679,7 @@ fn a_rider_report_rider_hit0(c: &mut Cpu) {
 
 fn a_rider_bank_trick_boost(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let amount = FpuF32(c.f[12]);
+    let amount = farg(c, 0);
     let r = rider_bank_trick_boost(
         c,
         arg(c, 0),
@@ -734,6 +709,131 @@ fn a_rider_start_wipeout(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// ComputerActorRider_ComputeRubberBand called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_computer_actor_rider_compute_rubber_band(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0010def0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_computer_actor_rider_compute_rubber_band)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = computer_actor_rider_compute_rubber_band(c, x0);
+        if let Ok(v) = r {
+            set_fret(c, v);
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// Rider_StartWipeout called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_start_wipeout(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+    x4: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0010eb30;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_start_wipeout)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3, x4]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            x0 as u64, x1 as u64, x2 as u64, x3 as u64, x4 as u64, 0, 0, 0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::T0][0] = ssx3_ee_rt::cpu::sx(x4);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = rider_start_wipeout(c, x0, x1, x2, x3, x4);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// Rider_BankTrickBoost called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_bank_trick_boost(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+    x4: u32,
+    f0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0010e910;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_bank_trick_boost)
+    {
+        c.f[12] = f0;
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3, x4]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter_f(
+        AT,
+        [
+            x0 as u64, x1 as u64, x2 as u64, x3 as u64, x4 as u64, 0, 0, 0,
+        ],
+        [f0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::T0][0] = ssx3_ee_rt::cpu::sx(x4);
+    c.f[12] = f0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let amount = ssx3_game_base::ps2f::FpuF32(f0);
+        let r = rider_bank_trick_boost(c, x0, x1, x2, x3, x4, amount);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0010_e228,
@@ -762,7 +862,7 @@ mod tests {
     // The game module's guest layout the fixture writes (the code reads `race::GameModule`).
     const HOLDER_REPLAY: u32 = 0x28;
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, SP as STACK, fill};
 
     /// The gate word of this unit's fakes (the real bodies run when it is off).
@@ -1020,7 +1120,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
@@ -1029,7 +1129,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
                 for k in 0..16 {
                     c.bus.write32(CNT + 4 * k, 0);

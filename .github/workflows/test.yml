@@ -62,9 +62,13 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      # Production code never runs a generated body (the skeleton's bodies panic).
+      # Production code names no generated body (they are deleted).
       - name: No generated bodies in production code
         run: python3 tools/prod_generated.py --check
+
+      # The argument lanes the digests take per callee follow the adapters.
+      - name: Port signatures
+        run: python3 tools/signatures.py --check
 
       - name: Python tools
         run: python3 -m py_compile tools/*.py

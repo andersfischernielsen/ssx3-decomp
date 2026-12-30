@@ -372,7 +372,8 @@ fn init_from_rider(c: &mut Cpu, algorithm: Addr, forward: Vec4, reach: FpuF32, d
     abi::set_word(c, V1, size.0);
     c.f[0] = size.0;
     // VF3 is the quadword `qmtc2` makes of v1: the size, over forward's high half.
-    let unit = vu.over(Vec4::from_bits(abi::gpr128(c, V1)), direction);
+    let qword = ssx3_ee_rt::cpu::sx(size.0) as u128 | (forward.to_bits() >> 64) << 64;
+    let unit = vu.over(Vec4::from_bits(qword), direction);
     with_chase(c, algorithm.0, |a| a.last_cam_dir = lanes_of(unit));
     vu.flush(c);
 }
@@ -382,11 +383,17 @@ fn a_init_from_rider(c: &mut Cpu) {
     let target = read_chase(c, algorithm.0, |a| a.target) as i32 as i64 as u64;
     let (rider, forward) = rider_forward(c, target as u32);
     let rider = rider as i32 as i64 as u64;
-    let reach = FpuF32(c.f[12]);
+    let reach = FpuF32(ssx3_game_base::abi::farg(c, 0).0);
     abi::set_reg(c, A1, target);
     abi::set_reg(c, A2, rider);
     abi::set_reg(c, A0, abi::mfc1(reach));
-    init_from_rider(c, algorithm, forward, reach, FpuF32(c.f[13]));
+    init_from_rider(
+        c,
+        algorithm,
+        forward,
+        reach,
+        FpuF32(ssx3_game_base::abi::farg(c, 1).0),
+    );
     abi::ret(c);
 }
 
@@ -588,6 +595,188 @@ fn a_update_shake(c: &mut Cpu) {
     returning(c, |c| update_shake(c, camera));
 }
 
+/// GameCamera_ResetDefaultChase called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_reset_default_chase(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0015e030;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_reset_default_chase)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let algorithm = Addr(x0).off(0xc0);
+        returning(c, |c| {
+            abi::set_word(c, A0, algorithm.0);
+            call_ptr(c, 0x0016_6f28, 0x0015_e040)
+        });
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// GameCamera_UpdateShake called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_update_shake(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0015e460;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_update_shake)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [ssx3_ee_rt::cpu::sx(x0), 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let camera = ssx3_ee_rt::cpu::sx(x0);
+        returning(c, |c| update_shake(c, camera));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ChaseCameraAlgorithm_ComputeAngles called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_compute_angles(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00166640;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_compute_angles)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let algorithm = Addr(x0);
+        returning(c, |c| {
+            let mut vu = Vu0Left::default();
+            let flow = compute_angles(c, &mut vu, algorithm);
+            vu.flush(c);
+            flow
+        });
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ChaseCameraAlgorithm_CheckDistanceReset called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_check_distance(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00168150;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_check_distance)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let algorithm = Addr(x0);
+        let mut vu = Vu0Left::default();
+        check_distance(c, &mut vu, algorithm);
+        vu.flush(c);
+        abi::ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ChaseCameraAlgorithm_InitFromRider called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_init_from_rider(
+    c: &mut Cpu,
+    x0: u32,
+    f0: u32,
+    f1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00166550;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_init_from_rider)
+    {
+        c.f[12] = f0;
+        c.f[13] = f1;
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter_f(
+        AT,
+        [x0 as u64, 0, 0, 0, 0, 0, 0, 0],
+        [f0, f1, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.f[12] = f0;
+    c.f[13] = f1;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let algorithm = Addr(x0);
+        let target = read_chase(c, algorithm.0, |a| a.target) as i32 as i64 as u64;
+        let (rider, forward) = rider_forward(c, target as u32);
+        let rider = rider as i32 as i64 as u64;
+        let reach = FpuF32(ssx3_game_base::ps2f::FpuF32(f0).0);
+        abi::set_reg(c, A1, target);
+        abi::set_reg(c, A2, rider);
+        abi::set_reg(c, A0, abi::mfc1(reach));
+        init_from_rider(
+            c,
+            algorithm,
+            forward,
+            reach,
+            FpuF32(ssx3_game_base::ps2f::FpuF32(f1).0),
+        );
+        abi::ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0015_d880, a_get_pitch, "CameraBase_GetPitch"),
     (
@@ -745,12 +934,12 @@ pub(crate) mod tests {
         ($($name:ident $shard:ident $slot:ident $body:ident $pc:expr;)*)=>{
             $(fn $name(c:&mut Cpu) {
                 if c.bus.read32(GATE)!=MAGIC {
-                    return fakes::fall_back(c,fakes::prev_cell($name));
+                    return fakes::fall_back(c);
                 }
                 callee(c,$pc);
             })*
             fn hook() {
-                $(fakes::hook(ssx3_game_base::ports::named(stringify!($shard::$slot)),$name,fakes::prev_cell($name));)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!($shard::$slot)),$name);)*
             }
         };
     }
@@ -842,13 +1031,12 @@ pub(crate) mod tests {
                     if c.bus.read32(GATE) == MAGIC {
                         body(c)
                     } else {
-                        fakes::fall_back(c, fakes::prev_cell($name))
+                        fakes::fall_back(c)
                     }
                 }
                 fakes::hook(
                     ssx3_game_base::ports::named(stringify!($shard::$slot)),
                     $name,
-                    fakes::prev_cell($name),
                 );
             };
         }

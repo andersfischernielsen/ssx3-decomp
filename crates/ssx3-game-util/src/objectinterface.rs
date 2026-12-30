@@ -38,12 +38,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `EA_MemAllocNamed(size, name, flags, 0)`.
-const ALLOC_NAMED: u32 = 0x0031_7d70;
-/// `SSXStatsMan_ctor(this)` (typed in this unit, called by address).
-const STATS_MAN_CTOR: u32 = 0x002d_21c0;
-/// `SSXStatsMan_StaticInitDestroy(init, mode)` (typed in this unit, called by address).
-const STATIC_INIT_DESTROY: u32 = 0x002d_2988;
 /// `Avalanche_GetObjectMatrix(a0, a1)`.
 const AVALANCHE_GET_OBJECT_MATRIX: u32 = 0x002d_9c00;
 
@@ -163,8 +157,9 @@ pub fn world_is_occluded(c: &mut Cpu, p: u32) -> bool {
 /// `void* SSXStatsMan_Create()` (0x2d2100): allocate the one-byte stats manager and construct
 /// it; the constructor's answer.
 pub fn stats_man_create(c: &mut Cpu) -> R<u32> {
-    let mem = gcall(c, ALLOC_NAMED, [STATS_MAN_SIZE, STATS_MAN_TAG])?;
-    gcall(c, STATS_MAN_CTOR, [mem])
+    let mem =
+        ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, STATS_MAN_SIZE, STATS_MAN_TAG, 0, 0)?;
+    call_stats_man_ctor(c, mem)
 }
 
 /// `SSXStatsMan* SSXStatsMan_ctor(SSXStatsMan* self)` (0x2d21c0): publish the singleton pointer;
@@ -647,7 +642,7 @@ pub fn stats_man_static_init_destroy(c: &mut Cpu, init: u32, mode: u32) {
 
 /// `SSXStatsMan` global constructor (0x2d4060): `SSXStatsMan_StaticInitDestroy(1, 0xffff)`.
 pub fn stats_man_global_ctors(c: &mut Cpu) -> R<()> {
-    gcall(c, STATIC_INIT_DESTROY, [1, INIT_MODE])?;
+    call_stats_man_static_init_destroy(c, 1, INIT_MODE)?;
     Ok(())
 }
 
@@ -877,6 +872,96 @@ fn a_stats_man_global_ctors(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// SSXStatsMan_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_stats_man_ctor(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002d21c0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_stats_man_ctor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let r = stats_man_ctor(c, x0);
+        set_ret(c, r);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SSXStatsMan_StaticInitDestroy called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_stats_man_static_init_destroy(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002d2988;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_stats_man_static_init_destroy)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        stats_man_static_init_destroy(c, x0, x1);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SSXStatsMan_Create called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_stats_man_create(c: &mut Cpu) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002d2100;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_stats_man_create)
+    {
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = stats_man_create(c);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x002d_1ce0,
@@ -914,7 +999,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, FAKE, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill, hold_live, put_vec};
 
     const SEEDS: u32 = 200;
@@ -979,7 +1064,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_alloc));
+            return fall_back(c);
         }
         let v = c.bus.read32(ALLOC_ANSWER);
         answer(c, v);
@@ -987,7 +1072,7 @@ mod tests {
 
     fn fake_matrix(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_matrix));
+            return fall_back(c);
         }
         let v = c.bus.read32(MATRIX_ANSWER);
         answer(c, v);
@@ -996,12 +1081,10 @@ mod tests {
     /// Hook the fakes into the override slots (once per process) and gate them on for this
     /// machine.
     fn arm(c: &mut Cpu) {
-        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 2] = [
-            (0x0031_7d70, fake_alloc, prev_cell(fake_alloc)),
-            (0x002d_9c00, fake_matrix, prev_cell(fake_matrix)),
-        ];
-        for (slot, f, prev) in slots {
-            hook(slot, f, prev);
+        let slots: [(u32, fn(&mut Cpu)); 2] =
+            [(0x0031_7d70, fake_alloc), (0x002d_9c00, fake_matrix)];
+        for (slot, f) in slots {
+            hook(slot, f);
         }
         c.bus.write32(GATE, MAGIC);
     }

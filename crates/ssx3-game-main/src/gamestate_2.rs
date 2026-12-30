@@ -1055,6 +1055,171 @@ fn a_game_state_finish_cinematic_save_state(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// InputSync_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_input_sync_ctor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00237060;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_input_sync_ctor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [ssx3_ee_rt::cpu::sx(x0), x1 as u64, x2 as u64, 0, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = input_sync_ctor(c, ssx3_ee_rt::cpu::sx(x0), x1, x2);
+        c.g[V0][0] = v;
+        c.pc = c.g[RA][0] as u32;
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// InputSync_IsReady called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_input_sync_is_ready(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00237950;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_input_sync_is_ready)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = input_sync_is_ready(c, x0);
+        set_ret(c, v);
+        c.pc = c.g[RA][0] as u32;
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// InputSync_ApplyInput called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_inputsync_apply_input(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002379c8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_inputsync_apply_input)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [ssx3_ee_rt::cpu::sx(x0), 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = inputsync_apply_input(c, ssx3_ee_rt::cpu::sx(x0));
+        done_u32(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// GameRand_Seed called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_game_rand_seed(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00237cb0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_game_rand_seed)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [ssx3_ee_rt::cpu::sx(x0), 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = game_rand_seed(c, ssx3_ee_rt::cpu::sx(x0));
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ScriptEngine_ListPrepare called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_script_engine_list_prepare(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00278f38;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_script_engine_list_prepare)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = script_engine_list_prepare(c, x0, x1);
+        done_u64(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0023_5fd0,
@@ -1228,7 +1393,7 @@ mod tests {
     const GAME_LOAD_INDICATOR_94: u32 = 0x94;
     const GAME_RACE_0C: u32 = 0x0c;
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, adopt_stale, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1318,7 +1483,7 @@ mod tests {
         ($name:ident, $shard:ident, $slot:ident, $gen:ident, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name));
+                    return fall_back($c);
                 }
                 $body
             }
@@ -1623,83 +1788,35 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x0023_1250,
-                fake_request_state,
-                prev_cell(fake_request_state),
-            );
-            hook(0x0023_3aa0, fake_goto_next, prev_cell(fake_goto_next));
-            hook(0x0023_3af0, fake_save_state, prev_cell(fake_save_state));
-            hook(0x0023_3b28, fake_load_state, prev_cell(fake_load_state));
-            hook(0x0023_6cd8, fake_resume_race, prev_cell(fake_resume_race));
-            hook(0x0023_7950, fake_is_ready, prev_cell(fake_is_ready));
-            hook(
-                0x002e_a820,
-                fake_overlay_reset,
-                prev_cell(fake_overlay_reset),
-            );
-            hook(0x0014_de68, fake_be_set_phase, prev_cell(fake_be_set_phase));
-            hook(
-                0x0020_a8f8,
-                fake_open_screen_for_state,
-                prev_cell(fake_open_screen_for_state),
-            );
-            hook(0x0014_dc80, fake_be_instance, prev_cell(fake_be_instance));
-            hook(0x0014_dd58, fake_be_interface, prev_cell(fake_be_interface));
-            hook(0x0039_f840, fake_close_all, prev_cell(fake_close_all));
-            hook(
-                0x0028_b180,
-                fake_audio_instance,
-                prev_cell(fake_audio_instance),
-            );
-            hook(0x0028_cdf8, fake_play_tune, prev_cell(fake_play_tune));
-            hook(0x0027_90a0, fake_list_stop, prev_cell(fake_list_stop));
-            hook(
-                0x0027_9220,
-                fake_channel_status,
-                prev_cell(fake_channel_status),
-            );
-            hook(0x0028_71b0, fake_audio_reset, prev_cell(fake_audio_reset));
-            hook(
-                0x0030_9030,
-                fake_script_man_load,
-                prev_cell(fake_script_man_load),
-            );
-            hook(
-                0x0030_9f18,
-                fake_script_man_unload,
-                prev_cell(fake_script_man_unload),
-            );
-            hook(
-                0x001f_36d8,
-                fake_world_view_set,
-                prev_cell(fake_world_view_set),
-            );
-            hook(0x0020_ab50, fake_open_screen, prev_cell(fake_open_screen));
-            hook(
-                0x0030_8f38,
-                fake_script_proc_delete,
-                prev_cell(fake_script_proc_delete),
-            );
-            hook(
-                0x0030_8c60,
-                fake_script_proc_spawn,
-                prev_cell(fake_script_proc_spawn),
-            );
-            hook(
-                0x0032_1298,
-                fake_input_pad_update,
-                prev_cell(fake_input_pad_update),
-            );
-            hook(0x003e_6448, fake_mem_set, prev_cell(fake_mem_set));
-            hook(0x0031_7958, fake_rng_seed, prev_cell(fake_rng_seed));
-            hook(0x0031_7a08, fake_rng_next, prev_cell(fake_rng_next));
-            hook(
-                0x0027_6270,
-                fake_script_list_prepare,
-                prev_cell(fake_script_list_prepare),
-            );
-            hook(0x0012_9768, fake_ai_restart, prev_cell(fake_ai_restart));
+            hook(0x0023_1250, fake_request_state);
+            hook(0x0023_3aa0, fake_goto_next);
+            hook(0x0023_3af0, fake_save_state);
+            hook(0x0023_3b28, fake_load_state);
+            hook(0x0023_6cd8, fake_resume_race);
+            hook(0x0023_7950, fake_is_ready);
+            hook(0x002e_a820, fake_overlay_reset);
+            hook(0x0014_de68, fake_be_set_phase);
+            hook(0x0020_a8f8, fake_open_screen_for_state);
+            hook(0x0014_dc80, fake_be_instance);
+            hook(0x0014_dd58, fake_be_interface);
+            hook(0x0039_f840, fake_close_all);
+            hook(0x0028_b180, fake_audio_instance);
+            hook(0x0028_cdf8, fake_play_tune);
+            hook(0x0027_90a0, fake_list_stop);
+            hook(0x0027_9220, fake_channel_status);
+            hook(0x0028_71b0, fake_audio_reset);
+            hook(0x0030_9030, fake_script_man_load);
+            hook(0x0030_9f18, fake_script_man_unload);
+            hook(0x001f_36d8, fake_world_view_set);
+            hook(0x0020_ab50, fake_open_screen);
+            hook(0x0030_8f38, fake_script_proc_delete);
+            hook(0x0030_8c60, fake_script_proc_spawn);
+            hook(0x0032_1298, fake_input_pad_update);
+            hook(0x003e_6448, fake_mem_set);
+            hook(0x0031_7958, fake_rng_seed);
+            hook(0x0031_7a08, fake_rng_next);
+            hook(0x0027_6270, fake_script_list_prepare);
+            hook(0x0012_9768, fake_ai_restart);
         });
         c.bus.write32(GATE, MAGIC);
     }

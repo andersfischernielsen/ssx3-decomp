@@ -21,6 +21,94 @@ use ssx3_game_base::view_man::{read_view_man, view_camera, view_count};
 use ssx3_game_base::world::world_cache;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
+/// AI_SetRiderOrderMode called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ai_set_rider_order_mode_adapter(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00128a48;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(ai_set_rider_order_mode_adapter)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let (this, mode) = (ssx3_ee_rt::cpu::sx(x0), ssx3_ee_rt::cpu::sx(x1));
+        ai_set_rider_order_mode(c, this, mode);
+        abi::ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SSXAudioSystem_StopLoadingScreenLoop called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ssx_audio_system_stop_loading_screen_loop_adapter(
+    c: &mut Cpu,
+    x0: u32,
+    f0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0028fa98;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(ssx_audio_system_stop_loading_screen_loop_adapter)
+    {
+        c.f[12] = f0;
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter_f(
+        AT,
+        [ssx3_ee_rt::cpu::sx(x0), 0, 0, 0, 0, 0, 0, 0],
+        [f0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.f[12] = f0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let return_address = c.g[RA][0];
+        let this = ssx3_ee_rt::cpu::sx(x0);
+        let fade = ssx3_game_base::ps2f::FpuF32(f0);
+        if ssx_audio_system_stop_loading_screen_loop(c, this, fade).is_ok() {
+            c.g[RA][0] = return_address;
+            abi::ret(c);
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0012_8a48,
@@ -1109,7 +1197,7 @@ pub fn game_module_request_overlay_state_global_adapter(c: &mut Cpu) {
 pub fn ssx_audio_system_stop_loading_screen_loop_adapter(c: &mut Cpu) {
     let return_address = c.g[RA][0];
     let this = abi::arg64(c, 0);
-    let fade = FpuF32(c.f[12]);
+    let fade = abi::farg(c, 0);
     if ssx_audio_system_stop_loading_screen_loop(c, this, fade).is_ok() {
         c.g[RA][0] = return_address;
         abi::ret(c);
@@ -1202,9 +1290,7 @@ mod tests {
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
                         return fakes::fall_back(
-                            c,
-                            fakes::prev_cell($name),
-                        );
+                            c);
                     }
                     fake(c, $address);
                 }
@@ -1214,9 +1300,7 @@ mod tests {
                 $(
                     fakes::hook(
                         ssx3_game_base::ports::named(stringify!(ssx3_ee::$segment::$slot)),
-                        $name,
-                        fakes::prev_cell($name),
-                    );
+                        $name);
                 )*
             }
         };
@@ -1750,7 +1834,7 @@ mod tests {
 
         fn clear_color_producer(c: &mut Cpu) {
             if c.bus.read32(GATE) != MAGIC || c.bus.read32(ENTRY) != 0x0023_38c8 {
-                return fakes::fall_back(c, fakes::prev_cell(clear_color_producer));
+                return fakes::fall_back(c);
             }
             let graphics = abi::arg(c, 0);
             let color = abi::arg(c, 1);
@@ -1774,11 +1858,7 @@ mod tests {
         }
 
         PRODUCED.with(|count| count.set(0));
-        fakes::hook(
-            0x0038_9098,
-            clear_color_producer,
-            fakes::prev_cell(clear_color_producer),
-        );
+        fakes::hook(0x0038_9098, clear_color_producer);
         fakes::boundary_mapped(
             c_fe_load_screen_enter_adapter,
             64,

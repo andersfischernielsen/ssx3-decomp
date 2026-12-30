@@ -163,6 +163,124 @@ fn mem_free_internal_a(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, register adapter, name).
+/// EA_MemAllocNamed called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ea_mem_alloc_named_a(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00317d70;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(ea_mem_alloc_named_a)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            ssx3_ee_rt::cpu::sx(x2),
+            ssx3_ee_rt::cpu::sx(x3),
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let (size, flags, extra) = (
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x2),
+            ssx3_ee_rt::cpu::sx(x3),
+        );
+        let name = ssx3_ee_rt::cpu::sx(x1) as u32;
+        let ra = c.g[RA][0];
+        if let Ok(block) = ea_mem_alloc_named(c, size, flags, extra) {
+            if ssx3_ee_rt::census::recording() {
+                let tag = if name == 0 {
+                    String::new()
+                } else {
+                    c.bus.read_cstr(name)
+                };
+                ssx3_ee_rt::census::alloc(block as u32, size as u32, &tag);
+            }
+            c.g[V0][0] = block;
+            c.g[RA][0] = ra;
+            abi::ret(c);
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// operator_new_named called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_operator_new_named_a(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00317e30;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(operator_new_named_a)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            ssx3_ee_rt::cpu::sx(x2),
+            ssx3_ee_rt::cpu::sx(x3),
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let size = ssx3_ee_rt::cpu::sx(x0);
+        let name = ssx3_ee_rt::cpu::sx(x1);
+        let flags = ssx3_ee_rt::cpu::sx(x2);
+        let extra = ssx3_ee_rt::cpu::sx(x3);
+        let ra = c.g[RA][0];
+        if let Ok(block) = operator_new_named(c, size, name, flags, extra) {
+            c.g[V0][0] = block;
+            c.g[RA][0] = ra;
+            abi::ret(c);
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0031_7d70, ea_mem_alloc_named_a, "EA_MemAllocNamed"),
     (0x0031_7e30, operator_new_named_a, "operator_new_named"),
@@ -176,7 +294,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, RA as FIXTURE_RA, Rng, fresh};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, S0, S1, S2, S3, S4, SP as SP_REG, T0, T1, T2, T3};
 
@@ -206,7 +324,7 @@ mod tests {
         ($name:ident, $target:expr, $gen:path, $regs:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let n = c.bus.read32(CALLS);
                 c.bus.write32(CALLS, n + 1);
@@ -270,17 +388,13 @@ mod tests {
 
     /// Hooks the fakes, opens the gate and scripts the answers of the first three calls.
     fn arm(c: &mut Cpu, unwind_at: u32, answers: [u64; 3]) {
-        hook(0x003e_5700, fake_lock, prev_cell(fake_lock));
-        hook(0x003e_5760, fake_unlock, prev_cell(fake_unlock));
-        hook(
-            0x0031_9a90,
-            fake_alloc_internal,
-            prev_cell(fake_alloc_internal),
-        );
-        hook(0x0031_7d70, fake_alloc_named, prev_cell(fake_alloc_named));
-        hook(0x0031_a088, fake_is_pool, prev_cell(fake_is_pool));
-        hook(0x0031_9f68, fake_pool_free, prev_cell(fake_pool_free));
-        hook(0x0032_00c0, fake_heap_free, prev_cell(fake_heap_free));
+        hook(0x003e_5700, fake_lock);
+        hook(0x003e_5760, fake_unlock);
+        hook(0x0031_9a90, fake_alloc_internal);
+        hook(0x0031_7d70, fake_alloc_named);
+        hook(0x0031_a088, fake_is_pool);
+        hook(0x0031_9f68, fake_pool_free);
+        hook(0x0032_00c0, fake_heap_free);
         c.bus.write32(GATE, MAGIC);
         c.bus.write32(CALLS, 0);
         c.bus.write32(UNWIND_AT, unwind_at);

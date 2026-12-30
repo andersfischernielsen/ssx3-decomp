@@ -23,7 +23,7 @@
 //! an event due). Kernel services: none.
 
 use crate::abi::{arg, arg64};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
@@ -36,8 +36,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-/// `SprStream_BeginBlock(stream, buf, -1, 0)` (0x0038_f460).
-const SPR_STREAM_BEGIN: u32 = 0x0038_f460;
 /// `SprStream_EndBlockAligned(stream, q, 4)` (0x0038_f668).
 const SPR_STREAM_END_ALIGNED: u32 = 0x0038_f668;
 /// `TexMan_BuildUploadPacket(texset, id, &p)` (0x0036_7db8).
@@ -507,11 +505,7 @@ pub fn draw_transition(c: &mut Cpu, gm: u32, tex: u32) -> R<u64> {
     let s1 = sx(((s1 as u32 as i32) >> 5) as u32);
     let s2 = c.lw(gm.wrapping_add(GM_DISPLAY_WIDTH_PAGES));
     let s0_zbuf = c.lw(gm.wrapping_add(GM_ZBUF_PAGE));
-    let v0 = gcall(
-        c,
-        SPR_STREAM_BEGIN,
-        [stream as u32, buf as u32, 0xffff_ffff, 0],
-    )?;
+    let v0 = crate::scratchpad::call_begin(c, stream as u32, buf as u32, 0xffff_ffff)?;
 
     let dst = v0;
     let a0_pair = 0x5000_0012u64 << 32;
@@ -758,7 +752,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::sx;
@@ -982,21 +976,21 @@ mod tests {
 
     fn fake_spr_begin(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_spr_begin));
+            return fall_back(c);
         }
         fake_call(c, 0x0038_f460);
     }
 
     fn fake_spr_end(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_spr_end));
+            return fall_back(c);
         }
         fake_call(c, 0x0038_f668);
     }
 
     fn fake_tex_upload(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_tex_upload));
+            return fall_back(c);
         }
         fake_call(c, 0x0036_7db8);
     }
@@ -1004,9 +998,9 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0038_f460, fake_spr_begin, prev_cell(fake_spr_begin));
-            hook(0x0038_f668, fake_spr_end, prev_cell(fake_spr_end));
-            hook(0x0036_7db8, fake_tex_upload, prev_cell(fake_tex_upload));
+            hook(0x0038_f460, fake_spr_begin);
+            hook(0x0038_f668, fake_spr_end);
+            hook(0x0036_7db8, fake_tex_upload);
         });
     }
 

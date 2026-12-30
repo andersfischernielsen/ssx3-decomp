@@ -730,7 +730,7 @@ mod tests {
     use crate::difftest::adopt_stale;
     use ssx3_game_base::wscript_state::WScriptMan;
 
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
 
@@ -808,7 +808,7 @@ mod tests {
 
     fn fake_mem_copy(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_mem_copy));
+            return fall_back(c);
         }
         let dst = c.g[A0][0] as u32;
         let src = c.g[A1][0] as u32;
@@ -827,7 +827,7 @@ mod tests {
 
     fn fake_avalanche_set_emitter(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_avalanche_set_emitter));
+            return fall_back(c);
         }
         let rec = c.g[A1][0] as u32;
         for i in 0..(AE_RECORD_SIZE / 4) {
@@ -840,7 +840,7 @@ mod tests {
 
     fn fake_be_get_interface(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_be_get_interface));
+            return fall_back(c);
         }
         c.bus.write64(J_BE, c.g[A0][0]);
         c.bus.write64(J_BE + 8, c.g[A1][0]);
@@ -849,7 +849,7 @@ mod tests {
 
     fn fake_request_message_center(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_request_message_center));
+            return fall_back(c);
         }
         c.bus.write64(J_MSG, c.g[A0][0]);
         c.bus.write64(J_MSG + 8, c.g[A1][0]);
@@ -858,7 +858,7 @@ mod tests {
 
     fn fake_add_danger_elem(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_add_danger_elem));
+            return fall_back(c);
         }
         let buf = c.g[A1][0] as u32;
         c.bus.write64(J_ADD, c.g[A0][0]);
@@ -871,7 +871,7 @@ mod tests {
 
     fn fake_remove_danger_elem(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_remove_danger_elem));
+            return fall_back(c);
         }
         let buf = c.g[A1][0] as u32;
         c.bus.write64(J_REM, c.g[A0][0]);
@@ -882,7 +882,7 @@ mod tests {
 
     fn fake_acquire_danger_zone(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_acquire_danger_zone));
+            return fall_back(c);
         }
         let rid_ptr = c.g[A1][0] as u32;
         c.bus.write64(J_ACQ, c.g[A0][0]);
@@ -895,7 +895,7 @@ mod tests {
 
     fn fake_release_danger_zone(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_release_danger_zone));
+            return fall_back(c);
         }
         let rid_ptr = c.g[A1][0] as u32;
         c.bus.write64(J_REL, c.g[A0][0]);
@@ -907,7 +907,7 @@ mod tests {
 
     fn fake_check_rider_gate(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_check_rider_gate));
+            return fall_back(c);
         }
         for (i, r) in [A0, A1, A2, A3].into_iter().enumerate() {
             c.bus.write64(J_GATE.wrapping_add(8 * i as u32), c.g[r][0]);
@@ -918,7 +918,7 @@ mod tests {
 
     fn fake_audio_get_instance(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_audio_get_instance));
+            return fall_back(c);
         }
         let v = c.bus.read64(CTRL_AUDIO);
         done(c, v);
@@ -926,7 +926,7 @@ mod tests {
 
     fn fake_world_sound_play(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_world_sound_play));
+            return fall_back(c);
         }
         c.bus.write64(J_SOUND, c.g[A0][0]);
         c.bus.write64(J_SOUND + 8, c.g[A1][0]);
@@ -936,7 +936,7 @@ mod tests {
 
     fn fake_luno_var_cast(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_luno_var_cast));
+            return fall_back(c);
         }
         c.bus.write64(J_IDENT, c.g[A0][0]);
         done(c, c.g[A0][0]);
@@ -945,62 +945,18 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x003e_6574, fake_mem_copy, prev_cell(fake_mem_copy));
-            hook(
-                0x002d_9538,
-                fake_avalanche_set_emitter,
-                prev_cell(fake_avalanche_set_emitter),
-            );
-            hook(
-                0x0014_dd58,
-                fake_be_get_interface,
-                prev_cell(fake_be_get_interface),
-            );
-            hook(
-                0x001e_3510,
-                fake_request_message_center,
-                prev_cell(fake_request_message_center),
-            );
-            hook(
-                0x0010_1728,
-                fake_add_danger_elem,
-                prev_cell(fake_add_danger_elem),
-            );
-            hook(
-                0x0010_1888,
-                fake_remove_danger_elem,
-                prev_cell(fake_remove_danger_elem),
-            );
-            hook(
-                0x0010_1900,
-                fake_acquire_danger_zone,
-                prev_cell(fake_acquire_danger_zone),
-            );
-            hook(
-                0x0010_1970,
-                fake_release_danger_zone,
-                prev_cell(fake_release_danger_zone),
-            );
-            hook(
-                0x0030_bfc0,
-                fake_check_rider_gate,
-                prev_cell(fake_check_rider_gate),
-            );
-            hook(
-                0x0028_b180,
-                fake_audio_get_instance,
-                prev_cell(fake_audio_get_instance),
-            );
-            hook(
-                0x0029_74a0,
-                fake_world_sound_play,
-                prev_cell(fake_world_sound_play),
-            );
-            hook(
-                0x0022_6610,
-                fake_luno_var_cast,
-                prev_cell(fake_luno_var_cast),
-            );
+            hook(0x003e_6574, fake_mem_copy);
+            hook(0x002d_9538, fake_avalanche_set_emitter);
+            hook(0x0014_dd58, fake_be_get_interface);
+            hook(0x001e_3510, fake_request_message_center);
+            hook(0x0010_1728, fake_add_danger_elem);
+            hook(0x0010_1888, fake_remove_danger_elem);
+            hook(0x0010_1900, fake_acquire_danger_zone);
+            hook(0x0010_1970, fake_release_danger_zone);
+            hook(0x0030_bfc0, fake_check_rider_gate);
+            hook(0x0028_b180, fake_audio_get_instance);
+            hook(0x0029_74a0, fake_world_sound_play);
+            hook(0x0022_6610, fake_luno_var_cast);
         });
         c.bus.write32(GATE, MAGIC);
     }

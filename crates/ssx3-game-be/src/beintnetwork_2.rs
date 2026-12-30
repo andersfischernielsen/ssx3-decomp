@@ -23,7 +23,7 @@
 //! unaligned copy. Kernel services: none.
 
 use crate::abi::arg;
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall, gvcall};
+use crate::call::{JOB_RA, Unwound, call_ptr, gvcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -34,8 +34,6 @@ type R<T> = Result<T, Unwound>;
 
 const BE_GET_BE: u32 = 0x0014_dc80;
 const BE_GET_INTERFACE: u32 = 0x0014_dd58;
-const BE_INIT_CHAR_PROFILE: u32 = 0x0015_1600;
-const BE_RESET_PROFILE_RIVALRIES: u32 = 0x0015_6810;
 
 // --- Guest data and field offsets. -------------------------------------------------------------
 
@@ -321,11 +319,10 @@ pub fn be_network_int_unpack_player_data(c: &mut Cpu, player: u32, data: u32) ->
     let player_stride = player.wrapping_mul(PROFILE_STRIDE);
     let offset = player_stride.wrapping_add(char_stride);
     let profile = PROFILE_LIB.wrapping_add(offset);
-    let _ = gcall(c, BE_INIT_CHAR_PROFILE, [profile, char_id as u32, 1])?;
-    let _ = gcall(
+    let _ = crate::beintecon_2::call_be_init_char_profile(c, profile, char_id as u32, 1)?;
+    let _ = crate::beprepoststate::call_be_reset_profile_rivalries(
         c,
-        BE_RESET_PROFILE_RIVALRIES,
-        [PROFILE_LIB.wrapping_add(player_stride)],
+        PROFILE_LIB.wrapping_add(player_stride),
     )?;
 
     copy_unaligned32(
@@ -388,7 +385,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -458,7 +455,7 @@ mod tests {
 
     fn fake_get_be(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_be));
+            return fall_back(c);
         }
         if next_call_unwind(c) {
             return;
@@ -469,7 +466,7 @@ mod tests {
 
     fn fake_get_interface(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_interface));
+            return fall_back(c);
         }
         if next_call_unwind(c) {
             return;
@@ -480,7 +477,7 @@ mod tests {
 
     fn fake_init_profile(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_init_profile));
+            return fall_back(c);
         }
         if next_call_unwind(c) {
             return;
@@ -491,7 +488,7 @@ mod tests {
 
     fn fake_reset_rivalries(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_reset_rivalries));
+            return fall_back(c);
         }
         if next_call_unwind(c) {
             return;
@@ -502,7 +499,7 @@ mod tests {
 
     fn fake_discard(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_discard));
+            return fall_back(c);
         }
         if next_call_unwind(c) {
             return;
@@ -514,19 +511,11 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0014_dc80, fake_get_be, prev_cell(fake_get_be));
-            hook(
-                0x0014_dd58,
-                fake_get_interface,
-                prev_cell(fake_get_interface),
-            );
-            hook(0x0015_1600, fake_init_profile, prev_cell(fake_init_profile));
-            hook(
-                0x0015_6810,
-                fake_reset_rivalries,
-                prev_cell(fake_reset_rivalries),
-            );
-            hook(0x0015_bb08, fake_discard, prev_cell(fake_discard));
+            hook(0x0014_dc80, fake_get_be);
+            hook(0x0014_dd58, fake_get_interface);
+            hook(0x0015_1600, fake_init_profile);
+            hook(0x0015_6810, fake_reset_rivalries);
+            hook(0x0015_bb08, fake_discard);
         });
     }
 

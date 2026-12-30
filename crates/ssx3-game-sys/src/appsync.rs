@@ -226,6 +226,103 @@ pub fn get_exec_man_adapter(c: &mut Cpu) {
 }
 
 /// Every replacement of this unit: (address, adapter, name).
+/// PS2ExecMan_InvokeCallback called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_invoke_callback_adapter(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003174a8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(invoke_callback_adapter)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, ssx3_ee_rt::cpu::sx(x1), 0, 0, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = invoke_callback(c, x0, ssx3_ee_rt::cpu::sx(x1));
+        finish(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// App_VSyncCallback called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_vsync_callback_adapter(c: &mut Cpu) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00317500;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(vsync_callback_adapter)
+    {
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let app = app_of_gp(c);
+        let r = app_vsync_tick(c, app);
+        finish(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// App_GetExecMan called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_get_exec_man_adapter(c: &mut Cpu) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00317520;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(get_exec_man_adapter)
+    {
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let app = app_of_gp(c);
+        let man = app_get_exec_man(c, app);
+        abi::set_word(c, V1, app);
+        abi::set_ret(c, man);
+        abi::ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         INVOKE_CALLBACK,
@@ -256,7 +353,6 @@ mod tests {
         fall_back, hook,
     };
     use crate::difftest::{DATA, GAME_GP, RA as START_RA, fresh};
-    use std::sync::atomic::AtomicUsize;
 
     // Fixture objects. `MAN2`/`APP_VT2`/`MAN_VT2` are what the callees switch the tables to, so
     // that a typed side that read a table pointer early (or cached a slot) calls the wrong
@@ -291,30 +387,27 @@ mod tests {
     /// every other test of the process runs the real bodies.
     const GATE: u32 = DATA + 0x3_8100;
     const GATE_ON: u32 = 0xa550_6a7e;
-    static TIMER_PREV: AtomicUsize = AtomicUsize::new(0);
-    static SYNC_PREV: AtomicUsize = AtomicUsize::new(0);
-    static SIGNAL_PREV: AtomicUsize = AtomicUsize::new(0);
 
-    fn gated(c: &mut Cpu, prev: &AtomicUsize, target: u32) {
+    fn gated(c: &mut Cpu, target: u32) {
         if c.bus.read32(GATE) == GATE_ON {
             mutate(c, target);
         } else {
-            fall_back(c, prev);
+            fall_back(c);
         }
     }
     fn fake_timer(c: &mut Cpu) {
-        gated(c, &TIMER_PREV, TIMER_FN);
+        gated(c, TIMER_FN);
     }
     fn fake_sync(c: &mut Cpu) {
-        gated(c, &SYNC_PREV, SYNC_FN);
+        gated(c, SYNC_FN);
     }
     fn fake_signal(c: &mut Cpu) {
-        gated(c, &SIGNAL_PREV, SIGNAL_FN);
+        gated(c, SIGNAL_FN);
     }
     fn install_fakes() {
-        hook(0x0022_7f58, fake_timer, &TIMER_PREV);
-        hook(0x0031_aac8, fake_sync, &SYNC_PREV);
-        hook(0x0031_ab10, fake_signal, &SIGNAL_PREV);
+        hook(0x0022_7f58, fake_timer);
+        hook(0x0031_aac8, fake_sync);
+        hook(0x0031_ab10, fake_signal);
     }
 
     /// `this` adjustments of the slots: none, small, negative, large, the 16-bit minimum.

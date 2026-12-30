@@ -30,6 +30,12 @@
 //! dot of the final speed clamp (see [`land`]) and the scratch values left in registers. Kernel
 //! services: none.
 
+/// The rider's position and velocity, whose addresses the air predictor takes (`Rider::position`
+/// and `Rider::velocity`: pointers into the rider handed to a register-level callee).
+#[cfg(test)]
+const R_POS: u32 = 0x110;
+#[cfg(test)]
+const R_VEL: u32 = 0x1e0;
 use crate::abi::{arg, ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
@@ -51,30 +57,11 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `RiderAirState_CastBoardRay(state, hit)`: fills the hit record, answers the reach in `f0`.
-const CAST_BOARD_RAY: u32 = 0x0013_a7b0;
-/// `Rider_GetSubState(rider)` / `Rider_SetSubState(rider, state)` / `Rider_SetMainState(rider, s)`.
-const GET_SUB_STATE: u32 = 0x0011_fee8;
-const SET_SUB_STATE: u32 = 0x0011_fec8;
-const SET_MAIN_STATE: u32 = 0x0011_fe78;
-/// `AirPredictor_ClearAirTime(predictor, pos, vel)`.
-const AIR_PREDICTOR: u32 = 0x0011_3998;
-/// `Rider_CheckResetPath(rider, out, flag)`.
-const CHECK_RESET_PATH: u32 = 0x0011_6120;
-/// `Rider_Translate(rider, &vector)`.
-const TRANSLATE: u32 = 0x0010_6538;
-/// `AnimController_GetLayerAnimEntry(anim, layer)` / `_GetLayerSequence(anim, layer)`.
-const ANIM_LAYER: u32 = 0x0031_1ae8;
-const ANIM_LAYER_SEQUENCE: u32 = 0x0031_1b20;
-/// `Flags64_Test(flags, bit)`.
-const FLAGS64_TEST: u32 = 0x0014_46a0;
 /// `Rand_NextGame()`.
 const RAND_NEXT_GAME: u32 = 0x0031_7810;
 /// `BELibrary_GetInstance()` / `BELibrary_GetInterface(be, index)` /
 /// `BECharInt_GetAttrib6Factor(iface, a, b)` (float in `f0`).
 const BE_INSTANCE: u32 = 0x0014_dc80;
-const BE_INTERFACE: u32 = 0x0014_dd58;
-const ATTRIB6_FACTOR: u32 = 0x0014_9120;
 /// `Rider_StartWipeout(rider, anim, 0, contact, info)` (`info` in `t0`).
 const START_WIPEOUT: u32 = 0x0010_eb30;
 /// `Rider_BankTrickBoost(rider, flag, 0, state, hit)` (`hit` in `t0`, the speed in `f12`).
@@ -82,20 +69,10 @@ const BANK_TRICK_BOOST: u32 = 0x0010_e910;
 /// `Rider_ResetGrindOrientation(rider)` / `Rider_TurnAroundIfBackward(rider)`.
 const RESET_GRIND: u32 = 0x0011_5640;
 const TURN_AROUND: u32 = 0x0011_4cc0;
-/// `RiderAirState_PlayLandAnim(state)` / `_PlayLandAnim2(state)` (the speed in `f12`).
-const PLAY_LAND_ANIM: u32 = 0x0013_a8f8;
-const PLAY_LAND_ANIM2: u32 = 0x0013_a968;
-/// `AnimController_PlayAnim(controller, anim, flags)` (the blend in `f12`).
-const PLAY_ANIM: u32 = 0x0031_28e8;
 /// `WScriptMan_PostAirEvent(manager)`.
 const WSCRIPT_POST_AIR_EVENT: u32 = 0x0030_98b0;
 /// `Rider_UpdateBounds(rider, flag)`.
 const UPDATE_BOUNDS: u32 = 0x0011_e150;
-/// `RiderAirState_CollideWalls(state, &push)`: answers whether a wall pushed.
-const COLLIDE_WALLS: u32 = 0x0013_aa48;
-/// `Rider_HandleWallCollision(rider, push-or-0)` / `Rider_CheckRiderCollisions(rider)`.
-const HANDLE_WALL_COLLISION: u32 = 0x0010_5398;
-const CHECK_RIDER_COLLISIONS: u32 = 0x0010_7888;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -122,11 +99,6 @@ const LIT_HARD_LANDING: u32 = 0x71a8;
 
 /// The air state: its `_vb$6cRider` word (`+4`), the rider.
 const STATE_RIDER: u32 = 0x4;
-
-/// The rider's position and velocity, whose addresses the air predictor takes (`Rider::position`
-/// and `Rider::velocity`: pointers into the rider handed to a register-level callee).
-const R_POS: u32 = 0x110;
-const R_VEL: u32 = 0x1e0;
 
 /// The hit record `CastBoardRay` fills (at `sp`): the contact point, the surface normal, the
 /// surface velocity (quads), the material index, the hit object, the surface and two floats.
@@ -296,7 +268,7 @@ pub fn rider_air_state_post_update(c: &mut Cpu, this: u32) -> R<()> {
 
 fn post_update_body(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
     let hit = sp;
-    gcall(c, CAST_BOARD_RAY, [this, hit])?;
+    crate::handplantcontrol_2::call_rider_air_state_cast_board_ray(c, this, hit)?;
     let reach = FpuF32(c.f[0]);
     if fc(0.5).le(reach) {
         // `vn = (rider.vel - hit.vel) . hit.normal`: negative while the rider moves onto the
@@ -335,14 +307,14 @@ fn board_contact(c: &mut Cpu, this: u32, sp: u32, vn: FpuF32) -> R<bool> {
     let hit = sp;
     let rider = rider_of(c, this);
     let speed = fp(vlength(rider_vel(c, rider)));
-    if gcall(c, GET_SUB_STATE, [rider])? == 5 {
-        gcall(c, SET_SUB_STATE, [rider, 0xd])?;
+    if crate::rider_accessors::call_get_sub_state(c, rider)? == 5 {
+        crate::rider_main_state::call_rider_set_sub_state(c, rider, 0xd)?;
     }
 
     // The predictor sees the position and velocity.
     let rider = rider_of(c, this);
     let predictor = read_rider(c, rider, |r| r.air_predictor);
-    gcall(c, AIR_PREDICTOR, [predictor, rider + R_POS, rider + R_VEL])?;
+    crate::airpredictor::call_air_predictor_clear_air_time(c, predictor)?;
 
     // The material of the hit: a resetting material or surface sends the rider back.
     let game = rd32(c, GP_BASE.wrapping_sub(GP_GAME));
@@ -362,7 +334,7 @@ fn board_contact(c: &mut Cpu, this: u32, sp: u32, vn: FpuF32) -> R<bool> {
     };
     if resets {
         let rider = rider_of(c, this);
-        gcall(c, CHECK_RESET_PATH, [rider, 0, 1])?;
+        crate::race_state::call_rider_check_reset_path(c, rider, 0, 1)?;
         return Ok(false);
     }
 
@@ -378,7 +350,7 @@ fn board_contact(c: &mut Cpu, this: u32, sp: u32, vn: FpuF32) -> R<bool> {
     if FpuF32::ZERO.lt(penetration) {
         let push = vscale(rdq(c, hit + H_NORMAL), vu(penetration));
         wrq(c, sp + PUSH, push);
-        gcall(c, TRANSLATE, [rider, sp + PUSH])?;
+        crate::rider_motion::call_translate(c, rider, sp + PUSH)?;
     }
 
     // Landing on the board: the contact normal, the hit velocity, the impact speed and the
@@ -495,15 +467,15 @@ fn board_contact(c: &mut Cpu, this: u32, sp: u32, vn: FpuF32) -> R<bool> {
 fn anim_layer(c: &mut Cpu, this: u32) -> R<u32> {
     let rider = rider_of(c, this);
     let anim = read_rider(c, rider, |r| r.rider_anim);
-    gcall(c, ANIM_LAYER, [anim, 2])
+    ssx3_game_animation::root_rotation::call_layer_anim_entry(c, anim, 2)
 }
 
 /// `Flags64_Test(AnimController_GetLayerSequence(rider.anim, 2) + 0xb0, bit)`.
 fn layer_flag(c: &mut Cpu, this: u32, bit: u32) -> R<u32> {
     let rider = rider_of(c, this);
     let anim = read_rider(c, rider, |r| r.rider_anim);
-    let sequence = gcall(c, ANIM_LAYER_SEQUENCE, [anim, 2])?;
-    gcall(c, FLAGS64_TEST, [sequence.wrapping_add(0xb0), bit])
+    let sequence = ssx3_game_animation::anim_layers::call_anim_get_layer_sequence(c, anim, 2)?;
+    crate::handplantcontrol_6::call_flags64_test(c, sequence.wrapping_add(0xb0), bit)
 }
 
 /// The animation of the landing (0x13a17c..0x13a4c8), [`ANIM_NONE`] when none is started: the
@@ -548,11 +520,11 @@ fn pick_air_anim(c: &mut Cpu, this: u32) -> R<u32> {
     // up axis, scaled by the character's attribute.
     let board_up = read_rider(c, rider, |r| lanes(r.ground_forward));
     let up = fp(vdot(up_axis, board_up));
-    let be = gcall(c, BE_INSTANCE, NO_ARGS)?;
-    let interface = gcall(c, BE_INTERFACE, [be, 3])?;
+    let _be = gcall(c, BE_INSTANCE, NO_ARGS)?;
+    let _interface = ssx3_game_be::library::call_be_library_get_interface(c, 3)?;
     let rider = rider_of(c, this);
     let (a, b) = read_rider(c, rider, |r| (r.ai_index as u32, r.stats_index as u32));
-    gcall(c, ATTRIB6_FACTOR, [interface, a, b])?;
+    ssx3_game_be::rider_attributes::call_attrib6_factor_149120(c, a, b)?;
     let factor = FpuF32(c.f[0]);
     let scale = lit(c, LIT_ATTRIB_SCALE);
     let k = factor * scale + FpuF32::ONE;
@@ -637,42 +609,48 @@ fn land(c: &mut Cpu, this: u32, sp: u32, vn: FpuF32, speed: FpuF32) -> R<()> {
     c.g[T0][0] = sx(hit);
     gcall(c, BANK_TRICK_BOOST, [rider, tilted as u32, 0, trick])?;
     let rider = rider_of(c, this);
-    gcall(c, SET_MAIN_STATE, [rider, 0])?;
+    crate::rider_main_state::call_rider_set_main_state(c, rider, 0)?;
     let rider = rider_of(c, this);
-    if gcall(c, GET_SUB_STATE, [rider])? != 0xc {
+    if crate::rider_accessors::call_get_sub_state(c, rider)? != 0xc {
         let rider = rider_of(c, this);
-        if gcall(c, GET_SUB_STATE, [rider])? == 2 {
+        if crate::rider_accessors::call_get_sub_state(c, rider)? == 2 {
             let rider = rider_of(c, this);
             gcall(c, RESET_GRIND, [rider])?;
             c.f[12] = vn.0;
             let hard = lit(c, LIT_HARD_LANDING);
             if vn.lt(hard) {
-                gcall(c, PLAY_LAND_ANIM2, [this])?;
+                crate::handplantcontrol_7::call_rider_air_state_play_land_anim2(c, this, c.f[12])?;
             }
         } else {
             let rider = rider_of(c, this);
             if read_rider(c, rider, |r| r.press_mode) != 0 {
-                if gcall(c, GET_SUB_STATE, [rider])? != 1 {
+                if crate::rider_accessors::call_get_sub_state(c, rider)? != 1 {
                     let rider = rider_of(c, this);
                     let (trick, controller) =
                         read_rider(c, rider, |r| (r.press_mode as u32, r.rider_anim));
                     c.f[12] = fc(-1.0).0;
                     let anim = if trick == 1 { 0x1a } else { 0x22 };
-                    gcall(c, PLAY_ANIM, [controller, anim, 0])?;
+                    ssx3_game_animation::anim_play::call_anim_controller_play_anim(
+                        c, controller, anim, 0, c.f[12],
+                    )?;
                     let rider = rider_of(c, this);
-                    gcall(c, SET_SUB_STATE, [rider, 1])?;
+                    crate::rider_main_state::call_rider_set_sub_state(c, rider, 1)?;
                 }
             } else {
                 gcall(c, RESET_GRIND, [rider])?;
                 let rider = rider_of(c, this);
-                gcall(c, SET_SUB_STATE, [rider, 0])?;
+                crate::rider_main_state::call_rider_set_sub_state(c, rider, 0)?;
                 let rider = rider_of(c, this);
                 let turned = gcall(c, TURN_AROUND, [rider])?;
                 c.f[12] = vn.0;
                 if turned != 0 {
-                    gcall(c, PLAY_LAND_ANIM, [this])?;
+                    crate::handplantcontrol_2::call_rider_air_state_play_land_anim(
+                        c, this, c.f[12],
+                    )?;
                 } else {
-                    gcall(c, PLAY_LAND_ANIM2, [this])?;
+                    crate::handplantcontrol_7::call_rider_air_state_play_land_anim2(
+                        c, this, c.f[12],
+                    )?;
                 }
             }
         }
@@ -702,15 +680,15 @@ fn update_walls_and_camera(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
     let tag = rd32(c, GP_BASE.wrapping_sub(GP_WALL_TAG));
     let walls = read_rider(c, rider, |r| r.sphere_tree);
     with_sphere_tree(c, walls, |x| x.sph_mask = tag);
-    let pushed = gcall(c, COLLIDE_WALLS, [this, push, tag])?;
+    let pushed = crate::handplantcontrol_8::call_rider_air_state_collide_walls(c, this, push)?;
     let rider = rider_of(c, this);
     let walls = read_rider(c, rider, |r| r.sphere_tree);
     with_sphere_tree(c, walls, |x| x.sph_mask = 0xffff_ffff);
     let rider = rider_of(c, this);
     let out = if pushed != 0 { push } else { 0 };
-    gcall(c, HANDLE_WALL_COLLISION, [rider, out])?;
+    crate::rider_3::call_rider_handle_wall_collision(c, rider, out)?;
     let rider = rider_of(c, this);
-    gcall(c, CHECK_RIDER_COLLISIONS, [rider])?;
+    crate::rider_4::call_rider_check_rider_collisions(c, rider)?;
     Ok(())
 }
 
@@ -799,7 +777,7 @@ mod tests {
     const R_WALLS: u32 = 0xaa0;
     const R_BLEND_A: u32 = 0xaac;
     const R_BLEND_B: u32 = 0xab0;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, put_vec};
     use std::cell::RefCell;
     use std::collections::BTreeSet;
@@ -882,7 +860,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     record($addr, $c.g[A1][0] as u32);
                     $body
@@ -892,7 +870,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

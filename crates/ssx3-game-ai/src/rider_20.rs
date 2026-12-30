@@ -23,7 +23,7 @@
 //! the old body left stale values there); the callees' float arguments are set only where the
 //! callee takes them. Kernel services: none.
 
-use crate::abi::arg;
+use crate::abi::{arg, farg};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
@@ -45,43 +45,62 @@ type V4 = [VuF32; 4];
 /// (`RiderScriptObj_GetAnimBankEntry`): the animation id as a word, the source id as a byte.
 const GET_ANIM_INFO: u32 = 0x0028_0520;
 /// `void cRiderAnimBase_getAIAnimFrame(void* buf, void* anim, int id, tAnimID animId, float t)`.
+#[cfg(test)]
 const SAMPLE_ANIM_POSE: u32 = 0x0031_2660;
 /// `void func_0030ECD8(void* xf, void* model, void* buf, int a3)`: the model's root transform of
 /// a sampled pose (position at `+0`, rotation at `+0x10`).
+#[cfg(test)]
 const MODEL_ROOT_XFORM: u32 = 0x0030_ecd8;
 /// `void cRiderAnimBase_changeOrientationOffset(void* self, void* xf)`.
+#[cfg(test)]
 const CHANGE_ORIENT_OFFSET: u32 = 0x0031_1bf0;
 /// `void cRiderAnimBase_changeHeadingOffset(void* self, float heading)`.
+#[cfg(test)]
 const CHANGE_HEADING_OFFSET: u32 = 0x0031_1b48;
 /// `void cRiderAnimBase_playFromAnimID(void* anim, int id, tAnimID animId, float t)`.
+#[cfg(test)]
 const PLAY_FROM_ANIM_ID: u32 = 0x0031_29e0;
 /// `cAnimSequence* cRiderAnimBase_getCurrentAnimSequence(void* anim, int sequence)`.
+#[cfg(test)]
 const GET_CONTROLLER: u32 = 0x0031_1b20;
 /// `void cAnimSequence_setSubAnimTime(void* seq, int sub, float t)`.
+#[cfg(test)]
 const SET_TRACK_TIME: u32 = 0x0031_3cf0;
 /// `void cRiderAnimBase_setupAnimation(void* anim, int a1)`.
+#[cfg(test)]
 const SETUP_ANIMATION: u32 = 0x0031_2598;
 /// `void cRiderAnimBase_play(void* anim, int id, int flags, float blend)`.
+#[cfg(test)]
 const ANIM_PLAY: u32 = 0x0031_28e8;
 /// `int tEventFlags_isSet1(void* flags, int event)`.
+#[cfg(test)]
 const EVENT_PENDING: u32 = 0x0014_46a0;
 /// `int tEventFlags_isJustChanged(void* flags, int event)`.
+#[cfg(test)]
 const EVENT_FIRED: u32 = 0x0014_46b8;
 /// `void tEventFlags_clear1(void* flags, int event)`.
+#[cfg(test)]
 const EVENT_CLEAR: u32 = 0x0014_4670;
 /// `void cAnimModel_enablePart(void* model, int part, int channel)`.
+#[cfg(test)]
 const MODEL_EVENT_ON: u32 = 0x0030_e9e0;
 /// `void cAnimModel_disablePart(void* model, int part, int channel)`.
+#[cfg(test)]
 const MODEL_EVENT_OFF: u32 = 0x0030_ea80;
 /// `void cRider_updateOrientationImplicit(cRider*)` (`Rider_BuildWorldMatrix`).
+#[cfg(test)]
 const BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
 /// `float cRider_getStartGateKneeOffset(cRider*)` (the result in `f0`).
+#[cfg(test)]
 const GATE_CHARGE_ANGLE: u32 = 0x0011_5ab0;
 /// `float cRider_getStartGateHorizOffset(cRider*)` (the result in `f0`).
+#[cfg(test)]
 const START_POSE_ANGLE: u32 = 0x0011_5b08;
 /// `void cRider::EulerToQuat(tQuaternion* out, float rx, float ry, float rz)`.
+#[cfg(test)]
 const QUAT_FROM_EULER: u32 = 0x0012_41c0;
 /// `void cRider_updateAnimation(cRider*, float dt)` (`Rider_TickAnimation`).
+#[cfg(test)]
 const TICK_ANIMATION: u32 = 0x0011_eb60;
 /// `void cRider_updateSkeleton(cRider*)`.
 const UPDATE_SKELETON: u32 = 0x0011_eb98;
@@ -281,10 +300,11 @@ fn root_motion(c: &mut Cpu, rider: u32, s4: u32, t: FpuF32) -> R<()> {
     let (pose_p, pose_q) = lend(c, POSE_BLOCK, |c, buf| {
         let pose = buf.wrapping_add(POSE_BUF);
         let anim = read_rider(c, rider, |r| r.rider_anim);
-        c.f[12] = t.0;
-        gcall(c, SAMPLE_ANIM_POSE, [buf, anim, ANIM_BANK, s4])?;
+        ssx3_game_animation::rideranimbase::call_anim_controller_sample_anim_pose(
+            c, buf, anim, ANIM_BANK, s4, t.0,
+        )?;
         let model = read_rider(c, rider, |r| r.anim_model);
-        gcall(c, MODEL_ROOT_XFORM, [pose, model, buf, 0])?;
+        ssx3_game_animation::animmodel::call_sample_part_transform(c, pose, model, buf, 0)?;
         Ok((rdq(c, pose), rdq(c, pose.wrapping_add(0x10))))
     })?;
 
@@ -331,7 +351,7 @@ fn root_motion(c: &mut Cpu, rider: u32, s4: u32, t: FpuF32) -> R<()> {
         r.position = floats(new_p);
         r.rotation = floats(new_q);
     });
-    gcall(c, BUILD_WORLD_MATRIX, [rider])?;
+    crate::rider_orientation::call_rider_build_world_matrix(c, rider)?;
 
     // inverse(y) to the orientation offset (position at +0, rotation at +0x10).
     let inv_yq = conjugate(y_q);
@@ -340,7 +360,7 @@ fn root_motion(c: &mut Cpu, rider: u32, s4: u32, t: FpuF32) -> R<()> {
     lend(c, XF_BLOCK, |c, xf| {
         wrq(c, xf, inv_yp);
         wrq(c, xf.wrapping_add(0x10), inv_yq);
-        gcall(c, CHANGE_ORIENT_OFFSET, [anim, xf])
+        ssx3_game_animation::rideranimbase::call_anim_controller_transform_roots(c, anim, xf)
     })?;
     Ok(())
 }
@@ -399,7 +419,7 @@ fn new_animation(c: &mut Cpu, rider: u32, info: MainAnim, curr: FpuF32) -> R<()>
     // The drift flag (start gate): the knee slew to the charge angle, the rider pushed forward
     // by the start-pose angle.
     if rd8_set(c, custom.wrapping_add(CU_SG_OFFSETS)) {
-        gcall(c, GATE_CHARGE_ANGLE, [rider])?;
+        crate::rider_29::call_rider_get_gate_charge_angle(c, rider)?;
         let knee = FpuF32(c.f[0]);
         let front = with_rider(c, rider, |r| {
             let front = lanes(r.matrix[1]);
@@ -409,13 +429,13 @@ fn new_animation(c: &mut Cpu, rider: u32, info: MainAnim, curr: FpuF32) -> R<()>
             knee_slew.target = knee.to_f32();
             front
         });
-        gcall(c, START_POSE_ANGLE, [rider])?;
+        crate::rider_24::call_rider_get_start_pose_angle(c, rider)?;
         let horiz = FpuF32(c.f[0]);
         let push = vscale(front, VuF32(horiz.0));
         with_rider(c, rider, |r| {
             r.position = floats(vadd(lanes(r.position), push))
         });
-        gcall(c, BUILD_WORLD_MATRIX, [rider])?;
+        crate::rider_orientation::call_rider_build_world_matrix(c, rider)?;
     }
 
     // Flip the animation heading when the flag changed.
@@ -423,7 +443,7 @@ fn new_animation(c: &mut Cpu, rider: u32, info: MainAnim, curr: FpuF32) -> R<()>
     if flipped != read_rider(c, rider, |r| r.was_flipped as u32) {
         c.f[12] = if flipped != 0 { lit(c, LIT_PI).0 } else { 0 };
         let anim = read_rider(c, rider, |r| r.rider_anim);
-        gcall(c, CHANGE_HEADING_OFFSET, [anim])?;
+        ssx3_game_animation::root_rotation::call_rotate_roots(c, anim, c.f[12])?;
         with_rider(c, rider, |r| r.was_flipped = flipped as i32);
     }
 
@@ -443,13 +463,20 @@ fn new_animation(c: &mut Cpu, rider: u32, info: MainAnim, curr: FpuF32) -> R<()>
     let start_step = lit(c, LIT_START_STEP);
     c.f[12] = (blend_f * start_step).0;
     let anim = read_rider(c, rider, |r| r.rider_anim);
-    gcall(c, PLAY_FROM_ANIM_ID, [anim, ANIM_BANK, s4])?;
+    ssx3_game_animation::rideranimbase::call_anim_controller_play_anim_direct_2(
+        c, anim, ANIM_BANK, s4, c.f[12],
+    )?;
     let anim = read_rider(c, rider, |r| r.rider_anim);
-    let sequence = gcall(c, GET_CONTROLLER, [anim, SEQUENCE])?;
-    c.f[12] = start_time.0;
-    gcall(c, SET_TRACK_TIME, [sequence, 0])?;
+    let sequence =
+        ssx3_game_animation::anim_layers::call_anim_get_layer_sequence(c, anim, SEQUENCE)?;
+    ssx3_game_animation::anim_play::call_anim_sequence_set_track_time(
+        c,
+        sequence,
+        0,
+        start_time.0,
+    )?;
     let anim = read_rider(c, rider, |r| r.rider_anim);
-    gcall(c, SETUP_ANIMATION, [anim, 0])?;
+    ssx3_game_animation::anim_pose::call_anim_controller_evaluate_pose(c, anim, 0)?;
     let anim = read_rider(c, rider, |r| r.rider_anim);
     with_anim(c, anim, |a| a.frame_rate_factor = f32::from_bits(ONE_BITS));
     Ok(())
@@ -511,20 +538,19 @@ fn follow_track(c: &mut Cpu, rider: u32, frame: u32, dt: FpuF32) -> R<()> {
     c.f[13] = (new_y - old_y).0;
     c.f[14] = (new_x - old_x).0;
     let turn = lend(c, 0x10, |c, at| {
-        gcall(c, QUAT_FROM_EULER, [rider, at])?;
+        crate::rider_12::call_quat_from_euler(c, at, c.f[12], c.f[13], c.f[14])?;
         Ok(rdq(c, at))
     })?;
     with_rider(c, rider, |r| {
         r.rotation = floats(q_mul(turn, lanes(r.rotation)))
     });
-    gcall(c, BUILD_WORLD_MATRIX, [rider])?;
+    crate::rider_orientation::call_rider_build_world_matrix(c, rider)?;
 
     // The board-root bone before the animation tick.
     let (model, board) = read_rider(c, rider, |r| (r.anim_model, r.bone_board_root as u32));
     let before = bone_position(c, model, board);
     // The animation tick and the skeleton update use the typed skeleton.
-    c.f[12] = dt.0;
-    gcall(c, TICK_ANIMATION, [rider])?;
+    crate::rider_motion::call_tick_animation(c, rider, dt.0)?;
     gcall(c, UPDATE_SKELETON, [rider])?;
     if read_rider(c, rider, |r| r.nis_show_board_visual_fx) != 0 {
         let now = bone_position(c, model, board);
@@ -542,16 +568,21 @@ fn follow_track(c: &mut Cpu, rider: u32, frame: u32, dt: FpuF32) -> R<()> {
 
     // The controller's model events: 0 switches the part on, 1 off.
     let anim = read_rider(c, rider, |r| r.rider_anim);
-    let sequence = gcall(c, GET_CONTROLLER, [anim, SEQUENCE])?;
+    let sequence =
+        ssx3_game_animation::anim_layers::call_anim_get_layer_sequence(c, anim, SEQUENCE)?;
     let events = sequence.wrapping_add(SEQ_EVENTS);
     if just_set(c, events, 0)? {
         let model = read_rider(c, rider, |r| r.anim_model);
-        gcall(c, MODEL_EVENT_ON, [model, PART, 0])?;
-        c.lend_at(&[events], |c| gcall(c, EVENT_CLEAR, [events, 0]))?;
+        ssx3_game_animation::animmodel::call_show_part(c, model, PART, 0)?;
+        c.lend_at(&[events], |c| {
+            crate::handplantcontrol_6::call_flags64_move_to_second(c, events, 0)
+        })?;
     } else if just_set(c, events, 1)? {
         let model = read_rider(c, rider, |r| r.anim_model);
-        gcall(c, MODEL_EVENT_OFF, [model, PART, 0])?;
-        c.lend_at(&[events], |c| gcall(c, EVENT_CLEAR, [events, 1]))?;
+        ssx3_game_animation::animmodel::call_hide_part(c, model, PART, 0)?;
+        c.lend_at(&[events], |c| {
+            crate::handplantcontrol_6::call_flags64_move_to_second(c, events, 1)
+        })?;
     }
     Ok(())
 }
@@ -574,10 +605,15 @@ fn bone_position(c: &mut Cpu, model: u32, bone: u32) -> [VuF32; 4] {
 
 /// Event `n` is set and has just changed (`isSet1`, then `isJustChanged`).
 fn just_set(c: &mut Cpu, events: u32, n: u32) -> R<bool> {
-    if c.peek_at(&[events], |c| gcall(c, EVENT_PENDING, [events, n]))? == 0 {
+    if c.peek_at(&[events], |c| {
+        crate::handplantcontrol_6::call_flags64_test(c, events, n)
+    })? == 0
+    {
         return Ok(false);
     }
-    Ok(c.peek_at(&[events], |c| gcall(c, EVENT_FIRED, [events, n]))? != 0)
+    Ok(c.peek_at(&[events], |c| {
+        crate::handplantcontrol_6::call_flags64_test_second(c, events, n)
+    })? != 0)
 }
 
 /// `void Rider_ApplyScriptTrack(Rider* rider, ScriptFrame* frame, int events, float currFrame,
@@ -614,7 +650,9 @@ pub fn rider_apply_script_track(
     } else if events & 2 != 0 && rd32(c, frame.wrapping_add(F_NUM_MAIN)) == 0 {
         c.f[12] = MINUS_ONE;
         let anim = read_rider(c, rider, |r| r.rider_anim);
-        gcall(c, ANIM_PLAY, [anim, ANIM_END, 0])?;
+        ssx3_game_animation::anim_play::call_anim_controller_play_anim(
+            c, anim, ANIM_END, 0, c.f[12],
+        )?;
     }
 
     follow_track(c, rider, frame, dt)?;
@@ -629,20 +667,14 @@ pub fn rider_apply_script_track(
         wrq(c, at, p);
         gcall(c, UPDATE_BOUNDS, [rider, at])
     })?;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     gcall(c, UPDATE_SPHERE_TREE, [rider])?;
     Ok(())
 }
 
 fn a_rider_apply_script_track(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = rider_apply_script_track(
-        c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        FpuF32(c.f[12]),
-        FpuF32(c.f[13]),
-    );
+    let r = rider_apply_script_track(c, arg(c, 0), arg(c, 1), arg(c, 2), farg(c, 0), farg(c, 1));
     if r.is_ok() {
         c.g[RA][0] = ra;
         c.pc = ra as u32;
@@ -650,6 +682,60 @@ fn a_rider_apply_script_track(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// Rider_ApplyScriptTrack called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_apply_script_track(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    f0: u32,
+    f1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00124788;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_apply_script_track)
+    {
+        c.f[12] = f0;
+        c.f[13] = f1;
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter_f(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0],
+        [f0, f1, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.f[12] = f0;
+    c.f[13] = f1;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = rider_apply_script_track(
+            c,
+            x0,
+            x1,
+            x2,
+            ssx3_game_base::ps2f::FpuF32(f0),
+            ssx3_game_base::ps2f::FpuF32(f1),
+        );
+        if r.is_ok() {
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[(
     0x0012_4788,
     a_rider_apply_script_track,
@@ -683,7 +769,7 @@ mod tests {
     const MA_PLAY_RATE: u32 = 0x14;
     const MA_BLEND_IN: u32 = 0x18;
     const MA_CUSTOM: u32 = 0x1c;
-    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, put_vec};
 
     /// The gate word of this module's fakes and its magic.
@@ -792,14 +878,14 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     fake_one(c, $addr);
                 }
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

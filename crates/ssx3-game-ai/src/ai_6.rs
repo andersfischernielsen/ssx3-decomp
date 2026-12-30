@@ -53,17 +53,9 @@ type V4 = [VuF32; 4];
 
 /// `Math_SinCos(angle in f12, float* sin, float* cos)`.
 const MATH_SIN_COS: u32 = 0x0031_be50;
-/// `RiderSpinSub_GetSpinFactor(sub)` (answers a float in `f0`).
-const SPIN_GET_SPIN_FACTOR: u32 = 0x0013_5180;
-/// `Rider_UpdateVisibility(rider)`, `Rider_PrepareLighting(rider)`, `Rider_RenderModel(rider)`,
-/// `Rider_RenderShadow(rider)` and `Rider_RenderAttachedFX(rider)`.
-const RIDER_UPDATE_VISIBILITY: u32 = 0x0012_2278;
 const RIDER_PREPARE_LIGHTING: u32 = 0x0012_25c0;
 const RIDER_RENDER_MODEL: u32 = 0x0012_2448;
 const RIDER_RENDER_SHADOW: u32 = 0x0012_25f0;
-const RIDER_RENDER_ATTACHED_FX: u32 = 0x0012_2638;
-/// `cBoardTrailFX_RenderBatch(ptrs, count)`.
-const BOARD_TRAIL_RENDER_BATCH: u32 = 0x002e_a538;
 /// The FX renderers called with `owner + offset` for every rider (`cPlayerPulseFX_Render`,
 /// `RiderBase_RenderCheatCode`, `cBoardWakeFX_Render`, `cAirStreamerFX_Render`,
 /// `cSpeedBoostStreamerFX_Render`, `RiderBase_RenderPowerUpTrail`), in call order.
@@ -357,7 +349,7 @@ pub fn rider_spin_sub_apply_pose_rotation(c: &mut Cpu, this: u32, pose: u32) -> 
 
     // Ease the lean to the spin factor (`GetSpinFactor` reads only the rider, through the
     // `_vb$6cRider` word).
-    gcall(c, SPIN_GET_SPIN_FACTOR, [this])?;
+    crate::ai_9::call_rider_spin_sub_get_spin_factor(c, this)?;
     let target = FpuF32(c.f[0]);
     let current = read_spin_control(c, this, |s| FpuF32::from_f32(s.flip_axis_weight));
     let k = lit(c, LIT_LEAN_STEP);
@@ -520,7 +512,7 @@ pub fn ai_render(c: &mut Cpu, this: u32) -> R<()> {
     let mut active = vec![0u32; n];
     let mut owners = vec![0u32; n];
     for i in 0..n {
-        active[i] = gcall(c, RIDER_UPDATE_VISIBILITY, [riders[i]])?;
+        active[i] = crate::rider_11::call_rider_update_visibility(c, riders[i])?;
         owners[i] = read_rider(c, riders[i], |x| x.rider_handler);
     }
     for addr in [
@@ -547,7 +539,7 @@ pub fn ai_render(c: &mut Cpu, this: u32) -> R<()> {
             };
             wr32(c, ptrs + 4 * i as u32, p);
         }
-        gcall(c, BOARD_TRAIL_RENDER_BATCH, [ptrs, n as u32])
+        ssx3_game_visualfx::boardtrailfx_5::call_cboard_trail_fx_render_batch(c, ptrs, n as u32)
     })?;
 
     // The FX renderers.
@@ -564,7 +556,7 @@ pub fn ai_render(c: &mut Cpu, this: u32) -> R<()> {
         }
     }
     for i in 0..n {
-        gcall(c, RIDER_RENDER_ATTACHED_FX, [riders[i]])?;
+        crate::rider_frame::call_rider_render_attached_fx(c, riders[i])?;
     }
     Ok(())
 }
@@ -595,6 +587,40 @@ fn a_ai_render(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// RiderSpinSub_ApplyPoseRotation called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_spin_sub_apply_pose_rotation(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00134dd0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_spin_sub_apply_pose_rotation)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let (this, pose) = (x0, x1);
+        let r = rider_spin_sub_apply_pose_rotation(c, this, pose);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0013_4dd0,
@@ -630,7 +656,7 @@ mod tests {
     const SPIN_ANGLE_C: u32 = 0x28;
     const SPIN_ANGLE_D: u32 = 0x2c;
     const SPIN_LEAN: u32 = 0x40;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill, hold_live};
     use ssx3_game_base::race::Rider;
     use ssx3_game_base::vbase::VbPtr;
@@ -741,7 +767,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     if unwinds(c) {
                         return;
@@ -755,7 +781,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

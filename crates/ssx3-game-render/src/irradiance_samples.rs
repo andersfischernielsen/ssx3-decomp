@@ -25,7 +25,7 @@ const SAMPLE_SIZE: u32 = QUADS as u32 * QUAD_SIZE;
 const XYZW: u8 = 0b1111;
 
 /// Accumulate one directional light with unit intensity.
-fn add_directional(c: &mut Cpu, direction: u64, rgb: u64) -> Flow {
+fn add_directional(c: &mut Cpu, sample: u64, direction: u64, rgb: u64) -> Flow {
     let dir = Addr(direction as u32);
     let z = dir.off(8).read_fpu(c);
     let x = dir.read_fpu(c);
@@ -33,6 +33,7 @@ fn add_directional(c: &mut Cpu, direction: u64, rgb: u64) -> Flow {
     // The scaled routine may return without setting a result.
     abi::set_reg(c, V0, direction);
     // The sample pointer passes through unchanged in a0.
+    abi::set_reg(c, A0, sample);
     abi::set_reg(c, A1, rgb);
     c.f[12..16].copy_from_slice(&[FpuF32::ONE.0, x.0, y.0, z.0]);
     call_ptr(c, ADD_DIRECTIONAL_SCALED, AFTER_DIRECTIONAL)
@@ -40,18 +41,19 @@ fn add_directional(c: &mut Cpu, direction: u64, rgb: u64) -> Flow {
 
 /// Run a body that calls out (each call sets `ra`), then return to the caller unless a callee
 /// unwound. No guest stack: nothing the body or its callees read lives there.
-fn call_and_return(c: &mut Cpu, run: impl FnOnce(&mut Cpu) -> Flow) {
+fn call_and_return(c: &mut Cpu, body: impl FnOnce(&mut Cpu) -> Flow) {
     let ra = abi::reg(c, RA);
-    if run(c).is_ok() {
+    if body(c).is_ok() {
         abi::set_reg(c, RA, ra);
         abi::ret(c);
     }
 }
 
 fn a_add_directional(c: &mut Cpu) {
+    let sample = abi::arg64(c, 0);
     let direction = abi::arg64(c, 1);
     let rgb = abi::arg64(c, 2);
-    call_and_return(c, |c| add_directional(c, direction, rgb));
+    call_and_return(c, |c| add_directional(c, sample, direction, rgb));
 }
 
 fn lanes(v: Vec4) -> [VuF32; 4] {
@@ -238,6 +240,88 @@ fn a_find_index(c: &mut Cpu) {
     });
 }
 
+/// Irradiance_GetEntry called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_get_entry(c: &mut Cpu, x0: u32, x1: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0038abf8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_get_entry)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, ssx3_ee_rt::cpu::sx(x1), 0, 0, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let database = Addr(x0);
+        let index = ssx3_ee_rt::cpu::sx(x1) as i64;
+        let (entry, offset) = get_entry(c, database, index);
+        abi::set_ret(c, entry.0);
+        abi::set_word(c, V1, offset);
+        abi::ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// Irradiance_AddDirectional called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_add_directional(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00389520;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_add_directional)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            ssx3_ee_rt::cpu::sx(x2),
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let sample = ssx3_ee_rt::cpu::sx(x0);
+        let direction = ssx3_ee_rt::cpu::sx(x1);
+        let rgb = ssx3_ee_rt::cpu::sx(x2);
+        call_and_return(c, |c| add_directional(c, sample, direction, rgb));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0038_9520, a_add_directional, "Irradiance_AddDirectional"),
     (0x0038_9730, a_add, "Irradiance_Add"),
@@ -356,7 +440,7 @@ mod tests {
 
     fn fake_directional(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(fake_directional));
+            return fakes::fall_back(c);
         }
         let call = record(c, 0x0038_9308);
         let sample = abi::arg(c, 0);
@@ -373,11 +457,7 @@ mod tests {
     // The only call both returns and unwinds with and without a v0 result.
     #[test]
     fn irradiance_add_directional_boundary() {
-        fakes::hook(
-            0x0038_9308,
-            fake_directional,
-            fakes::prev_cell(fake_directional),
-        );
+        fakes::hook(0x0038_9308, fake_directional);
         fakes::boundary(|c| run(c, a_add_directional), 24, &|c, seed| {
             let mut r = setup(c, 0x0038_9520, seed);
             c.bus.write32(GATE, MAGIC);
@@ -561,7 +641,7 @@ mod tests {
 
     fn fake_compare(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(fake_compare));
+            return fakes::fall_back(c);
         }
         let call = record(c, 0x0041_65a8);
         if call == 1 {
@@ -584,7 +664,7 @@ mod tests {
     // and replace the name array. Stop on the first or third comparison.
     #[test]
     fn irradiance_find_index_boundary() {
-        fakes::hook(0x0041_65a8, fake_compare, fakes::prev_cell(fake_compare));
+        fakes::hook(0x0041_65a8, fake_compare);
         fakes::boundary(|c| run(c, a_find_index), 40, &|c, seed| {
             let mut r = setup(c, 0x0038_ac50, seed);
             let (count, updated, hit, stop) = match seed % 10 {

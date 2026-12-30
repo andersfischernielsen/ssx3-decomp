@@ -41,25 +41,14 @@ type V4 = [VuF32; 4];
 
 /// `Rider_getMotionState(rider)`: the rider's motion state.
 const RIDER_GET_MOTION_STATE: u32 = 0x0011_fe98;
-/// The chase-camera update passes.
-const UPDATE_HANDPLANT_FADE: u32 = 0x0016_2998;
-const UPDATE_AIR_TRANSITIONS: u32 = 0x0016_2a20;
-const SET_LOOK_AT_FROM_RIDER: u32 = 0x0016_2b80;
-const UPDATE_CHASE_HEADING: u32 = 0x0016_2c78;
 const APPLY_3_3010: u32 = 0x0016_3010;
 const APPLY_3_3270: u32 = 0x0016_3270;
-const APPLY_3_33B0: u32 = 0x0016_33b0;
 const APPLY_3_3450: u32 = 0x0016_3450;
 const APPLY_3_2B90: u32 = 0x0016_2b90;
-const APPLY_3_35F8: u32 = 0x0016_35f8;
-const APPLY_3_4878: u32 = 0x0016_4878;
-const APPLY_3_46A0: u32 = 0x0016_46a0;
 const APPLY_3_41C0: u32 = 0x0016_41c0;
-const APPLY_3_43A8: u32 = 0x0016_43a8;
 /// `Serialize_ReadU32_2(reader, dst)`, `EA_MemAllocNamed(size, name, flags, 0)` and the four
 /// action readers.
 const READ_U32_2: u32 = 0x002d_2558;
-const MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
 const READ_ACTION_TYPE0: u32 = 0x0017_15a0;
 const READ_ACTION_TYPE1: u32 = 0x0017_14e8;
 const READ_ACTION_TYPE2: u32 = 0x0017_15f8;
@@ -402,11 +391,11 @@ pub fn default_3_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> 
         );
         gcall(c, 0x0016_2568, [this, info])?;
 
-        gcall(c, UPDATE_HANDPLANT_FADE, [this, info])?;
+        crate::chase_transitions::call_update_handplant_fade(c, this, info)?;
         let f21 = lit(c, 0x6100);
-        gcall(c, UPDATE_AIR_TRANSITIONS, [this, info])?;
-        gcall(c, SET_LOOK_AT_FROM_RIDER, [this, info])?;
-        gcall(c, UPDATE_CHASE_HEADING, [this, info])?;
+        crate::chase_transitions::call_update_air_transitions(c, this, info)?;
+        crate::camera_fields::call_set_look_at_from_rider(c, this, info)?;
+        crate::camera::call_chase_camera_update_chase_heading(c, this, info)?;
 
         setf!(
             c,
@@ -443,7 +432,7 @@ pub fn default_3_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> 
                 (12, FpuF32::ZERO),
             ],
         );
-        gcall(c, APPLY_3_33B0, [this, info])?;
+        crate::chase_distance::call_apply_fov(c, this, info, c.f[12], c.f[13], c.f[14], c.f[15])?;
 
         setf!(
             c,
@@ -481,13 +470,15 @@ pub fn default_3_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> 
                 (12, lit(c, 0x608c)),
             ],
         );
-        gcall(c, APPLY_3_35F8, [this, info])?;
+        crate::camera::call_chase_camera_algorithm_apply_jump_curves(
+            c, this, info, c.f[12], c.f[13], c.f[14], c.f[15],
+        )?;
 
         setf!(c, [(12, lit(c, 0x6088))]);
-        gcall(c, APPLY_3_4878, [this, info])?;
+        crate::camera_7::call_chase_camera_algorithm_apply_air_swing(c, this, info, c.f[12])?;
 
         setf!(c, [(12, lit(c, 0x6084)), (13, lit(c, 0x6080))]);
-        gcall(c, APPLY_3_46A0, [this, info])?;
+        crate::chase_holds::call_apply_rail_align(c, this, info, c.f[12], c.f[13])?;
 
         setf!(
             c,
@@ -508,7 +499,7 @@ pub fn default_3_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> 
                 (14, FpuF32(0x3fc0_0000)),
             ],
         );
-        gcall(c, APPLY_3_43A8, [this, info])?;
+        crate::chase_holds::call_apply_low_speed_hold(c, this, info, c.f[12], c.f[13], c.f[14])?;
         Ok(())
     })
 }
@@ -535,7 +526,7 @@ fn copy_bytes(c: &mut Cpu, dst: u32, src: u32, len: u32) {
 
 /// Allocate an action object of `size` bytes with `name`, returning the whole 64-bit pointer.
 fn alloc_action(c: &mut Cpu, size: u32, name: u32) -> R<u64> {
-    gcall(c, MEM_ALLOC_NAMED, [size, name, 0, 0])?;
+    ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, size, name, 0, 0)?;
     Ok(c.g[V0][0])
 }
 
@@ -697,7 +688,7 @@ mod tests {
     const POSITION: u32 = 0x40;
     const SMOOTHED_VEL: u32 = 0x100;
     const LAST_VELOCITY: u32 = 0x1b0;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale, put_vec};
     use ssx3_game_base::camera_target::RiderCameraTarget;
 
@@ -816,7 +807,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
@@ -825,7 +816,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

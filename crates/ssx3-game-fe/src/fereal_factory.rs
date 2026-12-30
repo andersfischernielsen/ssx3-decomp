@@ -533,7 +533,6 @@ mod tests {
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
     use std::cell::RefCell;
     use std::collections::BTreeSet;
-    use std::sync::atomic::AtomicUsize;
 
     const ENTRY: u32 = 0x001a_0830;
     const GATE: u32 = DATA + 0x3f020;
@@ -664,11 +663,10 @@ mod tests {
     macro_rules! fake_callees {
         ($($fake:ident $previous:ident $shard:ident $slot:ident $old:ident $target:expr, $argc:literal;)*) => {
             $(
-                static $previous: AtomicUsize = AtomicUsize::new(0);
 
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$previous);
+                        return fall_back(c);
                     }
                     finish_call(c, $target, $argc);
                 }
@@ -678,9 +676,7 @@ mod tests {
                 $(
                     hook(
                         ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
-                        $fake,
-                        &$previous,
-                    );
+                        $fake);
                 )*
             }
         };

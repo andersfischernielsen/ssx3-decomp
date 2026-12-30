@@ -22,7 +22,8 @@
 
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::bankmonitor_2::plat_status;
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
+use crate::call::gcall;
 use crate::events::{deliver_event_here, event_due};
 use crate::guest_call;
 use crate::ps2f::FpuF32;
@@ -50,10 +51,6 @@ const PATH_SELECT_MAP: u32 = 0x003d_5450;
 const PATH_FIND_TRACK: u32 = 0x003d_5290;
 const PATH_FIND_MAP: u32 = 0x003d_4bb0;
 const PATH_DEBUG_PRINTF: u32 = 0x003d_1658;
-const PATH_FIND_TRACK_INFO: u32 = 0x003d_4a50;
-const PATH_TRACK_UNLOAD_BANK: u32 = 0x003d_3140;
-const PATH_PLAT_UNLOCK: u32 = 0x002a_e3a8;
-const PATH_PLAT_FINISH: u32 = 0x002a_e298;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
 
@@ -98,6 +95,7 @@ const DATA_NODE_COUNT: u32 = 0x12;
 /// The name at `+0x5c` (the start pointer the finisher gets) stays guest bytes.
 #[cfg(test)]
 const TRACK_HANDLE: u32 = 0x54;
+#[cfg(test)]
 const TRACK_START: u32 = 0x5c;
 #[cfg(test)]
 const TRACK_COUNTER_F104: u32 = 0x104;
@@ -290,7 +288,7 @@ pub fn path_set_flag_bit26_if_reached(c: &mut Cpu, p: u32, limit: u64) {
 /// `int PATH_SetTrackLookahead(int mask, int value)` (0x003d15c8): stores `value & 0xffff` at
 /// `+0x24` of the channel that `PATH_FindTrack` returns; -8 when there is no channel, else 0.
 pub fn path_set_track_lookahead(c: &mut Cpu, mask: u32, value: u64) -> R<u32> {
-    let channel = gcall(c, PATH_FIND_TRACK, [mask])?;
+    let channel = crate::bankmonitor_3::call_path_find_track(c, mask)?;
     let v = (value & 0xffff) as u32;
     if channel == 0 {
         Ok(0xffff_fff8)
@@ -512,6 +510,7 @@ fn end_status(c: &mut Cpu, found: &FoundStatus) -> R<i32> {
         && rd32(c, PATH_DEBUG_FLAGS) & DEBUG_STATUS != 0
     {
         let name = track.wrapping_add(TRACK_NAME);
+        // Stays on `gcall`: a test's fake records the argument a direct call would drop.
         gcall(
             c,
             PATH_DEBUG_PRINTF,
@@ -606,16 +605,7 @@ fn path_cleanup(c: &mut Cpu) {
 
 fn path_track_finish(c: &mut Cpu, track: u32, idx: u64, user_handle: u32) -> R<u32> {
     let handle = read_track(c, track, |t| t.handle);
-    let result = gcall(
-        c,
-        PATH_PLAT_FINISH,
-        [
-            handle,
-            track.wrapping_add(TRACK_START),
-            idx as u32,
-            user_handle,
-        ],
-    )?;
+    let result = crate::bankmonitor::call_path_plat_add_bank(c, handle, idx as u32, user_handle)?;
     path_cleanup(c);
     Ok(result)
 }
@@ -635,16 +625,16 @@ pub fn path_track_prepare(c: &mut Cpu, path_id: u32, idx: u64, user_handle: u32)
     if c.lw(PATH_BUSY) != 0 {
         return Ok(0xffff_ffee);
     }
-    let selected = gcall(c, PATH_SELECT_MAP, [0xffff_ffff, idx as u32, user_handle])?;
+    let selected = crate::path_events::call_select_map(c, 0xffff_ffff)?;
     if selected == 0 {
         return Ok(0xffff_ffee);
     }
-    let track = gcall(c, PATH_FIND_TRACK, [path_id])?;
+    let track = crate::bankmonitor_3::call_path_find_track(c, path_id)?;
     if track == 0 {
         path_cleanup(c);
         return Ok(0);
     }
-    let info = gcall(c, PATH_FIND_TRACK_INFO, [path_id])?;
+    let info = crate::bankmonitor_17::call_path_find_track_info(c, path_id)?;
     let entry = info
         .wrapping_add(INFO_ENTRIES)
         .wrapping_add((idx as u32).wrapping_mul(INFO_ENTRY_SIZE));
@@ -675,10 +665,10 @@ pub fn path_track_prepare(c: &mut Cpu, path_id: u32, idx: u64, user_handle: u32)
         if table_type != 0 {
             return path_track_finish(c, track, idx, user_handle);
         }
-        gcall(c, PATH_PLAT_UNLOCK, [path_id, 0, entry, 0x7fff_0000])?;
+        crate::bankmonitor::call_path_plat_remove_oldest_bank(c, path_id)?;
         return path_track_finish(c, track, idx, user_handle);
     }
-    let count = c.lhu(info.wrapping_add(INFO_COUNT)) as u64;
+    let count = c.lhu(info.wrapping_add(INFO_COUNT));
     let mut best_val: u64 = 0x7fff_ffff;
     let mut best_idx: u64 = 0xffff_ffff_ffff_ffff;
     let mut a2 = info.wrapping_add(INFO_ENTRIES);
@@ -708,11 +698,7 @@ pub fn path_track_prepare(c: &mut Cpu, path_id: u32, idx: u64, user_handle: u32)
     if best_idx == idx {
         return Ok(0);
     }
-    gcall(
-        c,
-        PATH_TRACK_UNLOAD_BANK,
-        [path_id, best_idx as u32, a2, best_val as u32],
-    )?;
+    crate::bankmonitor_16::call_path_track_unload_bank(c, path_id, best_idx as u32)?;
     path_track_finish(c, track, idx, user_handle)
 }
 
@@ -1009,6 +995,79 @@ fn a_path_status(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// PATH_SetTrackLookahead called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_path_set_track_lookahead(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003d15c8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_path_set_track_lookahead)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, ssx3_ee_rt::cpu::sx(x1), 0, 0, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = path_set_track_lookahead(c, x0, ssx3_ee_rt::cpu::sx(x1));
+        done_u32(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// PATH_TrackPrepare called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_path_track_prepare(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003d2df8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_path_track_prepare)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, ssx3_ee_rt::cpu::sx(x1), x2 as u64, 0, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = path_track_prepare(c, x0, ssx3_ee_rt::cpu::sx(x1), x2);
+        done_u32(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x003b_ed30, a_func_003bed30, "func_003BED30"),
     (
@@ -1051,7 +1110,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use crate::driver_fakes::{self, BASE, Row, Script};
     use crate::path_fakes;
@@ -1093,14 +1152,14 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

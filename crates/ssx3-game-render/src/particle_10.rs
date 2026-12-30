@@ -854,6 +854,42 @@ fn a_renderer_vblank_start_intc(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// DynamicEmitter_Render called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_dynamic_emitter_render(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00371380;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_dynamic_emitter_render)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [ssx3_ee_rt::cpu::sx(x0), x1 as u64, 0, 0, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = dynamic_emitter_render(c, ssx3_ee_rt::cpu::sx(x0), x1);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0037_dd20, a_ps2_graphics_man_v92, "PS2GraphicsMan_v92"),
     (
@@ -912,7 +948,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
@@ -968,7 +1004,7 @@ mod tests {
 
     fn fake_update_view_matrices(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_update_view_matrices));
+            return fall_back(c);
         }
         c.g[V0][0] = 0x1111_2222_3333_4444;
         c.pc = c.g[RA][0] as u32;
@@ -976,7 +1012,7 @@ mod tests {
 
     fn fake_project_point(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_project_point));
+            return fall_back(c);
         }
         let mode = c.bus.read32(V92_CTRL) % 6;
         let vals: [u32; 4] = match mode {
@@ -1027,7 +1063,7 @@ mod tests {
 
     fn fake_tex_man_set_tex_function(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_tex_man_set_tex_function));
+            return fall_back(c);
         }
         let h = c.g[A0][0] ^ c.g[A1][0].rotate_left(13) ^ c.g[A2][0].rotate_left(29);
         c.g[V0][0] = fakes::mix(h ^ 0x3691_b000);
@@ -1036,7 +1072,7 @@ mod tests {
 
     fn fake_invalid_dcache(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_invalid_dcache));
+            return fall_back(c);
         }
         c.g[V0][0] = 0x5555;
         c.pc = c.g[RA][0] as u32;
@@ -1044,7 +1080,7 @@ mod tests {
 
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_memset));
+            return fall_back(c);
         }
         c.g[V0][0] = 0x6666;
         c.pc = c.g[RA][0] as u32;
@@ -1052,7 +1088,7 @@ mod tests {
 
     fn fake_spr_download(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_spr_download));
+            return fall_back(c);
         }
         c.g[V0][0] = 0x7777;
         c.pc = c.g[RA][0] as u32;
@@ -1060,7 +1096,7 @@ mod tests {
 
     fn fake_reset_depth_fog(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_reset_depth_fog));
+            return fall_back(c);
         }
         c.g[V0][0] = 0x1111_0000_0000_0001;
         c.pc = c.g[RA][0] as u32;
@@ -1068,7 +1104,7 @@ mod tests {
 
     fn fake_reset_color_filter(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_reset_color_filter));
+            return fall_back(c);
         }
         c.g[V0][0] = 0x2222_0000_0000_0002;
         c.pc = c.g[RA][0] as u32;
@@ -1076,7 +1112,7 @@ mod tests {
 
     fn fake_reset_bloom(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_reset_bloom));
+            return fall_back(c);
         }
         c.g[V0][0] = 0x3333_0000_0000_0003;
         c.pc = c.g[RA][0] as u32;
@@ -1084,7 +1120,7 @@ mod tests {
 
     fn fake_vfx_tube_update_color_table(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_vfx_tube_update_color_table));
+            return fall_back(c);
         }
         c.g[V0][0] = 0xdead_beef_0000_1234;
         c.pc = c.g[RA][0] as u32;
@@ -1092,7 +1128,7 @@ mod tests {
 
     fn fake_on_vblank_start(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_on_vblank_start));
+            return fall_back(c);
         }
         c.g[V0][0] = 0x7777_7777_7777_7777;
         c.pc = c.g[RA][0] as u32;
@@ -1101,49 +1137,17 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x0037_d968,
-                fake_update_view_matrices,
-                prev_cell(fake_update_view_matrices),
-            );
-            hook(
-                0x0037_dee0,
-                fake_project_point,
-                prev_cell(fake_project_point),
-            );
-            hook(
-                0x0036_91b0,
-                fake_tex_man_set_tex_function,
-                prev_cell(fake_tex_man_set_tex_function),
-            );
-            hook(
-                0x0042_47d8,
-                fake_invalid_dcache,
-                prev_cell(fake_invalid_dcache),
-            );
-            hook(0x003e_6448, fake_memset, prev_cell(fake_memset));
-            hook(0x0038_f738, fake_spr_download, prev_cell(fake_spr_download));
-            hook(
-                0x0036_aba0,
-                fake_reset_depth_fog,
-                prev_cell(fake_reset_depth_fog),
-            );
-            hook(
-                0x0039_0458,
-                fake_reset_color_filter,
-                prev_cell(fake_reset_color_filter),
-            );
-            hook(0x0036_c740, fake_reset_bloom, prev_cell(fake_reset_bloom));
-            hook(
-                0x0037_25b0,
-                fake_vfx_tube_update_color_table,
-                prev_cell(fake_vfx_tube_update_color_table),
-            );
-            hook(
-                0x0038_25f8,
-                fake_on_vblank_start,
-                prev_cell(fake_on_vblank_start),
-            );
+            hook(0x0037_d968, fake_update_view_matrices);
+            hook(0x0037_dee0, fake_project_point);
+            hook(0x0036_91b0, fake_tex_man_set_tex_function);
+            hook(0x0042_47d8, fake_invalid_dcache);
+            hook(0x003e_6448, fake_memset);
+            hook(0x0038_f738, fake_spr_download);
+            hook(0x0036_aba0, fake_reset_depth_fog);
+            hook(0x0039_0458, fake_reset_color_filter);
+            hook(0x0036_c740, fake_reset_bloom);
+            hook(0x0037_25b0, fake_vfx_tube_update_color_table);
+            hook(0x0038_25f8, fake_on_vblank_start);
         });
         c.bus.write32(GATE, MAGIC);
     }

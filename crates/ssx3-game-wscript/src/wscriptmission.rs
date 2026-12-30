@@ -33,6 +33,9 @@
 //! one of the seven arms (the table is fixed read-only data) halts with a message instead of
 //! jumping out.
 
+/// `UIList_First(list)`: the first screen of a `cList`.
+#[cfg(test)]
+const UI_LIST_FIRST: u32 = 0x0039_7840;
 use crate::abi::arg;
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::FpuF32;
@@ -45,43 +48,57 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `UIList_First(list)`: the first screen of a `cList`.
-const UI_LIST_FIRST: u32 = 0x0039_7840;
 /// `sprintf(buf, fmt, ...)`.
 const SPRINTF: u32 = 0x0041_7828;
 /// `StrHash(str)` (`GetHashValue32`).
+#[cfg(test)]
 const STR_HASH: u32 = 0x0031_7670;
 /// `UIScreen_FindObject(screen, hash)`: 0 when the screen has no such object.
+#[cfg(test)]
 const UI_SCREEN_FIND_OBJECT: u32 = 0x0039_d860;
 /// `BELibrary_GetInstance()`.
+#[cfg(test)]
 const BELIBRARY_GET_INSTANCE: u32 = 0x0014_dc80;
 /// `BELibrary_GetInterface(be, kind)`.
+#[cfg(test)]
 const BELIBRARY_GET_INTERFACE: u32 = 0x0014_dd58;
 /// `BEBAGTInt_GetTrickTableEntry(iface, player, slot, int* count)`: the table of 8-byte entries.
+#[cfg(test)]
 const GET_TRICK_TABLE_ENTRY: u32 = 0x0014_ff90;
 /// `BEBAGTInt_GetUberTrickSlotValue(iface, player, slot, which)`.
+#[cfg(test)]
 const GET_UBER_TRICK_SLOT_VALUE: u32 = 0x0014_fea8;
 /// `BEBAGTInt_TestUberTrickBitB(iface, player, slot, index)`: whether the trick is shown.
+#[cfg(test)]
 const TEST_UBER_TRICK_BIT_B: u32 = 0x0015_0048;
 /// `BEBAGTInt_TestUberTrickBitA(iface, player, slot, index)`: whether the trick is owned.
+#[cfg(test)]
 const TEST_UBER_TRICK_BIT_A: u32 = 0x0014_ffb8;
 /// `Trick_GetGrabName(id)`: the display string of a trick name id.
 const TRICK_GET_GRAB_NAME: u32 = 0x0011_6938;
 /// `UIText_SetString(text, str)`.
+#[cfg(test)]
 const UI_TEXT_SET_STRING: u32 = 0x003a_0c50;
 /// `UITextureSet_Find(set, hash)`: a colour.
+#[cfg(test)]
 const UI_TEXTURE_SET_FIND: u32 = 0x0039_8380;
 /// `cFEStateUberTrick_SetButtonIcon(object, colour, float a)`.
+#[cfg(test)]
 const SET_BUTTON_ICON: u32 = 0x0018_3d08;
 /// `UIText_GetTextSize(object, float3* out)`.
+#[cfg(test)]
 const UI_TEXT_GET_TEXT_SIZE: u32 = 0x003a_1030;
 /// `UIObject_GetWorldPosition(object, float3* out)`.
+#[cfg(test)]
 const UI_OBJECT_GET_WORLD_POSITION: u32 = 0x003a_0290;
 /// `FE_FormatMoney(amount)`: the dollar string.
+#[cfg(test)]
 const FE_FORMAT_MONEY: u32 = 0x0019_8af0;
 /// `BENewPlayerInt_GetCharacterBySlot(iface, player)`.
+#[cfg(test)]
 const GET_CHARACTER_BY_SLOT: u32 = 0x0014_7488;
 /// `BEEconInt_GetMoney(iface, player, character)`.
+#[cfg(test)]
 const GET_MONEY: u32 = 0x0015_0928;
 
 // --- Guest data. -------------------------------------------------------------------------------
@@ -238,24 +255,24 @@ fn player(c: &mut Cpu, this: u32) -> u32 {
 
 /// `BELibrary_GetInterface(BELibrary_GetInstance(), kind)`.
 fn interface(c: &mut Cpu, kind: u32) -> R<u32> {
-    let be = gcall(c, BELIBRARY_GET_INSTANCE, [0u32; 0])?;
-    gcall(c, BELIBRARY_GET_INTERFACE, [be, kind])
+    let _be = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+    ssx3_game_be::library::call_be_library_get_interface(c, kind)
 }
 
 /// The object of the screen named `name` (a string address).
 fn find_object(c: &mut Cpu, screen: u32, name: u32) -> R<u32> {
-    let hash = gcall(c, STR_HASH, [name])?;
-    gcall(c, UI_SCREEN_FIND_OBJECT, [screen, hash])
+    let hash = ssx3_game_fe::ui_boundaries::call_str_hash_a(c, name)?;
+    ssx3_game_fe::widget_support::call_ui_screen_find_object_a(c, screen, hash)
 }
 
 /// The colour named `name` in the manager's texture set.
 fn find_colour(c: &mut Cpu, this: u32, name: u32) -> R<u32> {
     let manager = rd32(c, this.wrapping_add(THIS_MANAGER));
-    let hash = gcall(c, STR_HASH, [name])?;
-    gcall(
+    let hash = ssx3_game_fe::ui_boundaries::call_str_hash_a(c, name)?;
+    ssx3_game_fe::music_list_support::call_texture_adapter(
         c,
-        UI_TEXTURE_SET_FIND,
-        [manager.wrapping_add(MANAGER_TEXTURES), hash],
+        manager.wrapping_add(MANAGER_TEXTURES),
+        hash,
     )
 }
 
@@ -274,8 +291,7 @@ fn rider_slot(c: &mut Cpu, menu: u32, default: u32) -> u32 {
 fn set_tab(c: &mut Cpu, tab: u32, colour: u32, gp_off: u32) -> R<()> {
     let gp = c.g[GP][0] as u32;
     let button = rd32(c, gp.wrapping_sub(gp_off));
-    c.f[12] = button;
-    gcall(c, SET_BUTTON_ICON, [tab, colour])?;
+    ssx3_game_fe::festatesmisc_4::call_uber_trick_set_button_icon_a(c, tab, colour, button)?;
     wr32(c, tab.wrapping_add(OBJ_COLOUR), colour);
     wr32(c, tab.wrapping_add(OBJ_HIGHLIGHT), NO_HIGHLIGHT);
     Ok(())
@@ -293,7 +309,8 @@ pub fn cfe_state_uber_trick_refresh_trick_list(c: &mut Cpu, this: u32) -> R<()> 
 }
 
 fn refresh_trick_list(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
-    let screen = gcall(c, UI_LIST_FIRST, [this.wrapping_add(THIS_LIST)])?;
+    let screen =
+        ssx3_game_fe::widget_support::call_ui_list_first_a(c, this.wrapping_add(THIS_LIST))?;
     let mut labels = [0u32; SHOWN as usize];
     let mut marks = [0u32; SHOWN as usize];
     let name = sp.wrapping_add(F_NAME);
@@ -321,15 +338,16 @@ fn refresh_trick_list(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
     let main_menu = rd32(c, this.wrapping_add(THIS_MAIN_MENU));
     let slot = rider_slot(c, main_menu, 1);
     let in_table = slot < 10;
-    let iface = interface(c, 6)?;
-    let who = player(c, this);
-    let table = gcall(
+    let _iface = interface(c, 6)?;
+    let _who = player(c, this);
+    let table = ssx3_game_be::beintbagt::call_be_bagt_int_get_trick_table_entry(
         c,
-        GET_TRICK_TABLE_ENTRY,
-        [iface, who, slot, sp.wrapping_add(F_COUNT)],
+        slot,
+        sp.wrapping_add(F_COUNT),
     )?;
     let who = player(c, this);
-    let current = gcall(c, GET_UBER_TRICK_SLOT_VALUE, [iface, who, slot, 1])?;
+    let current =
+        ssx3_game_be::beintbagt::call_bebagt_int_get_uber_trick_slot_value(c, who, slot, 1)?;
     // Read once: no later callee gets the count's address.
     let count = rd32(c, sp.wrapping_add(F_COUNT)) as i32;
     let mut shown = 0usize;
@@ -338,13 +356,15 @@ fn refresh_trick_list(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
     if count > 0 {
         loop {
             let who = player(c, this);
-            let is_shown = gcall(c, TEST_UBER_TRICK_BIT_B, [iface, who, slot, j as u32])?;
+            let is_shown = ssx3_game_be::beintbagt::call_bebagt_int_test_uber_trick_bit_b(
+                c, who, slot, j as u32,
+            )?;
             if is_shown != 0 {
                 let label = labels.get(shown).copied().unwrap_or(0);
                 if label != 0 {
                     let id = c.lhu(entry) as u32;
                     let text = gcall(c, TRICK_GET_GRAB_NAME, [id])?;
-                    gcall(c, UI_TEXT_SET_STRING, [label, text])?;
+                    ssx3_game_fe::text_support::call_set_string_a(c, label, text)?;
                     gvcall(c, label, OBJ_VTABLE, SLOT_FLAG_B, &[1])?;
                     gvcall(c, label, OBJ_VTABLE, SLOT_FLAG_A, &[0])?;
                     wr32(c, label.wrapping_add(OBJ_INDEX), j as u32);
@@ -353,7 +373,9 @@ fn refresh_trick_list(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
                 if mark != 0 {
                     gvcall(c, mark, OBJ_VTABLE, SLOT_FLAG_B, &[1])?;
                     let who = player(c, this);
-                    let owned = gcall(c, TEST_UBER_TRICK_BIT_A, [iface, who, slot, j as u32])?;
+                    let owned = ssx3_game_be::beintbagt::call_bebagt_int_test_uber_trick_bit_a(
+                        c, who, slot, j as u32,
+                    )?;
                     let colour = if owned != 0 {
                         rd32(c, this.wrapping_add(THIS_COLOUR_OWNED))
                     } else if current != j as u32 {
@@ -421,14 +443,14 @@ fn refresh_trick_list(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
     let w1 = find_object(c, screen, WIDGET_NAMES[1])?;
     let w2 = find_object(c, screen, WIDGET_NAMES[2])?;
     // The callees fill their vectors; only the `x` of each is used, read once after the call.
-    gcall(c, UI_TEXT_GET_TEXT_SIZE, [w0, sp + F_SIZE0])?;
+    ssx3_game_fe::text_support::call_get_text_size_a(c, w0, sp + F_SIZE0)?;
     let size0 = rdf(c, sp + F_SIZE0) + TEN;
-    gcall(c, UI_TEXT_GET_TEXT_SIZE, [w1, sp + F_SIZE1])?;
-    gcall(c, UI_TEXT_GET_TEXT_SIZE, [w2, sp + F_SIZE2])?;
+    ssx3_game_fe::text_support::call_get_text_size_a(c, w1, sp + F_SIZE1)?;
+    ssx3_game_fe::text_support::call_get_text_size_a(c, w2, sp + F_SIZE2)?;
     let size2 = rdf(c, sp + F_SIZE2) + TEN;
-    gcall(c, UI_OBJECT_GET_WORLD_POSITION, [w0, sp + F_POS_W0])?;
+    ssx3_game_ui::uithing::call_ui_object_get_world_position(c, w0, sp + F_POS_W0)?;
     let pos_w0_x = rdf(c, sp + F_POS_W0);
-    gcall(c, UI_OBJECT_GET_WORLD_POSITION, [w2, sp + F_POS_W2])?;
+    ssx3_game_ui::uithing::call_ui_object_get_world_position(c, w2, sp + F_POS_W2)?;
     let pos_w2_x = rdf(c, sp + F_POS_W2);
     let mut pos_t0 = get12(c, t0.wrapping_add(OBJ_POSITION));
     let mut pos_t1 = get12(c, t1.wrapping_add(OBJ_POSITION));
@@ -486,28 +508,29 @@ fn update_cost(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
     let rider_a = rd32(c, main_menu.wrapping_add(MENU_RIDER));
     let trick = rd_i8(c, rider_b.wrapping_add(RIDER_SLOT));
     let category = rd_i8(c, rider_a.wrapping_add(RIDER_SLOT));
-    let iface = interface(c, 6)?;
-    let who = player(c, this);
-    let table = gcall(c, GET_TRICK_TABLE_ENTRY, [iface, who, category, sp])?;
-    let screen = gcall(c, UI_LIST_FIRST, [this.wrapping_add(THIS_LIST)])?;
+    let _iface = interface(c, 6)?;
+    let _who = player(c, this);
+    let table = ssx3_game_be::beintbagt::call_be_bagt_int_get_trick_table_entry(c, category, sp)?;
+    let screen =
+        ssx3_game_fe::widget_support::call_ui_list_first_a(c, this.wrapping_add(THIS_LIST))?;
     let cost = find_object(c, screen, COST_NAME)?;
     if cost != 0 {
         let entry = table.wrapping_add(trick << 3);
         let id = c.lhu(entry.wrapping_add(TRICK_ENTRY_ID)) as u32;
-        let text = gcall(c, FE_FORMAT_MONEY, [id])?;
-        gcall(c, UI_TEXT_SET_STRING, [cost, text])?;
+        let text = ssx3_game_fe::messagecenter::call_format_adapter(c, id)?;
+        ssx3_game_fe::text_support::call_set_string_a(c, cost, text)?;
     }
     let money_text = find_object(c, screen, MONEY_NAME)?;
     if money_text != 0 {
-        let iface = interface(c, 1)?;
+        let _iface = interface(c, 1)?;
         let who = player(c, this);
-        let character = gcall(c, GET_CHARACTER_BY_SLOT, [iface, who])?;
+        let character = ssx3_game_fe::profile_support::call_get_character_adapter(c, who)?;
         let character = character as u8 as i8 as i32 as u32;
-        let iface = interface(c, 0xb)?;
+        let _iface = interface(c, 0xb)?;
         let who = player(c, this);
-        let money = gcall(c, GET_MONEY, [iface, who, character])?;
-        let text = gcall(c, FE_FORMAT_MONEY, [money])?;
-        gcall(c, UI_TEXT_SET_STRING, [money_text, text])?;
+        let money = ssx3_game_be::beintecon::call_be_econ_int_get_money(c, who, character)?;
+        let text = ssx3_game_fe::messagecenter::call_format_adapter(c, money)?;
+        ssx3_game_fe::text_support::call_set_string_a(c, money_text, text)?;
     }
     Ok(())
 }
@@ -542,7 +565,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, SP, fill};
     use ssx3_ee_rt::cpu::sx;
-    use std::sync::atomic::AtomicUsize;
 
     /// The game's own table of the ten slots' arms.
     const GAME_ARMS: [u32; 10] = [
@@ -681,10 +703,9 @@ mod tests {
     macro_rules! gate_fakes {
         ($(($fake:ident, $prev:ident, $addr:expr, $slot:path, $generated:path)),* $(,)?) => {
             $(
-                static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$prev);
+                        return fall_back(c);
                     }
                     fake_answer(c, $addr);
                 }
@@ -692,7 +713,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and gate them on for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, &$prev); )*
+                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $fake); )*
                 c.bus.write32(GATE, MAGIC);
             }
         };

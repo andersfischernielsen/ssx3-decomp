@@ -59,20 +59,6 @@ type R<T> = Result<T, Unwound>;
 
 /// `AnimTable_GetEntry(id)`.
 const ANIM_TABLE_GET_ENTRY: u32 = 0x0031_15c8;
-/// `AnimSequence_AdvanceTrack(seq, track, step)`: non-zero when the track ended.
-const ADVANCE_TRACK: u32 = 0x0031_35b0;
-/// `AnimSequence_UpdateWeightFade(seq, step)`: non-zero when faded out.
-const UPDATE_WEIGHT_FADE: u32 = 0x0031_3800;
-/// `AnimSeqList_Remove(list, seq)`.
-const LIST_REMOVE: u32 = 0x0031_45f8;
-/// `AnimSequence_SetTrackAnim(seq, track, anim)`.
-const SET_TRACK_ANIM: u32 = 0x0031_3c50;
-/// `AnimSequence_SetTrackTime(seq, track, time)`.
-const SET_TRACK_TIME: u32 = 0x0031_3cf0;
-/// `AnimSequence_SetTrackWeight(seq, track, weight)`.
-const SET_TRACK_WEIGHT: u32 = 0x0031_3d28;
-/// `AnimSequence_SetTrackLoop(seq, track, loop)`.
-const SET_TRACK_LOOP: u32 = 0x0031_3d40;
 /// `AIAnimEventMap_PickAnim(map, event, flags)`.
 const PICK_ANIM: u32 = 0x0031_1710;
 /// `RiderAnim_BlendSeq2`, `RiderAnim_BlendSeq4`, `RiderAnim_ScrubSeq`,
@@ -81,8 +67,6 @@ const BLEND_SEQ2: u32 = 0x0010_3cc8;
 const BLEND_SEQ4: u32 = 0x0010_3e28;
 const SCRUB_SEQ: u32 = 0x0010_3be0;
 const PLAY_SEQ_THEN_LOOP: u32 = 0x0010_3ff8;
-const FIRE_SOUND_EVENTS: u32 = 0x0010_3aa0;
-const PLAY_EVENT_SOUND: u32 = 0x0010_4cc8;
 /// `Flags64_Clear(flags, bit)`, `Flags64_Test(flags, bit)`, `Flags64_TestSecond(flags, bit)`.
 const FLAGS64_CLEAR: u32 = 0x0014_4670;
 const FLAGS64_TEST: u32 = 0x0014_46a0;
@@ -482,18 +466,20 @@ pub fn v04(c: &mut Cpu, this: u32, event: u32, a3_stale: u32) -> R<u32> {
 /// entry of the step): advance track 0 by `dt * (1/60)`; when it ended, or else when the weight
 /// fade finished, remove the sequence from `list`. Returns whether it was removed. The stale
 /// registers the callees see are `a1 = 0` and `a2 = seq` (the body never touches `a2`).
-fn one_shot(c: &mut Cpu, list: u32, seq: u32, dt: FpuF32, a3_stale: u32, tick_off: u32) -> R<u32> {
+fn one_shot(c: &mut Cpu, list: u32, seq: u32, dt: FpuF32, _a3_stale: u32, tick_off: u32) -> R<u32> {
     let k = tick(c, tick_off);
     let step = dt * k;
-    set_f12(c, step);
-    let ended = gcall(c, ADVANCE_TRACK, [seq, 0, seq, a3_stale])?;
+    let f12 = step;
+    set_f12(c, f12);
+    let ended = crate::rideranimbase::call_anim_sequence_advance_track(c, seq, 0, f12.0)?;
     let mut faded = 1;
     if ended == 0 {
-        set_f12(c, step);
-        faded = gcall(c, UPDATE_WEIGHT_FADE, [seq, 0, seq, a3_stale])?;
+        let f12 = step;
+        set_f12(c, f12);
+        faded = crate::track_blend::call_update_weight_fade(c, seq, f12.0)?;
     }
     if faded != 0 {
-        gcall(c, LIST_REMOVE, [list, seq, seq, a3_stale])?;
+        crate::skeleton::call_remove(c, list, seq)?;
         Ok(1)
     } else {
         Ok(0)
@@ -526,7 +512,7 @@ pub fn update_seq_type07(
     list: u32,
     seq: u32,
     dt: FpuF32,
-    a3_stale: u32,
+    _a3_stale: u32,
 ) -> R<u32> {
     let rider = rider_of(c, this);
     let (a, b) = read_rider(c, rider, |r| (r.slewed[16].cur, r.slewed[15].cur));
@@ -536,13 +522,15 @@ pub fn update_seq_type07(
     set_fcc(c, a_lt_b);
     let m = if a_lt_b { b } else { a };
     let scale = seq_length0(c, seq);
-    set_f12(c, m * scale);
-    gcall(c, SET_TRACK_TIME, [seq, 0, seq, a3_stale])?;
+    let f12 = m * scale;
+    set_f12(c, f12);
+    crate::anim_play::call_anim_sequence_set_track_time(c, seq, 0, f12.0)?;
     let k = tick(c, TICK_TYPE07);
-    set_f12(c, dt * k);
-    let faded = gcall(c, UPDATE_WEIGHT_FADE, [seq, 0, seq, a3_stale])?;
+    let f12 = dt * k;
+    set_f12(c, f12);
+    let faded = crate::track_blend::call_update_weight_fade(c, seq, f12.0)?;
     if faded != 0 {
-        gcall(c, LIST_REMOVE, [list, seq, seq, a3_stale])?;
+        crate::skeleton::call_remove(c, list, seq)?;
         Ok(1)
     } else {
         Ok(0)
@@ -555,7 +543,7 @@ pub fn update_seq_type07(
 /// length0 * speed1`), the weight fade advances by `step` and, when it finished, the sequence
 /// leaves the list. `a1`/`a2` are what the previous call left (`1`, `1`). Returns whether it was
 /// removed.
-fn blend_tail(c: &mut Cpu, list: u32, seq: u32, step: FpuF32, a3: u32) -> R<u32> {
+fn blend_tail(c: &mut Cpu, list: u32, seq: u32, step: FpuF32, _a3: u32) -> R<u32> {
     let (time0, length0, speed1) = read_sequence(c, seq, |s| {
         (
             FpuF32::from_f32(s.sub_anims[0].time),
@@ -563,12 +551,14 @@ fn blend_tail(c: &mut Cpu, list: u32, seq: u32, step: FpuF32, a3: u32) -> R<u32>
             FpuF32::from_f32(s.sub_anims[1].total_time),
         )
     });
-    set_f12(c, time0.div(length0) * speed1);
-    gcall(c, SET_TRACK_TIME, [seq, 1, 1, a3])?;
-    set_f12(c, step);
-    let faded = gcall(c, UPDATE_WEIGHT_FADE, [seq, 1, 1, a3])?;
+    let f12 = time0.div(length0) * speed1;
+    set_f12(c, f12);
+    crate::anim_play::call_anim_sequence_set_track_time(c, seq, 1, f12.0)?;
+    let f12 = step;
+    set_f12(c, f12);
+    let faded = crate::track_blend::call_update_weight_fade(c, seq, f12.0)?;
     if faded != 0 {
-        gcall(c, LIST_REMOVE, [list, seq, 1, a3])?;
+        crate::skeleton::call_remove(c, list, seq)?;
         Ok(1)
     } else {
         Ok(0)
@@ -597,7 +587,7 @@ pub fn blend_seq2(
     let mid_id = bank_id(c, bank, key_mid);
     // The old body turns `t0` into the address of the key's slot in the bank.
     set_t(c, &[(key_mid << 2).wrapping_add(bank)]);
-    gcall(c, SET_TRACK_ANIM, [seq, 0, mid_id, a3])?;
+    crate::track_blend::call_set_track_anim(c, seq, 0, mid_id)?;
 
     // Track 1: key_pos for v > 0, else key_neg with v negated.
     let positive = c_lt_s(c, FpuF32::ZERO, v);
@@ -609,22 +599,26 @@ pub fn blend_seq2(
         (key_neg, -v)
     };
     let id = bank_id(c, bank, key);
-    gcall(c, SET_TRACK_ANIM, [seq, 1, id, a3])?;
+    crate::track_blend::call_set_track_anim(c, seq, 1, id)?;
 
     // Weights 1 - w and w, track 0 loops.
     set_f12(c, FpuF32::ONE - w);
-    gcall(c, SET_TRACK_WEIGHT, [seq, 0, id, a3])?;
+    crate::animsequencer::call_set_track_weight(c, seq, 0, c.f[12])?;
     set_f12(c, w);
-    gcall(c, SET_TRACK_WEIGHT, [seq, 1, id, a3])?;
-    gcall(c, SET_TRACK_LOOP, [seq, 0, 1, a3])?;
+    crate::animsequencer::call_set_track_weight(c, seq, 1, c.f[12])?;
+    crate::animsequencer::call_set_track_loop(c, seq, 0, 1)?;
 
     // Advance track 0 by dt seconds.
     let k = tick(c, TICK_BLEND2);
     let step = dt * k;
-    set_f12(c, step);
-    gcall(c, ADVANCE_TRACK, [seq, 0, 1, a3])?;
+    let f12 = step;
+    set_f12(c, f12);
+    crate::rideranimbase::call_anim_sequence_advance_track(c, seq, 0, f12.0)?;
     blend_tail(c, list, seq, step, a3)
 }
+
+/// The five keys of [`blend_seq4`], from `v = -1` to `v = 1`.
+pub type BlendKeys = [u32; 5];
 
 /// `int RiderAnim_BlendSeq4(RiderAnim *self, SeqList *list, AnimSequence *seq, int k0, int k1,
 /// int k2, int k3, int k4, float dt, float v)` (0x103e28): a five-key blend along `v` in
@@ -639,7 +633,7 @@ pub fn blend_seq4(
     c: &mut Cpu,
     list: u32,
     seq: u32,
-    keys: [u32; 5],
+    keys: BlendKeys,
     dt: FpuF32,
     v: FpuF32,
 ) -> R<u32> {
@@ -687,28 +681,30 @@ pub fn blend_seq4(
             )
         });
         let phase = time0.div(length0);
-        gcall(c, SET_TRACK_ANIM, [seq, 0, from_id, a3])?;
+        crate::track_blend::call_set_track_anim(c, seq, 0, from_id)?;
         let time = seq_length0(c, seq) * phase;
-        set_f12(c, time);
-        gcall(c, SET_TRACK_TIME, [seq, 0, from_id, a3])?;
+        let f12 = time;
+        set_f12(c, f12);
+        crate::anim_play::call_anim_sequence_set_track_time(c, seq, 0, f12.0)?;
         let g = gp(c);
         bank = rd32(c, g + GP_ANIM_BANK);
     }
 
     // Track 1 plays `to` with the complementary weight.
     let to_id = bank_id(c, bank, to);
-    gcall(c, SET_TRACK_ANIM, [seq, 1, to_id, a3])?;
+    crate::track_blend::call_set_track_anim(c, seq, 1, to_id)?;
     set_f12(c, w);
-    gcall(c, SET_TRACK_WEIGHT, [seq, 0, to_id, a3])?;
+    crate::animsequencer::call_set_track_weight(c, seq, 0, c.f[12])?;
     set_f12(c, FpuF32::ONE - w);
-    gcall(c, SET_TRACK_WEIGHT, [seq, 1, to_id, a3])?;
-    gcall(c, SET_TRACK_LOOP, [seq, 0, 1, a3])?;
+    crate::animsequencer::call_set_track_weight(c, seq, 1, c.f[12])?;
+    crate::animsequencer::call_set_track_loop(c, seq, 0, 1)?;
 
     // Advance by dt seconds.
     let k = tick(c, TICK_BLEND4);
     let step = dt * k;
-    set_f12(c, step);
-    gcall(c, ADVANCE_TRACK, [seq, 0, 1, a3])?;
+    let f12 = step;
+    set_f12(c, f12);
+    crate::rideranimbase::call_anim_sequence_advance_track(c, seq, 0, f12.0)?;
     blend_tail(c, list, seq, step, a3)
 }
 
@@ -751,7 +747,7 @@ pub fn update_sequence(
             }
         }
         if fire {
-            v0 = gcall(c, FIRE_SOUND_EVENTS, [anim, seq, seq, a3_stale])?;
+            v0 = call_fire_sound_events(c, anim, seq, a3_stale)?;
         }
     }
     Ok(v0)
@@ -832,7 +828,7 @@ pub fn fire_sound_events(c: &mut Cpu, this: u32, anim: u32, a3_stale: u32) -> R<
                 c.lend_at(&[flags], |c| {
                     gcall(c, FLAGS64_CLEAR, [flags, index, a2, a3_stale])
                 })?;
-                gcall(c, PLAY_EVENT_SOUND, [this, code & 0x7fff, a2, a3_stale])?;
+                call_play_event_sound(c, this, code & 0x7fff, a3_stale)?;
             }
         }
         index = index.wrapping_add(1);
@@ -846,14 +842,6 @@ pub fn fire_sound_events(c: &mut Cpu, this: u32, anim: u32, a3_stale: u32) -> R<
 // --- The second list: the rest of the per-type updates, the sequence-end handlers, the state
 // --- streaming and the sound event. ---------------------------------------------------------
 
-/// `AnimController_ReplaceSequence(anim, list, seq, anim_id)`.
-const REPLACE_SEQUENCE: u32 = 0x0031_2b18;
-/// `RiderAnim_ClearFlagsAndPlayAnim(anim, list, seq, anim_id)`.
-const CLEAR_FLAGS_AND_PLAY_ANIM: u32 = 0x0031_2bd0;
-/// `AnimSeqList_Save(list, stream)`, `AnimSeqList_Clear(list)`, `AnimSeqList_Load(list, stream)`.
-const LIST_SAVE: u32 = 0x0031_47f0;
-const LIST_CLEAR: u32 = 0x0031_4668;
-const LIST_LOAD: u32 = 0x0031_4880;
 /// `SSXAudioSystem_OnAnimSoundEvent(audio, owner, event)`.
 const ON_ANIM_SOUND_EVENT: u32 = 0x0028_9b18;
 
@@ -902,11 +890,20 @@ const SEQ_ENDED: u32 = 0x1b6;
 /// The tail the per-type updates share: the weight fade advances by `step` and, when it
 /// finished, the sequence leaves `list`. `a1`, `a2`, `a3` are what the body's last call left in
 /// those registers (the callees see them). Returns whether it was removed.
-fn fade_tail(c: &mut Cpu, list: u32, seq: u32, step: FpuF32, a1: u32, a2: u32, a3: u32) -> R<u32> {
-    set_f12(c, step);
-    let faded = gcall(c, UPDATE_WEIGHT_FADE, [seq, a1, a2, a3])?;
+fn fade_tail(
+    c: &mut Cpu,
+    list: u32,
+    seq: u32,
+    step: FpuF32,
+    _a1: u32,
+    _a2: u32,
+    _a3: u32,
+) -> R<u32> {
+    let f12 = step;
+    set_f12(c, f12);
+    let faded = crate::track_blend::call_update_weight_fade(c, seq, f12.0)?;
     if faded != 0 {
-        gcall(c, LIST_REMOVE, [list, seq, a2, a3])?;
+        crate::skeleton::call_remove(c, list, seq)?;
         Ok(1)
     } else {
         Ok(0)
@@ -937,10 +934,11 @@ pub fn play_seq_then_loop(
 
     let a2 = if playing == intro_id {
         // Play the intro once.
-        gcall(c, SET_TRACK_LOOP, [seq, 0, 0, a3])?;
+        crate::animsequencer::call_set_track_loop(c, seq, 0, 0)?;
         let k = tick(c, TICK_PSTL_INTRO);
-        set_f12(c, dt * k);
-        gcall(c, ADVANCE_TRACK, [seq, 0, 0, a3])?;
+        let f12 = dt * k;
+        set_f12(c, f12);
+        crate::rideranimbase::call_anim_sequence_advance_track(c, seq, 0, f12.0)?;
         let (time, length) = read_sequence(c, seq, |s| {
             (
                 FpuF32::from_f32(s.sub_anims[0].time),
@@ -954,18 +952,20 @@ pub fn play_seq_then_loop(
         if ended {
             // Switch to the looping animation from the start.
             let id = bank_id(c, bank, loop_key);
-            gcall(c, SET_TRACK_ANIM, [seq, 0, id, a3])?;
-            gcall(c, SET_TRACK_LOOP, [seq, 0, 1, a3])?;
-            set_f12(c, FpuF32::ZERO);
-            gcall(c, SET_TRACK_TIME, [seq, 0, 1, a3])?;
+            crate::track_blend::call_set_track_anim(c, seq, 0, id)?;
+            crate::animsequencer::call_set_track_loop(c, seq, 0, 1)?;
+            let f12 = FpuF32::ZERO;
+            set_f12(c, f12);
+            crate::anim_play::call_anim_sequence_set_track_time(c, seq, 0, f12.0)?;
             1
         } else {
             0
         }
     } else {
         let k = tick(c, TICK_PSTL_PLAIN);
-        set_f12(c, dt * k);
-        gcall(c, ADVANCE_TRACK, [seq, 0, seq, a3])?;
+        let f12 = dt * k;
+        set_f12(c, f12);
+        crate::rideranimbase::call_anim_sequence_advance_track(c, seq, 0, f12.0)?;
         seq
     };
     let k = tick(c, TICK_PSTL_FADE);
@@ -989,11 +989,7 @@ pub fn save_state(c: &mut Cpu, this: u32, stream: u32, a3_stale: u32) -> R<u32> 
     })?;
     for i in 0..RA_SEQ_LIST_COUNT {
         let lists = read_anim(c, this, |a| a.sequencer);
-        gcall(
-            c,
-            LIST_SAVE,
-            [lists.wrapping_add(i << 3), stream, RA_STATE_BYTES, a3_stale],
-        )?;
+        crate::animsequencer::call_list_save(c, lists.wrapping_add(i << 3), stream)?;
     }
     Ok(0)
 }
@@ -1016,18 +1012,10 @@ pub fn load_state(c: &mut Cpu, this: u32, stream: u32, a3_stale: u32) -> R<u32> 
     })?;
     for i in 0..RA_SEQ_LIST_COUNT {
         let lists = read_anim(c, this, |a| a.sequencer);
-        let a1 = if i == 0 { this } else { stream };
-        gcall(
-            c,
-            LIST_CLEAR,
-            [lists.wrapping_add(i << 3), a1, RA_STATE_BYTES, a3_stale],
-        )?;
+        let _a1 = if i == 0 { this } else { stream };
+        crate::animsequencer::call_list_clear(c, lists.wrapping_add(i << 3))?;
         let lists = read_anim(c, this, |a| a.sequencer);
-        gcall(
-            c,
-            LIST_LOAD,
-            [lists.wrapping_add(i << 3), stream, RA_STATE_BYTES, a3_stale],
-        )?;
+        crate::animsequencer::call_list_load(c, lists.wrapping_add(i << 3), stream)?;
     }
     Ok(0)
 }
@@ -1053,19 +1041,19 @@ pub fn play_event_sound(c: &mut Cpu, this: u32, event: u32, a3_stale: u32) -> R<
 
 /// `RiderAnim_SeqEndType00` (0x104ca0): `AnimSeqList_Remove(list, seq)` (`a2` and `a3` stay
 /// what the caller passed); returns `0x1b6`, "sequence ended".
-pub fn seq_end_type00(c: &mut Cpu, _anim: u32, list: u32, seq: u32, a3: u32) -> R<u32> {
-    gcall(c, LIST_REMOVE, [list, seq, seq, a3])?;
+pub fn seq_end_type00(c: &mut Cpu, _anim: u32, list: u32, seq: u32, _a3: u32) -> R<u32> {
+    crate::skeleton::call_remove(c, list, seq)?;
     Ok(SEQ_ENDED)
 }
 
 /// `AnimController_ReplaceSequence(anim, list, seq, id)`, as the one-line end handlers do.
 fn replace_with(c: &mut Cpu, anim: u32, list: u32, seq: u32, id: u32) -> R<u32> {
-    gcall(c, REPLACE_SEQUENCE, [anim, list, seq, id])
+    crate::rideranimbase::call_anim_controller_replace_sequence(c, anim, list, seq, id)
 }
 
 /// `RiderAnim_ClearFlagsAndPlayAnim(anim, list, seq, id)`, as the end handlers do.
-fn clear_and_play(c: &mut Cpu, anim: u32, list: u32, seq: u32, id: u32) -> R<u32> {
-    gcall(c, CLEAR_FLAGS_AND_PLAY_ANIM, [anim, list, seq, id])
+fn clear_and_play(c: &mut Cpu, anim: u32, _list: u32, seq: u32, id: u32) -> R<u32> {
+    crate::rideranimbase::call_rider_anim_clear_flags_and_play_anim(c, anim, seq, id)
 }
 
 /// `RiderAnim_SeqEndType01` (0x104a40): replace the ended sequence with animation 0x11f.
@@ -1170,10 +1158,11 @@ pub fn scrub_seq(
         (key_pos, v)
     };
     let id = bank_id(c, bank, key);
-    gcall(c, SET_TRACK_ANIM, [seq, 0, id, key_pos])?;
+    crate::track_blend::call_set_track_anim(c, seq, 0, id)?;
     let speed = seq_length0(c, seq);
-    set_f12(c, pos * speed);
-    gcall(c, SET_TRACK_TIME, [seq, 0, id, key_pos])?;
+    let f12 = pos * speed;
+    set_f12(c, f12);
+    crate::anim_play::call_anim_sequence_set_track_time(c, seq, 0, f12.0)?;
     let k = tick(c, TICK_SCRUB);
     fade_tail(c, list, seq, dt * k, 0, id, key_pos)
 }
@@ -1200,8 +1189,8 @@ pub fn update_seq_type0b(
     let g = gp(c);
     let bank = rd32(c, g + GP_ANIM_BANK);
     let id = bank_id(c, bank, key);
-    gcall(c, SET_TRACK_ANIM, [seq, 1, id, a3])?;
-    gcall(c, SET_TRACK_LOOP, [seq, 1, 1, a3])?;
+    crate::track_blend::call_set_track_anim(c, seq, 1, id)?;
+    crate::animsequencer::call_set_track_loop(c, seq, 1, 1)?;
 
     // m = max(|a|, |b|), clamped to [0, 1].
     let actor = rider_of(c, this);
@@ -1220,18 +1209,20 @@ pub fn update_seq_type0b(
     // Track 0 gets 1 - w, track 1 gets w.
     let w = m * FpuF32(0x3f40_0000) + FpuF32(0x3e80_0000);
     set_f12(c, FpuF32::ONE - w);
-    gcall(c, SET_TRACK_WEIGHT, [seq, 0, 1, a3])?;
+    crate::animsequencer::call_set_track_weight(c, seq, 0, c.f[12])?;
     set_f12(c, w);
-    gcall(c, SET_TRACK_WEIGHT, [seq, 1, 1, a3])?;
+    crate::animsequencer::call_set_track_weight(c, seq, 1, c.f[12])?;
 
     // Track 0 is positioned by m, track 1 advances by dt.
     let speed = seq_length0(c, seq);
-    set_f12(c, m * speed);
-    gcall(c, SET_TRACK_TIME, [seq, 0, 1, a3])?;
+    let f12 = m * speed;
+    set_f12(c, f12);
+    crate::anim_play::call_anim_sequence_set_track_time(c, seq, 0, f12.0)?;
     let k = tick(c, TICK_TYPE0B);
     let step = dt * k;
-    set_f12(c, step);
-    gcall(c, ADVANCE_TRACK, [seq, 1, 1, a3])?;
+    let f12 = step;
+    set_f12(c, f12);
+    crate::rideranimbase::call_anim_sequence_advance_track(c, seq, 1, f12.0)?;
     fade_tail(c, list, seq, step, 1, 1, a3)
 }
 
@@ -1252,8 +1243,9 @@ pub fn update_seq_type08(
     let scale = FpuF32::from_f32(read_gate_control(c, data + GATE_CONTROL, |g| {
         g.gate_anticipate
     }));
-    set_f12(c, speed * scale);
-    gcall(c, SET_TRACK_TIME, [seq, 0, seq, a3])?;
+    let f12 = speed * scale;
+    set_f12(c, f12);
+    crate::anim_play::call_anim_sequence_set_track_time(c, seq, 0, f12.0)?;
     let k = tick(c, TICK_TYPE08);
     fade_tail(c, list, seq, dt * k, 0, seq, a3)
 }
@@ -1286,8 +1278,9 @@ pub fn update_seq_type0e(
         value
     };
     let speed = seq_length0(c, seq);
-    set_f12(c, t * speed);
-    gcall(c, SET_TRACK_TIME, [seq, 0, seq, a3])?;
+    let f12 = t * speed;
+    set_f12(c, f12);
+    crate::anim_play::call_anim_sequence_set_track_time(c, seq, 0, f12.0)?;
     let k = tick(c, TICK_TYPE0E);
     fade_tail(c, list, seq, dt * k, 0, seq, a3)
 }
@@ -1320,8 +1313,9 @@ pub fn update_seq_type0d(
         FpuF32::ZERO
     };
     let speed = seq_length0(c, seq);
-    set_f12(c, t * speed);
-    gcall(c, SET_TRACK_TIME, [seq, 0, seq, a3])?;
+    let f12 = t * speed;
+    set_f12(c, f12);
+    crate::anim_play::call_anim_sequence_set_track_time(c, seq, 0, f12.0)?;
     let k = tick(c, TICK_TYPE0D);
     fade_tail(c, list, seq, dt * k, 0, seq, a3)
 }
@@ -1522,6 +1516,108 @@ a_type_dt!(a_update_seq_type0e, update_seq_type0e);
 a_type_dt!(a_update_seq_type0d, update_seq_type0d);
 
 /// The replacements of this unit: (address, adapter, name).
+/// RiderAnim_SetRider called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_set_rider(c: &mut Cpu, x0: u32, x1: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00104d38;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_set_rider)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let (this, rider) = (x0, x1);
+        let r = set_rider(c, this, rider);
+        set_ret(c, r);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// RiderAnim_FireSoundEvents called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_fire_sound_events(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00103aa0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_fire_sound_events)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, 0, x3]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, x3 as u64, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let (this, anim, a3) = (x0, x1, x3);
+        let r = fire_sound_events(c, this, anim, a3);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// RiderAnim_PlayEventSound called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_play_event_sound(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00104cc8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_play_event_sound)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, 0, x3]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, x3 as u64, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let (this, x, a3) = (x0, x1, x3);
+        let r = play_event_sound(c, this, x, a3);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0010_36a0, a_update_sequence, "RiderAnim_UpdateSequence"),
     (0x0010_3918, a_v03, "RiderAnim_v03"),
@@ -1640,7 +1736,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, put_words};
 
     /// The rider offsets the fixtures write raw.
@@ -1759,7 +1855,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     answer(c, $tag, $bit);
                 }
@@ -1768,12 +1864,11 @@ mod tests {
             /// Hook the fakes into their override slots (once per process) and gate them on
             /// for this machine.
             fn arm(c: &mut Cpu) {
-                let slots: Vec<(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize)> = vec![$((
+                let slots: Vec<(u32, fn(&mut Cpu))> = vec![$((
                     ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
-                    $name as fn(&mut Cpu), prev_cell($name),
-                )),*];
-                for (slot, f, prev) in slots {
-                    hook(slot, f, prev);
+                    $name as fn(&mut Cpu),)),*];
+                for (slot, f) in slots {
+                    hook(slot, f);
                 }
                 c.bus.write32(GATE, MAGIC);
             }
@@ -2696,7 +2791,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     answer(c, $tag, false);
                 }
@@ -2704,12 +2799,11 @@ mod tests {
 
             /// Hook the second list's fakes into their override slots (once per process).
             fn arm2(c: &mut Cpu) {
-                let slots: Vec<(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize)> = vec![$((
+                let slots: Vec<(u32, fn(&mut Cpu))> = vec![$((
                     ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
-                    $name as fn(&mut Cpu), prev_cell($name),
-                )),*];
-                for (slot, f, prev) in slots {
-                    hook(slot, f, prev);
+                    $name as fn(&mut Cpu),)),*];
+                for (slot, f) in slots {
+                    hook(slot, f);
                 }
                 c.bus.write32(GATE, MAGIC);
             }

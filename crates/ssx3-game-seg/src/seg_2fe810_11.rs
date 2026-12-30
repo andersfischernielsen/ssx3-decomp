@@ -873,7 +873,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::vectors::{self, Digest};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
@@ -929,7 +929,7 @@ mod tests {
 
     fn fake_callback_nodata(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_callback_nodata));
+            return fall_back(c);
         }
         // Clearing the IPU (RST) makes the polling loop finish after this callback.
         c.bus.write32(0x1000_2010, 0x4000_0000);
@@ -940,7 +940,7 @@ mod tests {
 
     fn fake_ipu_wait_cmd(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ipu_wait_cmd));
+            return fall_back(c);
         }
         c.bus.write32(ARGS_LOG, (c.g[A0][0] >> 32) as u32);
         let ans = c.bus.read32(MAILBOX);
@@ -950,7 +950,7 @@ mod tests {
 
     fn fake_error(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_error));
+            return fall_back(c);
         }
         c.bus.write32(ARGS_LOG + 4, (c.g[A0][0] >> 32) as u32);
         c.bus.write32(ARGS_LOG + 8, (c.g[A1][0] >> 32) as u32);
@@ -960,7 +960,7 @@ mod tests {
 
     fn fake_decode_slices(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_decode_slices));
+            return fall_back(c);
         }
         c.bus.write32(ARGS_LOG, (c.g[A0][0] >> 32) as u32);
         let ans = c.bus.read32(MAILBOX + 4);
@@ -970,7 +970,7 @@ mod tests {
 
     fn fake_output_frame(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_output_frame));
+            return fall_back(c);
         }
         for (k, r) in [A0, A1, A2, A3].into_iter().enumerate() {
             c.bus
@@ -982,7 +982,7 @@ mod tests {
 
     fn fake_output_field_pair(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_output_field_pair));
+            return fall_back(c);
         }
         for (k, r) in [A0, A1, A2, A3].into_iter().enumerate() {
             c.bus
@@ -994,7 +994,7 @@ mod tests {
 
     fn fake_set_output_done(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_set_output_done));
+            return fall_back(c);
         }
         c.bus.write32(ARGS_LOG + 0x24, (c.g[A0][0] >> 32) as u32);
         c.g[V0][0] = sx(1);
@@ -1003,7 +1003,7 @@ mod tests {
 
     fn fake_compute_pts(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_compute_pts));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -1033,7 +1033,7 @@ mod tests {
 
     fn fake_check_output_buffer(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_check_output_buffer));
+            return fall_back(c);
         }
         c.bus.write32(ARGS_LOG + 0x10, (c.g[A0][0] >> 32) as u32);
         c.bus.write32(ARGS_LOG + 0x14, (c.g[A1][0] >> 32) as u32);
@@ -1044,7 +1044,7 @@ mod tests {
 
     fn fake_convert_picture_csc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_convert_picture_csc));
+            return fall_back(c);
         }
         c.bus.write32(ARGS_LOG + 0x18, (c.g[A0][0] >> 32) as u32);
         c.bus.write32(ARGS_LOG + 0x1c, (c.g[A1][0] >> 32) as u32);
@@ -1054,7 +1054,7 @@ mod tests {
 
     fn fake_copy_output_raw(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_copy_output_raw));
+            return fall_back(c);
         }
         c.bus.write32(ARGS_LOG + 0x18, (c.g[A0][0] >> 32) as u32);
         c.bus.write32(ARGS_LOG + 0x1c, (c.g[A1][0] >> 32) as u32);
@@ -1064,7 +1064,7 @@ mod tests {
 
     fn fake_next_start_code(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_next_start_code));
+            return fall_back(c);
         }
         c.bus.write32(ARGS_LOG, (c.g[A0][0] >> 32) as u32);
         c.g[V0][0] = sx(0);
@@ -1073,7 +1073,7 @@ mod tests {
 
     fn fake_show_bits(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_show_bits));
+            return fall_back(c);
         }
         c.bus.write32(ARGS_LOG + 4, (c.g[A0][0] >> 32) as u32);
         let n = c.bus.read32(COUNTERS);
@@ -1089,7 +1089,7 @@ mod tests {
 
     fn fake_flush_bits(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_flush_bits));
+            return fall_back(c);
         }
         c.bus.write32(ARGS_LOG + 8, (c.g[A0][0] >> 32) as u32);
         c.g[V0][0] = sx(0);
@@ -1098,7 +1098,7 @@ mod tests {
 
     fn fake_get_bits(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_bits));
+            return fall_back(c);
         }
         c.bus.write32(ARGS_LOG + 0x28, (c.g[A0][0] >> 32) as u32);
         let n = c.bus.read32(COUNTERS + 4);
@@ -1121,7 +1121,7 @@ mod tests {
         ($name:ident, $gen:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 c.g[V0][0] = sx(0);
                 c.pc = c.g[RA][0] as u32;
@@ -1136,7 +1136,7 @@ mod tests {
     /// callback's `l1`/`l2` answers into it.
     fn fake_dispatch_callback(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_dispatch_callback));
+            return fall_back(c);
         }
         let ev = c.g[A1][0] as u32;
         let op = c.bus.read32(ev);
@@ -1154,73 +1154,25 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x0040_3620,
-                fake_sequence_header,
-                prev_cell(fake_sequence_header),
-            );
-            hook(
-                0x0040_7630,
-                fake_picture_header,
-                prev_cell(fake_picture_header),
-            );
-            hook(
-                0x0040_7ad0,
-                fake_group_of_pictures,
-                prev_cell(fake_group_of_pictures),
-            );
-            hook(
-                0x0040_2c30,
-                fake_dispatch_callback,
-                prev_cell(fake_dispatch_callback),
-            );
-            hook(
-                0x0040_2c80,
-                fake_callback_nodata,
-                prev_cell(fake_callback_nodata),
-            );
-            hook(0x0040_6ec8, fake_ipu_wait_cmd, prev_cell(fake_ipu_wait_cmd));
-            hook(0x0040_34a8, fake_error, prev_cell(fake_error));
-            hook(
-                0x0040_60c8,
-                fake_decode_slices,
-                prev_cell(fake_decode_slices),
-            );
-            hook(0x0040_86c0, fake_output_frame, prev_cell(fake_output_frame));
-            hook(
-                0x0040_87d0,
-                fake_output_field_pair,
-                prev_cell(fake_output_field_pair),
-            );
-            hook(
-                0x0040_8508,
-                fake_set_output_done,
-                prev_cell(fake_set_output_done),
-            );
-            hook(0x0040_8530, fake_compute_pts, prev_cell(fake_compute_pts));
-            hook(
-                0x0040_81d8,
-                fake_check_output_buffer,
-                prev_cell(fake_check_output_buffer),
-            );
-            hook(
-                0x0040_9088,
-                fake_convert_picture_csc,
-                prev_cell(fake_convert_picture_csc),
-            );
-            hook(
-                0x0040_8278,
-                fake_copy_output_raw,
-                prev_cell(fake_copy_output_raw),
-            );
-            hook(0x0040_70f0, fake_show_bits, prev_cell(fake_show_bits));
-            hook(0x0040_71f8, fake_flush_bits, prev_cell(fake_flush_bits));
-            hook(0x0040_72e8, fake_get_bits, prev_cell(fake_get_bits));
-            hook(
-                0x0040_7438,
-                fake_next_start_code,
-                prev_cell(fake_next_start_code),
-            );
+            hook(0x0040_3620, fake_sequence_header);
+            hook(0x0040_7630, fake_picture_header);
+            hook(0x0040_7ad0, fake_group_of_pictures);
+            hook(0x0040_2c30, fake_dispatch_callback);
+            hook(0x0040_2c80, fake_callback_nodata);
+            hook(0x0040_6ec8, fake_ipu_wait_cmd);
+            hook(0x0040_34a8, fake_error);
+            hook(0x0040_60c8, fake_decode_slices);
+            hook(0x0040_86c0, fake_output_frame);
+            hook(0x0040_87d0, fake_output_field_pair);
+            hook(0x0040_8508, fake_set_output_done);
+            hook(0x0040_8530, fake_compute_pts);
+            hook(0x0040_81d8, fake_check_output_buffer);
+            hook(0x0040_9088, fake_convert_picture_csc);
+            hook(0x0040_8278, fake_copy_output_raw);
+            hook(0x0040_70f0, fake_show_bits);
+            hook(0x0040_71f8, fake_flush_bits);
+            hook(0x0040_72e8, fake_get_bits);
+            hook(0x0040_7438, fake_next_start_code);
         });
     }
 

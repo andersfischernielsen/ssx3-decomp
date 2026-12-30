@@ -54,15 +54,10 @@ const STUB_READ: u32 = 0x0042_43e8;
 const STUB_WRITE: u32 = 0x0042_4368;
 const STUB_LSEEK: u32 = 0x0042_4498;
 const STUB_FSTAT: u32 = 0x0042_4558;
-const LIB_EXIT: u32 = 0x0042_c6e8;
 const SFLAGS: u32 = 0x0042_0180;
 const SFP: u32 = 0x0042_0010;
 const FSEEK: u32 = 0x0041_7008;
 const MBTOWC_R: u32 = 0x0041_8958;
-const STRLEN: u32 = 0x0041_6810;
-const STRCMP: u32 = 0x0041_65a8;
-const MEMCPY: u32 = 0x0041_605c;
-const MEMCHR: u32 = 0x0041_ec70;
 const VFPRINTF_R: u32 = 0x0041_b728;
 const VFIPRINTF_R: u32 = 0x0041_ca70;
 const BUFFERED_WRITE: u32 = 0x0041_c938;
@@ -236,7 +231,7 @@ const STAT_LEND: u32 = 0x90;
 /// size (`+0x10`), read right after the call.
 fn fstat_lent(c: &mut Cpu, reent: u32, fd: u32) -> R<(u32, u32, u64)> {
     lend(c, STAT_LEND, |c, st| {
-        let r = gcall(c, FSTAT_R, [reent, fd, st])?;
+        let r = call_fstat_r(c, reent, fd, st)?;
         Ok((r, lw(c, st + 4), c.ld(st + 0x10)))
     })
 }
@@ -255,7 +250,7 @@ fn stuck(c: &mut Cpu, what: &str) -> Unwound {
 pub fn sread(c: &mut Cpu, cookie: u32, buf: u32, n: u32) -> R<u32> {
     let data = lw(c, cookie + FP_DATA);
     let fd = lh(c, cookie + FP_FILE);
-    let got = gcall(c, READ_R, [data, fd, buf, n])?;
+    let got = call_read_r(c, data, fd, buf, n)?;
     if (got as i32) < 0 {
         let flags = lhu(c, cookie + FP_FLAGS);
         sh(c, cookie + FP_FLAGS, flags & !SOPT);
@@ -272,13 +267,13 @@ pub fn swrite(c: &mut Cpu, cookie: u32, buf: u32, n: u32) -> R<u32> {
     if lhu(c, cookie + FP_FLAGS) & SAPP != 0 {
         let data = lw(c, cookie + FP_DATA);
         let fd = lh(c, cookie + FP_FILE);
-        gcall(c, LSEEK_R, [data, fd, 0, 2])?;
+        call_lseek_r(c, data, fd, 0, 2)?;
     }
     let flags = lhu(c, cookie + FP_FLAGS);
     let fd = lh(c, cookie + FP_FILE);
     let data = lw(c, cookie + FP_DATA);
     sh(c, cookie + FP_FLAGS, flags & !SOPT);
-    gcall(c, WRITE_R, [data, fd, buf, n])
+    call_write_r(c, data, fd, buf, n)
 }
 
 /// `int __sseek(void *cookie, int off, int whence)` (0x417a30): `_lseek_r`; on success store
@@ -286,7 +281,7 @@ pub fn swrite(c: &mut Cpu, cookie: u32, buf: u32, n: u32) -> R<u32> {
 pub fn sseek(c: &mut Cpu, cookie: u32, off: u32, whence: u32) -> R<u32> {
     let data = lw(c, cookie + FP_DATA);
     let fd = lh(c, cookie + FP_FILE);
-    let pos = gcall(c, LSEEK_R, [data, fd, off, whence])?;
+    let pos = call_lseek_r(c, data, fd, off, whence)?;
     let flags = lhu(c, cookie + FP_FLAGS);
     if pos != u32::MAX {
         sw(c, cookie + FP_OFFSET, pos);
@@ -301,7 +296,7 @@ pub fn sseek(c: &mut Cpu, cookie: u32, off: u32, whence: u32) -> R<u32> {
 pub fn sclose(c: &mut Cpu, cookie: u32) -> R<u32> {
     let data = lw(c, cookie + FP_DATA);
     let fd = lh(c, cookie + FP_FILE);
-    gcall(c, CLOSE_R, [data, fd])
+    call_close_r(c, data, fd)
 }
 
 /// `int __sflags(struct _reent *r, const char *mode, int *optr)` (0x420180): decode a stdio
@@ -470,11 +465,11 @@ fn mbtowc_with(c: &mut Cpu, reent: u32, s: u32, n: u32, out: &mut dyn MbSink) ->
     if name == 0 {
         return Ok(single_byte(c, out, s));
     }
-    if gcall(c, STRLEN, [name])? < 2 {
+    if ssx3_game_lib::memory::call_strlen_a(c, name)? < 2 {
         return Ok(single_byte(c, out, s));
     }
     let name = lw(c, reent + REENT_LOCALE);
-    if gcall(c, STRCMP, [name, LOCALE_SJIS])? == 0 {
+    if ssx3_game_libc::mem::call_strcmp(c, name, LOCALE_SJIS)? == 0 {
         // Shift-JIS: lead 0x81..0x9f or 0xe0..0xef, trail 0x40..0x7e or 0x80..0xfc.
         if s == 0 {
             return Ok(0);
@@ -493,7 +488,7 @@ fn mbtowc_with(c: &mut Cpu, reent: u32, s: u32, n: u32, out: &mut dyn MbSink) ->
         return Ok(minus1);
     }
     let name = lw(c, reent + REENT_LOCALE);
-    if gcall(c, STRCMP, [name, LOCALE_EUCJP])? == 0 {
+    if ssx3_game_libc::mem::call_strcmp(c, name, LOCALE_EUCJP)? == 0 {
         // EUC-JP: lead and trail both 0xa1..0xfe.
         if s == 0 {
             return Ok(0);
@@ -509,7 +504,7 @@ fn mbtowc_with(c: &mut Cpu, reent: u32, s: u32, n: u32, out: &mut dyn MbSink) ->
         return Ok(two_bytes(c, out, s));
     }
     let name = lw(c, reent + REENT_LOCALE);
-    if gcall(c, STRCMP, [name, LOCALE_JIS])? != 0 {
+    if ssx3_game_libc::mem::call_strcmp(c, name, LOCALE_JIS)? != 0 {
         return Ok(single_byte(c, out, s));
     }
     // ISO-2022-JP: a table-driven state machine over escape sequences.
@@ -585,7 +580,7 @@ pub fn fstat(c: &mut Cpu, st: u32) -> u32 {
 /// success.
 pub fn kill(c: &mut Cpu, pid: u32, sig: u32) -> R<u32> {
     if pid == 1 {
-        gcall(c, LIB_EXIT, [sig])?;
+        crate::kernel::call_exit_kernel_a(c, sig)?;
     }
     Ok(0)
 }
@@ -643,17 +638,17 @@ pub fn write_r(c: &mut Cpu, reent: u32, fd: u32, buf: u32, n: u32) -> R<u32> {
 /// (0 back on failure, after marking the `FILE` free again) and seek to the end for append.
 pub fn fopen_r(c: &mut Cpu, reent: u32, file: u32, mode: u32) -> R<u32> {
     lend(c, 0x10, |c, oflags| {
-        let sflags = gcall(c, SFLAGS, [reent, mode, oflags])?;
+        let sflags = call_sflags(c, reent, mode, oflags)?;
         if sflags == 0 {
             return Ok(0);
         }
-        let fp = gcall(c, SFP, [reent])?;
+        let fp = call_sfp(c, reent)?;
         if fp == 0 {
             return Ok(0);
         }
         let open_flags = lw(c, oflags);
         let data = lw(c, fp + FP_DATA);
-        let fd = gcall(c, OPEN_R, [data, file, open_flags, 0x1b6])?;
+        let fd = call_open_r(c, data, file, open_flags, 0x1b6)?;
         if (fd as i32) < 0 {
             sh(c, fp + FP_FLAGS, 0);
             return Ok(0);
@@ -666,7 +661,7 @@ pub fn fopen_r(c: &mut Cpu, reent: u32, file: u32, mode: u32) -> R<u32> {
         sh(c, fp + FP_FLAGS, sflags);
         sw(c, fp + FP_COOKIE, fp);
         if sflags & SAPP != 0 {
-            gcall(c, FSEEK, [fp, 0, 2])?;
+            call_fseek(c, fp, 0, 2)?;
         }
         Ok(fp)
     })
@@ -712,7 +707,7 @@ pub fn printf_r(c: &mut Cpu, reent: u32, fmt: u32, va: [u64; 6], fregs: [u32; 4]
             sw(c, spill + 4 * i as u32, *f);
         }
         let out = lw(c, reent + REENT_STDOUT);
-        gcall(c, VFPRINTF_R, [reent, out, fmt, spill + 0x10])
+        call_vfprintf_r(c, out, fmt, spill + 0x10)
     })
 }
 
@@ -785,14 +780,14 @@ fn emit(c: &mut Cpu, fp: u32, src: u32, n: u32, inline: bool) -> R<()> {
                     sb(c, ptr.wrapping_add(i), b);
                 }
             } else {
-                gcall(c, MEMCPY, [ptr, src, n])?;
+                ssx3_game_lib::memory::call_memcpy_a(c, ptr, src, n)?;
             }
             let p = lw(c, fp + FP_P);
             let w = lw(c, fp + FP_W);
             sw(c, fp + FP_P, p.wrapping_add(n));
             sw(c, fp + FP_W, w.wrapping_sub(n));
         } else {
-            gcall(c, MEMCPY, [ptr, src, room])?;
+            ssx3_game_lib::memory::call_memcpy_a(c, ptr, src, room)?;
             let p = lw(c, fp + FP_P);
             let w = lw(c, fp + FP_W);
             sw(c, fp + FP_W, 0);
@@ -803,7 +798,7 @@ fn emit(c: &mut Cpu, fp: u32, src: u32, n: u32, inline: bool) -> R<()> {
             sh(c, fp + FP_FILE, 1);
         }
         let fd = lh(c, fp + FP_FILE);
-        gcall(c, BUFFERED_WRITE, [fd, src, n, 0])?;
+        call_vfiprintf_buffered_write(c, fd, src, n, 0)?;
     }
     Ok(())
 }
@@ -828,7 +823,7 @@ fn pad(c: &mut Cpu, fp: u32, src: u32, count: i32) -> R<()> {
 fn finish(c: &mut Cpu, fp: u32, written: u32) -> R<u32> {
     if lhu(c, fp + FP_FLAGS) & SSTR == 0 {
         let fd = lh(c, fp + FP_FILE);
-        gcall(c, BUFFERED_WRITE, [fd, 0, 0, 1])?;
+        call_vfiprintf_buffered_write(c, fd, 0, 0, 1)?;
     }
     Ok(written)
 }
@@ -1060,9 +1055,9 @@ fn vfiprintf_body(c: &mut Cpu, base: u32, fp: u32, mut fmt: u32, mut ap: u32) ->
                         s4 = NULL_STR;
                     }
                     let len = if prec < 0 {
-                        gcall(c, STRLEN, [s4])?
+                        ssx3_game_lib::memory::call_strlen_a(c, s4)?
                     } else {
-                        let found = gcall(c, MEMCHR, [s4, 0, prec as u32])?;
+                        let found = crate::string::call_memchr(c, s4, 0, prec as u32)?;
                         if found == 0 {
                             prec as u32
                         } else {
@@ -1168,11 +1163,7 @@ fn vfiprintf_body(c: &mut Cpu, base: u32, fp: u32, mut fmt: u32, mut ap: u32) ->
                 }
                 if class == 1 && flags & GROUP != 0 {
                     // The helper rewrites the digits with separators and sets the length slot.
-                    gcall(
-                        c,
-                        INSERT_THOUSANDS_SEP,
-                        [base, s4, base + NUMBUF, base + LEN],
-                    )?
+                    call_insert_thousands_sep(c, base, s4, base + NUMBUF, base + LEN)?
                 } else {
                     sw(c, base + LEN, (base + NUMBUF).wrapping_sub(s4));
                     s4
@@ -1233,19 +1224,15 @@ fn vfiprintf_body(c: &mut Cpu, base: u32, fp: u32, mut fmt: u32, mut ap: u32) ->
 
 // --- List n4-stdio-2: the rest of the stdio core. -----------------------------------------------
 
-const VFPRINTF_DISPATCH: u32 = 0x0041_b658;
 const VFPRINTF_BUFFERED_WRITE: u32 = 0x0041_b550;
 const STR_REVERSE: u32 = 0x0041_ae70;
 const FFLUSH: u32 = 0x0041_fe30;
 const SINIT: u32 = 0x0042_00f0;
 const SMAKEBUF: u32 = 0x0041_74b0;
 const SREFILL: u32 = 0x0041_7648;
-const FSTAT_R: u32 = 0x0041_fbf0;
-const FWALK: u32 = 0x0041_7418;
 const LFLUSH: u32 = 0x0041_7628;
 const SVFSCANF: u32 = 0x0041_7ab8;
 const EOFREAD: u32 = 0x0041_78a8;
-const STRCPY: u32 = 0x0041_66f4;
 const SSEEK: u32 = 0x0041_7a30;
 
 // `FILE` fields (newlib `struct __sFILE`) and reent fields not named above.
@@ -1343,7 +1330,7 @@ pub fn printf(c: &mut Cpu, fmt: u32, va: [u64; 7], fregs: [u32; 4]) -> R<u32> {
         let out = lw(c, reent + REENT_STDOUT);
         sw(c, out + FP_DATA, reent);
         let out = lw(c, reent + REENT_STDOUT);
-        gcall(c, VFPRINTF_DISPATCH, [out, fmt, f + 0x58])
+        call_vfprintf_dispatch(c, out, fmt, f + 0x58)
     })
 }
 
@@ -1363,7 +1350,7 @@ pub fn sscanf(c: &mut Cpu, s: u32, fmt: u32, va: [u64; 6], fregs: [u32; 4]) -> R
         sh(c, f + FP_FLAGS, 0x4);
         sw(c, f + FP_P, s);
         sw(c, f + FP_BF_BASE, s);
-        let len = gcall(c, STRLEN, [s])?;
+        let len = ssx3_game_lib::memory::call_strlen_a(c, s)?;
         let reent = lw(c, REENT_PTR);
         sw(c, f + FP_BF_SIZE, len);
         sw(c, f + FP_DATA, reent);
@@ -1378,19 +1365,19 @@ pub fn sscanf(c: &mut Cpu, s: u32, fmt: u32, va: [u64; 6], fregs: [u32; 4]) -> R
 /// `int vfiprintf(FILE *fp, const char *fmt, va_list ap)` (0x41ca40): `_vfiprintf_r` with the
 /// reent stored in the `FILE`.
 pub fn vfiprintf(c: &mut Cpu, fp: u32, fmt: u32, ap: u32) -> R<u32> {
-    let reent = lw(c, fp + FP_DATA);
-    gcall(c, VFIPRINTF_R, [reent, fp, fmt, ap])
+    let _reent = lw(c, fp + FP_DATA);
+    call_vfiprintf_r(c, fp, fmt, ap)
 }
 
 /// `int lflush(FILE *fp)` (0x417628): `fflush`.
 pub fn lflush(c: &mut Cpu, fp: u32) -> R<u32> {
-    gcall(c, FFLUSH, [fp])
+    call_fflush(c, fp)
 }
 
 /// `int vfprintf_FlushFile(FILE *fp)` (0x41b528): `BufferedWrite(fp->_file, 0, 0, 2)`.
 pub fn vfprintf_flush_file(c: &mut Cpu, fp: u32) -> R<u32> {
     let fd = lh(c, fp + FP_FILE);
-    gcall(c, VFPRINTF_BUFFERED_WRITE, [fd, 0, 0, 2])
+    call_vfprintf_buffered_write(c, fd, 0, 0, 2)
 }
 
 /// `BufferedWrite(fd, buf, len, mode)` over one static 128-byte buffer: mode 1 writes the
@@ -1400,7 +1387,7 @@ pub fn vfprintf_flush_file(c: &mut Cpu, fp: u32) -> R<u32> {
 fn buffered_write(c: &mut Cpu, st: &BwStatic, fd: u32, buf: u32, len: u32, mode: u32) -> R<u32> {
     if mode == 1 {
         let n = lw(c, st.count);
-        let r = gcall(c, STUB_WRITE, [fd, st.base, n])?;
+        let r = call_sys_write(c, fd, st.base, n)?;
         sw(c, st.count, 0);
         sw(c, st.ptr, st.base);
         return Ok(r);
@@ -1418,7 +1405,7 @@ fn buffered_write(c: &mut Cpu, st: &BwStatic, fd: u32, buf: u32, len: u32, mode:
         sw(c, st.count, n);
         sw(c, st.ptr, p);
         if (n as i32) >= 128 {
-            let r = gcall(c, STUB_WRITE, [fd, st.base, n])?;
+            let r = call_sys_write(c, fd, st.base, n)?;
             sw(c, st.ptr, st.base);
             sw(c, st.count, 0);
             if r == 0 {
@@ -1489,7 +1476,7 @@ pub fn vfprintf_int_to_str(c: &mut Cpu, value: u32, buf: u32, base: u32) -> R<u3
         n += 1;
     }
     sb(c, buf.wrapping_add(n), 0);
-    gcall(c, STR_REVERSE, [buf])
+    call_str_reverse(c, buf)
 }
 
 /// `char *vfprintf_InsertThousandsSep(char *dst, const char *start, const char *end, int *added)`
@@ -1589,7 +1576,7 @@ pub fn vfprintf_insert_thousands_sep(
         let b = lbu(c, p);
         room -= 10;
         sb(c, at, b);
-        gcall(c, MEMCPY, [dst, at, room])?;
+        ssx3_game_lib::memory::call_memcpy_a(c, dst, at, room)?;
         sw(c, added, room);
         Ok(dst)
     })
@@ -1740,16 +1727,16 @@ pub fn setlocale_r(c: &mut Cpu, reent: u32, category: u32, locale: u32) -> R<u32
         return Ok(if category == 2 { LOCALE_CUR } else { LOCALE_C });
     }
     if category != 2 {
-        if gcall(c, STRCMP, [locale, LOCALE_C])? != 0
-            && gcall(c, STRCMP, [locale, LOCALE_EMPTY])? != 0
+        if ssx3_game_libc::mem::call_strcmp(c, locale, LOCALE_C)? != 0
+            && ssx3_game_libc::mem::call_strcmp(c, locale, LOCALE_EMPTY)? != 0
         {
             return Ok(0);
         }
         if category != 0 {
             sw(c, reent + REENT_LOCALE, locale);
         } else {
-            gcall(c, STRCPY, [LOCALE_PREV, LOCALE_CUR])?;
-            gcall(c, STRCPY, [LOCALE_CUR, locale])?;
+            ssx3_game_libc::mem::call_strcpy(c, LOCALE_PREV, LOCALE_CUR)?;
+            ssx3_game_libc::mem::call_strcpy(c, LOCALE_CUR, locale)?;
             sw(c, MB_LEN, 1);
             sw(c, reent + REENT_LOCALE, locale);
         }
@@ -1764,7 +1751,7 @@ pub fn setlocale_r(c: &mut Cpu, reent: u32, category: u32, locale: u32) -> R<u32
         ];
         let mut known = false;
         for name in names {
-            if gcall(c, STRCMP, [locale, name])? == 0 {
+            if ssx3_game_libc::mem::call_strcmp(c, locale, name)? == 0 {
                 known = true;
                 break;
             }
@@ -1772,11 +1759,11 @@ pub fn setlocale_r(c: &mut Cpu, reent: u32, category: u32, locale: u32) -> R<u32
         if !known {
             return Ok(0);
         }
-        gcall(c, STRCPY, [LOCALE_PREV, LOCALE_CUR])?;
-        gcall(c, STRCPY, [LOCALE_CUR, locale])?;
-        let mb = if gcall(c, STRCMP, [locale, LOCALE_A])? == 0 {
+        ssx3_game_libc::mem::call_strcpy(c, LOCALE_PREV, LOCALE_CUR)?;
+        ssx3_game_libc::mem::call_strcpy(c, LOCALE_CUR, locale)?;
+        let mb = if ssx3_game_libc::mem::call_strcmp(c, locale, LOCALE_A)? == 0 {
             8
-        } else if gcall(c, STRLEN, [locale])? < 2 {
+        } else if ssx3_game_lib::memory::call_strlen_a(c, locale)? < 2 {
             1
         } else {
             2
@@ -1910,7 +1897,7 @@ pub fn srefill(c: &mut Cpu, fp: u32) -> R<u32> {
     }
     let reent = lw(c, fp + FP_DATA);
     if lw(c, reent + REENT_DIDINIT) == 0 {
-        gcall(c, SINIT, [reent])?;
+        call_sinit(c, reent)?;
     }
     let flags = lhu(c, fp + FP_FLAGS);
     sw(c, fp + FP_R, 0);
@@ -1923,7 +1910,7 @@ pub fn srefill(c: &mut Cpu, fp: u32) -> R<u32> {
             return Ok(u32::MAX);
         }
         if flags & 0x8 != 0 {
-            if gcall(c, FFLUSH, [fp])? != 0 {
+            if call_fflush(c, fp)? != 0 {
                 return Ok(u32::MAX);
             }
             let f = lhu(c, fp + FP_FLAGS);
@@ -1949,11 +1936,11 @@ pub fn srefill(c: &mut Cpu, fp: u32) -> R<u32> {
         lw(c, fp + FP_BF_BASE)
     };
     if base == 0 {
-        gcall(c, SMAKEBUF, [fp])?;
+        call_smakebuf(c, fp)?;
     }
     if lhu(c, fp + FP_FLAGS) & 0x3 != 0 {
         let reent = lw(c, fp + FP_DATA);
-        gcall(c, FWALK, [reent, LFLUSH])?;
+        call_fwalk(c, reent, LFLUSH)?;
     }
     let buf = lw(c, fp + FP_BF_BASE);
     let read = lw(c, fp + FP_READ);
@@ -2003,12 +1990,12 @@ fn fseek_body(c: &mut Cpu, fp: u32, offset: u32, whence: u32) -> R<u32> {
     }
     let first = lw(c, fp + FP_DATA);
     if lw(c, first + REENT_DIDINIT) == 0 {
-        gcall(c, SINIT, [first])?;
+        call_sinit(c, first)?;
     }
     let flags = lhu(c, fp + FP_FLAGS);
     let reent = lw(c, fp + FP_DATA);
     if flags & 0x108 == 0x108 {
-        gcall(c, FFLUSH, [fp])?;
+        call_fflush(c, fp)?;
     }
     let seek = lw(c, fp + FP_SEEK);
     if seek == 0 {
@@ -2026,7 +2013,7 @@ fn fseek_body(c: &mut Cpu, fp: u32, offset: u32, whence: u32) -> R<u32> {
         havepos: false,
     };
     if w == 1 {
-        gcall(c, FFLUSH, [fp])?;
+        call_fflush(c, fp)?;
         let mut flags = lhu(c, fp + FP_FLAGS);
         let mut cur: i64;
         if flags & 0x1000 != 0 {
@@ -2068,7 +2055,7 @@ fn fseek_body(c: &mut Cpu, fp: u32, offset: u32, whence: u32) -> R<u32> {
 /// A seek the buffer cannot satisfy or a stream that cannot be optimised: flush, then seek to
 /// the target as asked and drop the buffer.
 fn fseek_flushed(c: &mut Cpu, k: &Seek) -> R<u32> {
-    if gcall(c, FFLUSH, [k.fp])? != 0 {
+    if call_fflush(c, k.fp)? != 0 {
         return Ok(u32::MAX);
     }
     let cookie = lw(c, k.fp + FP_COOKIE);
@@ -2087,7 +2074,7 @@ fn fseek_flushed(c: &mut Cpu, k: &Seek) -> R<u32> {
 fn fseek_positioned(c: &mut Cpu, k: &Seek) -> R<u32> {
     let fp = k.fp;
     if lw(c, fp + FP_BF_BASE) == 0 {
-        gcall(c, SMAKEBUF, [fp])?;
+        call_smakebuf(c, fp)?;
     }
     let flags = lhu(c, fp + FP_FLAGS);
     if flags & 0x81a != 0 {
@@ -2190,7 +2177,7 @@ fn fseek_positioned(c: &mut Cpu, k: &Seek) -> R<u32> {
     if skip == 0 {
         return Ok(0);
     }
-    if gcall(c, SREFILL, [fp])? != 0 {
+    if call_srefill(c, fp)? != 0 {
         return fseek_flushed(c, k);
     }
     let have = lw(c, fp + FP_R) as i32 as i64;
@@ -2216,17 +2203,10 @@ const REENT_ERRNO_SLOT: u32 = 0;
 const STD: u32 = 0x0041_ff40;
 const SFMOREGLUE: u32 = 0x0041_ff98;
 const FREAD_BCOPY: u32 = 0x0042_0228;
-const MALLOC_R: u32 = 0x0041_dbf8;
-const MEMSET: u32 = 0x0041_6210;
-const GETREENT: u32 = 0x0041_5fb8;
-const TTY_INIT: u32 = 0x0042_5260;
-const TTY_WRITE: u32 = 0x0042_5040;
-const TTY_READ: u32 = 0x0042_5190;
 /// The word `_write`/`_read` set once the tty channel is open.
 const TTY_OPEN_FLAG: u32 = 0x0045_5168;
 /// The 0x44-byte message `ungetc` writes to fd 1 when the pushback buffer is full.
 const UNGETC_MSG: u32 = 0x0049_a8a0;
-const LOCALECONV: u32 = 0x0041_ec48;
 const FLOAT_TO_STR: u32 = 0x0041_af88;
 const CMPDF2: u32 = 0x0041_2500;
 const SUBDF3: u32 = 0x0041_1f70;
@@ -2246,7 +2226,7 @@ const LONGDBL: u32 = 0x8;
 pub fn fflush(c: &mut Cpu, fp: u32) -> R<u32> {
     if fp == 0 {
         let reent = lw(c, REENT_PTR);
-        return gcall(c, FWALK, [reent, FFLUSH]);
+        return call_fwalk(c, reent, FFLUSH);
     }
     if lw(c, fp + FP_DATA) == 0 {
         let r = lw(c, REENT_PTR);
@@ -2254,7 +2234,7 @@ pub fn fflush(c: &mut Cpu, fp: u32) -> R<u32> {
     }
     let reent = lw(c, fp + FP_DATA);
     if lw(c, reent + REENT_DIDINIT) == 0 {
-        gcall(c, SINIT, [reent])?;
+        call_sinit(c, reent)?;
     }
     if lh(c, fp + FP_FLAGS) & SWR == 0 {
         return Ok(0);
@@ -2311,7 +2291,7 @@ pub fn file_std(c: &mut Cpu, fp: u32, flags: u32, fd: u32, reent: u32) {
 /// files pointer, then `n` zeroed `FILE`s) from `_malloc_r`; 0 when the allocation fails.
 pub fn sfmoreglue(c: &mut Cpu, reent: u32, n: u32) -> R<u32> {
     let size = n.wrapping_mul(FILE_SIZE);
-    let glue = gcall(c, MALLOC_R, [reent, size.wrapping_add(0xc)])?;
+    let glue = crate::malloc::call_malloc_r(c, reent, size.wrapping_add(0xc))?;
     if glue == 0 {
         return Ok(0);
     }
@@ -2319,7 +2299,7 @@ pub fn sfmoreglue(c: &mut Cpu, reent: u32, n: u32) -> R<u32> {
     sw(c, glue, 0);
     let files = glue.wrapping_add(0xc);
     sw(c, glue + 8, files);
-    gcall(c, MEMSET, [files, 0, size])?;
+    ssx3_game_libc::mem::call_memset(c, files, 0, size)?;
     Ok(glue)
 }
 
@@ -2328,7 +2308,7 @@ pub fn sfmoreglue(c: &mut Cpu, reent: u32, n: u32) -> R<u32> {
 /// four `FILE`s when it is full; 0 with `ENOMEM` when it cannot.
 pub fn sfp(c: &mut Cpu, reent: u32) -> R<u32> {
     if lw(c, reent + REENT_DIDINIT) == 0 {
-        gcall(c, SINIT, [reent])?;
+        call_sinit(c, reent)?;
     }
     let mut glue = reent.wrapping_add(REENT_GLUE);
     loop {
@@ -2358,7 +2338,7 @@ pub fn sfp(c: &mut Cpu, reent: u32) -> R<u32> {
             glue = next;
             continue;
         }
-        let more = gcall(c, SFMOREGLUE, [reent, 4])?;
+        let more = call_sfmoreglue(c, reent, 4)?;
         sw(c, glue, more);
         if more == 0 {
             sw(c, reent + REENT_ERRNO_SLOT, 0xc);
@@ -2375,9 +2355,9 @@ pub fn sinit(c: &mut Cpu, reent: u32) -> R<()> {
     sw(c, reent + 0x3c, 0x0041_6fc0);
     sw(c, reent + REENT_DIDINIT, 1);
     let stdin = reent.wrapping_add(0x1e4);
-    gcall(c, STD, [stdin, 0x4, 0, reent])?;
-    gcall(c, STD, [reent.wrapping_add(0x23c), 0x9, 1, reent])?;
-    gcall(c, STD, [reent.wrapping_add(0x294), 0xa, 2, reent])?;
+    call_std(c, stdin, 0x4, 0, reent)?;
+    call_std(c, reent.wrapping_add(0x23c), 0x9, 1, reent)?;
+    call_std(c, reent.wrapping_add(0x294), 0xa, 2, reent)?;
     sw(c, reent + 0x1e0, stdin);
     sw(c, reent + 0x1dc, 3);
     sw(c, reent + 0x1d8, 0);
@@ -2410,11 +2390,11 @@ pub fn fread(c: &mut Cpu, dst: u32, size: u32, nmemb: u32, fp: u32) -> R<u32> {
         loop {
             let src = lw(c, fp);
             left = left.wrapping_sub(have);
-            gcall(c, FREAD_BCOPY, [out, src, have])?;
+            call_fread_bcopy(c, out, src, have)?;
             out = out.wrapping_add(have);
             let p = lw(c, fp);
             sw(c, fp, p.wrapping_add(have));
-            let failed = gcall(c, SREFILL, [fp])? != 0;
+            let failed = call_srefill(c, fp)? != 0;
             if failed {
                 return Ok(want.wrapping_sub(left) / size);
             }
@@ -2425,7 +2405,7 @@ pub fn fread(c: &mut Cpu, dst: u32, size: u32, nmemb: u32, fp: u32) -> R<u32> {
         }
     }
     let src = lw(c, fp);
-    gcall(c, FREAD_BCOPY, [out, src, left])?;
+    call_fread_bcopy(c, out, src, left)?;
     let r = lw(c, fp + FP_R).wrapping_sub(left);
     let p = lw(c, fp).wrapping_add(left);
     sw(c, fp + FP_R, r);
@@ -2448,7 +2428,7 @@ pub fn ungetc(c: &mut Cpu, ch: u32, fp: u32) -> R<u32> {
     }
     let reent = lw(c, fp + FP_DATA);
     if lw(c, reent + REENT_DIDINIT) == 0 {
-        gcall(c, SINIT, [reent])?;
+        call_sinit(c, reent)?;
     }
     let flags = lhu(c, fp + FP_FLAGS) & 0xffdf;
     sh(c, fp + FP_FLAGS, flags);
@@ -2457,7 +2437,7 @@ pub fn ungetc(c: &mut Cpu, ch: u32, fp: u32) -> R<u32> {
             return Ok(u32::MAX);
         }
         if flags & SWR != 0 {
-            if gcall(c, FFLUSH, [fp])? != 0 {
+            if call_fflush(c, fp)? != 0 {
                 return Ok(u32::MAX);
             }
             sw(c, fp + FP_W, 0);
@@ -2503,18 +2483,18 @@ pub fn ungetc(c: &mut Cpu, ch: u32, fp: u32) -> R<u32> {
         sw(c, fp + FP_R, r.wrapping_add(1));
         Ok(byte)
     } else {
-        gcall(c, STUB_WRITE, [1, UNGETC_MSG, 0x44])?;
+        call_sys_write(c, 1, UNGETC_MSG, 0x44)?;
         Ok(u32::MAX)
     }
 }
 
 /// Open the tty channel on first use (`libkernl_TtyInit`, whose answer says whether it came up).
 /// The old stubs left `buf, buf, n` in `a0..a2` for the call (the init takes no arguments).
-fn tty_ready(c: &mut Cpu, buf: u32, n: u32) -> R<bool> {
+fn tty_ready(c: &mut Cpu, _buf: u32, _n: u32) -> R<bool> {
     if lw(c, TTY_OPEN_FLAG) != 0 {
         return Ok(true);
     }
-    let up = gcall(c, TTY_INIT, [buf, buf, n])? != 0;
+    let up = crate::kernel::call_libkernl_tty_init_a(c)? != 0;
     if up {
         sw(c, TTY_OPEN_FLAG, 1);
     }
@@ -2530,7 +2510,7 @@ pub fn sys_write(c: &mut Cpu, fd: u32, buf: u32, n: u32) -> R<u32> {
     if !tty_ready(c, buf, n)? {
         return Ok(u32::MAX);
     }
-    gcall(c, TTY_WRITE, [buf, n])
+    crate::kernel::call_libkernl_tty_write_a(c, buf, n)
 }
 
 /// `int _read(int fd, void *buf, int n)` (0x4243e8): only fd 0 reads the tty (anything else is
@@ -2542,13 +2522,13 @@ pub fn sys_read(c: &mut Cpu, fd: u32, buf: u32, n: u32) -> R<u32> {
     if !tty_ready(c, buf, n)? {
         return Ok(u32::MAX);
     }
-    gcall(c, TTY_READ, [buf, n])
+    crate::kernel::call_libkernl_tty_read_a(c, buf, n)
 }
 
 /// `int _open(const char *path, int flags, int mode)` (0x424460): no filesystem: errno 5 (`EIO`)
 /// in the current reent, -1.
 pub fn sys_open(c: &mut Cpu) -> R<u32> {
-    let reent = gcall(c, GETREENT, [0u32; 0])?;
+    let reent = crate::crt::call_getreent(c)?;
     sw(c, reent, 5);
     Ok(u32::MAX)
 }
@@ -2621,14 +2601,14 @@ fn femit(c: &mut Cpu, fp: u32, src: u32, n: u32, inline: bool) -> R<()> {
                     sb(c, ptr.wrapping_add(i), b);
                 }
             } else {
-                gcall(c, MEMCPY, [ptr, src, n])?;
+                ssx3_game_lib::memory::call_memcpy_a(c, ptr, src, n)?;
             }
             let p = lw(c, fp + FP_P);
             let w = lw(c, fp + FP_W);
             sw(c, fp + FP_P, p.wrapping_add(n));
             sw(c, fp + FP_W, w.wrapping_sub(n));
         } else {
-            gcall(c, MEMCPY, [ptr, src, room])?;
+            ssx3_game_lib::memory::call_memcpy_a(c, ptr, src, room)?;
             let p = lw(c, fp + FP_P);
             let w = lw(c, fp + FP_W);
             sw(c, fp + FP_W, 0);
@@ -2639,7 +2619,7 @@ fn femit(c: &mut Cpu, fp: u32, src: u32, n: u32, inline: bool) -> R<()> {
             sh(c, fp + FP_FILE, 1);
         }
         let fd = lh(c, fp + FP_FILE);
-        gcall(c, VFPRINTF_BUFFERED_WRITE, [fd, src, n, 0])?;
+        call_vfprintf_buffered_write(c, fd, src, n, 0)?;
     }
     Ok(())
 }
@@ -2663,7 +2643,7 @@ fn fpad(c: &mut Cpu, fp: u32, src: u32, count: i32) -> R<()> {
 fn ffinish(c: &mut Cpu, fp: u32, written: u32) -> R<u32> {
     if lhu(c, fp + FP_FLAGS) & SSTR == 0 {
         let fd = lh(c, fp + FP_FILE);
-        gcall(c, VFPRINTF_BUFFERED_WRITE, [fd, 0, 0, 1])?;
+        call_vfprintf_buffered_write(c, fd, 0, 0, 1)?;
     }
     Ok(written)
 }
@@ -2731,14 +2711,10 @@ fn float_conversion(
             sx(base + SIGN),
         ],
     )? as u32;
-    let len = gcall(c, STRLEN, [s])?;
+    let len = ssx3_game_lib::memory::call_strlen_a(c, s)?;
     sw(c, base + LEN, len);
     if flags & GROUP != 0 {
-        return gcall(
-            c,
-            INSERT_THOUSANDS_SEP,
-            [s, s, s.wrapping_add(len), base + LEN],
-        );
+        return call_insert_thousands_sep(c, s, s, s.wrapping_add(len), base + LEN);
     }
     Ok(s)
 }
@@ -2752,7 +2728,7 @@ pub fn vfprintf_r(c: &mut Cpu, fp: u32, fmt: u32, ap: u32) -> R<u32> {
 
 fn vfprintf_r_body(c: &mut Cpu, base: u32, fp: u32, mut fmt: u32, mut ap: u32) -> R<u32> {
     let mut written = 0u32;
-    gcall(c, LOCALECONV, [0u32; 0])?;
+    crate::string::call_localeconv(c)?;
     sw(c, base + MBSTATE, 0);
     sw(c, base + LEN, 0);
     'format: loop {
@@ -2945,9 +2921,9 @@ fn vfprintf_r_body(c: &mut Cpu, base: u32, fp: u32, mut fmt: u32, mut ap: u32) -
                         s4 = FNULL_STR;
                     }
                     let len = if prec < 0 {
-                        gcall(c, STRLEN, [s4])?
+                        ssx3_game_lib::memory::call_strlen_a(c, s4)?
                     } else {
-                        let found = gcall(c, MEMCHR, [s4, 0, prec as u32])?;
+                        let found = crate::string::call_memchr(c, s4, 0, prec as u32)?;
                         if found == 0 {
                             prec as u32
                         } else {
@@ -3056,11 +3032,7 @@ fn vfprintf_r_body(c: &mut Cpu, base: u32, fp: u32, mut fmt: u32, mut ap: u32) -
                     }
                 }
                 if class == 1 && flags & GROUP != 0 {
-                    gcall(
-                        c,
-                        INSERT_THOUSANDS_SEP,
-                        [base, s4, base + NUMBUF, base + LEN],
-                    )?
+                    call_insert_thousands_sep(c, base, s4, base + NUMBUF, base + LEN)?
                 } else {
                     sw(c, base + LEN, (base + NUMBUF).wrapping_sub(s4));
                     s4
@@ -3451,6 +3423,1101 @@ fn a_vfprintf_r(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, register adapter, name).
+/// _fwalk called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_fwalk(c: &mut Cpu, x0: u32, x1: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00417418;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_fwalk)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = fwalk(c, x0, x1);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// vsprintf called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_vsprintf(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x004186c8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_vsprintf)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let r = vsprintf(c, x0, x1, x2);
+        set_ret(c, r);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// _strtoul_r called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_strtoul_r(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0041a840;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_strtoul_r)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let r = strtoul_r(c, x0, x1, x2, x3);
+        c.g[V0][0] = r;
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// vfprintf called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_vfprintf_dispatch(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0041b658;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_vfprintf_dispatch)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = vfprintf_dispatch(c, x0, x1, x2);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// _strtol_r called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_strtol_r(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0041e7a8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_strtol_r)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let r = strtol_r(c, x0, x1, x2, x3);
+        c.g[V0][0] = r;
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// _fstat_r called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_fstat_r(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0041fbf0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_fstat_r)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = fstat_r(c, x0, x1, x2);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// fread called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_fread(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00420260;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_fread)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = fread(c, x0, x1, x2, x3);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ungetc called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ungetc(c: &mut Cpu, x0: u32, x1: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00420378;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ungetc)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = ungetc(c, x0, x1);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// fseek called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_fseek(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00417008;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_fseek)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = fseek(c, x0, x1, x2);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// __smakebuf called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_smakebuf(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x004174b0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_smakebuf)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = smakebuf(c, x0).map(|()| 0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// __srefill called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_srefill(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00417648;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_srefill)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = srefill(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// _mbtowc_r called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_mbtowc_r(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+    x4: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00418958;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_mbtowc_r)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3, x4]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            x0 as u64, x1 as u64, x2 as u64, x3 as u64, x4 as u64, 0, 0, 0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::T0][0] = ssx3_ee_rt::cpu::sx(x4);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = mbtowc_r(c, x0, x1, x2, x3, x4);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// vfprintf_StrReverse called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_str_reverse(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0041ae70;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_str_reverse)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let r = vfprintf_str_reverse(c, x0);
+        set_ret(c, r);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// vfprintf_BufferedWrite called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_vfprintf_buffered_write(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0041b550;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_vfprintf_buffered_write)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = vfprintf_buffered_write(c, x0, x1, x2, x3);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// _vfprintf_r called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_vfprintf_r(
+    c: &mut Cpu,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0041b728;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_vfprintf_r)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [0, x1, x2, x3]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [0, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = vfprintf_r(c, x1, x2, x3);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// vfprintf_InsertThousandsSep called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_insert_thousands_sep(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0041c788;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_insert_thousands_sep)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = vfprintf_insert_thousands_sep(c, x0, x1, x2, x3);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// vfiprintf_BufferedWrite called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_vfiprintf_buffered_write(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0041c938;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_vfiprintf_buffered_write)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = vfiprintf_buffered_write(c, x0, x1, x2, x3);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// _vfiprintf_r called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_vfiprintf_r(
+    c: &mut Cpu,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0041ca70;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_vfiprintf_r)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [0, x1, x2, x3]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [0, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = vfiprintf_r(c, x1, x2, x3);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// _localeconv_r called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_localeconv_r(c: &mut Cpu) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0041ec08;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_localeconv_r)
+    {
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        set_ret(c, localeconv_r());
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// _close_r called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_close_r(c: &mut Cpu, x0: u32, x1: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0041fb98;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_close_r)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = close_r(c, x0, x1);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// _lseek_r called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_lseek_r(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0041fc50;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_lseek_r)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = lseek_r(c, x0, x1, x2, x3);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// _open_r called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_open_r(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0041fcb0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_open_r)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = open_r(c, x0, x1, x2, x3);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// _read_r called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_read_r(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0041fd10;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_read_r)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = read_r(c, x0, x1, x2, x3);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// _write_r called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_write_r(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0041fdd0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_write_r)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = write_r(c, x0, x1, x2, x3);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// fflush called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_fflush(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0041fe30;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_fflush)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = fflush(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// std called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_std(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0041ff40;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_std)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        file_std(c, x0, x1, x2, x3);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// __sfmoreglue called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_sfmoreglue(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0041ff98;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_sfmoreglue)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = sfmoreglue(c, x0, x1);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// __sfp called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_sfp(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00420010;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_sfp)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = sfp(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// __sinit called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_sinit(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x004200f0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_sinit)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = sinit(c, x0).map(|()| 0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// __sflags called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_sflags(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00420180;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_sflags)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let r = sflags(c, x0, x1, x2);
+        set_ret(c, r);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// fread_bcopy called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_fread_bcopy(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00420228;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_fread_bcopy)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        fread_bcopy(c, x0, x1, x2);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// _write called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_sys_write(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00424368;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_sys_write)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = sys_write(c, x0, x1, x2);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0041_7948, a_sread, "__sread"),
     (0x0041_79b0, a_swrite, "__swrite"),
@@ -3533,7 +4600,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::{DATA, Rng, elf_image, put_char_table};
 
     const SEEDS: u32 = 200;
@@ -3581,7 +4648,7 @@ mod tests {
             fn $name(c: &mut Cpu) {
                 std::hint::black_box(concat!(module_path!(), "::", stringify!($name)));
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 ($body)(c);
                 c.pc = c.g[RA][0] as u32;
@@ -3694,11 +4761,11 @@ mod tests {
     }
     fake!(fake_thousands, f_0041c788__generated, thousands);
 
-    /// `hook` and `prev_cell` know a fake by its address: two fakes folded into one function
+    /// `hook` knows a fake by its address: two fakes folded into one function
     /// would leave the second slot unhooked. Fail loudly instead.
-    fn assert_distinct(slots: &[(u32, fn(&mut Cpu), &std::sync::atomic::AtomicUsize)]) {
-        for (i, (_, f, _)) in slots.iter().enumerate() {
-            for (_, g, _) in &slots[..i] {
+    fn assert_distinct(slots: &[(u32, fn(&mut Cpu))]) {
+        for (i, (_, f)) in slots.iter().enumerate() {
+            for (_, g) in &slots[..i] {
                 assert_ne!(
                     *f as usize, *g as usize,
                     "two stdio fakes were folded into one"
@@ -3708,33 +4775,29 @@ mod tests {
     }
 
     fn install_fakes() {
-        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 18] = [
-            (0x0041_fd10, fake_read_r, prev_cell(fake_read_r)),
-            (0x0041_fc50, fake_lseek_r, prev_cell(fake_lseek_r)),
-            (0x0041_fdd0, fake_write_r, prev_cell(fake_write_r)),
-            (0x0041_fb98, fake_close_r, prev_cell(fake_close_r)),
-            (0x0041_fcb0, fake_open_r, prev_cell(fake_open_r)),
-            (0x0042_0010, fake_sfp, prev_cell(fake_sfp)),
-            (0x0041_7008, fake_fseek, prev_cell(fake_fseek)),
-            (0x0042_c6e8, fake_exit, prev_cell(fake_exit)),
-            (0x0042_4488, fake_stub_close, prev_cell(fake_stub_close)),
-            (0x0042_4460, fake_stub_open, prev_cell(fake_stub_open)),
-            (0x0042_43e8, fake_stub_read, prev_cell(fake_stub_read)),
-            (0x0042_4368, fake_stub_write, prev_cell(fake_stub_write)),
-            (0x0042_4498, fake_stub_lseek, prev_cell(fake_stub_lseek)),
-            (0x0042_4558, fake_stub_fstat, prev_cell(fake_stub_fstat)),
-            (0x0041_b728, fake_vfprintf_r, prev_cell(fake_vfprintf_r)),
-            (0x0041_ca70, fake_vfiprintf_r, prev_cell(fake_vfiprintf_r)),
-            (
-                0x0041_c938,
-                fake_buffered_write,
-                prev_cell(fake_buffered_write),
-            ),
-            (0x0041_c788, fake_thousands, prev_cell(fake_thousands)),
+        let slots: [(u32, fn(&mut Cpu)); 18] = [
+            (0x0041_fd10, fake_read_r),
+            (0x0041_fc50, fake_lseek_r),
+            (0x0041_fdd0, fake_write_r),
+            (0x0041_fb98, fake_close_r),
+            (0x0041_fcb0, fake_open_r),
+            (0x0042_0010, fake_sfp),
+            (0x0041_7008, fake_fseek),
+            (0x0042_c6e8, fake_exit),
+            (0x0042_4488, fake_stub_close),
+            (0x0042_4460, fake_stub_open),
+            (0x0042_43e8, fake_stub_read),
+            (0x0042_4368, fake_stub_write),
+            (0x0042_4498, fake_stub_lseek),
+            (0x0042_4558, fake_stub_fstat),
+            (0x0041_b728, fake_vfprintf_r),
+            (0x0041_ca70, fake_vfiprintf_r),
+            (0x0041_c938, fake_buffered_write),
+            (0x0041_c788, fake_thousands),
         ];
         assert_distinct(&slots);
-        for (slot, f, prev) in slots {
-            hook(slot, f, prev);
+        for (slot, f) in slots {
+            hook(slot, f);
         }
     }
 
@@ -4387,20 +5450,20 @@ mod tests {
 
     fn x_install() {
         install_fakes();
-        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 9] = [
-            (0x0041_b658, fake_x_disp, prev_cell(fake_x_disp)),
-            (0x0041_7ab8, fake_x_svfscanf, prev_cell(fake_x_svfscanf)),
-            (0x0041_b550, fake_x_bw, prev_cell(fake_x_bw)),
-            (0x0042_00f0, fake_x_sinit, prev_cell(fake_x_sinit)),
-            (0x0041_fe30, fake_x_fflush, prev_cell(fake_x_fflush)),
-            (0x0041_74b0, fake_x_smakebuf, prev_cell(fake_x_smakebuf)),
-            (0x0041_7648, fake_x_srefill, prev_cell(fake_x_srefill)),
-            (0x0041_fbf0, fake_x_fstat_r, prev_cell(fake_x_fstat_r)),
-            (0x0041_7418, fake_x_fwalk, prev_cell(fake_x_fwalk)),
+        let slots: [(u32, fn(&mut Cpu)); 9] = [
+            (0x0041_b658, fake_x_disp),
+            (0x0041_7ab8, fake_x_svfscanf),
+            (0x0041_b550, fake_x_bw),
+            (0x0042_00f0, fake_x_sinit),
+            (0x0041_fe30, fake_x_fflush),
+            (0x0041_74b0, fake_x_smakebuf),
+            (0x0041_7648, fake_x_srefill),
+            (0x0041_fbf0, fake_x_fstat_r),
+            (0x0041_7418, fake_x_fwalk),
         ];
         assert_distinct(&slots);
-        for (slot, f, prev) in slots {
-            hook(slot, f, prev);
+        for (slot, f) in slots {
+            hook(slot, f);
         }
     }
 
@@ -4981,26 +6044,18 @@ mod tests {
 
     fn n3_install() {
         x_install();
-        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 7] = [
-            (0x0042_5260, fake_n3_tty_init, prev_cell(fake_n3_tty_init)),
-            (0x0042_5040, fake_n3_tty_write, prev_cell(fake_n3_tty_write)),
-            (0x0042_5190, fake_n3_tty_read, prev_cell(fake_n3_tty_read)),
-            (0x0041_5fb8, fake_n3_getreent, prev_cell(fake_n3_getreent)),
-            (
-                0x0041_ff98,
-                fake_n3_sfmoreglue,
-                prev_cell(fake_n3_sfmoreglue),
-            ),
-            (0x0041_dbf8, fake_n3_malloc_r, prev_cell(fake_n3_malloc_r)),
-            (
-                0x0041_af88,
-                fake_n3_float_to_str,
-                prev_cell(fake_n3_float_to_str),
-            ),
+        let slots: [(u32, fn(&mut Cpu)); 7] = [
+            (0x0042_5260, fake_n3_tty_init),
+            (0x0042_5040, fake_n3_tty_write),
+            (0x0042_5190, fake_n3_tty_read),
+            (0x0041_5fb8, fake_n3_getreent),
+            (0x0041_ff98, fake_n3_sfmoreglue),
+            (0x0041_dbf8, fake_n3_malloc_r),
+            (0x0041_af88, fake_n3_float_to_str),
         ];
         assert_distinct(&slots);
-        for (slot, f, prev) in slots {
-            hook(slot, f, prev);
+        for (slot, f) in slots {
+            hook(slot, f);
         }
     }
 

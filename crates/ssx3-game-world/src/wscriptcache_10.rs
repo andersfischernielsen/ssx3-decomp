@@ -673,7 +673,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -748,7 +748,7 @@ mod tests {
 
     fn fake_allocator(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(c, prev_cell(fake_allocator));
+            return fall_back(c);
         }
         let vals = [c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0], c.g[T0][0]];
         for (i, v) in vals.iter().enumerate() {
@@ -764,7 +764,7 @@ mod tests {
 
     fn fake_str_icmp(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(c, prev_cell(fake_str_icmp));
+            return fall_back(c);
         }
         let n = c.bus.read32(J_STRICMP);
         let at = J_STRICMP + 0x10 + n * 0x10;
@@ -789,7 +789,7 @@ mod tests {
 
     fn fake_strtol(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(c, prev_cell(fake_strtol));
+            return fall_back(c);
         }
         let n = c.bus.read32(J_STRTOL);
         let at = J_STRTOL + 0x10 + n * 0x20;
@@ -811,7 +811,7 @@ mod tests {
 
     fn fake_skip_whitespace(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(c, prev_cell(fake_skip_whitespace));
+            return fall_back(c);
         }
         let n = c.bus.read32(J_SKIP);
         let at = J_SKIP + 0x10 + n * 0x20;
@@ -836,14 +836,10 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x003b_0720, fake_allocator, prev_cell(fake_allocator));
-            hook(0x003a_f378, fake_str_icmp, prev_cell(fake_str_icmp));
-            hook(0x0041_e9e0, fake_strtol, prev_cell(fake_strtol));
-            hook(
-                0x003a_f300,
-                fake_skip_whitespace,
-                prev_cell(fake_skip_whitespace),
-            );
+            hook(0x003b_0720, fake_allocator);
+            hook(0x003a_f378, fake_str_icmp);
+            hook(0x0041_e9e0, fake_strtol);
+            hook(0x003a_f300, fake_skip_whitespace);
         });
         c.bus.write32(GATE, MAGIC);
     }

@@ -676,14 +676,7 @@ pub fn computer_actor_rider_roll_fitted_trick(c: &mut Cpu, me_full: u64) -> R<u6
 
 // --- StreamFile_QueueRange (0x003e0c88). --------------------------------------------------------
 
-/// `StreamFile_AllocRequest`, `StreamFile_EnqueueRequest`, `strncpy`, `EAMutex_Lock` /
-/// `EAMutex_Unlock` and `StreamFile_StartNextRequest`.
-const SF_ALLOC_REQUEST: u32 = 0x003d_fcd8;
-const SF_ENQUEUE_REQUEST: u32 = 0x003d_fd58;
 const STRNCPY: u32 = 0x0041_6ce0;
-const EA_MUTEX_LOCK: u32 = 0x003e_5700;
-const EA_MUTEX_UNLOCK: u32 = 0x003e_5760;
-const SF_START_NEXT_REQUEST: u32 = 0x003e_0270;
 /// Stream block: its mutex, the read state (0 idle, set to 1 = busy), the two priorities
 /// `StartNextRequest` takes (normal, urgent) and the urgent ("greedy") flag choosing one.
 const SF_MUTEX: u32 = 0x4;
@@ -720,7 +713,7 @@ pub fn stream_file_queue_range(
         return Ok(0);
     };
     let stream = valid.stream;
-    let request = gcall(c, SF_ALLOC_REQUEST, [stream])?;
+    let request = crate::misc_12::call_stream_file_alloc_request(c, stream)?;
     if request == 0 {
         return Ok(0);
     }
@@ -734,13 +727,13 @@ pub fn stream_file_queue_range(
     c.sb(request.wrapping_add(REQ_NAME + REQ_NAME_BYTES), 0);
     c.sw(request.wrapping_add(REQ_OFFSET), offset as u64);
     c.sw(request.wrapping_add(REQ_SIZE), size as u64);
-    gcall(c, SF_ENQUEUE_REQUEST, [stream, request])?;
-    gcall(c, EA_MUTEX_LOCK, [stream.wrapping_add(SF_MUTEX)])?;
+    crate::misc_12::call_stream_file_enqueue_request(c, stream, request)?;
+    ssx3_game_sys::ea_mutex::call_lock(c, stream.wrapping_add(SF_MUTEX))?;
     let was_idle = rd32(c, stream.wrapping_add(SF_READ_STATE)) == 0;
     if was_idle {
         c.sw(stream.wrapping_add(SF_READ_STATE), 1);
     }
-    gcall(c, EA_MUTEX_UNLOCK, [stream.wrapping_add(SF_MUTEX)])?;
+    ssx3_game_sys::ea_mutex::call_unlock(c, stream.wrapping_add(SF_MUTEX))?;
     if was_idle {
         let priority_at = if rd32(c, stream.wrapping_add(SF_URGENT)) != 0 {
             SF_URGENT_PRIORITY
@@ -748,7 +741,7 @@ pub fn stream_file_queue_range(
             SF_PRIORITY
         };
         let priority = rd32(c, stream.wrapping_add(priority_at));
-        gcall(c, SF_START_NEXT_REQUEST, [stream, priority])?;
+        crate::misc_8::call_stream_file_start_next_request(c, stream, priority)?;
     }
     Ok(rd32(c, request.wrapping_add(REQ_ID)))
 }
@@ -874,7 +867,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill, maybe_stale};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
@@ -984,7 +977,7 @@ mod tests {
 
     fn fake_mem_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mem_alloc));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG_ALLOC_RET);
         c.pc = c.g[RA][0] as u32;
@@ -992,7 +985,7 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_delete));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1000,7 +993,7 @@ mod tests {
 
     fn fake_add_modifier(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_add_modifier));
+            return fall_back(c);
         }
         let vec = c.g[A3][0] as u32;
         for i in 0..4u32 {
@@ -1013,7 +1006,7 @@ mod tests {
 
     fn fake_audio_instance(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_audio_instance));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG_AUDIO_RET);
         c.pc = c.g[RA][0] as u32;
@@ -1021,7 +1014,7 @@ mod tests {
 
     fn fake_audio_play(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_audio_play));
+            return fall_back(c);
         }
         c.bus.write64(JOURNAL_AUDIO, c.g[A0][0]);
         c.bus.write64(JOURNAL_AUDIO + 8, c.g[A1][0]);
@@ -1032,7 +1025,7 @@ mod tests {
 
     fn fake_rand_next_game(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_rand_next_game));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG_RAND_RET);
         c.pc = c.g[RA][0] as u32;
@@ -1040,7 +1033,7 @@ mod tests {
 
     fn fake_cbe_get_be(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_cbe_get_be));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG_BE_RET);
         c.pc = c.g[RA][0] as u32;
@@ -1048,7 +1041,7 @@ mod tests {
 
     fn fake_cbe_get_interface(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_cbe_get_interface));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG_IFACE_RET);
         c.pc = c.g[RA][0] as u32;
@@ -1056,7 +1049,7 @@ mod tests {
 
     fn fake_get_track(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_track));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG_TRACK_RET);
         c.pc = c.g[RA][0] as u32;
@@ -1065,27 +1058,15 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0031_7d70, fake_mem_alloc, prev_cell(fake_mem_alloc));
-            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
-            hook(0x0035_5d10, fake_add_modifier, prev_cell(fake_add_modifier));
-            hook(
-                0x0028_b180,
-                fake_audio_instance,
-                prev_cell(fake_audio_instance),
-            );
-            hook(0x0029_74a0, fake_audio_play, prev_cell(fake_audio_play));
-            hook(
-                0x0031_7810,
-                fake_rand_next_game,
-                prev_cell(fake_rand_next_game),
-            );
-            hook(0x0014_dc80, fake_cbe_get_be, prev_cell(fake_cbe_get_be));
-            hook(
-                0x0014_dd58,
-                fake_cbe_get_interface,
-                prev_cell(fake_cbe_get_interface),
-            );
-            hook(0x0014_4be0, fake_get_track, prev_cell(fake_get_track));
+            hook(0x0031_7d70, fake_mem_alloc);
+            hook(0x0031_7e50, fake_delete);
+            hook(0x0035_5d10, fake_add_modifier);
+            hook(0x0028_b180, fake_audio_instance);
+            hook(0x0029_74a0, fake_audio_play);
+            hook(0x0031_7810, fake_rand_next_game);
+            hook(0x0014_dc80, fake_cbe_get_be);
+            hook(0x0014_dd58, fake_cbe_get_interface);
+            hook(0x0014_4be0, fake_get_track);
         });
     }
 
@@ -1805,7 +1786,7 @@ mod tests {
 #[cfg(test)]
 mod queue_range_tests {
     use super::*;
-    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::{DATA, Rng};
 
     /// Gate word, magic and fixture block (inside `DATA + 0x174_0000 .. + 0x178_0000`).
@@ -1826,7 +1807,7 @@ mod queue_range_tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
@@ -1838,9 +1819,7 @@ mod queue_range_tests {
                     $(
                         hook(
                             ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
-                            $name,
-                            prev_cell($name),
-                        );
+                            $name);
                     )*
                 });
                 c.bus.write32(GATE, MAGIC);

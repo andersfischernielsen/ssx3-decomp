@@ -3537,6 +3537,217 @@ flow_adapter!(async_file_shutdown_a, async_file_shutdown);
 
 /// The replacements of this unit are not installed yet: the orchestrator installs after the
 /// combined qualification (`CANDIDATES`).
+/// FEAsyncManager_Update called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_fe_async_manager_update_a(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x001a39f0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(fe_async_manager_update_a)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [ssx3_ee_rt::cpu::sx(x0), 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let this = ssx3_ee_rt::cpu::sx(x0);
+        if fe_async_manager_update(c, this).is_ok() {
+            c.g[RA][0] = ra;
+            abi::ret(c);
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// FEAsyncManager_FreeAll called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_fe_async_manager_free_all_a(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x001a3c50;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(fe_async_manager_free_all_a)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [ssx3_ee_rt::cpu::sx(x0), 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let this = ssx3_ee_rt::cpu::sx(x0);
+        if fe_async_manager_free_all(c, this).is_ok() {
+            c.g[RA][0] = ra;
+            abi::ret(c);
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// AsyncFile_Load called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_async_file_load_a(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003df690;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(async_file_load_a)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let name = ssx3_ee_rt::cpu::sx(x0);
+        let hint = ssx3_ee_rt::cpu::sx(x1);
+        if let Ok(value) = async_file_load(c, name, hint) {
+            c.g[V0][0] = value;
+            c.g[RA][0] = ra;
+            abi::ret(c);
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// AsyncFile_LoadInto called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_async_file_load_into_a(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003df748;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(async_file_load_into_a)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            ssx3_ee_rt::cpu::sx(x2),
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let name = ssx3_ee_rt::cpu::sx(x0);
+        let buffer = ssx3_ee_rt::cpu::sx(x1);
+        let size = ssx3_ee_rt::cpu::sx(x2);
+        if let Ok(value) = async_file_load_into(c, name, buffer, size) {
+            c.g[V0][0] = value;
+            c.g[RA][0] = ra;
+            abi::ret(c);
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// AsyncFile_Cancel called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_async_file_cancel_a(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003dfaf0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(async_file_cancel_a)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [ssx3_ee_rt::cpu::sx(x0), 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let id = ssx3_ee_rt::cpu::sx(x0);
+        if let Ok(value) = async_file_cancel(c, id) {
+            c.g[V0][0] = value;
+            c.g[RA][0] = ra;
+            abi::ret(c);
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x001a_36e8,
@@ -4207,14 +4418,14 @@ mod tests {
             $(
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($fake));
+                        return fakes::fall_back(c);
                     }
                     fake(c, $address);
                 }
             )*
 
             fn install_fakes() {
-                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, fakes::prev_cell($fake));)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $fake);)*
             }
         };
     }
@@ -5678,12 +5889,12 @@ mod tests {
                     if RAW_MANAGER.with(|r| r.get()) {
                         return ssx3_game_base::difftest::fakes::deleted_body(c);
                     }
-                    fakes::fall_back(c, fakes::prev_cell($fake));
+                    fakes::fall_back(c);
                 }
             )*
 
             fn install_raw_manager_callees() {
-                $(fakes::hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::s03::$slot)), $fake, fakes::prev_cell($fake));)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::s03::$slot)), $fake);)*
             }
         };
     }
@@ -6095,7 +6306,6 @@ mod widget_created_tests {
     use super::*;
     use crate::difftest::{self, fakes};
     use ssx3_ee_rt::cpu::reg::A1;
-    use std::sync::atomic::AtomicUsize;
 
     // Fixture map: the tail of this unit's assigned range 0x0108_0000..0x010c_0000, own gate.
     const BASE: u32 = 0x010b_c000;
@@ -6121,15 +6331,9 @@ mod widget_created_tests {
     /// Statics only the old `sprintf` chain writes (`FloatToStr` digits and both iov blocks).
     const PRINTF_STATICS: std::ops::Range<u32> = 0x0052_adf0..0x0052_afa0;
 
-    static PREV_SET_STRING: AtomicUsize = AtomicUsize::new(0);
-    static PREV_SET_TEXT_ID: AtomicUsize = AtomicUsize::new(0);
-    static PREV_FREE_TEXT: AtomicUsize = AtomicUsize::new(0);
-    static PREV_ALLOCATE: AtomicUsize = AtomicUsize::new(0);
-    static PREV_COUNT_LINES: AtomicUsize = AtomicUsize::new(0);
-
     fn set_string_old(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_SET_STRING);
+            return fakes::fall_back(c);
         }
         let (this, text, ra) = (abi::arg64(c, 0), abi::arg64(c, 1), c.g[RA][0]);
         if crate::text_support::set_string(c, this, text).is_ok() {
@@ -6140,7 +6344,7 @@ mod widget_created_tests {
 
     fn set_text_id_old(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_SET_TEXT_ID);
+            return fakes::fall_back(c);
         }
         let (this, id, ra) = (abi::arg64(c, 0), abi::arg64(c, 1), c.g[RA][0]);
         if crate::text_support::set_text_id(c, this, id).is_ok() {
@@ -6151,31 +6355,31 @@ mod widget_created_tests {
 
     fn free_text(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_FREE_TEXT);
+            return fakes::fall_back(c);
         }
         fakes::fake_call(c, FREE_TEXT);
     }
 
     fn allocate(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_ALLOCATE);
+            return fakes::fall_back(c);
         }
         fakes::fake_call(c, ALLOCATE);
     }
 
     fn count_lines(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_COUNT_LINES);
+            return fakes::fall_back(c);
         }
         fakes::fake_call(c, COUNT_LINES);
     }
 
     fn install() {
-        fakes::hook(0x003a_0c50, set_string_old, &PREV_SET_STRING);
-        fakes::hook(0x003a_1000, set_text_id_old, &PREV_SET_TEXT_ID);
-        fakes::hook(0x003a_0b38, free_text, &PREV_FREE_TEXT);
-        fakes::hook(0x0031_7e30, allocate, &PREV_ALLOCATE);
-        fakes::hook(0x003a_0b90, count_lines, &PREV_COUNT_LINES);
+        fakes::hook(0x003a_0c50, set_string_old);
+        fakes::hook(0x003a_1000, set_text_id_old);
+        fakes::hook(0x003a_0b38, free_text);
+        fakes::hook(0x0031_7e30, allocate);
+        fakes::hook(0x003a_0b90, count_lines);
     }
 
     fn created_map(c: &mut Cpu, call: &[u64; 7]) -> fakes::Map {
@@ -6300,7 +6504,6 @@ mod checking_card_tests {
     use super::*;
     use crate::difftest::{self, fakes};
     use ssx3_ee_rt::cpu::reg::A1;
-    use std::sync::atomic::AtomicUsize;
 
     // Fixture map: inside this unit's assigned range 0x0108_0000..0x010c_0000, own gate.
     const BASE: u32 = 0x010b_8000;
@@ -6315,14 +6518,9 @@ mod checking_card_tests {
     const SLOT_TARGET: u32 = fakes::FAKE + 0x10;
     const ENTRY: u32 = 0x001b_47c0;
 
-    static PREV_BUILD: AtomicUsize = AtomicUsize::new(0);
-    static PREV_SHOW: AtomicUsize = AtomicUsize::new(0);
-    static PREV_FORMAT: AtomicUsize = AtomicUsize::new(0);
-    static PREV_ASCII: AtomicUsize = AtomicUsize::new(0);
-
     fn build(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_BUILD);
+            return fakes::fall_back(c);
         }
         fakes::fake_call(c, POPUP_BUILD);
         c.g[V0][0] = u64::from(POPUP);
@@ -6330,30 +6528,30 @@ mod checking_card_tests {
 
     fn show(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_SHOW);
+            return fakes::fall_back(c);
         }
         fakes::fake_call(c, POPUP_SHOW);
     }
 
     fn format_old(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_FORMAT);
+            return fakes::fall_back(c);
         }
         fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     fn ascii_old(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_ASCII);
+            return fakes::fall_back(c);
         }
         fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     fn install() {
-        fakes::hook(0x001a_9c50, build, &PREV_BUILD);
-        fakes::hook(0x001a_9bc0, show, &PREV_SHOW);
-        fakes::hook(0x002c_26d0, format_old, &PREV_FORMAT);
-        fakes::hook(0x002c_2718, ascii_old, &PREV_ASCII);
+        fakes::hook(0x001a_9c50, build);
+        fakes::hook(0x001a_9bc0, show);
+        fakes::hook(0x002c_26d0, format_old);
+        fakes::hook(0x002c_2718, ascii_old);
     }
 
     /// The localised line: the slot answers the wide format the seed selected.
@@ -6454,7 +6652,6 @@ mod f7c_tests {
     use super::*;
     use crate::difftest::{self, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3};
-    use std::sync::atomic::AtomicUsize;
 
     // Fixture map inside this unit's range 0x0108_0000..0x010c_0000; every test owns its machine,
     // so the area may overlap the other modules' (their gates differ).
@@ -6540,10 +6737,9 @@ mod f7c_tests {
     macro_rules! gated {
         ($(($name:ident, $prev:ident, $slot:path, $generated:path, $addr:expr)),* $(,)?) => {
             $(
-                static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, &$prev);
+                        return fakes::fall_back(c);
                     }
                     let a1 = c.g[A1][0];
                     fakes::fake_call(c, $addr);
@@ -6551,7 +6747,7 @@ mod f7c_tests {
                 }
             )*
             fn install_fakes() {
-                $( fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $name, &$prev); )*
+                $( fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $name); )*
             }
         };
     }
@@ -6664,20 +6860,16 @@ mod f7c_tests {
         ),
     );
 
-    static P_FORMAT: AtomicUsize = AtomicUsize::new(0);
-    static P_ASCII: AtomicUsize = AtomicUsize::new(0);
-    static P_BREAK: AtomicUsize = AtomicUsize::new(0);
-
     fn format_old(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &P_FORMAT);
+            return fakes::fall_back(c);
         }
         fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     fn ascii_old(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &P_ASCII);
+            return fakes::fall_back(c);
         }
         fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
@@ -6686,7 +6878,7 @@ mod f7c_tests {
     /// side leaves in the registers for the callee that follows) are put back afterwards.
     fn break_old(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &P_BREAK);
+            return fakes::fall_back(c);
         }
         let (scale, width) = (c.f[12], c.f[13]);
         ssx3_game_base::difftest::fakes::deleted_body(c);
@@ -6696,9 +6888,9 @@ mod f7c_tests {
 
     fn install() {
         install_fakes();
-        fakes::hook(0x002c_26d0, format_old, &P_FORMAT);
-        fakes::hook(0x002c_2718, ascii_old, &P_ASCII);
-        fakes::hook(0x0039_2680, break_old, &P_BREAK);
+        fakes::hook(0x002c_26d0, format_old);
+        fakes::hook(0x002c_2718, ascii_old);
+        fakes::hook(0x0039_2680, break_old);
     }
 
     fn miss(c: &mut Cpu, target: u32) {

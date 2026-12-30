@@ -16,7 +16,7 @@
 //! callees that ignore them, and FPU leftovers. Kernel services: none.
 
 use crate::abi::arg64;
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -27,16 +27,6 @@ type R<T> = Result<T, Unwound>;
 
 /// `MenuSysPage_ctor(this)` (0x2caa58).
 const PAGE_CTOR: u32 = 0x002c_aa58;
-/// The title/null item constructor `(item, name)` (0x2cd2a0).
-const TITLE_ITEM_CTOR: u32 = 0x002c_d2a0;
-/// `cSpaceMenuItem_ctor(item, height)` (0x2cd350).
-const SPACER_ITEM_CTOR: u32 = 0x002c_d350;
-/// `cIntMenuItem_ctor(item, index, &gp[var], min, max, name)` (0x2cd8f8).
-const INT_ITEM_CTOR: u32 = 0x002c_d8f8;
-/// `cFloatMenuItem_ctor(item, index, &gp[var], name)` with bounds in `f12`/`f13` (0x2cdce8).
-const FLOAT_ITEM_CTOR: u32 = 0x002c_dce8;
-/// `cSubMenuItem_ctor(item, name, extra)` (0x2cccc8).
-const SUBMENU_ITEM_CTOR: u32 = 0x002c_ccc8;
 /// `MenuSysPage_InsertItem(this, item, -1)` (0x2cbcc8).
 const PAGE_ADD_ITEM: u32 = 0x002c_bcc8;
 /// `MenuSysItem_dtor(item, flags)` (0x2ca280).
@@ -234,7 +224,7 @@ fn item_at(me: u32, off: u32) -> u32 {
 /// `cIntMenuItem(item, index, &gp[var], min, max, name)`.
 fn int_item(c: &mut Cpu, item: u32, index: u32, var: u32, min: u32, max: u32, name: u32) -> R<()> {
     let var = (c.g[GP][0] as u32).wrapping_add(var);
-    gcall(c, INT_ITEM_CTOR, [item, index, var, min, max, name])?;
+    ssx3_game_util::menu::call_int_item_ctor_3(c, item, index, var, min, max, name)?;
     Ok(())
 }
 
@@ -251,13 +241,13 @@ fn float_item(
     c.f[12] = min;
     c.f[13] = max;
     let var = (c.g[GP][0] as u32).wrapping_add(var);
-    gcall(c, FLOAT_ITEM_CTOR, [item, index, var, name])?;
+    ssx3_game_util::menu::call_float_item_ctor_2(c, item, index, var, name, c.f[12], c.f[13])?;
     Ok(())
 }
 
 /// `cSubMenuItem_ctor(item, name, extra)`.
 fn submenu_item(c: &mut Cpu, item: u32, name: u32, extra: u32) -> R<()> {
-    gcall(c, SUBMENU_ITEM_CTOR, [item, name, extra])?;
+    ssx3_game_util::menu::call_submenu_item_ctor(c, item, name, extra)?;
     Ok(())
 }
 
@@ -277,16 +267,8 @@ pub fn path_arrow_menu_ctor(c: &mut Cpu, this: u64) -> R<u64> {
 
     call_full(c, PAGE_CTOR, [this, 0, 0, 0, 0, 0, 0, 0])?;
     c.sw(me.wrapping_add(PATH_VTBL), PATH_VTABLE_VALUE as u64);
-    gcall(
-        c,
-        TITLE_ITEM_CTOR,
-        [item_at(me, PATH_TITLE), PATH_TITLE_TEXT],
-    )?;
-    gcall(
-        c,
-        SPACER_ITEM_CTOR,
-        [item_at(me, PATH_SPACE), SPACER_HEIGHT],
-    )?;
+    ssx3_game_util::menu::call_label_item_ctor(c, item_at(me, PATH_TITLE), PATH_TITLE_TEXT)?;
+    ssx3_game_util::menu::call_spacer_item_ctor(c, item_at(me, PATH_SPACE), SPACER_HEIGHT)?;
 
     int_item(
         c,
@@ -468,8 +450,8 @@ pub fn visual_effects_main_menu_ctor(c: &mut Cpu, this: u64) -> R<u64> {
 
     call_full(c, PAGE_CTOR, [this, 0, 0, 0, 0, 0, 0, 0])?;
     c.sw(me.wrapping_add(VFX_VTBL), VFX_VTABLE_VALUE as u64);
-    gcall(c, TITLE_ITEM_CTOR, [item_at(me, VFX_TITLE), VFX_TITLE_TEXT])?;
-    gcall(c, SPACER_ITEM_CTOR, [item_at(me, VFX_SPACE), SPACER_HEIGHT])?;
+    ssx3_game_util::menu::call_label_item_ctor(c, item_at(me, VFX_TITLE), VFX_TITLE_TEXT)?;
+    ssx3_game_util::menu::call_spacer_item_ctor(c, item_at(me, VFX_SPACE), SPACER_HEIGHT)?;
 
     for &(off, name, extra) in &VFX_SUBMENUS {
         submenu_item(c, item_at(me, off), name, extra)?;
@@ -586,7 +568,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::V0;
 
@@ -668,7 +650,7 @@ mod tests {
 
     fn fake_page_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_page_ctor));
+            return fall_back(c);
         }
         let n = next_call(c);
         record(c, n, &[(REC_A0, c.g[A0][0])]);
@@ -680,7 +662,7 @@ mod tests {
 
     fn fake_title_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_title_ctor));
+            return fall_back(c);
         }
         let n = next_call(c);
         record(c, n, &[(REC_A0, c.g[A0][0]), (REC_A1, c.g[A1][0])]);
@@ -692,7 +674,7 @@ mod tests {
 
     fn fake_spacer_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_spacer_ctor));
+            return fall_back(c);
         }
         let n = next_call(c);
         record(c, n, &[(REC_A0, c.g[A0][0]), (REC_A1, c.g[A1][0])]);
@@ -704,7 +686,7 @@ mod tests {
 
     fn fake_int_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_int_ctor));
+            return fall_back(c);
         }
         let n = next_call(c);
         record(
@@ -727,7 +709,7 @@ mod tests {
 
     fn fake_float_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_float_ctor));
+            return fall_back(c);
         }
         let n = next_call(c);
         record(
@@ -750,7 +732,7 @@ mod tests {
 
     fn fake_submenu_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_submenu_ctor));
+            return fall_back(c);
         }
         let n = next_call(c);
         record(
@@ -770,7 +752,7 @@ mod tests {
 
     fn fake_add_item(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_add_item));
+            return fall_back(c);
         }
         let n = next_call(c);
         record(
@@ -790,7 +772,7 @@ mod tests {
 
     fn fake_item_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_item_dtor));
+            return fall_back(c);
         }
         let n = next_call(c);
         record(c, n, &[(REC_A0, c.g[A0][0]), (REC_A1, c.g[A1][0])]);
@@ -802,7 +784,7 @@ mod tests {
 
     fn fake_page_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_page_dtor));
+            return fall_back(c);
         }
         let n = next_call(c);
         record(c, n, &[(REC_A0, c.g[A0][0]), (REC_A1, c.g[A1][0])]);
@@ -814,7 +796,7 @@ mod tests {
 
     fn fake_on_activate(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_on_activate));
+            return fall_back(c);
         }
         let n = next_call(c);
         record(c, n, &[(REC_A0, c.g[A0][0]), (REC_A1, c.g[A1][0])]);
@@ -826,7 +808,7 @@ mod tests {
 
     fn fake_on_deactivate(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_on_deactivate));
+            return fall_back(c);
         }
         let n = next_call(c);
         record(c, n, &[(REC_A0, c.g[A0][0])]);
@@ -839,21 +821,17 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x002c_aa58, fake_page_ctor, prev_cell(fake_page_ctor));
-            hook(0x002c_d2a0, fake_title_ctor, prev_cell(fake_title_ctor));
-            hook(0x002c_d350, fake_spacer_ctor, prev_cell(fake_spacer_ctor));
-            hook(0x002c_d8f8, fake_int_ctor, prev_cell(fake_int_ctor));
-            hook(0x002c_dce8, fake_float_ctor, prev_cell(fake_float_ctor));
-            hook(0x002c_ccc8, fake_submenu_ctor, prev_cell(fake_submenu_ctor));
-            hook(0x002c_bcc8, fake_add_item, prev_cell(fake_add_item));
-            hook(0x002c_a280, fake_item_dtor, prev_cell(fake_item_dtor));
-            hook(0x002c_aa80, fake_page_dtor, prev_cell(fake_page_dtor));
-            hook(0x002c_bf60, fake_on_activate, prev_cell(fake_on_activate));
-            hook(
-                0x002c_bfd0,
-                fake_on_deactivate,
-                prev_cell(fake_on_deactivate),
-            );
+            hook(0x002c_aa58, fake_page_ctor);
+            hook(0x002c_d2a0, fake_title_ctor);
+            hook(0x002c_d350, fake_spacer_ctor);
+            hook(0x002c_d8f8, fake_int_ctor);
+            hook(0x002c_dce8, fake_float_ctor);
+            hook(0x002c_ccc8, fake_submenu_ctor);
+            hook(0x002c_bcc8, fake_add_item);
+            hook(0x002c_a280, fake_item_dtor);
+            hook(0x002c_aa80, fake_page_dtor);
+            hook(0x002c_bf60, fake_on_activate);
+            hook(0x002c_bfd0, fake_on_deactivate);
         });
         c.bus.write32(GATE, MAGIC);
     }

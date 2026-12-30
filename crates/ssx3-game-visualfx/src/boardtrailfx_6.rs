@@ -30,8 +30,10 @@
 //! callees that ignore them, and incidental `v0` leftovers on the void dtor paths. Kernel
 //! services: none.
 
+#[cfg(test)]
+const DRAW_RECT: u32 = 0x002e_b938;
 use crate::abi::{arg, arg64};
-use crate::call::{Unwound, call_ptr, gcall, gvcall};
+use crate::call::{Unwound, call_ptr, gvcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
@@ -214,7 +216,6 @@ pub fn transition_effect_ctor_random(
 
 // --- Vertex packer (0x002ebf48) and cCircle_TObj_Draw (0x002ec060). ----------------------------
 
-const DRAW_RECT: u32 = 0x002e_b938;
 const SINE_TABLE: u32 = 0x0050_4fb8;
 
 /// `gp` offsets: the draw object pointer (`D_004A5B80`), the texture window floats
@@ -354,16 +355,12 @@ fn draw_rect(c: &mut Cpu, this: u32, pos: [FpuF32; 4], rect: [FpuF32; 4]) -> R<(
         for (i, v) in pos.iter().chain(rect.iter()).enumerate() {
             c.bus.write32(buf.wrapping_add(4 * i as u32), v.0);
         }
-        c.f[12] = F_ZERO.0;
-        gcall(
+        crate::boardtrailfx_5::call_transition_effect_draw_rect(
             c,
-            DRAW_RECT,
-            [
-                buf,
-                buf.wrapping_add(0x10),
-                this.wrapping_add(CIRCLE_COLOR),
-                0,
-            ],
+            buf,
+            buf.wrapping_add(0x10),
+            this.wrapping_add(CIRCLE_COLOR),
+            F_ZERO.0,
         )?;
         Ok(())
     })
@@ -538,7 +535,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, AT, GP, RA, SP, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -584,7 +581,7 @@ mod tests {
 
     fn fake_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ctor));
+            return fall_back(c);
         }
         let this = c.g[A0][0] as u32;
         c.sw(this, BASE_VTABLE as u64);
@@ -605,7 +602,7 @@ mod tests {
 
     fn fake_rider_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_rider_dtor));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         if c.bus.read32(CFG_UNWIND) & UNWIND_RIDER_DTOR != 0 {
@@ -617,7 +614,7 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_delete));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         if c.bus.read32(CFG_UNWIND) & UNWIND_DELETE != 0 {
@@ -630,10 +627,10 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x002e_4d70, fake_ctor, prev_cell(fake_ctor));
-            hook(0x0011_b978, fake_rider_dtor, prev_cell(fake_rider_dtor));
-            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
-            hook(0x002e_b938, fake_draw_rect, prev_cell(fake_draw_rect));
+            hook(0x002e_4d70, fake_ctor);
+            hook(0x0011_b978, fake_rider_dtor);
+            hook(0x0031_7e50, fake_delete);
+            hook(0x002e_b938, fake_draw_rect);
         });
     }
 
@@ -960,7 +957,7 @@ mod tests {
 
     fn fake_draw_rect(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_draw_rect));
+            return fall_back(c);
         }
         // Record both rectangles' words (the typed side must lend the same values).
         let n = c.bus.read32(LOG_R_N);

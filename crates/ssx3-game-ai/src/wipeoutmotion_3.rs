@@ -213,10 +213,11 @@ fn ground_step(c: &mut Cpu, state: u32) -> R<()> {
         let mut stick = read_rider(c, rider, |r| r.use_root_pose_override) != 0;
         if !stick {
             let anim = read_rider(c, rider, |r| r.rider_anim);
-            stick = gcall(c, GET_LAYER_ANIM, [anim, 2])? == 0x1d;
+            stick = ssx3_game_animation::root_rotation::call_layer_anim_entry(c, anim, 2)? == 0x1d;
             if !stick {
                 let anim = read_rider(c, rider, |r| r.rider_anim);
-                stick = gcall(c, GET_LAYER_ANIM, [anim, 2])? == 0x19;
+                stick =
+                    ssx3_game_animation::root_rotation::call_layer_anim_entry(c, anim, 2)? == 0x19;
             }
         }
         if stick {
@@ -275,13 +276,20 @@ fn ground_step(c: &mut Cpu, state: u32) -> R<()> {
     c.f[13] = (rate * align).0;
     lend(c, 0x10, |c, at| {
         wrq(c, at, direction);
-        gcall(c, ALIGN_AXIS, [rider, rider + R_GROUND_NORMAL, at])
+        crate::rider_14::call_rider_update_orientation(
+            c,
+            rider,
+            rider + R_GROUND_NORMAL,
+            at,
+            c.f[12],
+            c.f[13],
+        )
     })?;
 
     // The ground ray, into a lent hit record.
     lend(c, HIT_SIZE, |c, hit| {
         c.lend_at(&[state], |c| {
-            gcall(c, CAST_GROUND_RAY, [state, hit, rider + R_GROUND_NORMAL])
+            crate::wipeoutmotion::call_cast_ground_ray(c, state, hit, rider + R_GROUND_NORMAL)
         })?;
         let depth = FpuF32(c.f[0]);
         if zero.le(depth) {
@@ -299,7 +307,7 @@ fn ground_step(c: &mut Cpu, state: u32) -> R<()> {
             launch(c, state, rider, max_speed)
         }
     })?;
-    gcall(c, BUILD_WORLD_MATRIX, [rider])?;
+    crate::rider_orientation::call_rider_build_world_matrix(c, rider)?;
     Ok(())
 }
 
@@ -434,7 +442,7 @@ fn ground_hit(c: &mut Cpu, g: &Ground) -> R<()> {
         }
     }
     if reset {
-        gcall(c, CHECK_RESET, [rider, 0, 1])?;
+        crate::race_state::call_rider_check_reset_path(c, rider, 0, 1)?;
     }
     Ok(())
 }
@@ -471,7 +479,7 @@ mod tests {
     const R_AIR_PREDICTOR: u32 = 0x788;
     const R_SURFACE_TYPE: u32 = 0x438;
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
     use ssx3_ee_rt::cpu::sx;
 
@@ -589,7 +597,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
@@ -598,7 +606,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

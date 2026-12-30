@@ -713,7 +713,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, fill};
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::sx;
@@ -782,7 +782,7 @@ mod tests {
 
     fn fake_dma_mem_set(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_dma_mem_set));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, DMA_EA_MEM_SET, ra);
@@ -794,7 +794,7 @@ mod tests {
     fn install_dma_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x003e_6448, fake_dma_mem_set, prev_cell(fake_dma_mem_set));
+            hook(0x003e_6448, fake_dma_mem_set);
         });
     }
 
@@ -900,21 +900,21 @@ mod tests {
 
     fn fake_display_gs_calc_buffer_size(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_display_gs_calc_buffer_size));
+            return fall_back(c);
         }
         display_common(c, DISPLAY_GS_ADDR, true, true);
     }
 
     fn fake_display_extendsfdf2(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_display_extendsfdf2));
+            return fall_back(c);
         }
         display_common(c, DISPLAY_GCC_ADDR, false, true);
     }
 
     fn fake_display_sprintf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_display_sprintf));
+            return fall_back(c);
         }
         display_common(c, DISPLAY_SPRINTF_ADDR, true, false);
     }
@@ -922,21 +922,9 @@ mod tests {
     fn install_display_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x0037_bc40,
-                fake_display_gs_calc_buffer_size,
-                prev_cell(fake_display_gs_calc_buffer_size),
-            );
-            hook(
-                0x0041_3af8,
-                fake_display_extendsfdf2,
-                prev_cell(fake_display_extendsfdf2),
-            );
-            hook(
-                0x0041_7828,
-                fake_display_sprintf,
-                prev_cell(fake_display_sprintf),
-            );
+            hook(0x0037_bc40, fake_display_gs_calc_buffer_size);
+            hook(0x0041_3af8, fake_display_extendsfdf2);
+            hook(0x0041_7828, fake_display_sprintf);
         });
     }
 

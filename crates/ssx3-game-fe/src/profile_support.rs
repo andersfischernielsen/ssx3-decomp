@@ -1,5 +1,6 @@
 //! Backend/profile compatibility fields, with native decisions and loop state.
 
+use crate::abi;
 use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
@@ -355,16 +356,13 @@ adapter!(
         )))
     }
 );
-adapter!(
-    get_enabled_songs_adapter | c,
-    a | {
-        Ok(Some(be_reward_int_get_enabled_songs(
-            c,
-            a[1] as u32,
-            a[2] as u32,
-        )))
-    }
-);
+fn get_enabled_songs_adapter(c: &mut Cpu) {
+    let return_address = c.g[RA][0];
+    let profile = abi::arg(c, 1);
+    let rider = abi::arg(c, 2);
+    let songs = be_reward_int_get_enabled_songs(c, profile, rider);
+    finish(c, return_address, Some(songs));
+}
 adapter!(
     set_audio_setting_adapter | c,
     a | {
@@ -372,10 +370,15 @@ adapter!(
         Ok(None)
     }
 );
-adapter!(
-    count_enabled_songs_adapter | c,
-    a | { be_reward_int_count_enabled_songs(c, a[0], a[1] as u32, a[2] as u32).map(Some) }
-);
+fn count_enabled_songs_adapter(c: &mut Cpu) {
+    let return_address = c.g[RA][0];
+    let this = abi::arg64(c, 0);
+    let profile = abi::arg(c, 1);
+    let rider = abi::arg(c, 2);
+    if let Ok(count) = be_reward_int_count_enabled_songs(c, this, profile, rider) {
+        finish(c, return_address, Some(count));
+    }
+}
 adapter!(
     set_unlocked_songs_adapter | c,
     a | {
@@ -391,14 +394,12 @@ adapter!(
     }
 );
 adapter!(shutdown_adapter | c | be_library_shutdown(c).map(|()| None));
-adapter!(
-    get_character_adapter | c,
-    a | {
-        Ok(Some(
-            be_new_player_int_get_character_by_slot(c, a[1] as u32) as i64 as u64,
-        ))
-    }
-);
+fn get_character_adapter(c: &mut Cpu) {
+    let return_address = c.g[RA][0];
+    let slot = abi::arg(c, 1);
+    let character = be_new_player_int_get_character_by_slot(c, slot);
+    finish(c, return_address, Some(character as i64 as u64));
+}
 adapter!(
     get_display_name_adapter | c,
     a | { Ok(Some(sx(be_get_char_display_name(a[1] as u32, a[2] as u32)))) }
@@ -426,7 +427,7 @@ adapter!(
 
 fn get_name_adapter(c: &mut Cpu) {
     let return_address = c.g[RA][0];
-    let slot = c.g[A1][0] as u32;
+    let slot = abi::arg(c, 1);
     // Exactly the old 0xd0-byte external unsigned-short buffer, without its
     // saved-register area. UStr_Sprintf produces it; UStr_ToAscii consumes it.
     let result = lend(c, NAME_ABI_BYTES, |c, buffer| {
@@ -448,6 +449,137 @@ adapter!(
     count_unlocked_riders_adapter | c,
     a | { be_reward_int_count_unlocked_rider_items(c, a[0], a[1] as u32, a[2] as u32).map(Some) }
 );
+
+/// cBE_getBE called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_get_instance_adapter(c: &mut Cpu) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0014dc80;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(get_instance_adapter)
+    {
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let return_address = c.g[RA][0];
+        let result: Result<Option<u64>, Unwound> = (|| be_library_get_instance(c).map(Some))();
+        if let Ok(result) = result {
+            finish(c, return_address, result);
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// BENewRaceInt_GetTrackInfo called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_get_track_info_adapter(c: &mut Cpu) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00144bc0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(get_track_info_adapter)
+    {
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let return_address = c.g[RA][0];
+        let result: Result<Option<u64>, Unwound> =
+            (|| Ok(Some(sx(be_new_race_int_get_track_info(c)))))();
+        if let Ok(result) = result {
+            finish(c, return_address, result);
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// BENewPlayerInt_GetCharacterBySlot called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_get_character_adapter(
+    c: &mut Cpu,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00147488;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(get_character_adapter)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let return_address = c.g[RA][0];
+        let slot = x1;
+        let character = be_new_player_int_get_character_by_slot(c, slot);
+        finish(c, return_address, Some(character as i64 as u64));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// BERewardInt_GetEnabledSongs called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_get_enabled_songs_adapter(
+    c: &mut Cpu,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00158750;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(get_enabled_songs_adapter)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [0, x1, x2]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let return_address = c.g[RA][0];
+        let profile = x1;
+        let rider = x2;
+        let songs = be_reward_int_get_enabled_songs(c, profile, rider);
+        finish(c, return_address, Some(songs));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0014_dc80, get_instance_adapter, "cBE_getBE"),
@@ -530,7 +662,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::{self, DATA, fill};
     use ssx3_ee_rt::cpu::reg::T3;
 
@@ -641,7 +773,7 @@ mod tests {
                 #[allow(clippy::redundant_closure_call)] // the closure scopes `?` in the body
         fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     let $at = record($c, $target, &[$($argument),*]);
                     let result: u64 = $body;
@@ -652,9 +784,7 @@ mod tests {
             fn arm(c: &mut Cpu) {
                 $(hook(
                     ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
-                    $name,
-                    prev_cell($name),
-                );)*
+                    $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

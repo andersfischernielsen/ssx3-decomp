@@ -1193,6 +1193,112 @@ fn a_mpeg2_extra_bit_information(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// MPEG2_Get_Bits called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_mpeg2_get_bits(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003b1300;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_mpeg2_get_bits)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            ssx3_ee_rt::cpu::sx(x2),
+            ssx3_ee_rt::cpu::sx(x3),
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = mpeg2_get_bits(
+            c,
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            ssx3_ee_rt::cpu::sx(x2),
+            ssx3_ee_rt::cpu::sx(x3),
+        );
+        done_u64(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// RCMP_StaticInitDestroy called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rcmp_static_init_destroy(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003b0770;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rcmp_static_init_destroy)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            ssx3_ee_rt::cpu::sx(x2),
+            ssx3_ee_rt::cpu::sx(x3),
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = rcmp_static_init_destroy(
+            c,
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            ssx3_ee_rt::cpu::sx(x2),
+            ssx3_ee_rt::cpu::sx(x3),
+        );
+        done_u64(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x003b_04a0, a_rcmp_decoder_dtor, "RCMP_DECODER_dtor"),
     (
@@ -1316,7 +1422,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1389,7 +1495,7 @@ mod tests {
 
     fn fake_av_player_get_chunk_callback(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(c, prev_cell(fake_av_player_get_chunk_callback));
+            return fall_back(c);
         }
         let this = c.g[A0][0] as u32;
         if c.bus.read32(CFG_DECODE) & 1 != 0 {
@@ -1401,7 +1507,7 @@ mod tests {
 
     fn fake_allocator(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(c, prev_cell(fake_allocator));
+            return fall_back(c);
         }
         put64(c, ALLOC_JOURNAL, c.g[A0][0]);
         put64(c, ALLOC_JOURNAL + 8, c.g[A1][0]);
@@ -1414,21 +1520,21 @@ mod tests {
 
     fn fake_feed_bitstream(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(c, prev_cell(fake_feed_bitstream));
+            return fall_back(c);
         }
         c.pc = c.g[RA][0] as u32;
     }
 
     fn fake_shp_free(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(c, prev_cell(fake_shp_free));
+            return fall_back(c);
         }
         c.pc = c.g[RA][0] as u32;
     }
 
     fn fake_pop_free_frame(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(c, prev_cell(fake_pop_free_frame));
+            return fall_back(c);
         }
         let item = c.bus.read32(CFG_ITEM);
         c.g[V0][0] = sx(item);
@@ -1437,14 +1543,14 @@ mod tests {
 
     fn fake_sce_mpeg_get_picture(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(c, prev_cell(fake_sce_mpeg_get_picture));
+            return fall_back(c);
         }
         c.pc = c.g[RA][0] as u32;
     }
 
     fn fake_get_picture(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(c, prev_cell(fake_get_picture));
+            return fall_back(c);
         }
         let this = c.g[A0][0] as u32;
         let item = c.bus.read64(CFG_ITEM);
@@ -1459,7 +1565,7 @@ mod tests {
 
     fn fake_sce_mpeg_is_end(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(c, prev_cell(fake_sce_mpeg_is_end));
+            return fall_back(c);
         }
         let n = {
             let s = c.state::<IsEndCalls>();
@@ -1473,7 +1579,7 @@ mod tests {
 
     fn fake_codec_get_frame_rate_impl(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(c, prev_cell(fake_codec_get_frame_rate_impl));
+            return fall_back(c);
         }
         let this = c.g[A0][0] as u32;
         c.f[0] = 0x3f00_0000u32 ^ (this & 0x7fff);
@@ -1482,7 +1588,7 @@ mod tests {
 
     fn fake_get_bits(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(c, prev_cell(fake_get_bits));
+            return fall_back(c);
         }
         let n = {
             let s = c.state::<GetBitsCalls>();
@@ -1497,14 +1603,14 @@ mod tests {
 
     fn fake_marker_bit(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(c, prev_cell(fake_marker_bit));
+            return fall_back(c);
         }
         c.pc = c.g[RA][0] as u32;
     }
 
     fn fake_show_bits(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(c, prev_cell(fake_show_bits));
+            return fall_back(c);
         }
         let n = c.g[A0][0] as u32;
         let value = 0x8000_0001u32 ^ n;
@@ -1515,21 +1621,21 @@ mod tests {
 
     fn fake_flush_buffer(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(c, prev_cell(fake_flush_buffer));
+            return fall_back(c);
         }
         c.pc = c.g[RA][0] as u32;
     }
 
     fn fake_flush_buffer32(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(c, prev_cell(fake_flush_buffer32));
+            return fall_back(c);
         }
         c.pc = c.g[RA][0] as u32;
     }
 
     fn fake_get_bits1(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(c, prev_cell(fake_get_bits1));
+            return fall_back(c);
         }
         let n = {
             let s = c.state::<GetBits1Calls>();
@@ -1545,49 +1651,21 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x003a_ecb8,
-                fake_av_player_get_chunk_callback,
-                prev_cell(fake_av_player_get_chunk_callback),
-            );
-            hook(0x003b_0720, fake_allocator, prev_cell(fake_allocator));
-            hook(
-                0x003b_0b40,
-                fake_feed_bitstream,
-                prev_cell(fake_feed_bitstream),
-            );
-            hook(0x003b_2b68, fake_shp_free, prev_cell(fake_shp_free));
-            hook(
-                0x003b_10d0,
-                fake_pop_free_frame,
-                prev_cell(fake_pop_free_frame),
-            );
-            hook(
-                0x0040_2a10,
-                fake_sce_mpeg_get_picture,
-                prev_cell(fake_sce_mpeg_get_picture),
-            );
-            hook(0x003b_0fb8, fake_get_picture, prev_cell(fake_get_picture));
-            hook(
-                0x0040_2b38,
-                fake_sce_mpeg_is_end,
-                prev_cell(fake_sce_mpeg_is_end),
-            );
-            hook(
-                0x003b_0fa8,
-                fake_codec_get_frame_rate_impl,
-                prev_cell(fake_codec_get_frame_rate_impl),
-            );
-            hook(0x003b_1300, fake_get_bits, prev_cell(fake_get_bits));
-            hook(0x003b_2360, fake_marker_bit, prev_cell(fake_marker_bit));
-            hook(0x003b_1258, fake_show_bits, prev_cell(fake_show_bits));
-            hook(0x003b_1290, fake_flush_buffer, prev_cell(fake_flush_buffer));
-            hook(
-                0x003b_1340,
-                fake_flush_buffer32,
-                prev_cell(fake_flush_buffer32),
-            );
-            hook(0x003b_1270, fake_get_bits1, prev_cell(fake_get_bits1));
+            hook(0x003a_ecb8, fake_av_player_get_chunk_callback);
+            hook(0x003b_0720, fake_allocator);
+            hook(0x003b_0b40, fake_feed_bitstream);
+            hook(0x003b_2b68, fake_shp_free);
+            hook(0x003b_10d0, fake_pop_free_frame);
+            hook(0x0040_2a10, fake_sce_mpeg_get_picture);
+            hook(0x003b_0fb8, fake_get_picture);
+            hook(0x0040_2b38, fake_sce_mpeg_is_end);
+            hook(0x003b_0fa8, fake_codec_get_frame_rate_impl);
+            hook(0x003b_1300, fake_get_bits);
+            hook(0x003b_2360, fake_marker_bit);
+            hook(0x003b_1258, fake_show_bits);
+            hook(0x003b_1290, fake_flush_buffer);
+            hook(0x003b_1340, fake_flush_buffer32);
+            hook(0x003b_1270, fake_get_bits1);
         });
         c.bus.write32(GATE, MAGIC);
     }

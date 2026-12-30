@@ -23,7 +23,7 @@
 //! 60 Hz boundary fixtures never make an event due). Kernel services: none.
 
 use crate::abi::{arg, farg};
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
@@ -34,14 +34,6 @@ use ssx3_game_base::font::read_font;
 type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
-
-/// `PS2GraphicsMan_UpdateViewMatrices(self)` (0x37d968): refreshes the screen/world matrices when
-/// `self->texReady == 0`.
-const UPDATE_VIEW_MATRICES: u32 = 0x0037_d968;
-/// `SprStream_BeginBlock(stream, buf, -1, 0)` (0x38f460): opens a sprite-stream block.
-const SPR_STREAM_BEGIN_BLOCK: u32 = 0x0038_f460;
-/// `SprStream_EndBlockAligned(stream, q, 4)` (0x38f668): closes the block and returns `next`.
-const SPR_STREAM_END_BLOCK_ALIGNED: u32 = 0x0038_f668;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
 
@@ -288,12 +280,12 @@ pub fn ps2_graphics_man_draw_glyphs_w(
     z: FpuF32,
 ) -> R<()> {
     if rd32(c, self_.wrapping_add(GM_TEX_READY)) == 0 {
-        gcall(c, UPDATE_VIEW_MATRICES, [self_])?;
+        crate::particle_4::call_ps2_graphics_man_update_view_matrices(c, self_)?;
     }
 
     let buf = rd32(c, self_.wrapping_add(GM_BUF_ADDR));
     let stream = rd32(c, GP_BASE.wrapping_add(GP_SPR_STREAM));
-    let block = gcall(c, SPR_STREAM_BEGIN_BLOCK, [stream, buf, 0xffff_ffff, 0])?;
+    let block = crate::scratchpad::call_begin(c, stream, buf, 0xffff_ffff)?;
     let mut q = block.wrapping_add(0x50);
 
     let depth = rd32(c, self_.wrapping_add(GM_VIEW_DEPTH));
@@ -607,7 +599,7 @@ pub fn ps2_graphics_man_draw_glyphs_w(
     wr64(c, block.wrapping_add(0x38), p7);
 
     let stream_end = rd32(c, GP_BASE.wrapping_add(GP_SPR_STREAM));
-    let next = gcall(c, SPR_STREAM_END_BLOCK_ALIGNED, [stream_end, q, 4])?;
+    let next = crate::scratchpad::call_end_aligned(c, stream_end, q, 4)?;
 
     let ring = rd32(c, self_.wrapping_add(GM_DEFER_MAN));
     let next_plus = next.wrapping_add(0x10);
@@ -686,7 +678,7 @@ mod tests {
     const FONT_DEF: u32 = 0x08;
     const FONT_FIRST: u32 = 0x0c;
     const FONT_LAST: u32 = 0x10;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -758,7 +750,7 @@ mod tests {
 
     fn fake_update_view(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_update_view));
+            return fall_back(c);
         }
         let n = c.bus.read32(CTRL_UPDATE_CALLS).wrapping_add(1);
         c.bus.write32(CTRL_UPDATE_CALLS, n);
@@ -774,7 +766,7 @@ mod tests {
 
     fn fake_begin_block(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_begin_block));
+            return fall_back(c);
         }
         let n = c.bus.read32(CTRL_BEGIN_CALLS).wrapping_add(1);
         c.bus.write32(CTRL_BEGIN_CALLS, n);
@@ -792,7 +784,7 @@ mod tests {
 
     fn fake_end_block(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_end_block));
+            return fall_back(c);
         }
         let n = c.bus.read32(CTRL_END_CALLS).wrapping_add(1);
         c.bus.write32(CTRL_END_CALLS, n);
@@ -811,9 +803,9 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0037_d968, fake_update_view, prev_cell(fake_update_view));
-            hook(0x0038_f460, fake_begin_block, prev_cell(fake_begin_block));
-            hook(0x0038_f668, fake_end_block, prev_cell(fake_end_block));
+            hook(0x0037_d968, fake_update_view);
+            hook(0x0038_f460, fake_begin_block);
+            hook(0x0038_f668, fake_end_block);
         });
         c.bus.write32(GATE, MAGIC);
     }

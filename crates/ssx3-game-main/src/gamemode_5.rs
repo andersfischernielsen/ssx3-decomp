@@ -786,7 +786,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale};
     use ssx3_ee_rt::cpu::reg::{A0, A1, GP, RA, V0};
@@ -854,7 +854,7 @@ mod tests {
         ($fake:ident, $target:expr, $shard:ident, $generated:ident) => {
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($fake));
+                    return fall_back(c);
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $target, ra);
@@ -877,7 +877,7 @@ mod tests {
     /// that range so it can index the manager's character table.
     fn fake_player_slot(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_player_slot));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, 0x0014_6e98, ra);
@@ -888,7 +888,7 @@ mod tests {
     /// the deterministic hash (nonzero).
     fn fake_race_active(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_race_active));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, 0x0012_a250, ra);
@@ -900,22 +900,18 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0014_dc80, fake_be_get, prev_cell(fake_be_get));
-            hook(0x0014_dd58, fake_be_iface, prev_cell(fake_be_iface));
-            hook(0x0023_8b70, fake_sort_score, prev_cell(fake_sort_score));
-            hook(0x0014_7d20, fake_route_a, prev_cell(fake_route_a));
-            hook(0x0014_7e18, fake_route_b, prev_cell(fake_route_b));
-            hook(0x0012_2e50, fake_estimate, prev_cell(fake_estimate));
-            hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
-            hook(0x0014_7398, fake_player_char, prev_cell(fake_player_char));
-            hook(0x0014_7cb8, fake_char_alt, prev_cell(fake_char_alt));
-            hook(
-                0x0014_53d0,
-                fake_race_threshold,
-                prev_cell(fake_race_threshold),
-            );
-            hook(0x0014_6e98, fake_player_slot, prev_cell(fake_player_slot));
-            hook(0x0012_a250, fake_race_active, prev_cell(fake_race_active));
+            hook(0x0014_dc80, fake_be_get);
+            hook(0x0014_dd58, fake_be_iface);
+            hook(0x0023_8b70, fake_sort_score);
+            hook(0x0014_7d20, fake_route_a);
+            hook(0x0014_7e18, fake_route_b);
+            hook(0x0012_2e50, fake_estimate);
+            hook(0x0041_6210, fake_memset);
+            hook(0x0014_7398, fake_player_char);
+            hook(0x0014_7cb8, fake_char_alt);
+            hook(0x0014_53d0, fake_race_threshold);
+            hook(0x0014_6e98, fake_player_slot);
+            hook(0x0012_a250, fake_race_active);
         });
         c.bus.write32(GATE, MAGIC);
     }

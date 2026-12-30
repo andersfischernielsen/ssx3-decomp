@@ -639,7 +639,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::difftest::{adopt_stale, hold_live};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
@@ -768,7 +768,7 @@ mod tests {
 
     fn fake_memcpy(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_memcpy));
+            return fall_back(c);
         }
         if !begin_fake(c) {
             return;
@@ -787,7 +787,7 @@ mod tests {
 
     fn fake_attach(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_attach));
+            return fall_back(c);
         }
         if !begin_fake(c) {
             return;
@@ -808,7 +808,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_alloc));
+            return fall_back(c);
         }
         if !begin_fake(c) {
             return;
@@ -819,7 +819,7 @@ mod tests {
 
     fn fake_deadfade_ctor(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_deadfade_ctor));
+            return fall_back(c);
         }
         if !begin_fake(c) {
             return;
@@ -831,7 +831,7 @@ mod tests {
 
     fn fake_flex_ctor(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_flex_ctor));
+            return fall_back(c);
         }
         if !begin_fake(c) {
             return;
@@ -843,7 +843,7 @@ mod tests {
 
     fn fake_move_node(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_move_node));
+            return fall_back(c);
         }
         if !begin_fake(c) {
             return;
@@ -854,7 +854,7 @@ mod tests {
 
     fn fake_add_roller(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_add_roller));
+            return fall_back(c);
         }
         if !begin_fake(c) {
             return;
@@ -866,7 +866,7 @@ mod tests {
 
     fn fake_add_spline(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_add_spline));
+            return fall_back(c);
         }
         if !begin_fake(c) {
             return;
@@ -878,7 +878,7 @@ mod tests {
 
     fn fake_can_open(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_can_open));
+            return fall_back(c);
         }
         if !begin_fake(c) {
             return;
@@ -889,7 +889,7 @@ mod tests {
 
     fn fake_register_int(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_register_int));
+            return fall_back(c);
         }
         if !begin_fake(c) {
             return;
@@ -901,20 +901,16 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x003e_6574, fake_memcpy, prev_cell(fake_memcpy));
-            hook(0x001e_3570, fake_can_open, prev_cell(fake_can_open));
-            hook(0x0022_6610, fake_register_int, prev_cell(fake_register_int));
-            hook(0x002f_ae38, fake_attach, prev_cell(fake_attach));
-            hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
-            hook(
-                0x0035_0750,
-                fake_deadfade_ctor,
-                prev_cell(fake_deadfade_ctor),
-            );
-            hook(0x0034_6350, fake_flex_ctor, prev_cell(fake_flex_ctor));
-            hook(0x0014_06c0, fake_move_node, prev_cell(fake_move_node));
-            hook(0x0035_5db8, fake_add_roller, prev_cell(fake_add_roller));
-            hook(0x0035_5b30, fake_add_spline, prev_cell(fake_add_spline));
+            hook(0x003e_6574, fake_memcpy);
+            hook(0x001e_3570, fake_can_open);
+            hook(0x0022_6610, fake_register_int);
+            hook(0x002f_ae38, fake_attach);
+            hook(0x0031_7d70, fake_alloc);
+            hook(0x0035_0750, fake_deadfade_ctor);
+            hook(0x0034_6350, fake_flex_ctor);
+            hook(0x0014_06c0, fake_move_node);
+            hook(0x0035_5db8, fake_add_roller);
+            hook(0x0035_5b30, fake_add_spline);
         });
         c.bus.write32(GATE, MAGIC);
     }

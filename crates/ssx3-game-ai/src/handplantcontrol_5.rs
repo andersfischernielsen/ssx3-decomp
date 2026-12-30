@@ -62,44 +62,14 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `Rider_ApplyWindForce(rider)`.
-const APPLY_WIND: u32 = 0x0012_5970;
-/// `RiderGroundState_ComputeFrictionAccel(gs, surface, normal_gap, speed_up, dt)` (`f12`-`f14`):
-/// the normal force.
-const NORMAL_FORCE: u32 = 0x0013_c878;
-/// `RiderGroundState_ComputeBoostAccel(gs, surface)`: the lateral force.
-const LATERAL_FORCE: u32 = 0x0013_c948;
-/// `RiderGroundState_ComputeDrag(gs, surface, side_speed, normal_force / gravity)`: the side
-/// force.
-const SIDE_FORCE: u32 = 0x0013_ccf0;
-/// `RiderGroundState_ComputeCarveAccel(gs, surface, fwd_speed, side_speed, lean)`: the drag.
-const DRAG_FORCE: u32 = 0x0013_d028;
-/// `RiderGroundState_ProbeGround(gs, &hit, &distance)`: non-zero when the ground was found.
-const PROBE_GROUND: u32 = 0x0013_d1b8;
-/// `BELibrary_GetInstance()`.
-const BE_INSTANCE: u32 = 0x0014_dc80;
-/// `BELibrary_GetInterface(instance, 3)`.
-const BE_INTERFACE: u32 = 0x0014_dd58;
-/// `BECharInt_GetAttrib3Factor_2(interface, character, context)`: the factor in `f0`.
-const ATTRIB3_FACTOR: u32 = 0x0014_8e68;
 /// `Math_SinCos(&sin, &cos)` (the angle in `f12`).
 const SIN_COS: u32 = 0x0031_be50;
-/// `AnimController_GetLayerAnimEntry(anim, layer)`.
-const ANIM_ENTRY: u32 = 0x0031_1ae8;
-/// `AnimController_GetLayerAnimId(anim, layer)`.
-const ANIM_ID: u32 = 0x0031_2aa0;
-/// `Rider_GetSubState(rider)`.
-const GET_SUB_STATE: u32 = 0x0011_fee8;
 /// `Math_Asin(x)` (the argument in `f12`, the result in `f0`).
 const MATH_ASIN: u32 = 0x0031_c128;
 /// `Math_Atan(x)`.
 const MATH_ATAN: u32 = 0x0031_c228;
 /// `Math_Cos(x)`.
 const MATH_COS: u32 = 0x0031_c040;
-/// `Rider_RotateAroundAxis(rider, &axis, angle)` (the angle in `f12`).
-const ROTATE_AROUND_AXIS: u32 = 0x0011_dfe0;
-/// `Rider_BuildWorldMatrix(rider)`.
-const BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -426,7 +396,7 @@ pub fn rider_ground_state_update(c: &mut Cpu, gs: u32) -> R<()> {
     // The state's `_vb$6cRider` word, read once: nothing in the update changes it (the old body
     // reloaded it after every call).
     let rider = vbase(c, gs + GS_RIDER);
-    gcall(c, APPLY_WIND, [rider])?;
+    crate::rider_12::call_rider_apply_wind_force(c, rider)?;
     let speed = fp(vlength(lanes(read_rider(c, rider, |x| x.velocity))));
     let max = FpuF32::from_f32(read_rider(c, rider, |x| x.terminal_velocity));
     if max.lt(speed) {
@@ -475,19 +445,31 @@ pub fn rider_ground_state_update(c: &mut Cpu, gs: u32) -> R<()> {
     c.f[13] = v_up.0;
     let lean = -lean_channel;
 
-    c.lend_at(&[gs], |c| gcall(c, NORMAL_FORCE, [gs, surf]))?;
+    c.lend_at(&[gs], |c| {
+        crate::handplantcontrol_4::call_rider_ground_state_compute_friction_accel(
+            c, gs, surf, c.f[12], c.f[13],
+        )
+    })?;
     let mut n = FpuF32(c.f[0]);
-    c.lend_at(&[gs], |c| gcall(c, LATERAL_FORCE, [gs, surf]))?;
+    c.lend_at(&[gs], |c| {
+        crate::handplantcontrol_6::call_rider_ground_state_compute_boost_accel(c, gs, surf, c.f[12])
+    })?;
     let lateral = FpuF32(c.f[0]);
     let gravity = FpuF32::from_f32(row.gravity);
     c.f[12] = v_side.0;
     c.f[13] = n.div(gravity).0;
-    c.lend_at(&[gs], |c| gcall(c, SIDE_FORCE, [gs, surf]))?;
+    c.lend_at(&[gs], |c| {
+        crate::handplantcontrol_6::call_rider_ground_state_compute_drag(c, gs, surf, c.f[12])
+    })?;
     let side = FpuF32(c.f[0]);
     c.f[12] = v_fwd.0;
     c.f[13] = v_side.0;
     c.f[14] = lean.0;
-    c.lend_at(&[gs], |c| gcall(c, DRAG_FORCE, [gs, surf]))?;
+    c.lend_at(&[gs], |c| {
+        crate::handplantcontrol_4::call_rider_ground_state_compute_carve_accel(
+            c, gs, surf, c.f[12], c.f[13], c.f[14],
+        )
+    })?;
     let drag = FpuF32(c.f[0]);
     if FpuF32::from_f32(read_rider(c, rider, |x| x.ground_normal[2])).lt(zero) && n.lt(zero) {
         n = zero;
@@ -502,11 +484,11 @@ pub fn rider_ground_state_update(c: &mut Cpu, gs: u32) -> R<()> {
     let p = rd32(c, GP_BASE - CURVE_LEAN_B);
     let curve_b = curve(c, p, x);
 
-    let instance = gcall(c, BE_INSTANCE, [])?;
-    let interface = gcall(c, BE_INTERFACE, [instance, 3])?;
+    let _instance = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+    let _interface = ssx3_game_be::library::call_be_library_get_interface(c, 3)?;
     let character = read_rider(c, rider, |x| x.ai_index as u32);
     let context = read_rider(c, rider, |x| x.stats_index as u32);
-    gcall(c, ATTRIB3_FACTOR, [interface, character, context])?;
+    ssx3_game_be::rider_attributes::call_attrib3_factor_148e68(c, character, context)?;
     let factor = FpuF32(c.f[0]);
     let span = curve_b - curve_a;
     let blended = curve_a + (factor * span + span);
@@ -646,18 +628,18 @@ pub fn rider_ground_state_update(c: &mut Cpu, gs: u32) -> R<()> {
     // The animation says whether the suspension is flattened.
     let flat_anim = {
         let a = read_rider(c, rider, |x| x.rider_anim);
-        let mut flat = gcall(c, ANIM_ENTRY, [a, 2])? == 10;
+        let mut flat = ssx3_game_animation::root_rotation::call_layer_anim_entry(c, a, 2)? == 10;
         if !flat {
             let a = read_rider(c, rider, |x| x.rider_anim);
-            flat = gcall(c, ANIM_ENTRY, [a, 2])? == 4;
+            flat = ssx3_game_animation::root_rotation::call_layer_anim_entry(c, a, 2)? == 4;
         }
         if !flat {
             let a = read_rider(c, rider, |x| x.rider_anim);
-            flat = gcall(c, ANIM_ENTRY, [a, 2])? == 5;
+            flat = ssx3_game_animation::root_rotation::call_layer_anim_entry(c, a, 2)? == 5;
         }
         if !flat {
             let a = read_rider(c, rider, |x| x.rider_anim);
-            flat = gcall(c, ANIM_ID, [a, 2])? == 0x16;
+            flat = ssx3_game_animation::track_blend::call_get_layer_anim_id(c, a, 2)? == 0x16;
         }
         flat
     };
@@ -672,10 +654,10 @@ pub fn rider_ground_state_update(c: &mut Cpu, gs: u32) -> R<()> {
     // --- The grip-limited steering. ---
     let mut steer = zero;
     let spd = fp(vlength(v));
-    let sub = gcall(c, GET_SUB_STATE, [rider])?;
+    let sub = crate::rider_accessors::call_get_sub_state(c, rider)?;
     let steering = if sub != 2 {
         true
-    } else if gcall(c, GET_SUB_STATE, [rider])? != sub {
+    } else if crate::rider_accessors::call_get_sub_state(c, rider)? != sub {
         false
     } else {
         let limit = lit(c, LIT_SUB_STATE_NORMAL);
@@ -878,8 +860,12 @@ pub fn rider_ground_state_update(c: &mut Cpu, gs: u32) -> R<()> {
     turn = rate_step_60(c, turn);
     steer = steer - turn;
     if !steer.eq_s(zero) {
-        c.f[12] = steer.0;
-        gcall(c, ROTATE_AROUND_AXIS, [rider, rider + R_NORMAL])?;
+        crate::rider_orientation::call_rider_rotate_around_axis(
+            c,
+            rider,
+            rider + R_NORMAL,
+            steer.0,
+        )?;
     }
 
     // --- The ground probe and the contact object's force method. ---
@@ -887,7 +873,12 @@ pub fn rider_ground_state_update(c: &mut Cpu, gs: u32) -> R<()> {
     // method; the distance is read once the force method has run.
     let (found, distance) = lend(c, PROBE_BLOCK, |c, hit| {
         let found = c.lend_at(&[gs], |c| {
-            gcall(c, PROBE_GROUND, [gs, hit, hit + PB_DISTANCE])
+            crate::handplantcontrol_4::call_rider_ground_state_probe_ground(
+                c,
+                gs,
+                hit,
+                hit + PB_DISTANCE,
+            )
         })? != 0;
         if found {
             let object = rd32(c, hit + H_OBJECT);
@@ -938,7 +929,7 @@ pub fn rider_ground_state_update(c: &mut Cpu, gs: u32) -> R<()> {
         if read_rider(c, rider, |x| x.allow_natural_air as u32) != 0 || lost {
             with_ground_motion(c, gs, |m| m.force_natural_air = 1);
         }
-        gcall(c, BUILD_WORLD_MATRIX, [rider])?;
+        crate::rider_orientation::call_rider_build_world_matrix(c, rider)?;
         return Ok(());
     }
 
@@ -960,17 +951,17 @@ pub fn rider_ground_state_update(c: &mut Cpu, gs: u32) -> R<()> {
             c.f[12] = roll.0;
             lend(c, 0x10, |c, at| {
                 wrq(c, at, axis);
-                gcall(c, ROTATE_AROUND_AXIS, [rider, at])
+                crate::rider_orientation::call_rider_rotate_around_axis(c, rider, at, c.f[12])
             })?;
         }
     }
 
     // --- The carve and boost channels follow the animation and the surface. ---
     let anim = read_rider(c, rider, |x| x.rider_anim);
-    let layer1 = gcall(c, ANIM_ENTRY, [anim, 2])?;
+    let layer1 = ssx3_game_animation::root_rotation::call_layer_anim_entry(c, anim, 2)?;
     let anim = read_rider(c, rider, |x| x.rider_anim);
-    let layer2 = gcall(c, ANIM_ID, [anim, 2])?;
-    let sub = gcall(c, GET_SUB_STATE, [rider])?;
+    let layer2 = ssx3_game_animation::track_blend::call_get_layer_anim_id(c, anim, 2)?;
+    let sub = crate::rider_accessors::call_get_sub_state(c, rider)?;
     let surface = read_rider(c, rider, |x| x.surface_type as u32);
     let carve = sub != 1 && surface.wrapping_sub(2) < 2;
     let boost = !carve && layer1 != 10 && layer1 != 5 && layer2 != 0x16 && layer2 != 2;
@@ -1016,7 +1007,7 @@ pub fn rider_ground_state_update(c: &mut Cpu, gs: u32) -> R<()> {
         x.chatter_mag = (amplitude * (cosine * fc(7.5))).to_f32()
     });
 
-    gcall(c, BUILD_WORLD_MATRIX, [rider])?;
+    crate::rider_orientation::call_rider_build_world_matrix(c, rider)?;
     Ok(())
 }
 
@@ -1087,7 +1078,7 @@ mod tests {
     fn channel(i: u32) -> u32 {
         R_CHANNELS + 12 * i
     }
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, put_vec};
     use std::cell::RefCell;
     use std::collections::BTreeSet;
@@ -1190,7 +1181,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
@@ -1199,7 +1190,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

@@ -23,7 +23,7 @@
 //! Kernel services: none.
 
 use crate::abi::{arg, arg64, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::tags_2::poll;
 use ssx3_ee_rt::Cpu;
@@ -37,9 +37,7 @@ type R<T> = Result<T, Unwound>;
 // --- Guest functions still called by address. --------------------------------------------------
 
 const CRYPT_MD5_TRANSFORM: u32 = 0x003f_2220;
-const LOBBY_CIPHER_INIT: u32 = 0x003f_33b0;
 const SOCKET_LOOKUP_CREATE: u32 = 0x003f_39c8;
-const DIRTY_RPC_INIT_REQUEST: u32 = 0x003f_4c98;
 const DIRTY_RPC_CALL: u32 = 0x003f_4c68;
 const NET_RPC_ALLOC: u32 = 0x0025_6bb0;
 const NET_RPC_FREE: u32 = 0x0025_6bd8;
@@ -453,15 +451,12 @@ fn cipher_init(c: &mut Cpu, state: &mut impl State, key: u32, key_len: u64, roun
     let gp = c.g[GP][0] as u32;
     if rd32(c, gp.wrapping_add(LOBBY_CIPHER_INITIALIZED_GP)) == 0 {
         c.sw(gp.wrapping_add(LOBBY_CIPHER_INITIALIZED_GP), 1);
-        gcall(
+        call_lobby_cipher_init(
             c,
-            LOBBY_CIPHER_INIT,
-            [
-                LOBBY_CIPHER_STATIC_STATE,
-                LOBBY_CIPHER_STATIC_KEY,
-                0xffff_ffff,
-                LOBBY_CIPHER_STATIC_ROUNDS,
-            ],
+            LOBBY_CIPHER_STATIC_STATE,
+            LOBBY_CIPHER_STATIC_KEY,
+            0xffff_ffff,
+            LOBBY_CIPHER_STATIC_ROUNDS,
         )?;
     }
 
@@ -722,10 +717,11 @@ pub fn lobby_decrypt_string(
 /// `name.addr` with the object's address field as the reply output; return the status word.
 pub fn socket_lookup_done(c: &mut Cpu, lookup: u32) -> R<u64> {
     let remote = c.lw(lookup.wrapping_add(LOOKUP_REMOTE_HANDLE));
-    gcall(
+    crate::buddyapi_4::call_dirty_rpc_init_request(
         c,
-        DIRTY_RPC_INIT_REQUEST,
-        [LOOKUP_RPC_DONE_DESC, RPC_SERVICE_NAME, RPC_LOOKUP_DONE],
+        LOOKUP_RPC_DONE_DESC,
+        RPC_SERVICE_NAME,
+        RPC_LOOKUP_DONE,
     )?;
     dirty_rpc_call(
         c,
@@ -734,10 +730,11 @@ pub fn socket_lookup_done(c: &mut Cpu, lookup: u32) -> R<u64> {
     )?;
     let status = c.lw(lookup.wrapping_add(LOOKUP_STATUS));
     if (status as i64) > 0 {
-        gcall(
+        crate::buddyapi_4::call_dirty_rpc_init_request(
             c,
-            DIRTY_RPC_INIT_REQUEST,
-            [LOOKUP_RPC_DONE_DESC, RPC_SERVICE_NAME, RPC_LOOKUP_ADDRESS],
+            LOOKUP_RPC_DONE_DESC,
+            RPC_SERVICE_NAME,
+            RPC_LOOKUP_ADDRESS,
         )?;
         let reply = lookup.wrapping_add(LOOKUP_ADDRESS);
         dirty_rpc_call(
@@ -756,10 +753,11 @@ pub fn socket_lookup_done(c: &mut Cpu, lookup: u32) -> R<u64> {
 pub fn socket_lookup_free(c: &mut Cpu, lookup: u64) -> R<()> {
     let lookup_addr = lookup as u32;
     let remote = c.lw(lookup_addr.wrapping_add(LOOKUP_REMOTE_HANDLE));
-    gcall(
+    crate::buddyapi_4::call_dirty_rpc_init_request(
         c,
-        DIRTY_RPC_INIT_REQUEST,
-        [LOOKUP_RPC_FREE_DESC, RPC_SERVICE_NAME, RPC_LOOKUP_FREE],
+        LOOKUP_RPC_FREE_DESC,
+        RPC_SERVICE_NAME,
+        RPC_LOOKUP_FREE,
     )?;
     dirty_rpc_call(
         c,
@@ -801,10 +799,11 @@ pub fn socket_lookup_create(c: &mut Cpu, host: u64, service: u64) -> R<u64> {
         lookup_addr.wrapping_add(LOOKUP_FREE_CALLBACK),
         u64::from(LOOKUP_FREE_ADDR),
     );
-    gcall(
+    crate::buddyapi_4::call_dirty_rpc_init_request(
         c,
-        DIRTY_RPC_INIT_REQUEST,
-        [LOOKUP_RPC_CREATE_DESC, RPC_SERVICE_NAME, RPC_LOOKUP_CREATE],
+        LOOKUP_RPC_CREATE_DESC,
+        RPC_SERVICE_NAME,
+        RPC_LOOKUP_CREATE,
     )?;
     dirty_rpc_call(
         c,
@@ -968,6 +967,53 @@ fn a_socket_lookup_sync(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// Lobby_CipherInit called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_lobby_cipher_init(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003f33b0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_lobby_cipher_init)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            x0 as u64,
+            x1 as u64,
+            ssx3_ee_rt::cpu::sx(x2),
+            ssx3_ee_rt::cpu::sx(x3),
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = lobby_cipher_init(c, x0, x1, ssx3_ee_rt::cpu::sx(x2), ssx3_ee_rt::cpu::sx(x3));
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x003f_30f0, a_crypt_md5_init, "CryptMD5_Init"),
     (0x003f_3128, a_crypt_md5_update, "CryptMD5_Update"),
@@ -988,7 +1034,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, elf_image, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1058,7 +1104,7 @@ mod tests {
 
     fn fake_crypt_md5_transform(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_crypt_md5_transform));
+            return fall_back(c);
         }
         let slot = next_journal(c, J_XFORM_COUNT, J_XFORM_A0, 8, 8);
         c.bus.write64(slot, c.g[A0][0]);
@@ -1067,7 +1113,7 @@ mod tests {
 
     fn fake_lobby_cipher_init(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_lobby_cipher_init));
+            return fall_back(c);
         }
         let base = next_journal(c, J_CIPHER_COUNT, J_CIPHER_LOG, 0x20, 4);
         for (i, r) in [A0, A1, A2, A3].into_iter().enumerate() {
@@ -1078,14 +1124,14 @@ mod tests {
 
     fn fake_dirty_rpc_init_request(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_dirty_rpc_init_request));
+            return fall_back(c);
         }
         answer(c, 0);
     }
 
     fn fake_dirty_rpc_call(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_dirty_rpc_call));
+            return fall_back(c);
         }
         let base = next_journal(c, J_CALL_COUNT, J_CALL_LOG, 0x80, 8);
         for (i, r) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().enumerate() {
@@ -1101,7 +1147,7 @@ mod tests {
 
     fn fake_net_rpc_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_net_rpc_alloc));
+            return fall_back(c);
         }
         let v = c.bus.read64(CFG + CFG_ALLOC);
         answer_u64(c, v);
@@ -1109,7 +1155,7 @@ mod tests {
 
     fn fake_net_rpc_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_net_rpc_free));
+            return fall_back(c);
         }
         let slot = next_journal(c, J_NET_FREE_COUNT, J_NET_FREE_LOG, 8, 4);
         c.bus.write64(slot, c.g[A0][0]);
@@ -1118,7 +1164,7 @@ mod tests {
 
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_memset));
+            return fall_back(c);
         }
         c.bus.write64(J_MEMSET_A0, c.g[A0][0]);
         let dst = c.g[A0][0] as u32;
@@ -1132,7 +1178,7 @@ mod tests {
 
     fn fake_socket_lookup_create(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_socket_lookup_create));
+            return fall_back(c);
         }
         let base = next_journal(c, J_CREATE_COUNT, J_CREATE_LOG, 0x10, 4);
         c.bus.write64(base, c.g[A0][0]);
@@ -1143,7 +1189,7 @@ mod tests {
 
     fn fake_socket_lookup_done(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_socket_lookup_done));
+            return fall_back(c);
         }
         let slot = next_journal(c, J_DONE_COUNT, J_DONE_LOG, 8, 8);
         c.bus.write64(slot, c.g[A0][0]);
@@ -1158,7 +1204,7 @@ mod tests {
 
     fn fake_socket_lookup_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_socket_lookup_free));
+            return fall_back(c);
         }
         let slot = next_journal(c, J_FREE_CB_COUNT, J_FREE_CB_LOG, 8, 4);
         c.bus.write64(slot, c.g[A0][0]);
@@ -1171,48 +1217,16 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x003f_2220,
-                fake_crypt_md5_transform,
-                prev_cell(fake_crypt_md5_transform),
-            );
-            hook(
-                0x003f_33b0,
-                fake_lobby_cipher_init,
-                prev_cell(fake_lobby_cipher_init),
-            );
-            hook(
-                0x003f_4c98,
-                fake_dirty_rpc_init_request,
-                prev_cell(fake_dirty_rpc_init_request),
-            );
-            hook(
-                0x003f_4c68,
-                fake_dirty_rpc_call,
-                prev_cell(fake_dirty_rpc_call),
-            );
-            hook(
-                0x0025_6bb0,
-                fake_net_rpc_alloc,
-                prev_cell(fake_net_rpc_alloc),
-            );
-            hook(0x0025_6bd8, fake_net_rpc_free, prev_cell(fake_net_rpc_free));
-            hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
-            hook(
-                0x003f_39c8,
-                fake_socket_lookup_create,
-                prev_cell(fake_socket_lookup_create),
-            );
-            hook(
-                0x003f_3860,
-                fake_socket_lookup_done,
-                prev_cell(fake_socket_lookup_done),
-            );
-            hook(
-                0x003f_3940,
-                fake_socket_lookup_free,
-                prev_cell(fake_socket_lookup_free),
-            );
+            hook(0x003f_2220, fake_crypt_md5_transform);
+            hook(0x003f_33b0, fake_lobby_cipher_init);
+            hook(0x003f_4c98, fake_dirty_rpc_init_request);
+            hook(0x003f_4c68, fake_dirty_rpc_call);
+            hook(0x0025_6bb0, fake_net_rpc_alloc);
+            hook(0x0025_6bd8, fake_net_rpc_free);
+            hook(0x0041_6210, fake_memset);
+            hook(0x003f_39c8, fake_socket_lookup_create);
+            hook(0x003f_3860, fake_socket_lookup_done);
+            hook(0x003f_3940, fake_socket_lookup_free);
         });
         c.bus.write32(GATE, MAGIC);
     }

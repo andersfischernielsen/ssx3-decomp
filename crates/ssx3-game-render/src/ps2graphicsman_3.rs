@@ -22,8 +22,14 @@
 //! callees that ignore them, and v0 leftovers of the empty purge functions beyond their
 //! deterministic `-2` (`0xffff_fffe` sign-extended). Kernel services: none.
 
+/// `EA_MemSet(dst, value, size)` (0x003e_6448; the dossier calls it `MEM_fill`).
+#[cfg(test)]
+const EA_MEMSET: u32 = 0x003e_6448;
+/// `memset(dst, value, size)` (0x0041_6210).
+#[cfg(test)]
+const MEMSET: u32 = 0x0041_6210;
 use crate::abi::{arg, arg64, ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
@@ -35,10 +41,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-/// `memset(dst, value, size)` (0x0041_6210).
-const MEMSET: u32 = 0x0041_6210;
-/// `EA_MemSet(dst, value, size)` (0x003e_6448; the dossier calls it `MEM_fill`).
-const EA_MEMSET: u32 = 0x003e_6448;
 /// `EA_MemCopy(dst, src, size)` (0x003e_6574).
 const EA_MEMCOPY: u32 = 0x003e_6574;
 /// `TexMan_EvictTexture(TexMan*, int)` (0x0036_9098).
@@ -176,14 +178,14 @@ pub fn graphics_man_ctor(c: &mut Cpu, this_full: u64) -> R<u64> {
             .wrapping_add(k.wrapping_mul(GM_STATE_STRIDE));
         c.sh(base.wrapping_add(STATE_TEX0), 0xffff);
         c.sh(base.wrapping_add(STATE_TEX1), 0xffff);
-        let _ = gcall(c, MEMSET, [base, 0, 0x10])?;
+        let _ = ssx3_game_libc::mem::call_memset(c, base, 0, 0x10)?;
     }
 
     // cGraphicsMan_noTexturePair and the extra -1 tables.
     for k in 0..2u32 {
         c.sh(this.wrapping_add(GM_EE8).wrapping_add(2 * k), 0xffff);
     }
-    let _ = gcall(c, MEMSET, [this.wrapping_add(GM_ED8), 0, 0x10])?;
+    let _ = ssx3_game_libc::mem::call_memset(c, this.wrapping_add(GM_ED8), 0, 0x10)?;
     for k in 0..8u32 {
         c.sh(this.wrapping_add(GM_EF0).wrapping_add(2 * k), 0xffff);
     }
@@ -199,7 +201,7 @@ pub fn graphics_man_ctor(c: &mut Cpu, this_full: u64) -> R<u64> {
     }
 
     // Build the default draw state at 0x501420.
-    let _ = gcall(c, MEMSET, [DEFAULT_DRAW_STATE, 0, 0x10])?;
+    let _ = ssx3_game_libc::mem::call_memset(c, DEFAULT_DRAW_STATE, 0, 0x10)?;
 
     let mut w1 = c.lw(DEFAULT_DRAW_STATE.wrapping_add(4)) as u32;
     let mut w2 = c.lw(DEFAULT_DRAW_STATE.wrapping_add(8)) as u32;
@@ -248,14 +250,11 @@ pub fn graphics_man_ctor(c: &mut Cpu, this_full: u64) -> R<u64> {
     Addr(this.wrapping_add(GM_SCREEN_OFFSET)).write_u64_unaligned(c, zero_vec);
     c.sw(this.wrapping_add(GM_AI_UPDATES), 0);
 
-    let _ = gcall(
+    let _ = ssx3_game_libc::mem::call_ea_mem_set(
         c,
-        EA_MEMSET,
-        [
-            this.wrapping_add(GM_EFFECT_TEX_MAP),
-            0xffff_ffff,
-            GM_EFFECT_TEX_MAP_BYTES,
-        ],
+        this.wrapping_add(GM_EFFECT_TEX_MAP),
+        0xffff_ffff,
+        GM_EFFECT_TEX_MAP_BYTES,
     )?;
 
     c.sw(this.wrapping_add(GM_NUM_VIEWS), 1);
@@ -583,7 +582,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::SP as STACK_TOP;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
     use ssx3_ee_rt::cpu::sx;
 
@@ -617,7 +616,7 @@ mod tests {
 
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_memset));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, MEMSET, ra);
@@ -625,7 +624,7 @@ mod tests {
 
     fn fake_ea_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ea_memset));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, EA_MEMSET, ra);
@@ -633,7 +632,7 @@ mod tests {
 
     fn fake_ea_memcopy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ea_memcopy));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, EA_MEMCOPY, ra);
@@ -641,7 +640,7 @@ mod tests {
 
     fn fake_evict(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_evict));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, TEX_MAN_EVICT_TEXTURE, ra);
@@ -649,7 +648,7 @@ mod tests {
 
     fn fake_emit_path3(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_emit_path3));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, TEX_MAN_EMIT_PATH3_WINDOW, ra);
@@ -667,11 +666,11 @@ mod tests {
     }
 
     fn install_fakes() {
-        hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
-        hook(0x003e_6448, fake_ea_memset, prev_cell(fake_ea_memset));
-        hook(0x003e_6574, fake_ea_memcopy, prev_cell(fake_ea_memcopy));
-        hook(0x0036_9098, fake_evict, prev_cell(fake_evict));
-        hook(0x0036_8138, fake_emit_path3, prev_cell(fake_emit_path3));
+        hook(0x0041_6210, fake_memset);
+        hook(0x003e_6448, fake_ea_memset);
+        hook(0x003e_6574, fake_ea_memcopy);
+        hook(0x0036_9098, fake_evict);
+        hook(0x0036_8138, fake_emit_path3);
     }
 
     // --- GraphicsMan_ctor. --------------------------------------------------------------------

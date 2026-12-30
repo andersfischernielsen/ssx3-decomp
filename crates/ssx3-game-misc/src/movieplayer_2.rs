@@ -279,7 +279,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use std::sync::Once;
@@ -368,7 +368,7 @@ mod tests {
         ($name:ident, $module:ident, $gen:ident, $target:expr, $slot:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 gated_answer(c, $target, $slot);
             }
@@ -464,7 +464,7 @@ mod tests {
     /// effect of `MCManager_PollCardStatus` that this state reads after the call.
     fn fake_poll(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_poll));
+            return fall_back(c);
         }
         let mgr = c.g[A0][0] as u32;
         let status = c.bus.read32(CFG_POLL_STATUS);
@@ -475,19 +475,19 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: Once = Once::new();
         ONCE.call_once(|| {
-            hook(0x0024_1cd8, fake_poll, prev_cell(fake_poll));
-            hook(0x0023_eb50, fake_no_card, prev_cell(fake_no_card));
-            hook(0x0024_1fd0, fake_scanned, prev_cell(fake_scanned));
-            hook(0x0024_2050, fake_return_slot, prev_cell(fake_return_slot));
-            hook(0x0024_4860, fake_cb_load, prev_cell(fake_cb_load));
-            hook(0x0024_4868, fake_cb_delete, prev_cell(fake_cb_delete));
-            hook(0x0024_4870, fake_cb_6c, prev_cell(fake_cb_6c));
-            hook(0x0024_4878, fake_hook_a4, prev_cell(fake_hook_a4));
-            hook(0x0023_cf38, fake_sink, prev_cell(fake_sink));
-            hook(0x002d_3810, fake_card_save, prev_cell(fake_card_save));
-            hook(0x002c_5528, fake_card_name, prev_cell(fake_card_name));
-            hook(0x002c_5588, fake_card_empty, prev_cell(fake_card_empty));
-            hook(0x002c_6128, fake_card_text, prev_cell(fake_card_text));
+            hook(0x0024_1cd8, fake_poll);
+            hook(0x0023_eb50, fake_no_card);
+            hook(0x0024_1fd0, fake_scanned);
+            hook(0x0024_2050, fake_return_slot);
+            hook(0x0024_4860, fake_cb_load);
+            hook(0x0024_4868, fake_cb_delete);
+            hook(0x0024_4870, fake_cb_6c);
+            hook(0x0024_4878, fake_hook_a4);
+            hook(0x0023_cf38, fake_sink);
+            hook(0x002d_3810, fake_card_save);
+            hook(0x002c_5528, fake_card_name);
+            hook(0x002c_5588, fake_card_empty);
+            hook(0x002c_6128, fake_card_text);
         });
         c.bus.write32(GATE, MAGIC);
     }

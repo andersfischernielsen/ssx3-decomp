@@ -372,6 +372,71 @@ fn a_beb_bolt_int_get_bolt_texture_name(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// BE_GetRiderAltCharacter called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_be_get_rider_alt_character(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0014a0b0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_be_get_rider_alt_character)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let v = be_get_rider_alt_character(c, x0);
+        done_u32(c, ra, v);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// Bolts_GetCharBoltCount called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_bolts_get_char_bolt_count(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0014d988;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_bolts_get_char_bolt_count)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let v = bolts_get_char_bolt_count(c, x0, x1);
+        done_u32(c, ra, v);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0014_d558,
@@ -410,7 +475,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -538,7 +603,7 @@ mod tests {
 
     fn fake_belibrary_get_instance(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(c, prev_cell(fake_belibrary_get_instance));
+            return fall_back(c);
         }
         if check_unwind_texture(c) {
             return;
@@ -549,7 +614,7 @@ mod tests {
 
     fn fake_belibrary_get_interface(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(c, prev_cell(fake_belibrary_get_interface));
+            return fall_back(c);
         }
         if check_unwind_texture(c) {
             return;
@@ -560,7 +625,7 @@ mod tests {
 
     fn fake_be_get_char_profile_data(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(c, prev_cell(fake_be_get_char_profile_data));
+            return fall_back(c);
         }
         if check_unwind_texture(c) {
             return;
@@ -571,7 +636,7 @@ mod tests {
 
     fn fake_strcpy(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(c, prev_cell(fake_strcpy));
+            return fall_back(c);
         }
         if check_unwind_texture(c) {
             return;
@@ -591,7 +656,7 @@ mod tests {
 
     fn fake_strchr(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(c, prev_cell(fake_strchr));
+            return fall_back(c);
         }
         if check_unwind_texture(c) {
             return;
@@ -615,7 +680,7 @@ mod tests {
 
     fn fake_bolts_get_char_bolt_count(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(c, prev_cell(fake_bolts_get_char_bolt_count));
+            return fall_back(c);
         }
         if check_unwind_texture(c) {
             return;
@@ -626,7 +691,7 @@ mod tests {
 
     fn fake_bolts_get_char_bolts(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(c, prev_cell(fake_bolts_get_char_bolts));
+            return fall_back(c);
         }
         if check_unwind_texture(c) {
             return;
@@ -637,7 +702,7 @@ mod tests {
 
     fn fake_find_bolt_index(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(c, prev_cell(fake_find_bolt_index));
+            return fall_back(c);
         }
         let n = c.bus.read32(CFG_SCRIPT_CALLS);
         c.bus.write32(CFG_SCRIPT_CALLS, n.wrapping_add(1));
@@ -658,38 +723,14 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x0014_d448,
-                fake_find_bolt_index,
-                prev_cell(fake_find_bolt_index),
-            );
-            hook(
-                0x0014_dc80,
-                fake_belibrary_get_instance,
-                prev_cell(fake_belibrary_get_instance),
-            );
-            hook(
-                0x0014_dd58,
-                fake_belibrary_get_interface,
-                prev_cell(fake_belibrary_get_interface),
-            );
-            hook(
-                0x0014_ad28,
-                fake_be_get_char_profile_data,
-                prev_cell(fake_be_get_char_profile_data),
-            );
-            hook(0x0041_66f4, fake_strcpy, prev_cell(fake_strcpy));
-            hook(0x0041_6404, fake_strchr, prev_cell(fake_strchr));
-            hook(
-                0x0014_d988,
-                fake_bolts_get_char_bolt_count,
-                prev_cell(fake_bolts_get_char_bolt_count),
-            );
-            hook(
-                0x0014_d998,
-                fake_bolts_get_char_bolts,
-                prev_cell(fake_bolts_get_char_bolts),
-            );
+            hook(0x0014_d448, fake_find_bolt_index);
+            hook(0x0014_dc80, fake_belibrary_get_instance);
+            hook(0x0014_dd58, fake_belibrary_get_interface);
+            hook(0x0014_ad28, fake_be_get_char_profile_data);
+            hook(0x0041_66f4, fake_strcpy);
+            hook(0x0041_6404, fake_strchr);
+            hook(0x0014_d988, fake_bolts_get_char_bolt_count);
+            hook(0x0014_d998, fake_bolts_get_char_bolts);
         });
         c.bus.write32(GATE, MAGIC);
     }

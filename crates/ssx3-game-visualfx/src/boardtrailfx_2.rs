@@ -919,7 +919,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng};
     use ssx3_game_base::vbase::adopt_vbase;
 
@@ -1033,7 +1033,7 @@ mod tests {
 
     fn fake_main_state(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_main_state));
+            return fall_back(c);
         }
         let n = c.bus.read32(CFG + CFG_SUB_COUNT);
         c.bus.write32(CFG + CFG_SUB_COUNT, n + 1);
@@ -1051,7 +1051,7 @@ mod tests {
 
     fn fake_anim_state(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_anim_state));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read32(CFG + CFG_ANIM) as u64;
         maybe_unwind(c, 1 << 2);
@@ -1059,7 +1059,7 @@ mod tests {
 
     fn fake_blend(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_blend));
+            return fall_back(c);
         }
         c.f[0] = c.bus.read32(CFG + CFG_BLEND);
         maybe_unwind(c, 1 << 3);
@@ -1067,7 +1067,7 @@ mod tests {
 
     fn fake_index(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_index));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read32(CFG + CFG_INDEX) as u64;
         maybe_unwind(c, 1 << 4);
@@ -1076,7 +1076,7 @@ mod tests {
     /// `cRiderAnimBase_getCurrentAnimSequence(anim, layer)` (`cBoardTrailFX_IsActive`).
     fn fake_sequence(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_sequence));
+            return fall_back(c);
         }
         c.g[V0][0] = SEQ as u64;
         abi_ret(c);
@@ -1085,7 +1085,7 @@ mod tests {
     /// `tEventFlags_isSet1(flags, bit)` (`cBoardTrailFX_IsActive`): never set.
     fn fake_event_flags(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_event_flags));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         abi_ret(c);
@@ -1094,12 +1094,12 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0011_fe98, fake_main_state, prev_cell(fake_main_state));
-            hook(0x0031_2aa0, fake_anim_state, prev_cell(fake_anim_state));
-            hook(0x0031_c228, fake_blend, prev_cell(fake_blend));
-            hook(0x0031_c040, fake_index, prev_cell(fake_index));
-            hook(0x0031_1b20, fake_sequence, prev_cell(fake_sequence));
-            hook(0x0014_46a0, fake_event_flags, prev_cell(fake_event_flags));
+            hook(0x0011_fe98, fake_main_state);
+            hook(0x0031_2aa0, fake_anim_state);
+            hook(0x0031_c228, fake_blend);
+            hook(0x0031_c040, fake_index);
+            hook(0x0031_1b20, fake_sequence);
+            hook(0x0014_46a0, fake_event_flags);
         });
     }
 

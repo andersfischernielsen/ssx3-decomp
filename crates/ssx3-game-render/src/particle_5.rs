@@ -25,8 +25,14 @@
 //! event checks stay at the old back edges), and stale incoming argument registers for callees
 //! that ignore them. Kernel services: none.
 
+/// `operator_delete(void*)` (0x0031_7e50).
+#[cfg(test)]
+const OPERATOR_DELETE: u32 = 0x0031_7e50;
+/// `LineStrip_Close(LineStripBuilder*)` (0x0038_4dc0).
+#[cfg(test)]
+const LINE_STRIP_CLOSE: u32 = 0x0038_4dc0;
 use crate::abi::{arg, arg64, ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, Vec4, vu0_scratch};
 use ssx3_ee_rt::Cpu;
@@ -37,15 +43,13 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-/// `LineStrip_Close(LineStripBuilder*)` (0x0038_4dc0).
-const LINE_STRIP_CLOSE: u32 = 0x0038_4dc0;
-/// `operator_delete(void*)` (0x0031_7e50).
-const OPERATOR_DELETE: u32 = 0x0031_7e50;
 /// `cPS2GridMesh_PackPosition(mesh, base, idx, pos)` (0x0038_5a38).
+#[cfg(test)]
 const PACK_POSITION: u32 = 0x0038_5a38;
 /// `PS2GraphicsMan_EmitShadowStrips(...)` (0x0038_7ec0).
 const EMIT_SHADOW_STRIPS: u32 = 0x0038_7ec0;
 /// `GraphicsMan_EmptyHook(void*)` (0x0036_9ff0).
+#[cfg(test)]
 const GRAPHICS_MAN_EMPTY_HOOK: u32 = 0x0036_9ff0;
 
 // --- Guest layouts and constants. --------------------------------------------------------------
@@ -197,7 +201,7 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
 pub fn line_strip_finish(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     if rd32(c, this.wrapping_add(PB_START)) != 0 {
         if rd32(c, this.wrapping_add(PB_OPEN)) != 0 {
-            gcall(c, LINE_STRIP_CLOSE, [this])?;
+            crate::particle_4::call_line_strip_close(c, this)?;
         }
         let start0 = rd32(c, this.wrapping_add(PB_START));
         let cur0 = rd32(c, this.wrapping_add(PB_CUR));
@@ -249,7 +253,7 @@ pub fn line_strip_finish(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
         wr32(c, where_p, new_cur);
     }
     if flags & 1 != 0 {
-        gcall(c, OPERATOR_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -328,11 +332,11 @@ pub fn c_ps2_grid_mesh_v03(c: &mut Cpu, this: u32, verts: u32) -> R<()> {
                 let mut s3_u: u32 = 0;
                 loop {
                     let a1 = rd32(c, row_ptr.wrapping_add(GRID_ROW_UV));
-                    gcall(c, PACK_POSITION, [this, a1, s5_u, s0_u])?;
+                    call_cps2_grid_mesh_pack_position(c, this, a1, s5_u, s0_u)?;
                     s3_u = s3_u.wrapping_add(1);
                     let a1b = rd32(c, row_ptr.wrapping_add(GRID_ROW_UV));
                     let a2b = s5_u.wrapping_add(1);
-                    gcall(c, PACK_POSITION, [this, a1b, a2b, s1_u])?;
+                    call_cps2_grid_mesh_pack_position(c, this, a1b, a2b, s1_u)?;
                     s5_u = s5_u.wrapping_add(2);
                     let width_inner = (rd32(c, this.wrapping_add(GRID_WIDTH)) & 0xffff) as u64;
                     s0_u = s0_u.wrapping_add(0x0c);
@@ -480,8 +484,8 @@ pub fn ps2_graphics_man_add_view(c: &mut Cpu, this: u32, idx: u32) {
 // --- PS2GraphicsMan_v118 (0x0038_6cf0). -------------------------------------------------------
 
 /// `void PS2GraphicsMan_v118(void* self)` (0x0038_6cf0): forward to `GraphicsMan_EmptyHook`.
-pub fn ps2_graphics_man_v118(c: &mut Cpu, this: u32) -> R<()> {
-    gcall(c, GRAPHICS_MAN_EMPTY_HOOK, [this])?;
+pub fn ps2_graphics_man_v118(c: &mut Cpu, _this: u32) -> R<()> {
+    crate::graphicsman_4::call_graphics_man_empty_hook(c)?;
     Ok(())
 }
 
@@ -614,6 +618,77 @@ fn a_ps2_graphics_man_draw_shadow_edge_pass(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// cPS2GridMesh_PackPosition called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_cps2_grid_mesh_pack_position(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00385a38;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_cps2_grid_mesh_pack_position)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        cps2_grid_mesh_pack_position(c, x0, x1, x2, x3);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// LineStrip_AddVertex called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_line_strip_add_vertex(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00384fd0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_line_strip_add_vertex)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        line_strip_add_vertex(c, x0, x1, x2);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0038_4e50, a_line_strip_finish, "LineStrip_Finish"),
     (0x0038_4fd0, a_line_strip_add_vertex, "LineStrip_AddVertex"),
@@ -648,7 +723,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2};
 
@@ -669,7 +744,7 @@ mod tests {
 
     fn fake_line_close(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_line_close));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, LINE_STRIP_CLOSE, ra);
@@ -680,7 +755,7 @@ mod tests {
 
     fn fake_operator_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_operator_delete));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, OPERATOR_DELETE, ra);
@@ -691,7 +766,7 @@ mod tests {
 
     fn fake_pack_position(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_pack_position));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         let n = c.bus.read32(CTRL_COUNT);
@@ -705,7 +780,7 @@ mod tests {
 
     fn fake_emit_shadow_strips(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_emit_shadow_strips));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         // Journal the t-register arguments (not in the boundary log) whole 64-bit.
@@ -723,7 +798,7 @@ mod tests {
 
     fn fake_empty_hook(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_empty_hook));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, GRAPHICS_MAN_EMPTY_HOOK, ra);
@@ -735,23 +810,11 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0038_4dc0, fake_line_close, prev_cell(fake_line_close));
-            hook(
-                0x0031_7e50,
-                fake_operator_delete,
-                prev_cell(fake_operator_delete),
-            );
-            hook(
-                0x0038_5a38,
-                fake_pack_position,
-                prev_cell(fake_pack_position),
-            );
-            hook(
-                0x0038_7ec0,
-                fake_emit_shadow_strips,
-                prev_cell(fake_emit_shadow_strips),
-            );
-            hook(0x0036_9ff0, fake_empty_hook, prev_cell(fake_empty_hook));
+            hook(0x0038_4dc0, fake_line_close);
+            hook(0x0031_7e50, fake_operator_delete);
+            hook(0x0038_5a38, fake_pack_position);
+            hook(0x0038_7ec0, fake_emit_shadow_strips);
+            hook(0x0036_9ff0, fake_empty_hook);
         });
     }
 

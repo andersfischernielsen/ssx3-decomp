@@ -24,7 +24,7 @@
 //! `a2`/`a3` of `GetSurfaceBank`/`GetChannelGainPtr`/etc.).
 
 use crate::abi::arg;
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
 use crate::guest::Addr;
 use crate::soundsys_10::{bm, bm_mut, set_callback, set_position, table_set};
 use ssx3_ee_rt::Cpu;
@@ -37,16 +37,6 @@ use ssx3_game_base::vbase::vbase;
 type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
-
-const BELIBRARY_GET_INSTANCE: u32 = 0x0014_dc80;
-const BELIBRARY_GET_INTERFACE: u32 = 0x0014_dd58;
-const AUDIO_SYSTEM_IS_REPLAY_PLAYING: u32 = 0x0028_8ae0;
-const AUDIO_SYSTEM_GET_SURFACE_BANK: u32 = 0x0029_17b8;
-const MEMSET: u32 = 0x0041_6210;
-const AUDIO_SYSTEM_GET_CHANNEL_GAIN_PTR: u32 = 0x0028_7968;
-const AUDIO_SYSTEM_GET_RIDER_LISTENER_INDEX: u32 = 0x0028_8a20;
-const SND_PLAY_PARAMS_SET_RADIUS_VANISH: u32 = 0x002a_9988;
-const AUDIO_PLAY_PUSHED_SOUND: u32 = 0x0029_06b8;
 
 // --- Guest state and offsets. ------------------------------------------------------------------
 
@@ -130,7 +120,7 @@ pub fn ssx_audio_system_start_board_surface_loop(
 /// with `memset`, fill its parameter arrays, record the bank and sample, then zero the
 /// root-monitor volume word, clamp it into the entry's first byte and store that byte.
 fn push_entry(c: &mut Cpu, sys: u32, surface: u32, sample: u32) -> R<()> {
-    let bank = gcall(c, AUDIO_SYSTEM_GET_SURFACE_BANK, [sys, surface])?;
+    let bank = crate::soundsys::call_ssx_audio_system_get_surface_bank(c, surface)?;
     let monitor = audio_vbase(c, sys, SsxAudio::BANK_SYS_VBASE);
     let sample_index = surface.wrapping_shl(3).wrapping_add(sample);
     let queue = monitor.wrapping_add(PUSH_QUEUE);
@@ -170,7 +160,7 @@ fn push_entry(c: &mut Cpu, sys: u32, surface: u32, sample: u32) -> R<()> {
     let slot = queue
         .wrapping_add(memset_count.wrapping_mul(8))
         .wrapping_add(0x40);
-    c.lend_at(&[slot], |c| gcall(c, MEMSET, [slot, 0, 8]))?;
+    c.lend_at(&[slot], |c| ssx3_game_libc::mem::call_memset(c, slot, 0, 8))?;
 
     // Entry parameters: volume 100, pan pair 90/50, 127 and flag 1.
     table_set(c, monitor, |a| a.opts_ptr, 4, 0, 0);
@@ -232,19 +222,19 @@ fn push_entry(c: &mut Cpu, sys: u32, surface: u32, sample: u32) -> R<()> {
 /// The local human rider's loop: audio prelude, push entry, then gain/source/key/object,
 /// listener index, radius/vanish, optional replay flag and view, and the play call.
 fn start_local_loop(c: &mut Cpu, sys: u32, rider: u32, surface: u32) -> R<()> {
-    let iface = gcall(c, BELIBRARY_GET_INSTANCE, [sys])?;
-    gcall(c, BELIBRARY_GET_INTERFACE, [iface, 0])?;
+    let _iface = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+    ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
     let mode = c.lb(AUDIO_MODE);
     let mut replay_flag: u32 = 0;
     if mode == 2 {
-        let playing = gcall(c, AUDIO_SYSTEM_IS_REPLAY_PLAYING, [sys])?;
+        let playing = crate::audio_update::call_is_replay_playing(c)?;
         replay_flag = (playing == 0) as u32;
     }
     push_entry(c, sys, surface, 4)?;
 
     // gain[count] = GetChannelGainPtr(sys, 6, 0); the root pointer is captured before the call.
     let root_before_gain = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
-    let gain = gcall(c, AUDIO_SYSTEM_GET_CHANNEL_GAIN_PTR, [sys, 6, 0])?;
+    let gain = crate::audio_update::call_get_channel_gain_ptr(c, sys, 6, 0)?;
     let mon_gain = vbase(c, root_before_gain);
     let count_gain = bm(c, mon_gain, |a| a.opts_inst as u32);
     let table_gain = bm(c, mon_gain, |a| a.opts_vol_control);
@@ -274,7 +264,8 @@ fn start_local_loop(c: &mut Cpu, sys: u32, rider: u32, surface: u32) -> R<()> {
     // listener[count] = GetRiderListenerIndex(sys, rider); the root pointer is captured
     // before the call and its monitor read after it.
     let root_before_listener = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
-    let listener = gcall(c, AUDIO_SYSTEM_GET_RIDER_LISTENER_INDEX, [sys, rider])?;
+    let listener =
+        crate::ssxaudio_3::call_ssx_audio_system_get_rider_listener_index(c, sys, rider)?;
     let mon_listener = vbase(c, root_before_listener);
     let count_listener = bm(c, mon_listener, |a| a.opts_inst as u32);
     let table_listener = bm(c, mon_listener, |a| a.opts_viewport);
@@ -297,7 +288,7 @@ fn start_local_loop(c: &mut Cpu, sys: u32, rider: u32, surface: u32) -> R<()> {
     let root_radius = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
     let mon_radius = vbase(c, root_radius);
     let queue_radius = mon_radius.wrapping_add(PUSH_QUEUE);
-    gcall(c, SND_PLAY_PARAMS_SET_RADIUS_VANISH, [queue_radius])?;
+    crate::ps2soundman::call_snd_play_params_set_radius_vanish(c, queue_radius, c.f[12], c.f[13])?;
 
     if replay_flag != 0 {
         // table 0x258[count] = 1 and table 0x25c[count] = rider->view.
@@ -313,7 +304,7 @@ fn start_local_loop(c: &mut Cpu, sys: u32, rider: u32, surface: u32) -> R<()> {
         let table_view = bm(c, mon_view, |a| a.opts_two_player_side);
         wr32(c, table_view.wrapping_add(count_view.wrapping_mul(4)), view);
     }
-    gcall(c, AUDIO_PLAY_PUSHED_SOUND, [sys])?;
+    crate::soundsys_15::call_audio_play_pushed_sound(c, sys)?;
     Ok(())
 }
 
@@ -324,7 +315,7 @@ fn start_remote_loop(c: &mut Cpu, sys: u32, rider: u32, surface: u32) -> R<()> {
 
     // gain[count] = GetChannelGainPtr(sys, 6, 0); the root pointer is captured before the call.
     let root_before_gain = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
-    let gain = gcall(c, AUDIO_SYSTEM_GET_CHANNEL_GAIN_PTR, [sys, 6, 0])?;
+    let gain = crate::audio_update::call_get_channel_gain_ptr(c, sys, 6, 0)?;
     let mon_gain = vbase(c, root_before_gain);
     c.f[12] = RADIUS_100;
     c.f[13] = VANISH_MINUS_1;
@@ -364,8 +355,8 @@ fn start_remote_loop(c: &mut Cpu, sys: u32, rider: u32, surface: u32) -> R<()> {
     let root_radius = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
     let mon_radius = vbase(c, root_radius);
     let queue_radius = mon_radius.wrapping_add(PUSH_QUEUE);
-    gcall(c, SND_PLAY_PARAMS_SET_RADIUS_VANISH, [queue_radius])?;
-    gcall(c, AUDIO_PLAY_PUSHED_SOUND, [sys])?;
+    crate::ps2soundman::call_snd_play_params_set_radius_vanish(c, queue_radius, c.f[12], c.f[13])?;
+    crate::soundsys_15::call_audio_play_pushed_sound(c, sys)?;
     Ok(())
 }
 
@@ -380,6 +371,43 @@ fn a_ssx_audio_system_start_board_surface_loop(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// SSXAudioSystem_StartBoardSurfaceLoop called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ssx_audio_system_start_board_surface_loop(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00291c88;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ssx_audio_system_start_board_surface_loop)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        if ssx_audio_system_start_board_surface_loop(c, x0, x1, x2).is_ok() {
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[(
     0x0029_1c88,
     a_ssx_audio_system_start_board_surface_loop,
@@ -394,7 +422,7 @@ mod tests {
     const RIDER_LISTENER_VIEW: u32 = 0x870;
     const RIDER_HUMAN: u32 = 0x874;
     const RIDER_LOCAL: u32 = 0x87c;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, elf_image, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -449,14 +477,14 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

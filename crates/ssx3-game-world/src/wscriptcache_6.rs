@@ -686,7 +686,6 @@ mod tests {
     use crate::difftest::{DATA, Rng, elf_image, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::sync::atomic::AtomicUsize;
 
     /// This module's gate word and magic (`target/gate/native/n30/gates.tsv` row
     /// `wscriptcache_6`).
@@ -752,11 +751,10 @@ mod tests {
 
     const GATE_CREATE: u32 = GATE + 4;
     const CREATE_REC: u32 = F + 0x700;
-    static PREV_CREATE_HOOK: AtomicUsize = AtomicUsize::new(0);
 
     fn fake_create_hook(c: &mut Cpu) {
         if c.bus.read32(GATE_CREATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_CREATE_HOOK);
+            return fakes::fall_back(c);
         }
         for (i, r) in [A0, A1, A2, A3, T0].into_iter().enumerate() {
             // a0 is the name buffer's stack address, which differs between the two frames.
@@ -806,7 +804,7 @@ mod tests {
                 let mut r = prepare(c, seed, 0x003b_2a68);
                 elf_image(c);
                 crate::difftest::put_c_str(c, 0x0049_56b0, "SHP%dx%dx%d");
-                hook(0x003b_2b68, fake_create_hook, &PREV_CREATE_HOOK);
+                hook(0x003b_2b68, fake_create_hook);
                 c.bus.write32(GATE, 0);
                 c.bus.write32(GATE_CREATE, MAGIC);
                 c.bus.write32(SHP_ALLOC_HOOK_SLOT, 0x003b_2b68);
@@ -843,8 +841,6 @@ mod tests {
     // Fake: EA_MemSet's 16-byte palette clear can leave flags bit 12 and a data offset
     // (`seed % 5 == 2`) so the data-at-offset arm is reached.
 
-    static PREV_MEM_SET: AtomicUsize = AtomicUsize::new(0);
-
     fn fake_mem_set(c: &mut Cpu) {
         if c.bus.read32(GATE) == MAGIC
             && c.g[A2][0] == SHP_HEADER_SIZE as u64
@@ -860,7 +856,7 @@ mod tests {
             c.pc = c.g[RA][0] as u32;
             return;
         }
-        fakes::fall_back(c, &PREV_MEM_SET);
+        fakes::fall_back(c);
     }
 
     pair_void!(new_shp_init_header, a_shp_init_header);
@@ -873,7 +869,7 @@ mod tests {
             &|c, seed| {
                 let mut r = prepare(c, seed, 0x003b_27c8);
                 elf_image(c);
-                hook(0x003e_6448, fake_mem_set, &PREV_MEM_SET);
+                hook(0x003e_6448, fake_mem_set);
                 let keep = seed % 5 == 2;
                 c.bus.write32(GATE, if keep { MAGIC } else { 0 });
                 c.bus

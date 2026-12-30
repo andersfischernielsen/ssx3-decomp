@@ -41,27 +41,10 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-/// `Rider_GetMainState` (`0x0011_fe98`).
-const RIDER_GET_MAIN_STATE: u32 = 0x0011_fe98;
-/// `Rider_ProbeRail` (`0x0010_86b8`).
-const RIDER_PROBE_RAIL: u32 = 0x0010_86b8;
 /// `OverlapList_FindNearestRail` (`0x0033_4680`): the old body's by-address call (the typed body
 /// calls the value core).
 #[cfg(test)]
 const OVERLAP_LIST_FIND_NEAREST_RAIL: u32 = 0x0033_4680;
-/// `AnimController_GetLayerAnimEntry` (`0x0031_1ae8`).
-const ANIM_GET_LAYER_ANIM_ENTRY: u32 = 0x0031_1ae8;
-/// `AnimController_GetLayerSequence` (`0x0031_1b20`).
-const ANIM_GET_LAYER_SEQUENCE: u32 = 0x0031_1b20;
-/// `Flags64_Test` (`0x0014_46a0`).
-const FLAGS64_TEST: u32 = 0x0014_46a0;
-/// `AI_GetFrameCounter` (`0x0012_98c8`).
-const AI_GET_FRAME_COUNTER: u32 = 0x0012_98c8;
-/// `ComputerActorRider_IsRivalTarget` (`0x0010_d9e8`).
-const IS_RIVAL_TARGET: u32 = 0x0010_d9e8;
-/// `atanf` (`0x0031_c228`) and `cosf` (`0x0031_c040`).
-const ATANF: u32 = 0x0031_c228;
-const COSF: u32 = 0x0031_c040;
 /// `QuadTree_FindLeaf` (`0x002c_1cd8`).
 const QUAD_TREE_FIND_LEAF: u32 = 0x002c_1cd8;
 
@@ -243,9 +226,9 @@ fn rival_entry(c: &mut Cpu, rider: u32, index: u32) -> (u32, FpuF32, FpuF32) {
 /// (`overlap_list_find_nearest_rail_at`) by value: no scratch frame. The old body's event
 /// back-edge in the trick branches is not reproduced (native code charges no cycles).
 pub fn rider_find_rail(c: &mut Cpu, rider: u32, out: u32) -> R<u32> {
-    let state = gcall(c, RIDER_GET_MAIN_STATE, [rider])?;
+    let state = ssx3_game_ai::rider_accessors::call_get_main_state(c, rider)?;
     if state != 0 {
-        let state = gcall(c, RIDER_GET_MAIN_STATE, [rider])?;
+        let state = ssx3_game_ai::rider_accessors::call_get_main_state(c, rider)?;
         if state != 1 {
             return Ok(0);
         }
@@ -307,44 +290,63 @@ pub fn rider_find_rail(c: &mut Cpu, rider: u32, out: u32) -> R<u32> {
     }
 
     let anim = rider_anim(c, rider);
-    let kind = gcall(c, ANIM_GET_LAYER_ANIM_ENTRY, [anim, ANIM_LAYER])?;
+    let kind = ssx3_game_animation::root_rotation::call_layer_anim_entry(c, anim, ANIM_LAYER)?;
     let anim_after = rider_anim(c, rider);
     let probe_ok;
     if kind == ANIM_KIND_GRAB {
-        let seq = gcall(c, ANIM_GET_LAYER_SEQUENCE, [anim_after, ANIM_LAYER])?;
-        let flag2 = gcall(
+        let seq = ssx3_game_animation::anim_layers::call_anim_get_layer_sequence(
+            c, anim_after, ANIM_LAYER,
+        )?;
+        let flag2 = ssx3_game_ai::handplantcontrol_6::call_flags64_test(
             c,
-            FLAGS64_TEST,
-            [seq.wrapping_add(SEQUENCE_FLAGS), ANIM_LAYER],
+            seq.wrapping_add(SEQUENCE_FLAGS),
+            ANIM_LAYER,
         )?;
         if flag2 != 0 {
             probe_ok = true;
         } else {
             let anim_again = rider_anim(c, rider);
-            let seq = gcall(c, ANIM_GET_LAYER_SEQUENCE, [anim_again, ANIM_LAYER])?;
-            let flag0 = gcall(c, FLAGS64_TEST, [seq.wrapping_add(SEQUENCE_FLAGS), 0])?;
+            let seq = ssx3_game_animation::anim_layers::call_anim_get_layer_sequence(
+                c, anim_again, ANIM_LAYER,
+            )?;
+            let flag0 = ssx3_game_ai::handplantcontrol_6::call_flags64_test(
+                c,
+                seq.wrapping_add(SEQUENCE_FLAGS),
+                0,
+            )?;
             probe_ok = flag0 == 0;
         }
     } else {
-        let kind2 = gcall(c, ANIM_GET_LAYER_ANIM_ENTRY, [anim_after, ANIM_LAYER])?;
+        let kind2 =
+            ssx3_game_animation::root_rotation::call_layer_anim_entry(c, anim_after, ANIM_LAYER)?;
         let anim_after2 = rider_anim(c, rider);
         if kind2 == ANIM_KIND_13 {
-            let seq = gcall(c, ANIM_GET_LAYER_SEQUENCE, [anim_after2, ANIM_LAYER])?;
-            let flag2 = gcall(
+            let seq = ssx3_game_animation::anim_layers::call_anim_get_layer_sequence(
                 c,
-                FLAGS64_TEST,
-                [seq.wrapping_add(SEQUENCE_FLAGS), ANIM_LAYER],
+                anim_after2,
+                ANIM_LAYER,
+            )?;
+            let flag2 = ssx3_game_ai::handplantcontrol_6::call_flags64_test(
+                c,
+                seq.wrapping_add(SEQUENCE_FLAGS),
+                ANIM_LAYER,
             )?;
             probe_ok = flag2 != 0;
         } else {
-            let kind3 = gcall(c, ANIM_GET_LAYER_ANIM_ENTRY, [anim_after2, ANIM_LAYER])?;
+            let kind3 = ssx3_game_animation::root_rotation::call_layer_anim_entry(
+                c,
+                anim_after2,
+                ANIM_LAYER,
+            )?;
             if kind3 == ANIM_KIND_14 {
                 let anim_again = rider_anim(c, rider);
-                let seq = gcall(c, ANIM_GET_LAYER_SEQUENCE, [anim_again, ANIM_LAYER])?;
-                let flag2 = gcall(
+                let seq = ssx3_game_animation::anim_layers::call_anim_get_layer_sequence(
+                    c, anim_again, ANIM_LAYER,
+                )?;
+                let flag2 = ssx3_game_ai::handplantcontrol_6::call_flags64_test(
                     c,
-                    FLAGS64_TEST,
-                    [seq.wrapping_add(SEQUENCE_FLAGS), ANIM_LAYER],
+                    seq.wrapping_add(SEQUENCE_FLAGS),
+                    ANIM_LAYER,
                 )?;
                 probe_ok = flag2 != 0;
             } else {
@@ -353,11 +355,7 @@ pub fn rider_find_rail(c: &mut Cpu, rider: u32, out: u32) -> R<u32> {
         }
     }
     if probe_ok {
-        gcall(
-            c,
-            RIDER_PROBE_RAIL,
-            [rider, out, out.wrapping_add(OUT_VEC_STRIDE)],
-        )
+        crate::misc_6::call_rider_probe_rail(c, rider, out, out.wrapping_add(OUT_VEC_STRIDE))
     } else {
         Ok(0)
     }
@@ -476,7 +474,7 @@ fn select_target_rider(c: &mut Cpu, actor: u32, out: &mut RivalOut) -> R<u32> {
         let target = target_of(c, actor);
         return Ok((target >= 0) as u32);
     }
-    let frame = gcall(c, AI_GET_FRAME_COUNTER, [])? as i32;
+    let frame = ssx3_game_ai::rider_roster::call_frame_counter(c)? as i32;
     if frame % 12 != 0 {
         let target = target_of(c, actor);
         return Ok((target >= 0) as u32);
@@ -492,7 +490,9 @@ fn select_target_rider(c: &mut Cpu, actor: u32, out: &mut RivalOut) -> R<u32> {
         if rider != 0 {
             let max_dist = FpuF32(ENTRY_RANGE);
             if !max_dist.lt(dist) {
-                let rival = gcall(c, IS_RIVAL_TARGET, [actor, index])?;
+                let rival = ssx3_game_ai::computer_2::call_computer_actor_rider_is_rival_target(
+                    c, actor, index,
+                )?;
                 let view = vbase(c, actor.wrapping_add(VB_RIDER));
                 let velocity = lanes(read_rider(c, view, |r| r.matrix[1]));
                 let vy = FpuF32(velocity[1].0);
@@ -500,8 +500,7 @@ fn select_target_rider(c: &mut Cpu, actor: u32, out: &mut RivalOut) -> R<u32> {
 
                 let heading = if !vx.eq_s(FpuF32::ZERO) {
                     let ratio = vy.div(vx);
-                    c.f[12] = ratio.0;
-                    gcall(c, ATANF, [])?;
+                    ssx3_game_util::math_arc::call_atan(c, ratio.0)?;
                     let atan = FpuF32(c.f[0]);
                     if vx.lt(FpuF32::ZERO) {
                         if FpuF32::ZERO.lt(vy) {
@@ -533,8 +532,7 @@ fn select_target_rider(c: &mut Cpu, actor: u32, out: &mut RivalOut) -> R<u32> {
                 }
                 let two_pi = gp_f(c, GP_TWO_PI);
                 let angle = diff - rounded_f * two_pi;
-                c.f[12] = angle.0;
-                gcall(c, COSF, [])?;
+                ssx3_game_util::math_sincos::call_cos(c, angle.0)?;
                 let cos = FpuF32(c.f[0]);
                 let factor = if rival == 0 {
                     one - cos
@@ -884,7 +882,7 @@ mod tests {
     const VIEW_ENTRY_HEADING: u32 = 0xc;
     const VIEW_VELOCITY: u32 = 0x1b0;
     const VIEW_FINISH_DIST: u32 = 0x4c8;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_words};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -932,14 +930,14 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

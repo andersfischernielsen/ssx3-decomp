@@ -37,79 +37,13 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const LOAD_PROGRESS_BEGIN: u32 = 0x0031_7530;
-const LOAD_PROGRESS_SET: u32 = 0x0031_7550;
-const OPERATOR_NEW: u32 = 0x0031_7d70;
-const FELOCALE_LOAD_OV: u32 = 0x0019_5de0;
 const SCRIPT_ENGINE_LOAD: u32 = 0x0027_8358;
-const BE_GET_BE: u32 = 0x0014_dc80;
-const BE_GET_INTERFACE: u32 = 0x0014_dd58;
-const BOLT_REFRESH: u32 = 0x0014_bd98;
-const FONT_CTOR: u32 = 0x0039_15e8;
-const GAME_COMM_SYNC_GAME: u32 = 0x0025_8448;
-const BUCKET_MAN_INIT: u32 = 0x0035_49e0;
-const BUCKET_MAN_SETSORTFLAG: u32 = 0x0035_5260;
-const CAMERA_TRIGGER_MAN_INIT: u32 = 0x0016_c918;
-const STREAM_PAUSE_CONSTRUCT: u32 = 0x0024_2d10;
-const OCCLUSION_MAN_CTOR: u32 = 0x0024_2500;
+#[cfg(test)]
 const WORLD_CTOR: u32 = 0x003a_6688;
-const WORLD_LIGHT_MAN_CTOR: u32 = 0x002f_5180;
-const WSCRIPT_MAN_CTOR: u32 = 0x0030_87d0;
-const CROWD_MAN_2D_CTOR: u32 = 0x0022_9180;
-const CROWD_MAN_3D_CTOR: u32 = 0x0034_3a68;
-const MULTI_PARTICLE_MAN_CTOR: u32 = 0x0035_79c8;
-const INSTANCE_MAN_CTOR: u32 = 0x0035_1030;
-const IRRADIANCE_DATA_LOAD: u32 = 0x0038_acd0;
-const LOAD_INDICATOR_CTOR: u32 = 0x001f_30c0;
-const BIG_FILE_CTOR: u32 = 0x0031_6898;
+#[cfg(test)]
 const TRACK_LOAD: u32 = 0x0022_f6b0;
-const REPLAY_CTOR: u32 = 0x0026_efb8;
-const FX_LOADER_CTOR: u32 = 0x002d_bd10;
-const INPUT_SYNC_CTOR: u32 = 0x0023_7060;
-const BX_RAND: u32 = 0x0031_77f0;
-const GM_SRAND: u32 = 0x0023_7cb0;
-const AI_CTOR: u32 = 0x0012_86a0;
-const PLAYBACK_MAN_CTOR: u32 = 0x0026_c458;
-const REPLAY_INIT: u32 = 0x0026_f180;
-const GAME_VIEW_MAN_CTOR: u32 = 0x0022_e3b8;
-const CAMERA_SWITCH_CHASE_TARGET: u32 = 0x0015_edc8;
-const MENU_SYS_CTOR: u32 = 0x002c_c018;
-const FILE_LOAD: u32 = 0x003e_18c8;
-const MEM_FREE: u32 = 0x0031_7e98;
-const TRANSITION_MAN_CTOR: u32 = 0x002e_4228;
-const SPLASH_MAN_CTOR: u32 = 0x002f_3550;
-const CUTSCENE_TRANSITION_MAN_CTOR: u32 = 0x002e_a670;
-const FLAG_MANAGER_CTOR: u32 = 0x0034_c428;
-const SNOW_FALL_CTOR: u32 = 0x002e_5920;
-const SSX_AUDIO_IN_GAME_LOAD: u32 = 0x0028_62a8;
-const UI_ENGINE_CTOR: u32 = 0x0039_7b08;
-const UI_ENGINE_LOAD_FILE: u32 = 0x0039_7c40;
-const OV_SOUND_CTOR: u32 = 0x001a_2f38;
-const OV_STATE_HUD1P_CTOR: u32 = 0x001e_9a30;
-const UI_STATE_STACK_PUSH_EXPLICIT: u32 = 0x0039_f238;
-const GAME_SET_PRELOAD_STATE: u32 = 0x0023_1278;
-const GAME_UPDATE_STATE: u32 = 0x0023_0f40;
-const GAME_IS_PRELOADED_STATE_READY: u32 = 0x0023_12d8;
-const GAME_COMM_SYNC_WAIT: u32 = 0x0025_86b0;
-const GAME_SET_STATE: u32 = 0x0023_1250;
-const REPLAY_SET_PAD_NUM: u32 = 0x0026_f898;
-const OBJ_NODE_CTOR: u32 = 0x0035_4648;
-const AI_VFX_MAN_CONSTRUCT: u32 = 0x002f_0390;
-const VFX_MAN_CONSTRUCT: u32 = 0x002f_0510;
-const STATS_MAN_CONSTRUCT: u32 = 0x002d_2100;
 
 // Replay set-up.
-const AI_INIT_AI_RIDERS: u32 = 0x0012_8958;
-const GAME_MODE_MAN_INIT_GAME_MODE: u32 = 0x0023_8160;
-const SAVE_IFACE_GET_REPLAY_BUFFER: u32 = 0x0015_26d0;
-const AI_SET_PODIUM_ACTOR_LIST: u32 = 0x0012_bac0;
-const AI_INIT_AI_ACTORS: u32 = 0x0012_8998;
-const AI_IS_LOADED_AND_READY: u32 = 0x0012_a180;
-const AI_LOAD_RIDERS: u32 = 0x0012_96f8;
-const REPLAY_INIT_LOAD: u32 = 0x0027_0ef8;
-const REPLAY_LOAD: u32 = 0x0027_1758;
-const REPLAY_PURGE_LOAD: u32 = 0x0027_0f18;
-const SAVE_IFACE_RELEASE_REPLAY_BUFFER: u32 = 0x0015_2728;
 
 // --- Guest data, constants and field offsets. -------------------------------------------------
 
@@ -264,7 +198,7 @@ fn lw(c: &mut Cpu, a: u32) -> u32 {
 
 /// `operator new(size, name, flags, 0)`.
 fn new(c: &mut Cpu, size: u32, name: u32, flags: u32) -> R<u32> {
-    gcall(c, OPERATOR_NEW, [size, name, flags, 0])
+    ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, size, name, flags, 0)
 }
 
 /// `cLoadTimer_setnextpercent(&appman->LoadTimer, pct)`: the percentage is the float constant in
@@ -273,10 +207,10 @@ fn progress_set(c: &mut Cpu, gp: u32, pct_bits: u32) -> R<()> {
     let appman = lw(c, gp.wrapping_add(GP_APPMAN_PTR));
     c.g[AT][0] = sx(pct_bits);
     c.mtc1(AT, 12);
-    gcall(
+    ssx3_game_bx::appman::call_app_load_progress_set_target(
         c,
-        LOAD_PROGRESS_SET,
-        [appman.wrapping_add(LOAD_TIMER_OFFSET)],
+        appman.wrapping_add(LOAD_TIMER_OFFSET),
+        c.f[12],
     )?;
     Ok(())
 }
@@ -290,15 +224,15 @@ pub async fn game_module_load(cx: &mut Ctx, this: u32) -> Flow {
     let gp = c.g[GP][0] as u32;
     c.lwc1(12, gp.wrapping_sub(GP_LOAD_PROGRESS_START));
     let appman = lw(c, gp.wrapping_add(GP_APPMAN_PTR));
-    gcall(
+    ssx3_game_bx::appman::call_app_load_progress_init(
         c,
-        LOAD_PROGRESS_BEGIN,
-        [appman.wrapping_add(LOAD_TIMER_OFFSET)],
+        appman.wrapping_add(LOAD_TIMER_OFFSET),
+        c.f[12],
     )?; // 13.2
     progress_set(c, gp, 0x422e_0000)?; // 43.5
     let app = lw(c, gp.wrapping_sub(GP_SSXAPP));
     let locale = lw(c, app.wrapping_add(APP_FELOCALE));
-    gcall(c, FELOCALE_LOAD_OV, [locale])?;
+    ssx3_game_util::locale::call_load_game_tables(c, locale)?;
     let grman = lw(c, gp.wrapping_sub(GP_GRMAN));
     let vt = lw(c, grman.wrapping_add(GRMAN_VTABLE));
     let delta = c.lh(vt.wrapping_add(GRMAN_INIT_SLOT)) as u32;
@@ -323,74 +257,70 @@ pub async fn game_module_load(cx: &mut Ctx, this: u32) -> Flow {
         h.fwd_diff_cache = 0;
     });
     let removals_at = grid.wrapping_add(NASH_REMOVALS);
-    let be = c.lend_at(&[removals_at], |c| {
-        gcall(
-            c,
-            BE_GET_BE,
-            [0xffff_ffff, removals_at, 0xffff_ffff, removals_at],
-        )
+    let _be = c.lend_at(&[removals_at], |c| {
+        ssx3_game_fe::profile_support::call_get_instance_adapter(c)
     })?;
-    let _iface0 = gcall(c, BE_GET_INTERFACE, [be, 0])?;
+    let _iface0 = ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
     let font = new(c, 0x84, STR_DEBUG_FONT, 0)?;
-    let font = gcall(c, FONT_CTOR, [font, STR_DATA_FONTS_DEBUGFNT, 0])?;
+    let font = ssx3_game_render::lightman_4::call_font_ctor(c, font, STR_DATA_FONTS_DEBUGFNT, 0)?;
     let comm = lw(c, gp.wrapping_sub(GP_GAME_COMM));
     c.object::<GameModule>(this).debug_font = font;
     if comm != 0 {
-        gcall(c, GAME_COMM_SYNC_GAME, [comm])?;
+        ssx3_game_dirtysock::gamecomm_3::call_c_game_comm_exchange_setup_data(c, comm)?;
     }
 
     // Stream, occlusion, world, lights, scripts, crowds, particles.
-    let be = gcall(c, BE_GET_BE, [])?;
-    let iface = gcall(c, BE_GET_INTERFACE, [be, 9])?;
-    gcall(c, BOLT_REFRESH, [iface])?;
+    let _be = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+    let _iface = ssx3_game_be::library::call_be_library_get_interface(c, 9)?;
+    ssx3_game_be::belibrary_4::call_bolts_prepare_game_db(c)?;
     let buckets = gp.wrapping_add(GP_BUCKET_MAN);
-    gcall(c, BUCKET_MAN_INIT, [buckets, 9])?;
-    gcall(c, BUCKET_MAN_SETSORTFLAG, [buckets, 1])?;
-    gcall(c, CAMERA_TRIGGER_MAN_INIT, [CAMERA_TRIGGER_MAN])?;
-    let stream_pause = gcall(c, STREAM_PAUSE_CONSTRUCT, [])?;
+    ssx3_game_object::bucketman::call_process_list_init(c, buckets, 9)?;
+    ssx3_game_object::bucketman::call_process_list_set_sorted_insert(c, buckets, 1)?;
+    ssx3_game_camera::triggeralgorithms::call_camera_trigger_man_reset(c, CAMERA_TRIGGER_MAN)?;
+    let stream_pause = crate::streampause::call_generic_stream_pause_create(c)?;
     c.object::<GameModule>(this).stream_pause = stream_pause;
     let p = new(c, 0x114, STR_OCCLUSION_MAN, 0x2000_0000)?;
-    let r = gcall(c, OCCLUSION_MAN_CTOR, [p])?;
+    let r = ssx3_game_movie::movieplayer::call_occlusion_man_ctor(c, p)?;
     c.object::<GameModule>(this).occlusion_man = r;
     let p = new(c, 0x18, STR_WORLD, 0)?;
-    let r = gcall(c, WORLD_CTOR, [p])?;
+    let r = ssx3_game_world::world::call_world_ctor(c, p)?;
     GameModule::set_world(c, this, r);
     let p = new(c, 0x32a0, STR_WORLD_LIGHT_MAN, 0x2000_0000)?;
     let nash = c.read_object::<GameModule, _>(this, |g| g.nash);
-    let r = gcall(c, WORLD_LIGHT_MAN_CTOR, [p, nash])?;
+    let r = ssx3_game_visualfx::worldlightman_10::call_world_light_man_ctor(c, p, nash)?;
     c.object::<GameModule>(this).world_light_man = r;
     let p = new(c, 0x498, STR_WSCRIPT_MAN, 0x2000_0000)?;
-    let r = gcall(c, WSCRIPT_MAN_CTOR, [p])?;
+    let r = ssx3_game_wscript::wscriptprocess::call_man_ctor(c, p)?;
     c.object::<GameModule>(this).wscript_man = r;
     let p = new(c, 0x2720, STR_CROWD_MAN_2D, 0x2000_0000)?;
-    let r = gcall(c, CROWD_MAN_2D_CTOR, [p, STR_CROWD_MAN_2D, 0x2000_0000, 0])?;
+    let r = crate::ssxapp_4::call_crowd_man2d_ctor(c, p)?;
     c.object::<GameModule>(this).crowd_man_2d = r;
     let p = new(c, 0x9c4, STR_CROWD_MAN_3D, 0x2000_0000)?;
-    let r = gcall(c, CROWD_MAN_3D_CTOR, [p])?;
+    let r = ssx3_game_object::debouncenode::call_crowd_man3d_ctor(c, p)?;
     c.object::<GameModule>(this).crowd_man_3d = r;
     let p = new(c, 0x10, STR_MULTI_PARTICLE_MAN, 0x2000_0000)?;
-    let r = gcall(c, MULTI_PARTICLE_MAN_CTOR, [p])?;
+    let r = ssx3_game_object::movenode_2::call_multi_particle_man_ctor(c, p)?;
     c.object::<GameModule>(this).multi_particle_man = r;
     let p = new(c, 0x10, STR_INSTANCES_MAN, 0x2000_0000)?;
-    let r = gcall(c, INSTANCE_MAN_CTOR, [p, 0x80, 0x40])?;
+    let r = ssx3_game_wscript::wscriptcompile::call_instances_man_ctor(c, p, 0x80, 0x40)?;
     c.object::<GameModule>(this).instance_man = r;
-    gcall(c, IRRADIANCE_DATA_LOAD, [IRRADIANCE_DATABASE])?;
+    ssx3_game_render::irradiance::call_irradiance_load(c, IRRADIANCE_DATABASE)?;
     let p = new(c, 0x10, STR_LOAD_INDICATOR, 0x2000_0000)?;
-    let r = gcall(c, LOAD_INDICATOR_CTOR, [p])?;
+    let r = ssx3_game_fe::festates_7::call_load_indicator_ctor_a(c, p)?;
     c.object::<GameModule>(this).load_indicator = r;
     let p = new(c, 8, STR_BIG_FILE, 0)?;
-    let r = gcall(c, BIG_FILE_CTOR, [p])?;
+    let r = ssx3_game_bx::bigfile::call_big_file_ctor(c, p)?;
     c.object::<GameModule>(this).track_big_file = r;
-    gcall(c, TRACK_LOAD, [this])?;
+    crate::gameload_5::call_game_module_load_world(c, this)?;
     let p = new(c, 0x688, STR_REPLAY, 0)?;
-    let r = gcall(c, REPLAY_CTOR, [p])?;
+    let r = ssx3_game_replay::frameptr::call_ctor(c, p)?;
     c.object::<GameModule>(this).replay = r;
     let p = new(c, 1, STR_FX_LOADER, 0)?;
-    let r = gcall(c, FX_LOADER_CTOR, [p, 0])?;
+    let r = ssx3_game_fe::module_boundaries::call_fx_loader_ctor_a(c, p, 0)?;
     c.object::<GameModule>(this).fx_loader = r;
     let app = lw(c, gp.wrapping_sub(GP_SSXAPP));
-    let app_be = lw(c, app.wrapping_add(APP_BE));
-    gcall(c, BE_GET_INTERFACE, [app_be, 7])?;
+    let _app_be = lw(c, app.wrapping_add(APP_BE));
+    ssx3_game_be::library::call_be_library_get_interface(c, 7)?;
 
     // The input-sync queue from the latency in network games, else seed the random generators.
     if lw(c, NETWORK_OPT) != 0 {
@@ -409,16 +339,16 @@ pub async fn game_module_load(cx: &mut Ctx, this: u32) -> Flow {
         let p = new(c, 0x44, STR_INPUT_SYNC, 0)?;
         let comm = lw(c, gp.wrapping_sub(GP_GAME_COMM));
         let n = lw(c, comm.wrapping_add(COMM_SAMPLES));
-        let r = gcall(c, INPUT_SYNC_CTOR, [p, len, n])?;
+        let r = crate::gamestate_2::call_input_sync_ctor(c, p, len, n)?;
         c.object::<GameModule>(this).input_sync = r;
     } else {
-        let seed = gcall(c, BX_RAND, [NETWORK_OPT])?;
-        gcall(c, GM_SRAND, [seed])?;
+        let seed = ssx3_game_bx::bxrandom::call_rand_next_main(c)?;
+        crate::gamestate_2::call_game_rand_seed(c, seed)?;
     }
 
     // The AI (its vtable slot 2 is `AI_Init`), the playback manager, the replay.
     let p = new(c, 0xd0, STR_AI, 0)?;
-    let ai = gcall(c, AI_CTOR, [p])?;
+    let ai = ssx3_game_ai::ai_15::call_ai_ctor(c, p)?;
     c.object::<GameModule>(this).ai = ai;
     let vt = lw(c, ai.wrapping_add(AI_VTABLE));
     let delta = c.lh(vt.wrapping_add(AI_VTABLE_INIT_SLOT)) as u32;
@@ -426,25 +356,25 @@ pub async fn game_module_load(cx: &mut Ctx, this: u32) -> Flow {
     gcall(c, method, [ai.wrapping_add(delta), method])?;
     progress_set(c, gp, 0x425c_0000)?; // 55
     let p = new(c, 0x7c, STR_PLAYBACK_MAN, 0x2000_0000)?;
-    let r = gcall(c, PLAYBACK_MAN_CTOR, [p, 0x28])?;
+    let r = ssx3_game_replay::playbackman::call_ctor(c, p, 0x28)?;
     let replay = c.read_object::<GameModule, _>(this, |g| g.replay);
     c.object::<GameModule>(this).playback_man = r;
-    gcall(c, REPLAY_INIT, [replay])?;
+    ssx3_game_replay::frameptr::call_init(c, replay)?;
     let app = lw(c, gp.wrapping_sub(GP_SSXAPP));
-    let app_be = lw(c, app.wrapping_add(APP_BE));
-    let save_iface = gcall(c, BE_GET_INTERFACE, [app_be, 5])?;
+    let _app_be = lw(c, app.wrapping_add(APP_BE));
+    let _save_iface = ssx3_game_be::library::call_be_library_get_interface(c, 5)?;
     let is_replay = lw(c, gp.wrapping_sub(GP_DO_REPLAY)) != 0;
 
     if is_replay {
         let ai = c.read_object::<GameModule, _>(this, |g| g.ai);
-        gcall(c, AI_INIT_AI_RIDERS, [ai])?;
+        ssx3_game_ai::ai::call_ai_setup_computer_riders(c, ai)?;
         let app = lw(c, gp.wrapping_sub(GP_SSXAPP));
         let mode_man = lw(c, app.wrapping_add(APP_GAME_MODE_MAN));
         let sub = c.lb(NEW_RACE.wrapping_add(RACE_SUB_MODE)) as u32;
-        gcall(c, GAME_MODE_MAN_INIT_GAME_MODE, [mode_man, sub])?;
-        let buf = gcall(c, SAVE_IFACE_GET_REPLAY_BUFFER, [save_iface])?;
+        crate::gamemode_3::call_game_mode_man_start_mode(c, mode_man, sub)?;
+        let buf = ssx3_game_be::beintsavefile::call_besave_int_get_save_buffer_end(c)?;
         let ai = c.read_object::<GameModule, _>(this, |g| g.ai);
-        gcall(c, AI_SET_PODIUM_ACTOR_LIST, [ai, buf.wrapping_add(0x20)])?;
+        ssx3_game_ai::ai_2::call_ai_set_sync_words(c, ai, buf.wrapping_add(0x20))?;
         let mode = c.lb(NEW_RACE.wrapping_add(RACE_MODE));
         let sub = c.lb(NEW_RACE.wrapping_add(RACE_SUB_MODE));
         let start_actors = mode != 4 && !(mode == 5 && sub != 4) && !(mode == 6 && sub != 5);
@@ -452,7 +382,7 @@ pub async fn game_module_load(cx: &mut Ctx, this: u32) -> Flow {
             let ai = c.read_object::<GameModule, _>(this, |g| g.ai);
             if c.read_object::<Ai, _>(ai, |a| a.computers_allocated) as u32 == 0 {
                 let actors = if mode != 0 { 2 } else { 0 };
-                gcall(c, AI_INIT_AI_ACTORS, [ai, actors])?;
+                ssx3_game_ai::ai::call_ai_setup_actor_riders(c, ai, actors)?;
                 let ai = c.read_object::<GameModule, _>(this, |g| g.ai);
                 c.object::<Ai>(ai).computer_actors_active = 0;
             }
@@ -461,11 +391,11 @@ pub async fn game_module_load(cx: &mut Ctx, this: u32) -> Flow {
             let ready = {
                 let c = cx.cpu();
                 let ai = c.read_object::<GameModule, _>(this, |g| g.ai);
-                if gcall(c, AI_IS_LOADED_AND_READY, [ai])? != 0 {
+                if ssx3_game_ai::rider_roster::call_all_riders_loaded(c, ai)? != 0 {
                     true
                 } else {
                     let ai = c.read_object::<GameModule, _>(this, |g| g.ai);
-                    gcall(c, AI_LOAD_RIDERS, [ai])?;
+                    ssx3_game_ai::ai::call_ai_load_next_rider(c, ai)?;
                     false
                 }
             };
@@ -476,13 +406,13 @@ pub async fn game_module_load(cx: &mut Ctx, this: u32) -> Flow {
         }
         let c = cx.cpu();
         let replay = c.read_object::<GameModule, _>(this, |g| g.replay);
-        gcall(c, REPLAY_INIT_LOAD, [replay])?;
-        let buf = gcall(c, SAVE_IFACE_GET_REPLAY_BUFFER, [save_iface])?;
+        ssx3_game_replay::replaycache_6::call_reset_on_load(c, replay, 0, 0, 0)?;
+        let buf = ssx3_game_be::beintsavefile::call_besave_int_get_save_buffer_end(c)?;
         let replay = c.read_object::<GameModule, _>(this, |g| g.replay);
-        gcall(c, REPLAY_LOAD, [replay, buf])?;
-        let replay = c.read_object::<GameModule, _>(this, |g| g.replay);
-        gcall(c, REPLAY_PURGE_LOAD, [replay])?;
-        gcall(c, SAVE_IFACE_RELEASE_REPLAY_BUFFER, [save_iface])?;
+        ssx3_game_replay::replaycache_8::call_load_saved(c, replay, buf)?;
+        let _replay = c.read_object::<GameModule, _>(this, |g| g.replay);
+        ssx3_game_replay::replaycache_6::call_empty_load_hook(c)?;
+        ssx3_game_be::beintsavefile::call_besave_int_release_save_buffer(c)?;
     }
     let c = cx.cpu();
 
@@ -494,7 +424,7 @@ pub async fn game_module_load(cx: &mut Ctx, this: u32) -> Flow {
     } else {
         lw(c, NEW_RACE.wrapping_add(RACE_PLAYER_COUNT))
     };
-    let r = gcall(c, GAME_VIEW_MAN_CTOR, [p, players, 0x2000_0000, 0])?;
+    let r = crate::gamerender::call_game_view_man_ctor(c, p, players)?;
     c.object::<GameModule>(this).view_man = r;
     if lw(c, NETWORK_OPT) != 0 && lw(c, NETWORK_OPT.wrapping_add(NET_OPT_IS_HOST)) == 0 {
         let ai = c.read_object::<GameModule, _>(this, |g| g.ai);
@@ -506,19 +436,19 @@ pub async fn game_module_load(cx: &mut Ctx, this: u32) -> Flow {
         };
         let view = c.read_object::<GameModule, _>(this, |g| g.view_man);
         let camera = lw(c, view.wrapping_add(VIEW_PLAYER_CAMERA));
-        gcall(c, CAMERA_SWITCH_CHASE_TARGET, [camera, rider])?;
+        ssx3_game_camera::camera_dispatch::call_set_target_rider(c, camera, rider)?;
     }
 
     // Menu system, menu graphics.
     let p = new(c, 0x68, STR_MENU_SYS, 0)?;
-    let menu = gcall(c, MENU_SYS_CTOR, [p])?;
+    let menu = ssx3_game_util::menu::call_sys_ctor(c, p)?;
     let debug_font = c.read_object::<GameModule, _>(this, |g| g.debug_font);
     c.object::<GameModule>(this).menu_sys = menu;
     c.sw(menu.wrapping_add(MENU_FONT), debug_font as u64);
     let app = lw(c, gp.wrapping_sub(GP_SSXAPP));
     let input = lw(c, app.wrapping_add(APP_INPUTS));
     c.sw(menu.wrapping_add(MENU_INPUT), input as u64);
-    let file = gcall(c, FILE_LOAD, [STR_MENU_SSH, 0x100, menu])?;
+    let file = ssx3_game_sys::eafile::call_adapt_load_file_ex(c, STR_MENU_SSH, 0x100)?;
     let grman = lw(c, gp.wrapping_sub(GP_GRMAN));
     let offset = lw(c, file.wrapping_add(FILE_OFFSET));
     let vt = lw(c, grman.wrapping_add(GRMAN_VTABLE));
@@ -540,44 +470,44 @@ pub async fn game_module_load(cx: &mut Ctx, this: u32) -> Flow {
     c.object::<GameModule>(this).box_texture_id = tex as i32;
     c.sw(menu.wrapping_add(MENU_BOX_TEXTURE), tex as u64);
     if file != 0 {
-        gcall(c, MEM_FREE, [file])?;
+        ssx3_game_mem::delete::call_ea_mem_free_a(c, file)?;
     }
     progress_set(c, gp, 0x42ba_0000)?; // 93
 
     // Two transition managers and two splash managers.
     for i in 0..2u32 {
         let p = new(c, 0x84, STR_C_TRANSITION_MAN, 0)?;
-        let r = gcall(c, TRANSITION_MAN_CTOR, [p, 3, i])?;
+        let r = ssx3_game_visualfx::boardwakefx_4::call_c_transition_man_ctor(c, p, 3, i)?;
         c.object::<GameModule>(this).transition_man[i as usize] = r;
         let p = new(c, 0x1030, STR_C_SPLASH_MANAGER, 0)?;
-        let r = gcall(c, SPLASH_MAN_CTOR, [p, 2, i])?;
+        let r = ssx3_game_fe::festatesmisc_2::call_splash_ctor_a(c, p, 2, i, 0)?;
         c.object::<GameModule>(this).splash_manager[i as usize] = r;
     }
 
     // Cut-scene transitions, flags, snow, audio, the UI engine.
     let p = new(c, 0x48, STR_CUTSCENE_TRANSITION_MAN, 0)?;
-    let r = gcall(c, CUTSCENE_TRANSITION_MAN_CTOR, [p, 3])?;
+    let r = ssx3_game_visualfx::boardtrailfx_3::call_c_cut_scene_transition_man_ctor(c, p, 3)?;
     c.object::<GameModule>(this).cut_scene_transition_man = r;
     let p = new(c, 0x1718, STR_FLAG_MANAGER, 0)?;
-    let r = gcall(c, FLAG_MANAGER_CTOR, [p, 2])?;
+    let r = ssx3_game_object::flagset::call_c_flag_manager_ctor(c, p, 2)?;
     c.object::<GameModule>(this).flag_manager = r;
     let p = new(c, 0x60, STR_SNOW_FALL, 0)?;
-    let r = gcall(c, SNOW_FALL_CTOR, [p, 2])?;
+    let r = ssx3_game_visualfx::boardwakefx_15::call_snow_fall_ctor(c, p, 2)?;
     let audio = lw(c, gp.wrapping_add(GP_SSX_AUDIO));
     c.object::<GameModule>(this).update_tick = 0;
     c.object::<GameModule>(this).snow_fall = r;
-    gcall(c, SSX_AUDIO_IN_GAME_LOAD, [audio])?;
+    ssx3_game_sound::audio_config::call_load_world_audio(c, audio)?;
     progress_set(c, gp, 0x42c6_0000)?; // 99
     let p = new(c, 0x70, STR_UI_ENGINE, 0)?;
-    let ui = gcall(c, UI_ENGINE_CTOR, [p])?;
+    let ui = ssx3_game_ui::uiengine::call_ui_engine_ctor(c, p)?;
     c.object::<GameModule>(this).ui_engine = ui;
     let app = lw(c, gp.wrapping_sub(GP_SSXAPP));
     let locale = lw(c, app.wrapping_add(APP_FELOCALE));
     c.sw(ui.wrapping_add(UI_FELOCALE), locale as u64);
-    let b8 = c.lb(STR_DATA_UI_OV.wrapping_add(8)) as u32;
-    let b10 = c.lb(STR_DATA_UI_OV.wrapping_add(0xa)) as u32;
+    let _b8 = c.lb(STR_DATA_UI_OV.wrapping_add(8)) as u32;
+    let _b10 = c.lb(STR_DATA_UI_OV.wrapping_add(0xa)) as u32;
     let ui = c.read_object::<GameModule, _>(this, |g| g.ui_engine);
-    gcall(c, UI_ENGINE_LOAD_FILE, [ui, STR_DATA_UI_OV, b10, b8])?;
+    ssx3_game_ui::uiengine::call_ui_engine_load_package(c, ui, STR_DATA_UI_OV)?;
     let input = new(c, 0x1c, STR_OV_UI_INPUT, 0)?;
     c.sb(input.wrapping_add(UI_INPUT_FLAG), 0);
     c.sw(input.wrapping_add(UI_INPUT_VTABLE), FE_INPUT_VTABLE as u64);
@@ -588,7 +518,7 @@ pub async fn game_module_load(cx: &mut Ctx, this: u32) -> Flow {
     let ui = c.read_object::<GameModule, _>(this, |g| g.ui_engine);
     c.sw(ui.wrapping_add(UI_INPUT), input as u64);
     let p = new(c, 8, STR_OV_UI_SOUND, 0)?;
-    let sound = gcall(c, OV_SOUND_CTOR, [p])?;
+    let sound = ssx3_game_fe::fereal::call_ovui_sound_ctor_a(c, p)?;
     let ui = c.read_object::<GameModule, _>(this, |g| g.ui_engine);
     c.sw(ui.wrapping_add(UI_SOUND), sound as u64);
     let app = lw(c, gp.wrapping_sub(GP_SSXAPP));
@@ -597,14 +527,14 @@ pub async fn game_module_load(cx: &mut Ctx, this: u32) -> Flow {
     c.sw(ui.wrapping_add(UI_FONTS), fonts as u64);
     let p = new(c, 0xc98, STR_OV_STATE_HUD1P, 0)?;
     let ui = c.read_object::<GameModule, _>(this, |g| g.ui_engine);
-    let hud = gcall(c, OV_STATE_HUD1P_CTOR, [p, ui, 0])?;
+    let hud = ssx3_game_fe::festates_2::call_hud1p_ctor_a(c, p, ui)?;
     let mode = (lw(c, hud.wrapping_add(HUD_MODE)) & HUD_MODE_MASK) | HUD_MODE_5;
     c.sw(hud.wrapping_add(HUD_MODE), mode as u64);
     let ui = c.read_object::<GameModule, _>(this, |g| g.ui_engine);
-    gcall(
+    ssx3_game_fe::menu_ui_support::call_background_adapter(
         c,
-        UI_STATE_STACK_PUSH_EXPLICIT,
-        [ui.wrapping_add(UI_STATE_STACK), hud],
+        ui.wrapping_add(UI_STATE_STACK),
+        hud,
     )?;
 
     // The state-machine fields start cleared; `cGameState_mpGame = self`.
@@ -624,19 +554,19 @@ pub async fn game_module_load(cx: &mut Ctx, this: u32) -> Flow {
     if is_replay {
         let replay = c.read_object::<GameModule, _>(this, |g| g.replay);
         let pad = lw(c, gp.wrapping_add(GP_REPLAY_PAD_NUM));
-        gcall(c, REPLAY_SET_PAD_NUM, [replay, pad])?;
-        gcall(c, GAME_SET_STATE, [this, 0x10, 0, 0])?;
+        ssx3_game_replay::frameptr::call_set_controller_index(c, replay, pad)?;
+        crate::module_requests::call_request_state(c, this, 0x10, 0, 0)?;
     } else {
-        gcall(c, GAME_SET_PRELOAD_STATE, [this, 0xa])?;
+        crate::overlay_request::call_request_overlay_state(c, this, 0xa)?;
         loop {
             {
                 let c = cx.cpu();
-                gcall(c, GAME_UPDATE_STATE, [this])?;
+                crate::gameload_2::call_game_module_process_state_change(c, this)?;
             }
             cx.sleep(1).await;
             let ready = {
                 let c = cx.cpu();
-                gcall(c, GAME_IS_PRELOADED_STATE_READY, [this])? != 0
+                crate::module_requests::call_is_overlay_state_done(c, this)? != 0
             };
             if ready {
                 break;
@@ -645,30 +575,30 @@ pub async fn game_module_load(cx: &mut Ctx, this: u32) -> Flow {
         let c = cx.cpu();
         let comm = lw(c, gp.wrapping_sub(GP_GAME_COMM));
         if comm != 0 {
-            gcall(c, GAME_COMM_SYNC_WAIT, [comm])?;
+            ssx3_game_dirtysock::gamecomm_3::call_c_game_comm_wait_for_peer_ready(c, comm)?;
         }
         // Both arms of the old `cGamePath` test call `setState(self, 10, 0, 0)`.
-        gcall(c, GAME_SET_STATE, [this, 0xa, 0, 0])?;
+        crate::module_requests::call_request_state(c, this, 0xa, 0, 0)?;
     }
 
     // The three object nodes with their managers.
     let c = cx.cpu();
     let p = new(c, 0x14, STR_AI_VFX_MAN, 0)?;
-    gcall(c, OBJ_NODE_CTOR, [p, 6])?;
+    ssx3_game_object::spring::call_game_process_ctor(c, p, 6)?;
     c.sw(p.wrapping_add(OBJ_NODE_VTABLE), VTBL_AI_VFX_OBJ_NODE as u64);
-    let r = gcall(c, AI_VFX_MAN_CONSTRUCT, [p])?;
+    let r = ssx3_game_visualfx::renderstateman_2::call_ps2_ai_visual_effects_man_create(c)?;
     c.object::<GameModule>(this).ai_visual_effects_man = p;
     c.sw(p.wrapping_add(OBJ_NODE_OBJECT), r as u64);
     let p = new(c, 0x14, STR_VFX_MAN, 0)?;
-    gcall(c, OBJ_NODE_CTOR, [p, 3])?;
+    ssx3_game_object::spring::call_game_process_ctor(c, p, 3)?;
     c.sw(p.wrapping_add(OBJ_NODE_VTABLE), VTBL_VFX_OBJ_NODE as u64);
-    let r = gcall(c, VFX_MAN_CONSTRUCT, [p])?;
+    let r = ssx3_game_visualfx::renderstateman_2::call_ps2_visual_effects_man_create(c)?;
     c.object::<GameModule>(this).visual_effects_man = p;
     c.sw(p.wrapping_add(OBJ_NODE_OBJECT), r as u64);
     let p = new(c, 0x14, STR_STATS_MAN, 0)?;
-    gcall(c, OBJ_NODE_CTOR, [p, 4])?;
+    ssx3_game_object::spring::call_game_process_ctor(c, p, 4)?;
     c.sw(p.wrapping_add(OBJ_NODE_VTABLE), VTBL_STATS_OBJ_NODE as u64);
-    let r = gcall(c, STATS_MAN_CONSTRUCT, [p])?;
+    let r = ssx3_game_util::objectinterface::call_stats_man_create(c)?;
     c.object::<GameModule>(this).stats_man = p;
     c.sw(p.wrapping_add(OBJ_NODE_OBJECT), r as u64);
     Ok(())
@@ -695,7 +625,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0022_ebc8, a_game_module_load, "
 mod tests {
     use super::*;
     use crate::abi;
-    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, maybe_stale, run_job};
     use ssx3_game_base::vbase::VbPtr;
 
@@ -800,7 +730,7 @@ mod tests {
     /// when this test's gate is armed; otherwise the generated body runs.
     fn fake_crowd_man_2d_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_crowd_man_2d_ctor));
+            return fall_back(c);
         }
         c.g[V0][0] = sx(CROWD_OBJ);
         c.pc = c.g[RA][0] as u32;
@@ -809,7 +739,7 @@ mod tests {
 
     fn fake_game_view_man_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_game_view_man_ctor));
+            return fall_back(c);
         }
         c.g[V0][0] = sx(VIEW_OBJ);
         c.pc = c.g[RA][0] as u32;
@@ -819,16 +749,8 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x0022_9180,
-                fake_crowd_man_2d_ctor,
-                prev_cell(fake_crowd_man_2d_ctor),
-            );
-            hook(
-                0x0022_e3b8,
-                fake_game_view_man_ctor,
-                prev_cell(fake_game_view_man_ctor),
-            );
+            hook(0x0022_9180, fake_crowd_man_2d_ctor);
+            hook(0x0022_e3b8, fake_game_view_man_ctor);
         });
         c.bus.write32(GATE, MAGIC);
     }

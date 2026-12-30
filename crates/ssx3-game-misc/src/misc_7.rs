@@ -50,28 +50,11 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions called by address. --------------------------------------------------------
 
-/// `EA_MemCopy` (0x003e_6574).
-const MEM_COPY: u32 = 0x003e_6574;
 /// `CrowdMan2d_BindInstanceFrame` (0x0022_9820), `CrowdMan2d_Add` (0x0022_9788),
 /// `CrowdMan2d_Remove` (0x0022_97d8).
 const CROWD_BIND: u32 = 0x0022_9820;
 const CROWD_ADD: u32 = 0x0022_9788;
 const CROWD_REMOVE: u32 = 0x0022_97d8;
-/// `WorldObjFactory_AttachModifier` / `checkActiveNode` (0x002f_ae38),
-/// `cMemMan_alloc` (0x0031_7d70) and `cObjectNode` ctor (0x0035_6db0).
-const WOF_ATTACH_MODIFIER: u32 = 0x002f_ae38;
-const WOF_ALLOC_NAMED: u32 = 0x0031_7d70;
-const WOF_OBJECT_CTOR: u32 = 0x0035_6db0;
-/// `ModObj_AddUVScrollModifier` (0x0035_5b90).
-const WSUV_ADD_MODIFIER: u32 = 0x0035_5b90;
-/// `Rider_GetMainState` (0x0011_fe98), `Rider_RotateAroundAxis` (0x0011_dfe0),
-/// `Rider_EmptyStanceHook` (0x0011_6930), `AnimController_RotateRoots` (0x0031_1b48) and
-/// `cRiderAnimBase_play` (0x0031_28e8).
-const RGO_GET_MAIN_STATE: u32 = 0x0011_fe98;
-const RGO_ROTATE_AROUND_AXIS: u32 = 0x0011_dfe0;
-const RGO_EMPTY_STANCE_HOOK: u32 = 0x0011_6930;
-const RGO_ROTATE_ROOTS: u32 = 0x0031_1b48;
-const RGO_PLAY: u32 = 0x0031_28e8;
 
 // --- Guest data and layouts. --------------------------------------------------------------------
 
@@ -263,7 +246,7 @@ pub fn wscript_fn_crowd2d_control(
     // (the block words come from the defaults source).
     lend(c, 0x14, |c, buf| -> R<()> {
         c.sw(buf, 0xffff_ffff);
-        gcall(c, MEM_COPY, [buf, CROWD_DEFAULTS, 0x14])?;
+        ssx3_game_libc::mem::call_ea_mem_copy(c, buf, CROWD_DEFAULTS, 0x14)?;
         Ok(())
     })?;
     let mut block = [0u32; CROWD_BLOCK_WORDS];
@@ -356,12 +339,10 @@ fn rgo_turn_sideways(c: &mut Cpu, rider: u32, lit_gp: u32) -> R<(FpuF32, FpuF32)
     let angle = FpuF32(c.lw(gp.wrapping_sub(lit_gp)) as u32);
     lend(c, 0x10, |c, at| -> R<u32> {
         Addr(at).write_vec4(c, Vec4::from_f32s(axis));
-        c.f[12] = angle.0;
-        gcall(c, RGO_ROTATE_AROUND_AXIS, [rider, at])
+        ssx3_game_ai::rider_orientation::call_rider_rotate_around_axis(c, rider, at, angle.0)
     })?;
     let anim = read_rider(c, rider, |r| r.rider_anim);
-    c.f[12] = angle.0;
-    gcall(c, RGO_ROTATE_ROOTS, [anim])?;
+    ssx3_game_animation::root_rotation::call_rotate_roots(c, anim, angle.0)?;
     Ok(rgo_reset_root(c, rider))
 }
 
@@ -375,7 +356,7 @@ pub fn rider_reset_grind_orientation(c: &mut Cpu, rider: u32) -> R<u64> {
     if read_rider(c, rider, |r| r.railslide_mode) == 0 {
         return Ok(0);
     }
-    let main_state = gcall(c, RGO_GET_MAIN_STATE, [rider])?;
+    let main_state = ssx3_game_ai::rider_accessors::call_get_main_state(c, rider)?;
     if main_state == 1 {
         let side = read_rider(c, rider, |r| r.railslide_mode) as u32;
         if side.wrapping_sub(3) < 2 {
@@ -391,11 +372,16 @@ pub fn rider_reset_grind_orientation(c: &mut Cpu, rider: u32) -> R<u64> {
         } else {
             0x10c
         };
-        c.f[12] = RGO_PLAY_BLEND;
-        gcall(c, RGO_PLAY, [anim, id, 0])?;
+        ssx3_game_animation::anim_play::call_anim_controller_play_anim(
+            c,
+            anim,
+            id,
+            0,
+            RGO_PLAY_BLEND,
+        )?;
         with_rider(c, rider, |r| r.railslide_mode = 0);
     } else {
-        let state2 = gcall(c, RGO_GET_MAIN_STATE, [rider])?;
+        let state2 = ssx3_game_ai::rider_accessors::call_get_main_state(c, rider)?;
         if state2 == 0 {
             let side = read_rider(c, rider, |r| r.railslide_mode) as u32;
             if side == 3 {
@@ -406,12 +392,17 @@ pub fn rider_reset_grind_orientation(c: &mut Cpu, rider: u32) -> R<u64> {
                 rgo_store_heading(c, rider, sin, cos);
             }
             let anim = read_rider(c, rider, |r| r.rider_anim);
-            c.f[12] = RGO_PLAY_BLEND;
-            gcall(c, RGO_PLAY, [anim, 5, 0])?;
+            ssx3_game_animation::anim_play::call_anim_controller_play_anim(
+                c,
+                anim,
+                5,
+                0,
+                RGO_PLAY_BLEND,
+            )?;
         }
         with_rider(c, rider, |r| r.railslide_mode = 0);
     }
-    gcall(c, RGO_EMPTY_STANCE_HOOK, [rider])?;
+    ssx3_game_ai::rider_5::call_rider_empty_stance_hook(c, rider)?;
     Ok(c.g[V0][0])
 }
 
@@ -441,7 +432,7 @@ pub fn world_obj_factory_object(
     }
     lend(c, 0x10, |c, block| -> R<()> {
         c.sw(block, 0xffff_ffff);
-        gcall(c, MEM_COPY, [block, WOF_DEFAULTS, 0x10])?;
+        ssx3_game_libc::mem::call_ea_mem_copy(c, block, WOF_DEFAULTS, 0x10)?;
         Ok(())
     })?;
     let mut block = [0u32; WOF_BLOCK_WORDS];
@@ -470,17 +461,25 @@ pub fn world_obj_factory_object(
                 for (i, w) in block.iter().enumerate() {
                     c.sw(buf.wrapping_add(4 * i as u32), *w as u64);
                 }
-                gcall(c, WOF_ATTACH_MODIFIER, [node, 0x11, buf])
+                ssx3_game_seg::seg_1fbe38::call_world_obj_factory_attach_modifier(
+                    c, node, 0x11, buf,
+                )
             })?;
             res == 0
         } else {
             true
         };
         if create {
-            let alloc = gcall(c, WOF_ALLOC_NAMED, [0x2c, WOF_ALLOC_TAG, 0x2000_0000, 0])?;
+            let alloc = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
+                c,
+                0x2c,
+                WOF_ALLOC_TAG,
+                0x2000_0000,
+                0,
+            )?;
             let solid = block[1];
             let force_visible = (block[2] != 0) as u32;
-            gcall(c, WOF_OBJECT_CTOR, [alloc, 1, obj, solid, force_visible])?;
+            ssx3_game_object::movenode_3::call_object_ctor(c, alloc, 1, obj, solid, force_visible)?;
         }
     }
     copy_script_result(c, result_full as u32);
@@ -522,7 +521,7 @@ pub fn wscript_fn_add_uv_scroll_modifier(
     }
     lend(c, 0x34, |c, block| -> R<()> {
         c.sw(block, 0xffff_ffff);
-        gcall(c, MEM_COPY, [block, WSUV_DEFAULTS, 0x34])?;
+        ssx3_game_libc::mem::call_ea_mem_copy(c, block, WSUV_DEFAULTS, 0x34)?;
         Ok(())
     })?;
     let mut block = [0u32; WSUV_BLOCK_WORDS];
@@ -555,7 +554,7 @@ pub fn wscript_fn_add_uv_scroll_modifier(
                 for (i, w) in block.iter().enumerate() {
                     c.sw(buf.wrapping_add(4 * i as u32), *w as u64);
                 }
-                gcall(c, WSUV_ADD_MODIFIER, [inst, buf])?;
+                ssx3_game_object::movenode_3::call_mod_obj_add_uv_scroll_modifier(c, inst, buf)?;
                 Ok(())
             })?;
         }
@@ -736,6 +735,39 @@ fn a_computer_actor_rider_think_natural_air(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// StreamFile_ClassifyChunk called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_stream_file_classify_chunk(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003dfe88;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_stream_file_classify_chunk)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = stream_file_classify_chunk(c, x0, x1);
+        crate::abi::set_ret(c, v as u32);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0030_3ba0,
@@ -792,7 +824,7 @@ mod tests {
     const RGO_GRIND_SIDE: u32 = 0x328;
     const RGO_AXIS: u32 = 0x1c0;
     const RGO_ANIM: u32 = 0x784;
-    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, SP as STACK, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -855,7 +887,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
@@ -866,9 +898,7 @@ mod tests {
                     $(
                         hook(
                             ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
-                            $name,
-                            prev_cell($name),
-                        );
+                            $name);
                     )*
                 });
                 c.bus.write32(GATE, MAGIC);
@@ -1574,7 +1604,7 @@ mod natural_air_tests {
     const NA_AIR_STATE: u32 = 0xac;
     use super::*;
     use crate::difftest::fakes::{self, FAKE, Map};
-    use crate::difftest::fakes::{fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{fall_back, hook};
     use crate::difftest::{DATA, Rng, elf_image, fill, put_words};
 
     const RESULT: u32 = DATA + 0x7_0000;
@@ -1585,7 +1615,7 @@ mod natural_air_tests {
     /// call and run the real body (its own callees stay recorded).
     fn fake_get_steer_target(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_steer_target));
+            return fall_back(c);
         }
         let _ = ssx3_ee_rt::prof::trace::pop_last();
         ssx3_game_base::difftest::fakes::deleted_body(c);
@@ -1593,23 +1623,15 @@ mod natural_air_tests {
 
     fn fake_compute_steer(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_compute_steer));
+            return fall_back(c);
         }
         let _ = ssx3_ee_rt::prof::trace::pop_last();
         ssx3_game_base::difftest::fakes::deleted_body(c);
     }
 
     fn arm(c: &mut Cpu) {
-        hook(
-            0x0010_0610,
-            fake_get_steer_target,
-            prev_cell(fake_get_steer_target),
-        );
-        hook(
-            0x0010_0348,
-            fake_compute_steer,
-            prev_cell(fake_compute_steer),
-        );
+        hook(0x0010_0610, fake_get_steer_target);
+        hook(0x0010_0348, fake_compute_steer);
         c.bus.write32(GATE, MAGIC);
     }
 

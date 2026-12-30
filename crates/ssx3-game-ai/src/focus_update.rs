@@ -531,7 +531,7 @@ mod tests {
     const OBJS: u32 = 0xdc;
     use super::*;
     use crate::difftest::cells;
-    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, RA as TEST_RA, Rng, SP as STACK_TOP, fresh};
     use ssx3_ee_rt::cpu::sx;
     use std::cell::RefCell;
@@ -653,7 +653,7 @@ mod tests {
     /// write, answers its `v0` (high:low), and unwinds when the object says so.
     fn fake_query(c: &mut Cpu) {
         if c.bus.read32(GATE_WORD) != MAGIC {
-            return fall_back(c, prev_cell(fake_query));
+            return fall_back(c);
         }
         let (man, o) = (c.g[A0][0] as u32, c.g[A1][0] as u32);
         log(c, K_QUERY, man, o);
@@ -678,14 +678,14 @@ mod tests {
 
     fn fake_enter(c: &mut Cpu) {
         if c.bus.read32(GATE_WORD) != MAGIC {
-            return fall_back(c, prev_cell(fake_enter));
+            return fall_back(c);
         }
         fake_notify(c, K_ENTER, UNWIND_ENTER);
     }
 
     fn fake_leave(c: &mut Cpu) {
         if c.bus.read32(GATE_WORD) != MAGIC {
-            return fall_back(c, prev_cell(fake_leave));
+            return fall_back(c);
         }
         fake_notify(c, K_LEAVE, UNWIND_LEAVE);
     }
@@ -694,7 +694,7 @@ mod tests {
     /// unwind.
     fn fake_fc(c: &mut Cpu) {
         if c.bus.read32(GATE_WORD) != MAGIC {
-            return fall_back(c, prev_cell(fake_fc));
+            return fall_back(c);
         }
         let n = c.bus.read32(FC_N);
         c.bus.write32(FC_N, n.wrapping_add(1));
@@ -708,10 +708,10 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x0030_a310, fake_query, prev_cell(fake_query));
-        hook(0x0030_a3a0, fake_enter, prev_cell(fake_enter));
-        hook(0x0030_a460, fake_leave, prev_cell(fake_leave));
-        hook(0x0012_98c8, fake_fc, prev_cell(fake_fc));
+        hook(0x0030_a310, fake_query);
+        hook(0x0030_a3a0, fake_enter);
+        hook(0x0030_a460, fake_leave);
+        hook(0x0012_98c8, fake_fc);
         c.bus.write32(GATE_WORD, MAGIC);
     }
 

@@ -28,7 +28,7 @@
 //! (never in the game's scripts) wrote into the old frame and is ignored here. Kernel services:
 //! none. `gcall`'s 32-bit results are used where the old bodies test a register a callee answered.
 
-use crate::abi::{arg, set_ret};
+use crate::abi::{arg, farg, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
@@ -56,8 +56,6 @@ const FIND_INSTANCE: u32 = 0x002a_d550;
 const STOP_HANDLE: u32 = 0x002a_d5f0;
 /// `RiderScriptObj_GetSoundBankEntry(obj, sound id, int* game sound index, int* type)`.
 const SOUND_BANK_ENTRY: u32 = 0x0028_0548;
-/// `void* memset(void* dst, int value, unsigned size)`.
-const MEMSET: u32 = 0x0041_6210;
 /// `float* SSXAudioSystem_GetChannelGainPtr(snd, volume class, index)`.
 const GET_GAIN_PTR: u32 = 0x0028_7968;
 /// `int SSXAudioSystem_GetRiderListenerIndex(snd, rider)`.
@@ -69,28 +67,8 @@ const PLAY_PUSHED: u32 = 0x0029_06b8;
 const BE_GET_INSTANCE: u32 = 0x0014_dc80;
 /// `BEInterface* BELibrary_GetInterface(be, kind)`.
 const BE_GET_INTERFACE: u32 = 0x0014_dd58;
-/// `int BE_GetRiderCharacter(rider index)` (`cBELibrary_getCharacterID`).
-const GET_CHARACTER_ID: u32 = 0x0014_a080;
-/// `int BE_GetRiderAltCharacter(rider index)` (`cBELibrary_getCheatCharacterID`).
-const GET_CHEAT_CHARACTER_ID: u32 = 0x0014_a0b0;
 /// `BoltDB* Bolts_GetDB()` (the argument is never read).
 const GET_BOLT_DB: u32 = 0x0014_bdb8;
-/// `BoltDef* Bolts_GetCharBolts(db, character)`.
-const GET_CHAR_BOLTS: u32 = 0x0014_d998;
-/// `int Bolts_GetCharBoltCount(db, character)`.
-const GET_NUM_CHAR_BOLTS: u32 = 0x0014_d988;
-/// `Profile* BEBoltInt_GetRiderProfileData(interface, rider index)`.
-const GET_RIDER_CHAR_PROFILE: u32 = 0x0014_ad50;
-/// `Rider_GetEquippedBolts(rider, list)` (this unit).
-const RIDER_GET_EQUIPPED_BOLTS: u32 = 0x0011_bbe8;
-
-/// `MdfFile_ctor(arc)`, `MdfFile_SetData(arc, data)`, `MdfFile_CreateModelByName(arc, name)`,
-/// `RiderModel_LoadVariant(model, lod, part, 0)` and `MdfFile_dtor(arc, flags)`.
-const MDF_CTOR: u32 = 0x0031_4978;
-const MDF_SET_DATA: u32 = 0x0031_4a18;
-const MDF_GET_MODEL_PART: u32 = 0x0031_4c00;
-const ADD_MODEL_PART_LOD: u32 = 0x0030_d8b8;
-const MDF_DTOR: u32 = 0x0031_4988;
 
 // --- Guest struct offsets. ----------------------------------------------------------------------
 
@@ -316,7 +294,9 @@ fn push_play_slot(c: &mut Cpu, bm: u32) -> R<()> {
     put_slot(c, bm, |a| a.opts_vol_control, 0);
     let slot = slot_of(c, bm);
     let callbacks = bm.wrapping_add(BM_CALLBACKS).wrapping_add(slot << 3);
-    c.lend_at(&[callbacks], |c| gcall(c, MEMSET, [callbacks, 0, 8]))?;
+    c.lend_at(&[callbacks], |c| {
+        ssx3_game_libc::mem::call_memset(c, callbacks, 0, 8)
+    })?;
     put_slot(c, bm, |a| a.opts_ptr, 0);
     put_slot(c, bm, |a| a.opts_viewport, 0);
     put_slot(c, bm, |a| a.opts_vanish, 0);
@@ -499,7 +479,7 @@ pub fn rider_update_script_sounds(
 
 fn a_rider_update_script_sounds(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let when = FpuF32(c.f[12]);
+    let when = farg(c, 0);
     let r = rider_update_script_sounds(c, arg(c, 0), arg(c, 1), arg(c, 2), when);
     done_void(c, ra, r);
 }
@@ -523,17 +503,18 @@ const SLOT_EQUIPPED: u32 = 0x10;
 /// Returns the count.
 pub fn rider_get_equipped_bolts(c: &mut Cpu, rider: u32, list: u32) -> R<u32> {
     let be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let interface = gcall(c, BE_GET_INTERFACE, [be, 9])?;
     let ai_index = read_rider(c, rider, |r| r.ai_index) as u32;
-    let character = gcall(c, GET_CHARACTER_ID, [ai_index])?;
+    let character = ssx3_game_be::player_slots::call_rider_character(c, ai_index)?;
     let ai_index = read_rider(c, rider, |r| r.ai_index) as u32;
-    let cheat = gcall(c, GET_CHEAT_CHARACTER_ID, [ai_index])?;
+    let cheat = ssx3_game_be::belibrary_2::call_be_get_rider_alt_character(c, ai_index)?;
     let db = gcall(c, GET_BOLT_DB, NO_ARGS)?;
     let mut n: u32 = 0;
     if cheat != 0 {
         // The cheat character: all of its bolts.
-        let first = gcall(c, GET_CHAR_BOLTS, [db, cheat])?;
-        let count = gcall(c, GET_NUM_CHAR_BOLTS, [db, cheat])? as i32;
+        let first = ssx3_game_visualfx::lensfx::call_bolts_get_char_bolts(c, db, cheat)?;
+        let count = ssx3_game_be::belibrary_2::call_bolts_get_char_bolt_count(c, db, cheat)? as i32;
         if count <= 0 {
             return Ok(0);
         }
@@ -549,9 +530,10 @@ pub fn rider_get_equipped_bolts(c: &mut Cpu, rider: u32, list: u32) -> R<u32> {
     }
     // Everyone else: the bolts the profile has equipped.
     let ai_index = read_rider(c, rider, |r| r.ai_index) as u32;
-    let profile = gcall(c, GET_RIDER_CHAR_PROFILE, [interface, ai_index])?;
-    let count = gcall(c, GET_NUM_CHAR_BOLTS, [db, character])? as i32;
-    let first = gcall(c, GET_CHAR_BOLTS, [db, character])?;
+    let profile =
+        ssx3_game_be::belibrary::call_beb_bolt_int_get_rider_profile_data(c, interface, ai_index)?;
+    let count = ssx3_game_be::belibrary_2::call_bolts_get_char_bolt_count(c, db, character)? as i32;
+    let first = ssx3_game_visualfx::lensfx::call_bolts_get_char_bolts(c, db, character)?;
     if count <= 0 {
         return Ok(0);
     }
@@ -593,25 +575,30 @@ pub fn rider_load_bolt_models(c: &mut Cpu, rider: u32, mdf_data: u32) -> R<()> {
     lend(c, 0xe0, |c, buf| {
         let archive = buf;
         let list = buf.wrapping_add(0x10);
-        gcall(c, MDF_CTOR, [archive])?;
-        gcall(c, MDF_SET_DATA, [archive, mdf_data])?;
-        let count = gcall(c, RIDER_GET_EQUIPPED_BOLTS, [rider, list])? as i32;
+        ssx3_game_animation::animsequencer::call_mdf_file_ctor(c, archive)?;
+        ssx3_game_animation::animsequencer::call_mdf_file_set_data(c, archive, mdf_data)?;
+        let count = call_rider_get_equipped_bolts(c, rider, list)? as i32;
         if count > 0 {
             for i in 0..count as u32 {
                 let bolt = rd32(c, list.wrapping_add(4 * i));
                 for j in 0..4u32 {
                     let name = rd32(c, bolt.wrapping_add(BOLT_LOD_NAMES + 4 * j));
                     if name != 0 {
-                        let part = gcall(c, MDF_GET_MODEL_PART, [archive, name])?;
+                        let part =
+                            ssx3_game_animation::animsequencer::call_mdf_file_create_model_by_name(
+                                c, archive, name,
+                            )?;
                         if part != 0 {
                             let model = read_rider(c, rider, |r| r.anim_model);
-                            gcall(c, ADD_MODEL_PART_LOD, [model, j, part, 0])?;
+                            ssx3_game_animation::animmodel::call_load_variant(
+                                c, model, j, part, 0,
+                            )?;
                         }
                     }
                 }
             }
         }
-        gcall(c, MDF_DTOR, [archive, 2])?;
+        ssx3_game_animation::animsequencer::call_mdf_file_dtor(c, archive, 2)?;
         Ok(())
     })
 }
@@ -623,6 +610,114 @@ fn a_rider_load_bolt_models(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// Rider_GetEquippedBolts called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_get_equipped_bolts(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0011bbe8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_get_equipped_bolts)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = rider_get_equipped_bolts(c, x0, x1);
+        done_word(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// Rider_LoadBoltModels called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_load_bolt_models(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0011c138;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_load_bolt_models)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = rider_load_bolt_models(c, x0, x1);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// Rider_UpdateScriptSounds called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_update_script_sounds(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    f0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00125448;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_update_script_sounds)
+    {
+        c.f[12] = f0;
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter_f(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0],
+        [f0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.f[12] = f0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let when = ssx3_game_base::ps2f::FpuF32(f0);
+        let r = rider_update_script_sounds(c, x0, x1, x2, when);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0012_5448,
@@ -644,7 +739,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::profile_bolts::adopt_profile_bolts_map;
@@ -712,7 +807,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     let v: u32 = $body;
                     $c.g[V0][0] = sx(v);
@@ -721,7 +816,7 @@ mod tests {
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

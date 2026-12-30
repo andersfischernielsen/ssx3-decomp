@@ -1122,7 +1122,7 @@ mod tests {
     const FONT_SHADOW: u32 = 0x28;
     const FONT_UV_SCALE: u32 = 0x20;
     const FONT_OFFSET: u32 = 0x18;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
@@ -1164,7 +1164,7 @@ mod tests {
 
     fn fake_operator_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_operator_delete));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG_DELETE_RET);
         c.pc = if c.bus.read32(CFG_UNWIND) != 0 {
@@ -1176,7 +1176,7 @@ mod tests {
 
     fn fake_draw_glyphs_w(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_draw_glyphs_w));
+            return fall_back(c);
         }
         let n = c.bus.read32(JOURNAL);
         let at = JOURNAL + 0x10 + n * 0x40;
@@ -1195,21 +1195,21 @@ mod tests {
 
     fn fake_font_draw_text_f(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_font_draw_text_f));
+            return fall_back(c);
         }
         journal_draw_args(c);
     }
 
     fn fake_centered(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_centered));
+            return fall_back(c);
         }
         journal_aligned(c, 0x0039_29f8);
     }
 
     fn fake_right(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_right));
+            return fall_back(c);
         }
         journal_aligned(c, 0x0039_2b40);
     }
@@ -1248,21 +1248,9 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(
-            0x0031_7e50,
-            fake_operator_delete,
-            prev_cell(fake_operator_delete),
-        );
-        hook(
-            0x0037_9028,
-            fake_draw_glyphs_w,
-            prev_cell(fake_draw_glyphs_w),
-        );
-        hook(
-            0x0039_1c48,
-            fake_font_draw_text_f,
-            prev_cell(fake_font_draw_text_f),
-        );
+        hook(0x0031_7e50, fake_operator_delete);
+        hook(0x0037_9028, fake_draw_glyphs_w);
+        hook(0x0039_1c48, fake_font_draw_text_f);
         c.bus.write32(GATE, MAGIC);
     }
 
@@ -1789,8 +1777,8 @@ mod tests {
     // is visible in the saved slots even when the drawing code would ignore it.
     fn aligned_fixture(c: &mut Cpu, seed: u32, salt: u64) {
         varargs_fixture(c, seed, salt);
-        hook(0x0039_29f8, fake_centered, prev_cell(fake_centered));
-        hook(0x0039_2b40, fake_right, prev_cell(fake_right));
+        hook(0x0039_29f8, fake_centered);
+        hook(0x0039_2b40, fake_right);
     }
 
     pair_u64!(

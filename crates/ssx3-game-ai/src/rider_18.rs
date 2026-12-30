@@ -44,18 +44,8 @@ type V4 = [VuF32; 4];
 const MATH_COS: u32 = 0x0031_c040;
 /// `float Math_Sin(float x /* f12 */)`.
 const MATH_SIN: u32 = 0x0031_bf60;
-/// `int Rider_GetMainState(Rider*)`.
-const GET_MAIN_STATE: u32 = 0x0011_fe98;
-/// `void Replay_OnRiderLaunch(Replay*, int rider_id, void* metrix_record)`.
-const REPLAY_ON_RIDER_LAUNCH: u32 = 0x0027_07e0;
 /// `void WScriptMan_PostJumpEvent(WScriptMan*)`.
 const POST_JUMP_EVENT: u32 = 0x0030_9848;
-/// `void RiderMetrix_InterruptTrick(Metrix*, int stance_changed, int steered)`.
-const INTERRUPT_TRICK: u32 = 0x0011_9e38;
-/// `void Rider_AddBoost(Rider*, int mask)` (the amount in `f12`).
-const RIDER_ADD_BOOST: u32 = 0x0010_e098;
-/// `int AI_GetFrameCounter()`.
-const AI_GET_FRAME_COUNTER: u32 = 0x0012_98c8;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -408,7 +398,7 @@ pub fn rider_launch_into_air(c: &mut Cpu, r: u32, push: FpuF32) -> R<()> {
     let cos_hi = FpuF32(c.f[0]);
 
     let mut steered = false;
-    if gcall(c, GET_MAIN_STATE, [r])? == MAIN_STATE_RAIL {
+    if crate::rider_accessors::call_get_main_state(c, r)? == MAIN_STATE_RAIL {
         // On a rail: velocity += up * impulse.
         let up = lanes(read_rider(c, r, |x| x.matrix[2]));
         let push_v = vscale(up, vu(impulse));
@@ -426,7 +416,7 @@ pub fn rider_launch_into_air(c: &mut Cpu, r: u32, push: FpuF32) -> R<()> {
     let game = rd32(c, app.wrapping_add(APP_GAME));
     let record = metrix.wrapping_add(METRIX_RECORD);
     let replay = c.read_object::<GameModule, _>(game, |g| g.replay);
-    gcall(c, REPLAY_ON_RIDER_LAUNCH, [replay, rider_id, record])?;
+    ssx3_game_replay::replaycache::call_on_rider_launch(c, replay, rider_id, record)?;
     // `a1`/`a2` still hold the replay call's id and record (the callee reads only `a0`).
     let wscript_slot = gp(c).wrapping_add(GP_WSCRIPT);
     let wscript = rd32(c, wscript_slot);
@@ -434,14 +424,9 @@ pub fn rider_launch_into_air(c: &mut Cpu, r: u32, push: FpuF32) -> R<()> {
     let (stance_b, stance_a, metrix) =
         read_rider(c, r, |x| (x.is_goofy_stance, x.is_riding_fakie, x.metrix));
     let stance_changed = (stance_a ^ stance_b) != 0;
-    gcall(
-        c,
-        INTERRUPT_TRICK,
-        [metrix, stance_changed as u32, steered as u32],
-    )?;
+    crate::ridermetrix_4::call_interrupt_trick(c, metrix, stance_changed as u32, steered as u32)?;
     // `Rider_AddBoost` takes its amount from `f12`, which the old body fills from `f0`.
-    c.f[12] = c.f[0];
-    gcall(c, RIDER_ADD_BOOST, [r, 1, steered as u32])?;
+    crate::computer_3::call_rider_add_boost(c, r, 1, c.f[0])?;
 
     // On a steep lip the backward part of the change is undone with speed.
     let margin = lit(c, LIT_MARGIN);
@@ -469,7 +454,7 @@ pub fn rider_launch_into_air(c: &mut Cpu, r: u32, push: FpuF32) -> R<()> {
         let sub =
             (read_rider(c, r, |x| x.ground_material) as u32).wrapping_sub(SUB_STATE_NO_DAMP_FIRST);
         if sub >= SUB_STATE_NO_DAMP_COUNT {
-            let now = gcall(c, AI_GET_FRAME_COUNTER, [r, 1, steered as u32])?;
+            let now = crate::rider_roster::call_frame_counter(c)?;
             let owner = read_rider(c, r, |x| x.rider_handler);
             let per_frame = lit(c, LIT_FRAME_STEP);
             let start = read_ground_motion(c, owner, |g| g.ai_tick_on_gain_focus) as u32;
@@ -539,7 +524,7 @@ mod tests {
     /// The owner (`rider_handler`): take-off frame at +0x10, jump flag at +0x14.
     const OWNER_FRAME: u32 = 0x10;
     const OWNER_JUMP_FLAG: u32 = 0x14;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, SP, elf_image};
     use ssx3_ee_rt::cpu::sx;
 
@@ -580,7 +565,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     let v: u32 = $body;
                     $c.g[V0][0] = sx(v);
@@ -589,7 +574,7 @@ mod tests {
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

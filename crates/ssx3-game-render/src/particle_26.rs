@@ -292,7 +292,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -431,7 +431,7 @@ mod tests {
     /// packet size (0x70) and logs the call through `fakes::fake`.
     fn fake_build_sprite_packet(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_build_sprite_packet));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         let cursor_ptr = c.g[A3][0] as u32;
@@ -444,11 +444,7 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x0036_7f18,
-                fake_build_sprite_packet,
-                prev_cell(fake_build_sprite_packet),
-            );
+            hook(0x0036_7f18, fake_build_sprite_packet);
         });
     }
 

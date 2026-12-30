@@ -139,7 +139,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill, store32};
     use ssx3_ee_rt::cpu::sx;
 
@@ -241,7 +241,7 @@ mod tests {
     // return, or unwind when this is the call the fixture picked.
     fn fake_read_object_ref(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_read_object_ref));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         let ra = c.g[RA][0] as u32;
@@ -276,11 +276,7 @@ mod tests {
     // Hook the fake into the override slot (once per process) and open the gate for this
     // machine.
     fn arm(c: &mut Cpu) {
-        hook(
-            0x0026_eb48,
-            fake_read_object_ref,
-            prev_cell(fake_read_object_ref),
-        );
+        hook(0x0026_eb48, fake_read_object_ref);
         c.bus.write32(GATE, MAGIC);
     }
 

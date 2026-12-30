@@ -30,7 +30,7 @@
 #![allow(unused_assignments)]
 
 use crate::abi::{arg, arg64, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall, gvcall};
+use crate::call::{JOB_RA, Unwound, call_ptr, gvcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
@@ -54,20 +54,11 @@ type R<T> = Result<T, Unwound>;
 // --- Guest functions still called by address. --------------------------------------------------
 
 const WORLD_BLOCK_POOL_ALLOC_BLOCK: u32 = 0x003a_7768;
-const WORLD_BLOCK_POOL_FREE_BLOCK: u32 = 0x003a_7790;
-const STREAM_MAN_CTOR: u32 = 0x003a_6d50;
-const STREAM_MAN_CANCEL: u32 = 0x003a_7010;
-const WORLD_MEMMAN_DTOR: u32 = 0x003a_7aa8;
 const WORLD_MEMMAN_FREE_SECTION_ALLOCATOR: u32 = 0x003a_7b98;
 const SECTION_TABLE_DTOR: u32 = 0x003a_7d80;
-const WORLD_CACHE_FREE_SECTION_TABLE: u32 = 0x003a_8230;
 const WORLD_CACHE_LOAD: u32 = 0x003a_7fc0;
-const WORLD_CACHE_RELEASE_ALL_HULLS: u32 = 0x003a_8330;
 const WORLD_CACHE_FREE_HULL_PAGE: u32 = 0x003a_8528;
-const WORLD_CACHE_STREAMER_CTOR: u32 = 0x003a_8f80;
 const WORLD_CACHE_STREAMER_RESET: u32 = 0x003a_9188;
-const WORLD_CACHE_STREAMER_IS_SECTION_UNLOADED: u32 = 0x003a_9890;
-const CMEM_MAN_FREE: u32 = 0x0031_7e98;
 const MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
 const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
 const WORLD_MEMMAN_CTOR: u32 = 0x003a_7a20;
@@ -442,7 +433,7 @@ fn a_section_allocator_alloc(c: &mut Cpu) {
 /// (`+8`), the data header (`+0`) and the world memory manager (`+0xc`).
 pub fn world_cache_free(c: &mut Cpu, self_low: u32) -> R<()> {
     let this = self_low;
-    gcall(c, WORLD_CACHE_RELEASE_ALL_HULLS, [this])?;
+    call_c_world_cache_release_all_hulls(c, this)?;
     let chunk = c.read_object::<SectionCache, _>(this, |s| s.resolver);
     if chunk != 0 {
         let _ = c.lend_span(chunk, ChunkResolve::SIZE, |c| gvcall(c, chunk, 8, 1, &[3]))?;
@@ -450,7 +441,7 @@ pub fn world_cache_free(c: &mut Cpu, self_low: u32) -> R<()> {
     let shared = c.read_object::<SectionCache, _>(this, |s| s.shared_table);
     if shared != 0 {
         c.lend_span(shared, SectionTable::SIZE, |c| {
-            gcall(c, SECTION_TABLE_DTOR, [shared, 3])
+            crate::worldcache::call_section_table_dtor(c, shared, 3)
         })?;
     }
     let (table, hdr) = c.read_object::<SectionCache, _>(this, |s| (s.section_tables, s.file));
@@ -459,13 +450,13 @@ pub fn world_cache_free(c: &mut Cpu, self_low: u32) -> R<()> {
         if count != 0 {
             let mut i: u32 = 0;
             loop {
-                let unloaded = gcall(
+                let unloaded = crate::worldview::call_c_world_cache_streamer_is_section_unloaded(
                     c,
-                    WORLD_CACHE_STREAMER_IS_SECTION_UNLOADED,
-                    [streamer(this), i],
+                    streamer(this),
+                    i,
                 )?;
                 if unloaded == 0 {
-                    gcall(c, WORLD_CACHE_FREE_SECTION_TABLE, [this, i])?;
+                    call_world_cache_free_section_table_2(c, this, i)?;
                 }
                 i = i.wrapping_add(1);
                 let hdr = c.read_object::<SectionCache, _>(this, |s| s.file);
@@ -481,17 +472,17 @@ pub fn world_cache_free(c: &mut Cpu, self_low: u32) -> R<()> {
         }
         let table2 = c.read_object::<SectionCache, _>(this, |s| s.section_tables);
         if table2 != 0 {
-            gcall(c, CMEM_MAN_FREE, [table2])?;
+            ssx3_game_mem::delete::call_ea_mem_free_a(c, table2)?;
         }
     }
     let hdr = c.read_object::<SectionCache, _>(this, |s| s.file);
     if hdr != 0 {
-        gcall(c, CMEM_MAN_FREE, [hdr])?;
+        ssx3_game_mem::delete::call_ea_mem_free_a(c, hdr)?;
     }
     let memman = c.read_object::<SectionCache, _>(this, |s| s.memory_manager);
     if memman != 0 {
         c.lend_span(memman, WorldMemman::SIZE, |c| {
-            gcall(c, WORLD_MEMMAN_DTOR, [memman, 3])
+            crate::worldcache::call_world_memman_dtor(c, memman, 3)
         })?;
     }
     Ok(())
@@ -668,13 +659,13 @@ pub fn c_world_cache_release_all_hulls(c: &mut Cpu, self_low: u32) -> R<()> {
             if state < 5 {
                 match state as u32 {
                     2 => {
-                        gcall(c, STREAM_MAN_CANCEL, [stream_reader(this), i])?;
+                        crate::streamman::call_stream_man_cancel(c, stream_reader(this))?;
                         with_slot(c, this, i, |s| s.state = 4);
-                        gcall(c, WORLD_CACHE_FREE_HULL_PAGE, [this, i])?;
+                        crate::worldcache::call_cworldcache_free_hull_page(c, this, i)?;
                     }
                     3 | 4 => {
                         with_slot(c, this, i, |s| s.state = 4);
-                        gcall(c, WORLD_CACHE_FREE_HULL_PAGE, [this, i])?;
+                        crate::worldcache::call_cworldcache_free_hull_page(c, this, i)?;
                     }
                     _ => {}
                 }
@@ -739,12 +730,12 @@ pub fn c_world_cache_flush_hull_pages(c: &mut Cpu, self_low: u32, gp: u32) -> R<
                     3 => {
                         if expired {
                             with_slot(c, this, i, |s| s.state = 4);
-                            gcall(c, WORLD_CACHE_FREE_HULL_PAGE, [this, i])?;
+                            crate::worldcache::call_cworldcache_free_hull_page(c, this, i)?;
                             with_slot(c, this, i, |s| s.state = 0);
                         }
                     }
                     4 => {
-                        gcall(c, WORLD_CACHE_FREE_HULL_PAGE, [this, i])?;
+                        crate::worldcache::call_cworldcache_free_hull_page(c, this, i)?;
                         with_slot(c, this, i, |s| s.state = 0);
                     }
                     _ => {}
@@ -895,8 +886,8 @@ fn a_cworld_cache_streamer_attach_sdb(c: &mut Cpu) {
 /// whole incoming `this`.
 pub fn world_cache_ctor(c: &mut Cpu, self_full: u64, gp: u32) -> R<u64> {
     let this = self_full as u32;
-    gcall(c, WORLD_CACHE_STREAMER_CTOR, [streamer(this)])?;
-    gcall(c, STREAM_MAN_CTOR, [stream_reader(this)])?;
+    call_cworld_cache_streamer_ctor(c, streamer(this))?;
+    crate::streamman::call_c_stream_man_ctor(c, stream_reader(this))?;
     let app = rd(c, gp.wrapping_add(APP_INSTANCE_GP));
     let scale = FpuF32(c.bus.read32(gp.wrapping_sub(GP_CTOR_SCALE)));
     let count = c.bus.read32((app as u32).wrapping_add(APP_TICK_RATE));
@@ -955,7 +946,7 @@ pub fn section_allocator_free_all(c: &mut Cpu, self_low: u32) -> R<()> {
         let next = read_block(c, block).next;
         c.lend_span(pool, POOL_BYTES, |c| {
             c.lend_span(block, BLOCK_BYTES, |c| {
-                gcall(c, WORLD_BLOCK_POOL_FREE_BLOCK, [pool, block])
+                crate::worldcache::call_world_block_pool_free_block(c, pool, block)
             })
         })?;
         with_allocator(c, this, |a| {
@@ -1088,6 +1079,233 @@ fn a_cworld_cache_streamer_dtor_stub(c: &mut Cpu) {
 // --- Adapters table. --------------------------------------------------------------------------
 
 /// The replacements of this unit: (address, adapter, name).
+/// cWorldCache_Free called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_world_cache_free(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003a7e98;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_world_cache_free)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = world_cache_free(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// cWorldCache_FreeSectionTable called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_world_cache_free_section_table_2(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003a8230;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_world_cache_free_section_table_2)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, ssx3_ee_rt::cpu::sx(x1), 0, 0, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = world_cache_free_section_table(c, x0, ssx3_ee_rt::cpu::sx(x1));
+        done_word(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// cWorldCache_ReleaseAllHulls called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_c_world_cache_release_all_hulls(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003a8330;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_c_world_cache_release_all_hulls)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = c_world_cache_release_all_hulls(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// cWorldCache_FlushHullPages called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_c_world_cache_flush_hull_pages_2(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003a88a8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_c_world_cache_flush_hull_pages_2)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let gp = c.g[GP][0] as u32;
+        let r = c_world_cache_flush_hull_pages(c, x0, gp);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// cWorldCache_StreamerCtor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_cworld_cache_streamer_ctor(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003a8f80;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_cworld_cache_streamer_ctor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [ssx3_ee_rt::cpu::sx(x0), 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let self_full = ssx3_ee_rt::cpu::sx(x0);
+        let r = cworld_cache_streamer_ctor(c, self_full);
+        done_u64(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SectionAllocator_FreeAll called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_section_allocator_free_all(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003a7818;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_section_allocator_free_all)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = section_allocator_free_all(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// cWorldCache_StreamerDtorStub called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_cworld_cache_streamer_dtor_stub(
+    c: &mut Cpu,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003a9180;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_cworld_cache_streamer_dtor_stub)
+    {
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = cworld_cache_streamer_dtor_stub(c);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x003a_7878,
@@ -1159,7 +1377,7 @@ mod tests {
     const CACHE_MEMMAN: u32 = 0xc;
     const CACHE_RESOLVER: u32 = 0x3e8;
     const CACHE_HULL_COUNT: u32 = 0x3ec;
-    use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, FAKE, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_words};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1252,7 +1470,7 @@ mod tests {
         ($name:ident, $shard:ident, $gen:ident, |$c:ident, $n:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name));
+                    return fall_back($c);
                 }
                 let $n = $c.bus.read32(CFG_CALLS);
                 $c.bus.write32(CFG_CALLS, $n.wrapping_add(1));
@@ -1356,64 +1574,20 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x003a_7768, fake_alloc_block, prev_cell(fake_alloc_block));
-            hook(0x003a_7790, fake_free_block, prev_cell(fake_free_block));
-            hook(
-                0x003a_6d50,
-                fake_streamman_ctor,
-                prev_cell(fake_streamman_ctor),
-            );
-            hook(
-                0x003a_7010,
-                fake_streamman_cancel,
-                prev_cell(fake_streamman_cancel),
-            );
-            hook(
-                0x003a_7aa8,
-                fake_world_memman_dtor,
-                prev_cell(fake_world_memman_dtor),
-            );
-            hook(
-                0x003a_7b98,
-                fake_memman_free_section_allocator,
-                prev_cell(fake_memman_free_section_allocator),
-            );
-            hook(
-                0x003a_7d80,
-                fake_section_table_dtor,
-                prev_cell(fake_section_table_dtor),
-            );
-            hook(
-                0x003a_8230,
-                fake_free_section_table,
-                prev_cell(fake_free_section_table),
-            );
-            hook(
-                0x003a_8330,
-                fake_release_all_hulls,
-                prev_cell(fake_release_all_hulls),
-            );
-            hook(
-                0x003a_8528,
-                fake_free_hull_page,
-                prev_cell(fake_free_hull_page),
-            );
-            hook(
-                0x003a_8f80,
-                fake_streamer_ctor,
-                prev_cell(fake_streamer_ctor),
-            );
-            hook(
-                0x003a_9188,
-                fake_streamer_reset,
-                prev_cell(fake_streamer_reset),
-            );
-            hook(
-                0x003a_9890,
-                fake_streamer_is_section_unloaded,
-                prev_cell(fake_streamer_is_section_unloaded),
-            );
-            hook(0x0031_7e98, fake_mem_free, prev_cell(fake_mem_free));
+            hook(0x003a_7768, fake_alloc_block);
+            hook(0x003a_7790, fake_free_block);
+            hook(0x003a_6d50, fake_streamman_ctor);
+            hook(0x003a_7010, fake_streamman_cancel);
+            hook(0x003a_7aa8, fake_world_memman_dtor);
+            hook(0x003a_7b98, fake_memman_free_section_allocator);
+            hook(0x003a_7d80, fake_section_table_dtor);
+            hook(0x003a_8230, fake_free_section_table);
+            hook(0x003a_8330, fake_release_all_hulls);
+            hook(0x003a_8528, fake_free_hull_page);
+            hook(0x003a_8f80, fake_streamer_ctor);
+            hook(0x003a_9188, fake_streamer_reset);
+            hook(0x003a_9890, fake_streamer_is_section_unloaded);
+            hook(0x0031_7e98, fake_mem_free);
         });
     }
 
@@ -2098,7 +2272,7 @@ mod tests {
         ($name:ident, $shard:ident, $gen:ident, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(LD_GATE) != LD_MAGIC {
-                    return fall_back($c, prev_cell($name));
+                    return fall_back($c);
                 }
                 $body
                 $c.pc = $c.g[RA][0] as u32;
@@ -2164,18 +2338,18 @@ mod tests {
     fn arm_ld(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0031_7d70, ld_alloc, prev_cell(ld_alloc));
-            hook(0x0031_7e30, ld_new, prev_cell(ld_new));
-            hook(0x0031_7e98, ld_free, prev_cell(ld_free));
-            hook(0x0041_605c, ld_memcpy, prev_cell(ld_memcpy));
-            hook(0x0041_6810, ld_strlen, prev_cell(ld_strlen));
-            hook(0x003a_7a20, ld_memman_ctor, prev_cell(ld_memman_ctor));
-            hook(0x003a_7c88, ld_table_ctor, prev_cell(ld_table_ctor));
-            hook(0x003e_18c8, ld_file_load, prev_cell(ld_file_load));
-            hook(0x003a_ad98, ld_chunk_create, prev_cell(ld_chunk_create));
-            hook(0x003a_6e98, ld_stream_init, prev_cell(ld_stream_init));
-            hook(0x003a_9000, ld_attach, prev_cell(ld_attach));
-            hook(0x003a_82c8, ld_hull_slots, prev_cell(ld_hull_slots));
+            hook(0x0031_7d70, ld_alloc);
+            hook(0x0031_7e30, ld_new);
+            hook(0x0031_7e98, ld_free);
+            hook(0x0041_605c, ld_memcpy);
+            hook(0x0041_6810, ld_strlen);
+            hook(0x003a_7a20, ld_memman_ctor);
+            hook(0x003a_7c88, ld_table_ctor);
+            hook(0x003e_18c8, ld_file_load);
+            hook(0x003a_ad98, ld_chunk_create);
+            hook(0x003a_6e98, ld_stream_init);
+            hook(0x003a_9000, ld_attach);
+            hook(0x003a_82c8, ld_hull_slots);
         });
         c.bus.write32(LD_GATE, LD_MAGIC);
     }

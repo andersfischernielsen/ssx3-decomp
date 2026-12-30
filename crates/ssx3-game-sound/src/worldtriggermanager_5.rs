@@ -42,24 +42,7 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions called by address. --------------------------------------------------------
 
-const IS_DUPLICATE_ACTIVE: u32 = 0x002b_66e8;
-const RESET: u32 = 0x002b_5898;
-const GET_AUDIO: u32 = 0x0028_b180;
-const FIND_RIDER: u32 = 0x0028_5d98;
-const COUNT_ACTIVE_OTHERS: u32 = 0x002b_6630;
 const GET_NAME: u32 = 0x002b_5878;
-const IS_TRIGGER_FLAG4: u32 = 0x002b_67d8;
-const WAS_PLAYED: u32 = 0x002b_6808;
-const IS_TRIGGER_FLAG8: u32 = 0x002b_6988;
-const CHECK_CROSSING: u32 = 0x002b_69b8;
-const PUSH_PLAY_PARAMS: u32 = 0x002a_7468;
-const ADD_SOURCE: u32 = 0x002a_7678;
-const STOP_HANDLE: u32 = 0x002a_d5f0;
-const SET_SOURCE_PARAM: u32 = 0x002a_7340;
-const FIND_INSTANCE: u32 = 0x002a_d550;
-const GET_CHANNEL_GAIN_PTR: u32 = 0x0028_7968;
-const MEMSET: u32 = 0x0041_6210;
-const PLAY_PUSHED_SOUND: u32 = 0x0029_06b8;
 
 // --- Guest layouts. ----------------------------------------------------------------------------
 
@@ -189,7 +172,7 @@ fn queue_store(
 /// and set its bank and sample, taken from the trigger info just resolved (`info`) or from the
 /// instance. Returns the audio system from the block's final `SSXAudioSystem_GetInstance`.
 fn queue_sound(c: &mut Cpu, this: u32, info: Option<(u32, u32)>) -> R<u32> {
-    let audio = gcall(c, GET_AUDIO, [])?;
+    let audio = crate::asyncsys::call_ssx_audio_system_get_instance(c)?;
     let bank = match info {
         Some((bank, _)) => bank,
         None => c.read_object::<WorldTriggerInstance, _>(this, |i| i.bank_ref),
@@ -223,7 +206,7 @@ fn queue_sound(c: &mut Cpu, this: u32, info: Option<(u32, u32)>) -> R<u32> {
         .wrapping_shl(3)
         .wrapping_add(q)
         .wrapping_add(0x40);
-    c.lend_at(&[ptr], |c| gcall(c, MEMSET, [ptr, 0, 8]))?;
+    c.lend_at(&[ptr], |c| ssx3_game_libc::mem::call_memset(c, ptr, 0, 8))?;
     let v1 = opts(c, q, |a| a.opts_ptr).wrapping_add(opts_inst(c, q).wrapping_shl(2));
     wr32(c, v1, 0);
     queue_store(c, q, |a| a.opts_viewport, 2, 0, 0);
@@ -250,7 +233,7 @@ fn queue_sound(c: &mut Cpu, this: u32, info: Option<(u32, u32)>) -> R<u32> {
         .wrapping_shl(2)
         .wrapping_add(patches);
     wr32(c, v0, sample);
-    gcall(c, GET_AUDIO, [])
+    crate::asyncsys::call_ssx_audio_system_get_instance(c)
 }
 
 /// The queued sound's volume: writes `values[cur] = (int)(volume * 127)` and returns
@@ -286,31 +269,31 @@ fn volume_and_entry(c: &mut Cpu, audio: u32, this: u32) -> (u32, u32) {
 /// the target pointer and flags when tracked, and the owner; returns the last audio system.
 fn voice_tail(c: &mut Cpu, this: u32, entry: u32, clamped: u32) -> R<u32> {
     c.sb(entry, clamped as u64);
-    let audio = gcall(c, GET_AUDIO, [])?;
+    let audio = crate::asyncsys::call_ssx_audio_system_get_instance(c)?;
     let p = vbase(c, audio.wrapping_add(AUDIO_STREAMS_VBASE));
-    let audio = gcall(c, GET_AUDIO, [])?;
-    let gain = gcall(c, GET_CHANNEL_GAIN_PTR, [audio, 5, 0])?;
+    let audio = crate::asyncsys::call_ssx_audio_system_get_instance(c)?;
+    let gain = crate::audio_update::call_get_channel_gain_ptr(c, audio, 5, 0)?;
     let mgr = vbase(c, p);
     let q = mgr.wrapping_add(OPTS);
     let cur = opts_inst(c, q);
     let gains = opts(c, q, |a| a.opts_vol_control);
     c.sw(cur.wrapping_shl(2).wrapping_add(gains), gain as u64);
     if c.read_object::<WorldTriggerInstance, _>(this, |i| i.positional) != 0 {
-        let audio = gcall(c, GET_AUDIO, [])?;
+        let audio = crate::asyncsys::call_ssx_audio_system_get_instance(c)?;
         let p = vbase(c, audio.wrapping_add(AUDIO_STREAMS_VBASE));
         let target = this.wrapping_add(WTI_TARGET);
         let mgr = vbase(c, p);
         let q = mgr.wrapping_add(OPTS);
         let cur = opts_inst(c, q);
         set_position(c, q, cur, target);
-        let audio = gcall(c, GET_AUDIO, [])?;
+        let audio = crate::asyncsys::call_ssx_audio_system_get_instance(c)?;
         let p = vbase(c, audio.wrapping_add(AUDIO_STREAMS_VBASE));
         let mgr = vbase(c, p);
         let q = mgr.wrapping_add(OPTS);
         let cur = opts_inst(c, q);
         let tracked = opts(c, q, |a| a.opts_external_vol);
         c.sw(cur.wrapping_shl(2).wrapping_add(tracked), 1);
-        let audio = gcall(c, GET_AUDIO, [])?;
+        let audio = crate::asyncsys::call_ssx_audio_system_get_instance(c)?;
         let p = vbase(c, audio.wrapping_add(AUDIO_STREAMS_VBASE));
         let mgr = vbase(c, p);
         let q = mgr.wrapping_add(OPTS);
@@ -318,7 +301,7 @@ fn voice_tail(c: &mut Cpu, this: u32, entry: u32, clamped: u32) -> R<u32> {
         let table = opts(c, q, |a| a.opts_close_on_end);
         c.sw(cur.wrapping_shl(2).wrapping_add(table), 0);
     }
-    let audio = gcall(c, GET_AUDIO, [])?;
+    let audio = crate::asyncsys::call_ssx_audio_system_get_instance(c)?;
     let p = vbase(c, audio.wrapping_add(AUDIO_STREAMS_VBASE));
     let owner = c.read_object::<WorldTriggerInstance, _>(this, |i| i.viewport);
     let mgr = vbase(c, p);
@@ -326,34 +309,37 @@ fn voice_tail(c: &mut Cpu, this: u32, entry: u32, clamped: u32) -> R<u32> {
     let cur = opts_inst(c, q);
     let owners = opts(c, q, |a| a.opts_viewport);
     c.sw(cur.wrapping_shl(2).wrapping_add(owners), owner as u64);
-    gcall(c, GET_AUDIO, [])
+    crate::asyncsys::call_ssx_audio_system_get_instance(c)
 }
 
 /// Handle != -1: restart on a new crossing, else follow the playing sound's volume.
 fn running(c: &mut Cpu, this: u32) -> R<()> {
     let manager = trigger_manager(c);
     let idx = c.read_object::<WorldTriggerInstance, _>(this, |i| i.audio_trigger);
-    let flag8 = gcall(c, IS_TRIGGER_FLAG8, [manager, idx])?;
+    let flag8 =
+        crate::worldtriggermanager::call_world_trigger_manager_is_trigger_flag8(c, manager, idx)?;
     let mut crossed = false;
     if flag8 != 0 {
-        let manager = trigger_manager(c);
+        let _manager = trigger_manager(c);
         let id = c.read_object::<WorldTriggerInstance, _>(this, |i| i.object_ref);
-        crossed = gcall(c, CHECK_CROSSING, [manager, id, this])? != 0;
+        crossed =
+            crate::worldtriggermanager::call_world_trigger_manager_check_crossing(c, id, this, 0)?
+                != 0;
     }
     if crossed {
         let handle = c.read_object::<WorldTriggerInstance, _>(this, |i| i.audio_handle) as i32;
         if handle != HANDLE_NONE {
-            let audio = gcall(c, GET_AUDIO, [])?;
+            let audio = crate::asyncsys::call_ssx_audio_system_get_instance(c)?;
             let p = vbase(c, audio.wrapping_add(AUDIO_STREAMS_VBASE));
             let mgr = vbase(c, p);
             let a0 = mgr.wrapping_add(OPTS);
-            c.f[12] = fade_word(c);
-            gcall(c, STOP_HANDLE, [a0, handle as u32, 1])?;
+            let arg3 = fade_word(c);
+            crate::bank_lookup::call_bank_monitor_stop_handle(c, a0, handle as u32, 1, arg3)?;
         }
         let audio = queue_sound(c, this, None)?;
         let (entry, clamped) = volume_and_entry(c, audio, this);
         let audio = voice_tail(c, this, entry, clamped)?;
-        let handle = gcall(c, PLAY_PUSHED_SOUND, [audio])?;
+        let handle = crate::soundsys_15::call_audio_play_pushed_sound(c, audio)?;
         c.object::<WorldTriggerInstance>(this).audio_handle = handle;
         return Ok(());
     }
@@ -363,16 +349,21 @@ fn running(c: &mut Cpu, this: u32) -> R<()> {
         return Ok(());
     }
     if crowd {
-        let audio = gcall(c, GET_AUDIO, [])?;
+        let audio = crate::asyncsys::call_ssx_audio_system_get_instance(c)?;
         let scaled = scaled_volume(c, this);
         let handle = c.read_object::<WorldTriggerInstance, _>(this, |i| i.audio_handle);
-        gcall(c, SET_SOURCE_PARAM, [audio, handle, scaled as u32])?;
+        crate::soundsys_7::call_crowd_audio_set_source_param(c, audio, handle, scaled as u32)?;
     } else {
-        let audio = gcall(c, GET_AUDIO, [])?;
+        let audio = crate::asyncsys::call_ssx_audio_system_get_instance(c)?;
         let p = vbase(c, audio.wrapping_add(AUDIO_STREAMS_VBASE));
         let mgr = vbase(c, p);
         let handle_word = c.read_object::<WorldTriggerInstance, _>(this, |i| i.audio_handle);
-        let instance = gcall(c, FIND_INSTANCE, [mgr.wrapping_add(OPTS), handle_word, 1])?;
+        let instance = crate::bank_lookup::call_bank_monitor_find_instance(
+            c,
+            mgr.wrapping_add(OPTS),
+            handle_word,
+            1,
+        )?;
         if instance != 0 {
             let scaled = scaled_volume(c, this);
             c.object::<BankMonitorInstance>(instance).volume = scaled as u32;
@@ -398,9 +389,11 @@ pub fn world_trigger_instance_update(c: &mut Cpu, this: u32) -> R<()> {
         let manager = trigger_manager(c);
         let id = c.read_object::<WorldTriggerInstance, _>(this, |i| i.object_ref);
         let key = c.read_object::<WorldTriggerInstance, _>(this, |i| i.vol_num);
-        let dup = gcall(c, IS_DUPLICATE_ACTIVE, [manager, id, key, this])?;
+        let dup = crate::worldtriggermanager::call_world_trigger_manager_is_duplicate_active(
+            c, manager, id, key, this,
+        )?;
         if dup != 0 {
-            gcall(c, RESET, [this])?;
+            crate::worldtriggermanager::call_world_trigger_instance_reset(c, this)?;
             return Ok(());
         }
     }
@@ -417,7 +410,7 @@ pub fn world_trigger_instance_update(c: &mut Cpu, this: u32) -> R<()> {
         inst.patch_ref = sample;
     }
     if info.found == 0 {
-        gcall(c, RESET, [this])?;
+        crate::worldtriggermanager::call_world_trigger_instance_reset(c, this)?;
         return Ok(());
     }
     if info.no_audio != 0 {
@@ -426,19 +419,21 @@ pub fn world_trigger_instance_update(c: &mut Cpu, this: u32) -> R<()> {
     }
     let mut load_result = 0xffff_ffffu32;
     if bank == BANKED_TYPE {
-        let audio = gcall(c, GET_AUDIO, [])?;
-        let rider = gcall(c, FIND_RIDER, [audio, 0xffff_ffff])?;
+        let _audio = crate::asyncsys::call_ssx_audio_system_get_instance(c)?;
+        let rider = crate::audio_update::call_find_rider(c, 0xffff_ffff)?;
         let rider_owner = read_rider(c, rider, |x| x.view_index as u32);
         let owner = c.read_object::<WorldTriggerInstance, _>(this, |i| i.viewport);
         if rider_owner != owner {
-            gcall(c, RESET, [this])?;
+            crate::worldtriggermanager::call_world_trigger_instance_reset(c, this)?;
             return Ok(());
         }
         let manager = trigger_manager(c);
         let idx = c.read_object::<WorldTriggerInstance, _>(this, |i| i.audio_trigger);
-        let others = gcall(c, COUNT_ACTIVE_OTHERS, [manager, idx])?;
+        let others = crate::worldtriggermanager::call_world_trigger_manager_count_active_others(
+            c, manager, idx,
+        )?;
         if (others as i32) > 0 {
-            gcall(c, RESET, [this])?;
+            crate::worldtriggermanager::call_world_trigger_instance_reset(c, this)?;
             return Ok(());
         }
         let bank_name = this.wrapping_add(WTI_BANK_NAME);
@@ -450,22 +445,24 @@ pub fn world_trigger_instance_update(c: &mut Cpu, this: u32) -> R<()> {
             // instance's own lent name buffer.
             let named = gcall(c, GET_NAME, [this, idx, bank_name])?;
             if named == 0 {
-                gcall(c, RESET, [this])?;
+                crate::worldtriggermanager::call_world_trigger_instance_reset(c, this)?;
                 return Ok(());
             }
         }
-        let audio = gcall(c, GET_AUDIO, [])?;
+        let audio = crate::asyncsys::call_ssx_audio_system_get_instance(c)?;
         load_result = load_trigger_bank_core(c, audio, bank_name)?;
     }
     let manager = trigger_manager(c);
     let idx = c.read_object::<WorldTriggerInstance, _>(this, |i| i.audio_trigger);
-    let flag4 = gcall(c, IS_TRIGGER_FLAG4, [manager, idx])?;
+    let flag4 =
+        crate::worldtriggermanager::call_world_trigger_manager_is_trigger_flag4(c, manager, idx)?;
     if flag4 != 0 {
         let manager = trigger_manager(c);
         let id = c.read_object::<WorldTriggerInstance, _>(this, |i| i.object_ref);
-        let played = gcall(c, WAS_PLAYED, [manager, id])?;
+        let played =
+            crate::worldtriggermanager::call_world_trigger_manager_was_played(c, manager, id)?;
         if played == 0 {
-            gcall(c, RESET, [this])?;
+            crate::worldtriggermanager::call_world_trigger_instance_reset(c, this)?;
             return Ok(());
         }
     }
@@ -474,29 +471,31 @@ pub fn world_trigger_instance_update(c: &mut Cpu, this: u32) -> R<()> {
     }
     let manager = trigger_manager(c);
     let idx = c.read_object::<WorldTriggerInstance, _>(this, |i| i.audio_trigger);
-    let flag8 = gcall(c, IS_TRIGGER_FLAG8, [manager, idx])?;
+    let flag8 =
+        crate::worldtriggermanager::call_world_trigger_manager_is_trigger_flag8(c, manager, idx)?;
     if flag8 != 0 {
-        let manager = trigger_manager(c);
+        let _manager = trigger_manager(c);
         let id = c.read_object::<WorldTriggerInstance, _>(this, |i| i.object_ref);
-        let crossed = gcall(c, CHECK_CROSSING, [manager, id, this])?;
+        let crossed =
+            crate::worldtriggermanager::call_world_trigger_manager_check_crossing(c, id, this, 0)?;
         if crossed == 0 {
             c.object::<WorldTriggerInstance>(this).audio_handle = HANDLE_NONE as u32;
             return Ok(());
         }
     }
     if c.read_object::<WorldTriggerInstance, _>(this, |i| i.crowd) != 0 {
-        let audio = gcall(c, GET_AUDIO, [])?;
-        gcall(c, PUSH_PLAY_PARAMS, [audio])?;
-        let audio = gcall(c, GET_AUDIO, [])?;
+        let audio = crate::asyncsys::call_ssx_audio_system_get_instance(c)?;
+        crate::soundsys_7::call_crowd_audio_push_play_params(c, audio)?;
+        let audio = crate::asyncsys::call_ssx_audio_system_get_instance(c)?;
         let (entry, clamped) = volume_and_entry(c, audio, this);
         let audio = voice_tail(c, this, entry, clamped)?;
-        let handle = gcall(c, ADD_SOURCE, [audio, sample])?;
+        let handle = crate::soundsys_26::call_crowd_audio_add_source(c, audio, sample)?;
         c.object::<WorldTriggerInstance>(this).audio_handle = handle;
     } else {
         let audio = queue_sound(c, this, Some((bank, sample)))?;
         let (entry, clamped) = volume_and_entry(c, audio, this);
         let audio = voice_tail(c, this, entry, clamped)?;
-        let handle = gcall(c, PLAY_PUSHED_SOUND, [audio])?;
+        let handle = crate::soundsys_15::call_audio_play_pushed_sound(c, audio)?;
         c.object::<WorldTriggerInstance>(this).audio_handle = handle;
     }
     Ok(())
@@ -505,13 +504,47 @@ pub fn world_trigger_instance_update(c: &mut Cpu, this: u32) -> R<()> {
 /// The adapter for 0x002b4c38.
 fn a_world_trigger_instance_update(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    if world_trigger_instance_update(c, c.g[A0][0] as u32).is_ok() {
+    if world_trigger_instance_update(c, crate::abi::arg(c, 0)).is_ok() {
         c.g[RA][0] = ra;
         c.pc = ra as u32;
     }
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// WorldTriggerInstance_Update called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_world_trigger_instance_update(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002b4c38;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_world_trigger_instance_update)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        if world_trigger_instance_update(c, x0).is_ok() {
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[(
     0x002b_4c38,
     a_world_trigger_instance_update,
@@ -523,7 +556,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, fill};
     use crate::sound_state::adopt_stale;
 
@@ -586,14 +619,14 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

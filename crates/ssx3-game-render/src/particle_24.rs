@@ -835,7 +835,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
 
@@ -880,7 +880,7 @@ mod tests {
 
     fn fake_update_view_matrices(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_update_view_matrices));
+            return fall_back(c);
         }
         let n = c.bus.read32(CTRL_UPD_CALLS);
         c.bus.write32(CTRL_UPD_CALLS, n.wrapping_add(1));
@@ -918,7 +918,7 @@ mod tests {
 
     fn fake_set_tex_function(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_set_tex_function));
+            return fall_back(c);
         }
         let n = c.bus.read32(CTRL_SET_CALLS);
         c.bus.write32(CTRL_SET_CALLS, n.wrapping_add(1));
@@ -939,16 +939,8 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x0037_d968,
-                fake_update_view_matrices,
-                prev_cell(fake_update_view_matrices),
-            );
-            hook(
-                0x0037_cbc8,
-                fake_set_tex_function,
-                prev_cell(fake_set_tex_function),
-            );
+            hook(0x0037_d968, fake_update_view_matrices);
+            hook(0x0037_cbc8, fake_set_tex_function);
         });
     }
 

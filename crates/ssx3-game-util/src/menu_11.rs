@@ -20,9 +20,6 @@ use ssx3_ee_rt::funcs::GuestFn;
 
 type R<T> = Result<T, Unwound>;
 
-/// `cMenuItem::~cMenuItem` (`MenuSysItem_dtor`), `cMenu::~cMenu` (`MenuSysPage_dtor`).
-const ITEM_DTOR: u32 = 0x002c_a280;
-const PAGE_DTOR: u32 = 0x002c_aa80;
 /// The comparator pointer (`gp + 0x23cc`).
 const GP_COMPARATOR: u32 = 0x23cc;
 /// Flags of a member destructor call: destroy in place, do not delete.
@@ -45,26 +42,26 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
 /// `MenuSysVectorLabelItem_dtor` (0x2d3ea8) and `MenuSysPoint2DItem_dtor` (0x2d3f50): forward to
 /// `MenuSysItem_dtor(this, flags)`.
 pub fn menu_sys_item_forward_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<u32> {
-    gcall(c, ITEM_DTOR, [this, flags])
+    crate::menu::call_item_dtor(c, this, flags)
 }
 
 /// `MenuSysVectorItem_dtor` (0x2d3ed0): the four members at `+0x654`, `+0x620`, `+0x5ec`,
 /// `+0x5b8`, the embedded page at `+0x18`, then the item itself.
 pub fn menu_sys_vector_item_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<u32> {
     for off in VI_MEMBERS {
-        gcall(c, ITEM_DTOR, [at(this, off), NO_DELETE])?;
+        crate::menu::call_item_dtor(c, at(this, off), NO_DELETE)?;
     }
-    gcall(c, PAGE_DTOR, [at(this, VI_PAGE), NO_DELETE])?;
-    gcall(c, ITEM_DTOR, [this, flags])
+    crate::menu::call_page_dtor(c, at(this, VI_PAGE), NO_DELETE)?;
+    crate::menu::call_item_dtor(c, this, flags)
 }
 
 /// `MenuSysMessagePage_dtor` (0x2d3f78): the items at `+0x164`, `+0x14c`, `+0x130`, then the base
 /// page with the caller's flags.
 pub fn menu_sys_message_page_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<u32> {
     for off in MP_MEMBERS {
-        gcall(c, ITEM_DTOR, [at(this, off), NO_DELETE])?;
+        crate::menu::call_item_dtor(c, at(this, off), NO_DELETE)?;
     }
-    gcall(c, PAGE_DTOR, [this, flags])
+    crate::menu::call_page_dtor(c, this, flags)
 }
 
 /// `MenuSysPage_SortCompare(a, b)` (0x2d4008): the comparator in the global at `gp + 0x23cc`
@@ -148,7 +145,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, FAKE, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, SP as TEST_SP};
     use ssx3_ee_rt::cpu::sx;
 
@@ -207,7 +204,7 @@ mod tests {
         ($(($name:ident, $m:ident, $gen:ident)),* $(,)?) => {
             $(fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let n = c.bus.read32(CNT);
                 c.bus.write32(CNT, n + 1);
@@ -222,8 +219,8 @@ mod tests {
     );
 
     fn arm(c: &mut Cpu) {
-        hook(0x002c_a280, f_item_dtor, prev_cell(f_item_dtor));
-        hook(0x002c_aa80, f_page_dtor, prev_cell(f_page_dtor));
+        hook(0x002c_a280, f_item_dtor);
+        hook(0x002c_aa80, f_page_dtor);
         c.bus.write32(GATE, MAGIC);
     }
 

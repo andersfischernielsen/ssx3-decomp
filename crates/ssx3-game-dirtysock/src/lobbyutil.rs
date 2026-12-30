@@ -31,9 +31,7 @@ const LOBBY_MEM_FREE: u32 = 0x0025_9210;
 const MEMSET: u32 = 0x0041_6210;
 const MEMCPY: u32 = 0x0041_605c;
 const LOBBY_LIST_GROW: u32 = 0x003e_e028;
-const LOBBY_HASH_STRING: u32 = 0x003e_ea48;
 const LOBBY_HASH_GROW_POOL: u32 = 0x003e_e900;
-const LOBBY_MERGE_SORT: u32 = 0x003e_f210;
 const LIST_COMPARE_THUNK: u32 = 0x003e_e1b0;
 
 // --- List header and entry layout. -------------------------------------------------------------
@@ -262,7 +260,7 @@ pub fn lobby_list_destroy(c: &mut Cpu, list: u32) -> R<()> {
         loop {
             let next = rd32(c, chunks);
             wr32(c, list.wrapping_add(LIST_CHUNKS), next);
-            gcall(c, LOBBY_MEM_FREE, [chunks])?;
+            crate::lobbyutil_6::call_lobby_mem_free(c, chunks)?;
             let current = rd32(c, list.wrapping_add(LIST_CHUNKS));
             if current == 0 {
                 break;
@@ -274,8 +272,8 @@ pub fn lobby_list_destroy(c: &mut Cpu, list: u32) -> R<()> {
         }
     }
     let entries = rd32(c, list.wrapping_add(LIST_ENTRIES));
-    gcall(c, LOBBY_MEM_FREE, [entries])?;
-    gcall(c, LOBBY_MEM_FREE, [list])?;
+    crate::lobbyutil_6::call_lobby_mem_free(c, entries)?;
+    crate::lobbyutil_6::call_lobby_mem_free(c, list)?;
     Ok(())
 }
 
@@ -285,7 +283,7 @@ pub fn lobby_list_destroy(c: &mut Cpu, list: u32) -> R<()> {
 pub fn lobby_list_add(c: &mut Cpu, list: u32, data: u32) -> R<u32> {
     let free_head = rd32(c, list.wrapping_add(LIST_FREE_HEAD));
     if free_head == 0 {
-        gcall(c, LOBBY_LIST_GROW, [list])?;
+        call_lobby_list_grow(c, list)?;
         if (c.g[V0][0] as i64) <= 0 {
             return Ok(0);
         }
@@ -575,16 +573,13 @@ pub fn lobby_list_sort(c: &mut Cpu, list: u32) -> R<u32> {
     wr32(c, list.wrapping_add(LIST_ENTRY_COUNT), total_count);
     if compare != 0 {
         let visible = rd32(c, list.wrapping_add(LIST_VISIBLE_COUNT));
-        gcall(
+        crate::lobbyutil_2::call_lobby_merge_sort(
             c,
-            LOBBY_MERGE_SORT,
-            [
-                list,
-                entries_now,
-                visible,
-                LIST_ENTRY_BYTES,
-                LIST_COMPARE_THUNK,
-            ],
+            list,
+            entries_now,
+            visible,
+            LIST_ENTRY_BYTES,
+            LIST_COMPARE_THUNK,
         )?;
     }
     wr32(c, list.wrapping_add(LIST_NOTIFY_DIRTY), 0);
@@ -656,7 +651,7 @@ pub fn lobby_hash_destroy(c: &mut Cpu, hash: u32) -> R<()> {
         loop {
             let next = rd32(c, blocks);
             wr32(c, hash.wrapping_add(HASH_POOL_BLOCKS), next);
-            gcall(c, LOBBY_MEM_FREE, [blocks])?;
+            crate::lobbyutil_6::call_lobby_mem_free(c, blocks)?;
             let current = rd32(c, hash.wrapping_add(HASH_POOL_BLOCKS));
             if current == 0 {
                 break;
@@ -668,8 +663,8 @@ pub fn lobby_hash_destroy(c: &mut Cpu, hash: u32) -> R<()> {
         }
     }
     let buckets = rd32(c, hash.wrapping_add(HASH_BUCKETS));
-    gcall(c, LOBBY_MEM_FREE, [buckets])?;
-    gcall(c, LOBBY_MEM_FREE, [hash])?;
+    crate::lobbyutil_6::call_lobby_mem_free(c, buckets)?;
+    crate::lobbyutil_6::call_lobby_mem_free(c, hash)?;
     Ok(())
 }
 
@@ -790,7 +785,7 @@ pub fn lobby_hash_string(c: &mut Cpu, hash: u32, text: u32) -> u32 {
 /// key at the head of its bucket, growing the pool when the free list is empty; returns 1 (or
 /// -1 in all 64 bits when growing fails).
 pub fn lobby_hash_add_str(c: &mut Cpu, hash: u32, key: u32, value: u32) -> R<u64> {
-    gcall(c, LOBBY_HASH_STRING, [hash, key])?;
+    call_lobby_hash_string(c, hash, key)?;
     let index = c.g[V0][0] as u32;
     let mut entry = rd32(c, hash.wrapping_add(HASH_FREE_HEAD));
     if entry == 0 {
@@ -828,7 +823,7 @@ pub fn lobby_hash_add_str(c: &mut Cpu, hash: u32, key: u32, value: u32) -> R<u64
 /// `int Lobby_HashReplaceStr(Hash* hash, const char* key, int value)` (0x3eebf8): find a string
 /// key through the compare callback and replace its value; returns the old value or 0.
 pub fn lobby_hash_replace_str(c: &mut Cpu, hash: u32, key: u32, value: u32) -> R<u32> {
-    gcall(c, LOBBY_HASH_STRING, [hash, key])?;
+    call_lobby_hash_string(c, hash, key)?;
     let index = c.g[V0][0] as u32;
     let buckets = rd32(c, hash.wrapping_add(HASH_BUCKETS));
     let slot = buckets.wrapping_add(index.wrapping_shl(2));
@@ -860,7 +855,7 @@ pub fn lobby_hash_replace_str(c: &mut Cpu, hash: u32, key: u32, value: u32) -> R
 /// `int Lobby_HashFindStr(Hash* hash, const char* key)` (0x3eec88): find a string key through
 /// the compare callback; returns its value or 0.
 pub fn lobby_hash_find_str(c: &mut Cpu, hash: u32, key: u32) -> R<u32> {
-    gcall(c, LOBBY_HASH_STRING, [hash, key])?;
+    call_lobby_hash_string(c, hash, key)?;
     let index = c.g[V0][0] as u32;
     let buckets = rd32(c, hash.wrapping_add(HASH_BUCKETS));
     let slot = buckets.wrapping_add(index.wrapping_shl(2));
@@ -890,7 +885,7 @@ pub fn lobby_hash_find_str(c: &mut Cpu, hash: u32, key: u32) -> R<u32> {
 /// `int Lobby_HashDelStr(Hash* hash, const char* key)` (0x3eed08): find and unlink a string key
 /// through the compare callback, recycle its entry and return its value (or 0).
 pub fn lobby_hash_del_str(c: &mut Cpu, hash: u32, key: u32) -> R<u32> {
-    gcall(c, LOBBY_HASH_STRING, [hash, key])?;
+    call_lobby_hash_string(c, hash, key)?;
     let index = c.g[V0][0] as u32;
     let buckets = rd32(c, hash.wrapping_add(HASH_BUCKETS));
     let mut link = buckets.wrapping_add(index.wrapping_shl(2));
@@ -1119,6 +1114,231 @@ fn a_lobby_hash_del_str(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// Lobby_ListDestroy called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_lobby_list_destroy(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003ee260;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_lobby_list_destroy)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = lobby_list_destroy(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// Lobby_ListRemove called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_lobby_list_remove(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003ee480;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_lobby_list_remove)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, ssx3_ee_rt::cpu::sx(x1), 0, 0, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let v = lobby_list_remove(c, x0, ssx3_ee_rt::cpu::sx(x1));
+        set_ret(c, v);
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// Lobby_HashDestroy called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_lobby_hash_destroy(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003ee820;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_lobby_hash_destroy)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = lobby_hash_destroy(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// Lobby_HashPopAny called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_lobby_hash_pop_any(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003ee9a0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_lobby_hash_pop_any)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let v = lobby_hash_pop_any(c, x0);
+        set_ret(c, v);
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// Lobby_ListGrow called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_lobby_list_grow(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003ee028;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_lobby_list_grow)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = lobby_list_grow(c, x0);
+        done_u32(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// Lobby_ListGetCount called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_lobby_list_get_count(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003ee550;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_lobby_list_get_count)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let v = lobby_list_get_count(c, x0);
+        set_ret(c, v);
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// Lobby_HashString called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_lobby_hash_string(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003eea48;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_lobby_hash_string)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let v = lobby_hash_string(c, x0, x1);
+        set_ret(c, v);
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x003e_e028, a_lobby_list_grow, "Lobby_ListGrow"),
     (
@@ -1164,7 +1384,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
 
     const GATE: u32 = DATA + 0x2820;
@@ -1236,7 +1456,7 @@ mod tests {
 
     fn fake_mem_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mem_alloc));
+            return fall_back(c);
         }
         let n = c.bus.read32(CFG + CFG_ALLOC_COUNT);
         c.bus.write32(CFG + CFG_ALLOC_COUNT, n.wrapping_add(1));
@@ -1247,14 +1467,14 @@ mod tests {
 
     fn fake_mem_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mem_free));
+            return fall_back(c);
         }
         answer(c, 0);
     }
 
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_memset));
+            return fall_back(c);
         }
         let dst_full = c.g[A0][0];
         let dst = dst_full as u32;
@@ -1270,7 +1490,7 @@ mod tests {
 
     fn fake_memcpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_memcpy));
+            return fall_back(c);
         }
         let dst = c.g[A0][0] as u32;
         let src = c.g[A1][0] as u32;
@@ -1284,7 +1504,7 @@ mod tests {
 
     fn fake_list_grow(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_list_grow));
+            return fall_back(c);
         }
         let ret = c.bus.read32(CFG + CFG_GROW_RET);
         if (ret as i32) > 0 {
@@ -1297,7 +1517,7 @@ mod tests {
 
     fn fake_hash_string(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_hash_string));
+            return fall_back(c);
         }
         let v = c.bus.read32(CFG + CFG_HASH_INDEX);
         answer(c, v);
@@ -1305,7 +1525,7 @@ mod tests {
 
     fn fake_hash_grow_pool(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_hash_grow_pool));
+            return fall_back(c);
         }
         c.bus.write64(JOURNAL + 0x10, c.g[A1][0]);
         let ret = c.bus.read32(CFG + CFG_HASH_GROW_RET);
@@ -1319,7 +1539,7 @@ mod tests {
 
     fn fake_merge_sort(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_merge_sort));
+            return fall_back(c);
         }
         c.bus.write64(JOURNAL, c.g[T0][0]);
         answer(c, 0);
@@ -1327,7 +1547,7 @@ mod tests {
 
     fn fake_filter(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_filter));
+            return fall_back(c);
         }
         c.bus.write64(JOURNAL + 0x20, c.g[A2][0]);
         let n = c.bus.read32(CFG + CFG_FILTER_COUNT);
@@ -1338,7 +1558,7 @@ mod tests {
 
     fn fake_compare(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_compare));
+            return fall_back(c);
         }
         let n = c.bus.read32(CFG + CFG_COMPARE_COUNT);
         c.bus.write32(CFG + CFG_COMPARE_COUNT, n.wrapping_add(1));
@@ -1347,20 +1567,16 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x0025_91e8, fake_mem_alloc, prev_cell(fake_mem_alloc));
-        hook(0x0025_9210, fake_mem_free, prev_cell(fake_mem_free));
-        hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
-        hook(0x0041_605c, fake_memcpy, prev_cell(fake_memcpy));
-        hook(0x003e_e028, fake_list_grow, prev_cell(fake_list_grow));
-        hook(0x003e_ea48, fake_hash_string, prev_cell(fake_hash_string));
-        hook(
-            0x003e_e900,
-            fake_hash_grow_pool,
-            prev_cell(fake_hash_grow_pool),
-        );
-        hook(0x003e_f210, fake_merge_sort, prev_cell(fake_merge_sort));
-        hook(0x003e_e3e0, fake_filter, prev_cell(fake_filter));
-        hook(0x003e_eab8, fake_compare, prev_cell(fake_compare));
+        hook(0x0025_91e8, fake_mem_alloc);
+        hook(0x0025_9210, fake_mem_free);
+        hook(0x0041_6210, fake_memset);
+        hook(0x0041_605c, fake_memcpy);
+        hook(0x003e_e028, fake_list_grow);
+        hook(0x003e_ea48, fake_hash_string);
+        hook(0x003e_e900, fake_hash_grow_pool);
+        hook(0x003e_f210, fake_merge_sort);
+        hook(0x003e_e3e0, fake_filter);
+        hook(0x003e_eab8, fake_compare);
         c.bus.write32(GATE, MAGIC);
     }
 

@@ -43,36 +43,14 @@ type V4 = [VuF32; 4];
 
 /// `bool Rider_FindRail(Rider*, RailRecord* out)`.
 const FIND_RAIL: u32 = 0x0010_8a48;
-/// `int Rider_GetSubState(Rider*)`.
-const GET_SUB_STATE: u32 = 0x0011_fee8;
-/// `void Rider_SetSubState(Rider*, int)`.
-const SET_SUB_STATE: u32 = 0x0011_fec8;
-/// `int Rider_GetMainState(Rider*)`.
-const GET_MAIN_STATE: u32 = 0x0011_fe98;
-/// `void Rider_SetMainState(Rider*, int)`.
-const SET_MAIN_STATE: u32 = 0x0011_fe78;
 /// `Rider_BankTrickBoost(Rider*, 0, stance, side, RailRecord*)`, the speed in `f12`.
 const BANK_TRICK_BOOST: u32 = 0x0010_e910;
 /// `float RiderMetrix_LandTrick(trick, differs, 0, stance, side)`, the boost in `f0`.
 const LAND_TRICK: u32 = 0x0011_9d40;
-/// `void Rider_AddBoost(Rider*, int)`, the amount in `f12`.
-const ADD_BOOST: u32 = 0x0010_e098;
-/// `void Rider_AlignStanceToRail(Rider*)`.
-const ALIGN_STANCE_TO_RAIL: u32 = 0x0011_5358;
-/// `void Rider_RotateAroundAxis(Rider*, Vec4* axis)`, the angle in `f12`.
-const ROTATE_AROUND_AXIS: u32 = 0x0011_dfe0;
 /// `float Math_Atan(float)` (`f12` in, `f0` out).
 const MATH_ATAN: u32 = 0x0031_c228;
 /// `void Math_SinCos(float angle, float* sin, float* cos)`, the angle in `f12`.
 const MATH_SIN_COS: u32 = 0x0031_be50;
-/// `AnimController_PlayAnim(anim, id, 0)`, the blend in `f12`.
-const ANIM_PLAY_ANIM: u32 = 0x0031_28e8;
-/// `AnimController_RotateRoots(anim)`, the angle in `f12`.
-const ANIM_ROTATE_ROOTS: u32 = 0x0031_1b48;
-/// `RiderRailslideSub_PlayEnterAnim(state + 0x2b0, from_trick)`.
-const PLAY_ENTER_ANIM: u32 = 0x0013_26c8;
-/// `RiderRailslideState_ComputeEntryAngle(state + 0xb0, &rail_dir)`.
-const COMPUTE_ENTRY_ANGLE: u32 = 0x0013_adc0;
 
 // --- Guest data and struct offsets. ------------------------------------------------------------
 
@@ -401,7 +379,7 @@ fn rail_stance(c: &mut Cpu, r: u32, buf: u32) -> R<u32> {
     let previous = read_rider(c, r, |x| x.railslide_mode as u32);
 
     // The stance, from the sub-state, the kind, the side and the angle.
-    let stance = if gcall(c, GET_SUB_STATE, [r])? == 1 {
+    let stance = if crate::rider_accessors::call_get_sub_state(c, r)? == 1 {
         if read_rider(c, r, |x| x.is_riding_fakie) == 0 {
             1
         } else {
@@ -413,7 +391,7 @@ fn rail_stance(c: &mut Cpu, r: u32, buf: u32) -> R<u32> {
         } else {
             1
         }
-    } else if gcall(c, GET_SUB_STATE, [r])? == 0xc {
+    } else if crate::rider_accessors::call_get_sub_state(c, r)? == 0xc {
         3
     } else {
         let q = bone_quat(c, skeleton, index);
@@ -441,7 +419,7 @@ fn rail_enter(c: &mut Cpu, r: u32, buf: u32, speed: FpuF32, previous: u32) -> R<
     // The ground material from the rail contact; land a trick, or the bank boost.
     let material = rd32(c, buf + RR_MATERIAL);
     with_rider(c, r, |x| x.surface_type = material as i32);
-    if gcall(c, GET_MAIN_STATE, [r])? == STATE_TRICKING {
+    if crate::rider_accessors::call_get_main_state(c, r)? == STATE_TRICKING {
         let (stance, side) = read_rider(c, r, |x| (x.railslide_mode as u32, x.press_mode as u32));
         c.f[12] = speed.0;
         c.g[T0][0] = sx(buf);
@@ -462,46 +440,45 @@ fn rail_enter(c: &mut Cpu, r: u32, buf: u32, speed: FpuF32, previous: u32) -> R<
             LAND_TRICK,
             [trick, (kind ^ dir_flag != 0) as u32, 0, stance],
         )?;
-        c.f[12] = c.f[0];
-        gcall(c, ADD_BOOST, [r, 1])?;
+        crate::computer_3::call_rider_add_boost(c, r, 1, c.f[0])?;
     }
     // audio->rail_material = material; Rider_SetMainState(r, 4)
     let gp = c.g[GP][0] as u32;
     let audio = rd32(c, gp.wrapping_add(GP_AUDIO));
     let material = rd32(c, buf + RR_MATERIAL);
     with_audio(c, audio, |a| a.rail_type = material as i32);
-    gcall(c, SET_MAIN_STATE, [r, STATE_GRINDING])?;
+    crate::rider_main_state::call_rider_set_main_state(c, r, STATE_GRINDING)?;
 
     // From a sub-state a fresh slide starts in (0, 4, 5, 0xb) the stance is aligned and the entry
     // animation played; from any other the board is only turned for the stance change.
-    let enter = if gcall(c, GET_SUB_STATE, [r])? == 0 {
+    let enter = if crate::rider_accessors::call_get_sub_state(c, r)? == 0 {
         true
-    } else if gcall(c, GET_SUB_STATE, [r])? == 4 {
+    } else if crate::rider_accessors::call_get_sub_state(c, r)? == 4 {
         true
-    } else if gcall(c, GET_SUB_STATE, [r])? == 5 {
+    } else if crate::rider_accessors::call_get_sub_state(c, r)? == 5 {
         true
     } else {
-        gcall(c, GET_SUB_STATE, [r])? == 0xb
+        crate::rider_accessors::call_get_sub_state(c, r)? == 0xb
     };
     if enter {
-        let from_trick = if gcall(c, GET_SUB_STATE, [r])? == 5 {
+        let from_trick = if crate::rider_accessors::call_get_sub_state(c, r)? == 5 {
             1
-        } else if gcall(c, GET_SUB_STATE, [r])? == 4 {
+        } else if crate::rider_accessors::call_get_sub_state(c, r)? == 4 {
             1
         } else {
             0
         };
-        gcall(c, SET_SUB_STATE, [r, SUB_ENTER])?;
-        gcall(c, ALIGN_STANCE_TO_RAIL, [r])?;
+        crate::rider_main_state::call_rider_set_sub_state(c, r, SUB_ENTER)?;
+        crate::rider_29::call_rider_align_stance_to_rail(c, r)?;
         let side = read_rider(c, r, |x| x.press_mode as u32);
         if side == 0 {
             let state = read_rider(c, r, |x| x.rider_handler);
-            gcall(
+            crate::ai_14::call_rider_railslide_sub_play_enter_anim(
                 c,
-                PLAY_ENTER_ANIM,
-                [state.wrapping_add(STATE_ENTER_ANIM), from_trick],
+                state.wrapping_add(STATE_ENTER_ANIM),
+                from_trick,
             )?;
-            gcall(c, SET_SUB_STATE, [r, SUB_CENTRED])?;
+            crate::rider_main_state::call_rider_set_sub_state(c, r, SUB_CENTRED)?;
         } else {
             let anim = read_rider(c, r, |x| x.rider_anim);
             let id = if side == 1 {
@@ -509,9 +486,14 @@ fn rail_enter(c: &mut Cpu, r: u32, buf: u32, speed: FpuF32, previous: u32) -> R<
             } else {
                 ANIM_SIDE_RIGHT
             };
-            c.f[12] = MINUS_ONE.0;
-            gcall(c, ANIM_PLAY_ANIM, [anim, id, 0])?;
-            gcall(c, SET_SUB_STATE, [r, SUB_SIDE])?;
+            ssx3_game_animation::anim_play::call_anim_controller_play_anim(
+                c,
+                anim,
+                id,
+                0,
+                MINUS_ONE.0,
+            )?;
+            crate::rider_main_state::call_rider_set_sub_state(c, r, SUB_SIDE)?;
         }
     } else {
         let stance = read_rider(c, r, |x| x.railslide_mode as u32);
@@ -520,10 +502,10 @@ fn rail_enter(c: &mut Cpu, r: u32, buf: u32, speed: FpuF32, previous: u32) -> R<
 
     // RiderRailslideState_ComputeEntryAngle(r->state + 0xb0, &rail_dir)
     let state = read_rider(c, r, |x| x.rider_handler);
-    gcall(
+    crate::handplantcontrol_8::call_rider_railslide_state_compute_entry_angle(
         c,
-        COMPUTE_ENTRY_ANGLE,
-        [state.wrapping_add(STATE_ENTRY), buf + RR_DIR],
+        state.wrapping_add(STATE_ENTRY),
+        buf + RR_DIR,
     )?;
     Ok(())
 }
@@ -541,7 +523,7 @@ fn turn_board(c: &mut Cpu, r: u32, previous: u32, stance: u32) -> R<()> {
         let angle = lit(c, LIT_TURN_FROM_4);
         turn(c, r, angle)?;
     }
-    gcall(c, ALIGN_STANCE_TO_RAIL, [r])?;
+    crate::rider_29::call_rider_align_stance_to_rail(c, r)?;
     Ok(())
 }
 
@@ -553,11 +535,10 @@ fn turn(c: &mut Cpu, r: u32, angle: FpuF32) -> R<()> {
     c.f[12] = angle.0;
     lend(c, 0x10, |c, at| {
         wrq(c, at, axis);
-        gcall(c, ROTATE_AROUND_AXIS, [r, at])
+        crate::rider_orientation::call_rider_rotate_around_axis(c, r, at, c.f[12])
     })?;
     let anim = read_rider(c, r, |x| x.rider_anim);
-    c.f[12] = angle.0;
-    gcall(c, ANIM_ROTATE_ROOTS, [anim])?;
+    ssx3_game_animation::root_rotation::call_rotate_roots(c, anim, angle.0)?;
     // The old body negates a zero here: the sine and cosine are asked for -0.0.
     c.f[12] = (-FpuF32::ZERO).0;
     let anim = read_rider(c, r, |x| x.rider_anim);
@@ -586,6 +567,38 @@ fn a_rider_try_start_railslide(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// Rider_TryStartRailslide called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_try_start_railslide(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00106848;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_try_start_railslide)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = rider_try_start_railslide(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[(
     0x0010_6848,
     a_rider_try_start_railslide,
@@ -616,7 +629,7 @@ mod tests {
     /// The index of the board bone; the skeleton's bone array is at `+0x2c`, 32 bytes a bone, the
     /// orientation quaternion at `+0x10`.
     const R_BONE_INDEX: u32 = 0x8a0;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image};
 
     /// The gate word of this module's fakes and its magic.
@@ -701,7 +714,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     let v: u32 = $body;
                     $c.g[V0][0] = sx(v);
@@ -712,7 +725,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate
             /// for this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

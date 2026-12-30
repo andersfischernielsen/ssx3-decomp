@@ -17,8 +17,11 @@
 //! words of `a1`), the `v0` the void run leaves, and the lowered `sp` of a callee that unwound.
 //! A callee that unwound leaves the running object set.
 
+/// `Handle World_GetObjectScriptFunc(ScriptCache* cache, WorldObj* object, int class)`.
+#[cfg(test)]
+const GET_OBJECT_SCRIPT_FUNC: u32 = 0x003a_6b78;
 use crate::abi::arg;
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
 use crate::object_script::run_obj_script;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -26,9 +29,6 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::wscript_state::read_wscript_man;
 
 type R<T> = Result<T, Unwound>;
-
-/// `Handle World_GetObjectScriptFunc(ScriptCache* cache, WorldObj* object, int class)`.
-const GET_OBJECT_SCRIPT_FUNC: u32 = 0x003a_6b78;
 
 const SCRIPT_CLASS: u32 = 3;
 const NO_SCRIPT: u64 = u64::MAX;
@@ -38,7 +38,7 @@ const NO_SCRIPT: u64 = u64::MAX;
 /// all-ones register.
 pub fn wscript_man_has_obj_script3(c: &mut Cpu, man: u32, object: u32) -> R<bool> {
     let world = read_wscript_man(c, man, |m| m.world);
-    gcall(c, GET_OBJECT_SCRIPT_FUNC, [world, object, SCRIPT_CLASS])?;
+    crate::object_script::call_world_get_object_script_func(c, world, object, SCRIPT_CLASS)?;
     Ok(c.g[V0][0] != NO_SCRIPT)
 }
 
@@ -65,6 +65,42 @@ fn a_run_obj_script3(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, register adapter, name).
+/// WScriptMan_HasObjScript3 called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_has_obj_script3(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0030a2e8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_has_obj_script3)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        if let Ok(found) = wscript_man_has_obj_script3(c, x0, x1) {
+            c.g[V0][0] = found as u64;
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0030_a2e8, a_has_obj_script3, "WScriptMan_HasObjScript3"),
     (0x0030_a548, a_run_obj_script3, "WScriptMan_RunObjScript3"),
@@ -73,7 +109,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill, maybe_stale};
     use ssx3_game_base::wscript_state::WScriptMan;
 
@@ -155,7 +191,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     answer(c, $addr);
                 }
@@ -164,7 +200,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and gate them on for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $name, prev_cell($name)); )*
+                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $name); )*
                 c.bus.write32(GATE, MAGIC);
             }
         };

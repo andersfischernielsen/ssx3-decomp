@@ -122,13 +122,6 @@ const NEG_ONE: u32 = 0xbf80_0000;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-/// `AIFwdDiffCache_Touch(this, node)`, `HashRemove(this, node)`, `HashInsert(this, node)`,
-/// `BuildEntry(this, src, entry)`, `ResetEntries(this, entry)`.
-const FDC_TOUCH: u32 = 0x0032_7ac0;
-const FDC_HASH_REMOVE: u32 = 0x0032_7b30;
-const FDC_HASH_INSERT: u32 = 0x0032_7bb0;
-const FDC_BUILD_ENTRY: u32 = 0x0032_7c00;
-const FDC_RESET_ENTRIES: u32 = 0x0032_7c68;
 /// `SpatialHash_Remove(node, list, item, old; t0 = key)`,
 /// `SpatialHash_InsertAtKey(node, list, item, target; t0 = at)`,
 /// `SpatialHash_Move(node, list, item, old, new; t0..t1 = new, my)`.
@@ -137,14 +130,6 @@ const SHM_REMOVE: u32 = 0x0032_84b8;
 const SHM_INSERT_AT_KEY: u32 = 0x0032_8660;
 #[cfg(test)]
 const SHM_MOVE: u32 = 0x0032_8808;
-/// `EA_MemAllocNamed(size, name, flags, 0)`, `__builtin_delete(ptr)`, `memset(p, 0, n)`.
-const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
-const BUILTIN_DELETE: u32 = 0x0031_7e50;
-const MEMSET: u32 = 0x003e_6448;
-/// `Vu0_LoadRegsAndCall(regs, coeffs)`, `Vu0_ReadVI1(regs)` (`Vu0_CopyOutputMem(regs, out)` is
-/// read by value: `vu0_copy_output_value`).
-const VU0_LOAD_REGS_AND_CALL: u32 = 0x0039_1418;
-const VU0_READ_VI1: u32 = 0x0039_14f8;
 #[cfg(test)]
 const VU0_COPY_OUTPUT_MEM: u32 = 0x0039_1480;
 
@@ -287,15 +272,17 @@ fn unlink_item(c: &mut Cpu, node: u32, list: u32, item: u32) {
 /// A fresh spatial-hash node: allocated by name and adopted as a typed cell, the list heads and
 /// the child words cleared (the child words by `memset`, in a lent window of the cell).
 fn new_node(c: &mut Cpu) -> R<u32> {
-    let n = gcall(
+    let n = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
         c,
-        EA_MEM_ALLOC_NAMED,
-        [NODE_SIZE, NODE_ALLOC_NAME, NODE_ALLOC_FLAGS, 0],
+        NODE_SIZE,
+        NODE_ALLOC_NAME,
+        NODE_ALLOC_FLAGS,
+        0,
     )?;
     c.object::<NashCell>(n);
     with_cell(c, n, |cell| cell.lists = [0; 3]);
     c.lend_span(n, NODE_CHILDREN_BYTES, |c| {
-        gcall(c, MEMSET, [n, 0, NODE_CHILDREN_BYTES])
+        ssx3_game_libc::mem::call_ea_mem_set(c, n, 0, NODE_CHILDREN_BYTES)
     })?;
     Ok(n)
 }
@@ -352,19 +339,19 @@ pub fn ai_fwd_diff_cache_get(c: &mut Cpu, this: u32, src: u32, out: u32) -> R<()
             break;
         }
         if node_key == key {
-            gcall(c, FDC_TOUCH, [this, node])?;
+            crate::aifwddiff::call_ai_fwd_diff_cache_touch(c, this, node)?;
             wr32(c, out, node);
             return Ok(());
         }
         node = link;
     }
     let victim = read_fwd_diff_cache(c, this, |x| x.age_queue);
-    gcall(c, FDC_HASH_REMOVE, [this, victim])?;
+    crate::aifwddiff::call_ai_fwd_diff_cache_hash_remove(c, this, victim)?;
     with_fwd_diff(c, victim, |x| x.key = key);
-    gcall(c, FDC_HASH_INSERT, [this, victim])?;
+    crate::aifwddiff::call_ai_fwd_diff_cache_hash_insert(c, this, victim)?;
     let next = read_fwd_diff(c, victim, |x| x.next);
     with_fwd_diff_cache(c, this, |x| x.age_queue = next);
-    gcall(c, FDC_BUILD_ENTRY, [this, src, victim])?;
+    call_ai_fwd_diff_cache_build_entry(c, this, src, victim)?;
     wr32(c, out, victim);
     Ok(())
 }
@@ -511,7 +498,7 @@ pub(crate) fn spatial_hash_move_key(
         })?;
         let child = cell_word(c, node, old_slot);
         if node_is_empty(c, child) {
-            gcall(c, BUILTIN_DELETE, [child])?;
+            ssx3_game_mem::delete::call_builtin_delete_a(c, child)?;
             set_cell_word(c, node, old_slot, 0);
         }
         let new_slot = child_offset(new_o);
@@ -590,15 +577,11 @@ pub(crate) fn spatial_hash_insert_at_key_key(
 /// `void AIFwdDiffCache_BuildEntry(this, src, entry)` (0x327c00): load the source's matrix
 /// coefficients into the VU0 register block, reset the entry's rows, run the microprogram and
 /// copy its output into the entry.
-pub fn ai_fwd_diff_cache_build_entry(c: &mut Cpu, this: u32, src: u32, entry: u32) -> R<()> {
-    let regs = gp(c).wrapping_add(FD_VU_REGS);
-    gcall(
-        c,
-        VU0_LOAD_REGS_AND_CALL,
-        [regs, src.wrapping_add(FD_SRC_COEFFS)],
-    )?;
-    gcall(c, FDC_RESET_ENTRIES, [this, entry])?;
-    gcall(c, VU0_READ_VI1, [regs])?;
+pub fn ai_fwd_diff_cache_build_entry(c: &mut Cpu, _this: u32, src: u32, entry: u32) -> R<()> {
+    let _regs = gp(c).wrapping_add(FD_VU_REGS);
+    ssx3_game_util::vu_cache::call_vu0_load_regs_and_call(c, src.wrapping_add(FD_SRC_COEFFS))?;
+    call_ai_fwd_diff_cache_reset_entries(c, entry)?;
+    ssx3_game_util::vu_cache::call_vu0_read_vi1(c)?;
     // The microprogram's output (`Vu0_CopyOutputMem`) goes into the entry's vertex grid by value.
     let grid = vu0_copy_output_value(c);
     with_fwd_diff(c, entry, |e| {
@@ -685,6 +668,72 @@ fn a_ai_fwd_diff_cache_reset_entries(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// AIFwdDiffCache_BuildEntry called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ai_fwd_diff_cache_build_entry(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00327c00;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ai_fwd_diff_cache_build_entry)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = ai_fwd_diff_cache_build_entry(c, x0, x1, x2);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// AIFwdDiffCache_ResetEntries called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ai_fwd_diff_cache_reset_entries(
+    c: &mut Cpu,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00327c68;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ai_fwd_diff_cache_reset_entries)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        ai_fwd_diff_cache_reset_entries(c, x1);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0032_79d0, a_ai_fwd_diff_cache_get, "AIFwdDiffCache_Get"),
     (
@@ -715,7 +764,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec, put_words};
 
     const SEEDS: u32 = 300;
@@ -779,7 +828,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     let f: fn(&mut Cpu) -> u32 = $ans;
                     let v = f(c);
@@ -790,7 +839,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

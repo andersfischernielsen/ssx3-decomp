@@ -34,8 +34,6 @@ type R<T> = Result<T, Unwound>;
 // --- Guest functions still called by address. --------------------------------------------------
 
 const RIDER_CTOR: u32 = 0x0011_b698;
-const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
-const EMITTER_CTOR: u32 = 0x0037_14b8;
 const CONFIGURE_FOR_RIDER: u32 = 0x002e_26b8;
 const SETUP_EMITTERS: u32 = 0x002d_f448;
 const SPRAY_FX_RESET: u32 = 0x002d_f3b0;
@@ -740,24 +738,28 @@ pub fn dynamic_spray_fx_ctor(c: &mut Cpu, this_full: u64, in_charge_full: u64) -
         c.bus.write32(this.wrapping_add(FX_IC), 1);
         with_dynamic_spray_fx(c, this, |d| d.mb_reinit_emitters = 1);
 
-        let emitter_pool = gcall(
+        let emitter_pool = ssx3_game_mem::allocate::call_operator_new_named_a(
             c,
-            OPERATOR_NEW_NAMED,
-            [EMITTER_POOL_SIZE, EMITTER_NAME, 0, 0],
+            EMITTER_POOL_SIZE,
+            EMITTER_NAME,
+            0,
+            0,
         )?;
         c.bus.write32(emitter_pool, EMITTER_COUNT);
         let emitter_array = emitter_pool.wrapping_add(EMITTER_ARRAY_OFFSET);
         let mut elem = emitter_array;
         for _ in 0..EMITTER_COUNT {
-            let _ = gcall(c, EMITTER_CTOR, [elem])?;
+            let _ = ssx3_game_render::particle::call_emitter_ctor(c, elem)?;
             elem = elem.wrapping_add(EMITTER_STRIDE);
         }
         with_dynamic_spray_fx(c, this, |d| d.emitters = emitter_array);
 
-        let spray = gcall(
+        let spray = ssx3_game_mem::allocate::call_operator_new_named_a(
             c,
-            OPERATOR_NEW_NAMED,
-            [SPRAY_DATA_SIZE, SPRAY_DATA_NAME, 0, 0],
+            SPRAY_DATA_SIZE,
+            SPRAY_DATA_NAME,
+            0,
+            0,
         )?;
         with_dynamic_spray_fx(c, this, |d| d.spray_data = spray);
         let mut block = spray;
@@ -768,7 +770,8 @@ pub fn dynamic_spray_fx_ctor(c: &mut Cpu, this_full: u64, in_charge_full: u64) -
 
         c.f[12] = F12_LEFTOVER;
         c.f[13] = F13_LEFTOVER;
-        let bone = gcall(c, OPERATOR_NEW_NAMED, [BONE_SIZE, BONE_NAME, 0, 0])?;
+        let bone =
+            ssx3_game_mem::allocate::call_operator_new_named_a(c, BONE_SIZE, BONE_NAME, 0, 0)?;
         with_dynamic_spray_fx(c, this, |d| d.bone_indicies = bone);
 
         for target in [CONFIGURE_FOR_RIDER, SETUP_EMITTERS, SPRAY_FX_RESET] {
@@ -806,7 +809,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -872,7 +875,7 @@ mod tests {
         ($name:ident, $addr:expr, $slot:path, $gen:path;) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $addr, ra);
@@ -920,24 +923,12 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0011_b698, fake_rider_ctor, prev_cell(fake_rider_ctor));
-            hook(
-                0x0031_7e30,
-                fake_operator_new_named,
-                prev_cell(fake_operator_new_named),
-            );
-            hook(0x0037_14b8, fake_emitter_ctor, prev_cell(fake_emitter_ctor));
-            hook(
-                0x002e_26b8,
-                fake_configure_for_rider,
-                prev_cell(fake_configure_for_rider),
-            );
-            hook(
-                0x002d_f448,
-                fake_setup_emitters,
-                prev_cell(fake_setup_emitters),
-            );
-            hook(0x002d_f3b0, fake_spray_reset, prev_cell(fake_spray_reset));
+            hook(0x0011_b698, fake_rider_ctor);
+            hook(0x0031_7e30, fake_operator_new_named);
+            hook(0x0037_14b8, fake_emitter_ctor);
+            hook(0x002e_26b8, fake_configure_for_rider);
+            hook(0x002d_f448, fake_setup_emitters);
+            hook(0x002d_f3b0, fake_spray_reset);
         });
         c.bus.write32(GATE, MAGIC);
     }

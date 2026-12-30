@@ -30,30 +30,8 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
-const OPERATOR_DELETE: u32 = 0x0031_7e50;
-const BXSTRING_DTOR: u32 = 0x0031_8260;
-const BXSTRING_CTOR: u32 = 0x0031_82d8;
 const STRCASECMP: u32 = 0x0041_aa88;
-const LOBBY_API_PRINT_MESSAGE: u32 = 0x003e_8fd0;
-const LOBBY_API_CANCEL_CALLBACKS: u32 = 0x003e_8d70;
-const LOBBY_MAN_CTOR: u32 = 0x0025_94d0;
-const LOBBY_MAN_SEND_PRIVATE_MESSAGE: u32 = 0x0025_fb80;
-const LOBBY_MAN_SELECT_PERSONA: u32 = 0x0025_cd50;
-const BUDDY_MAN_GET_ROSTER_ENTRY: u32 = 0x0026_25c8;
-const BUDDY_MAN_GET_BUDDY_AT: u32 = 0x0026_2620;
-const BUDDY_MAN_GET_BLOCKED_AT: u32 = 0x0026_2658;
-const SHARED_LOGIN_MAN_CTOR: u32 = 0x0026_58e0;
-const SHARED_LOGIN_MAN_INIT: u32 = 0x0026_5950;
-const USB_KEYBOARD_CTOR: u32 = 0x0026_67e8;
-const USB_KEYBOARD_DTOR: u32 = 0x0026_6850;
-const VOIP_MAN_ACTIVATE: u32 = 0x0026_6e30;
-const VOIP_MAN_DEACTIVATE: u32 = 0x0026_6e88;
-const VOIP_RPC_GET_STATUS_BIT0: u32 = 0x003f_6b80;
-const VOIP_RPC_GET_STATUS_WORD: u32 = 0x003f_6c40;
-const COMM_CHANNEL_CLOSE: u32 = 0x0025_5840;
 const PS2_MEMCARD_START_SEEK_FILE: u32 = 0x002c_6a60;
-const CONN_MAN_DISCONNECT: u32 = 0x0026_36f0;
 
 // --- Guest data, tables and offsets. -----------------------------------------------------------
 
@@ -157,11 +135,7 @@ fn gp(c: &Cpu, off: i32) -> u32 {
 /// `NetEventE2* NetEventE2_Clone(NetEventE2* self)` (0x2681b0): allocate 0xc bytes, set the type
 /// and vtable, construct the string at +8 from `self+8`, and return the clone.
 pub fn net_event_e2_clone(c: &mut Cpu, this: u32) -> R<u64> {
-    gcall(
-        c,
-        EA_MEM_ALLOC_NAMED,
-        [0xc, ALLOC_TAG_EVENT, ALLOC_FLAGS, 0],
-    )?;
+    ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, 0xc, ALLOC_TAG_EVENT, ALLOC_FLAGS, 0)?;
     let clone_full = c.g[V0][0];
     let clone = clone_full as u32;
     let s = rd32(c, this.wrapping_add(0x8));
@@ -171,7 +145,7 @@ pub fn net_event_e2_clone(c: &mut Cpu, this: u32) -> R<u64> {
         VT_NET_EVENT_E2_CLONE,
     );
     wr32(c, clone.wrapping_add(NET_EVENT_TYPE), NET_EVENT_TYPE_E2);
-    gcall(c, BXSTRING_CTOR, [clone.wrapping_add(0x8), s])?;
+    ssx3_game_bx::bxstring::call_bx_string_ctor_cstr(c, clone.wrapping_add(0x8), s)?;
     Ok(clone_full)
 }
 
@@ -180,7 +154,7 @@ pub fn net_event_e2_clone(c: &mut Cpu, this: u32) -> R<u64> {
 pub fn net_event102_tooy_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     wr32(c, this.wrapping_add(NET_EVENT_VTABLE), VT_NET_EVENT_BASE);
     if flags & 1 != 0 {
-        gcall(c, OPERATOR_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -188,11 +162,7 @@ pub fn net_event102_tooy_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
 /// `NetEvent102Tooy* NetEvent102Tooy_Clone(NetEvent102Tooy* self)` (0x268240): allocate 0x10
 /// bytes, fill type/vtable/tag and copy `self+0xc`.
 pub fn net_event102_tooy_clone(c: &mut Cpu, this: u32) -> R<u64> {
-    gcall(
-        c,
-        EA_MEM_ALLOC_NAMED,
-        [0x10, ALLOC_TAG_EVENT, ALLOC_FLAGS, 0],
-    )?;
+    ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, 0x10, ALLOC_TAG_EVENT, ALLOC_FLAGS, 0)?;
     let clone_full = c.g[V0][0];
     let clone = clone_full as u32;
     let f0c = rd32(c, this.wrapping_add(0xc));
@@ -206,11 +176,11 @@ pub fn net_event102_tooy_clone(c: &mut Cpu, this: u32) -> R<u64> {
 /// `void NetEvent102Lock_dtor(NetEvent102Lock* self, int flags)` (0x2682a8): destroy the two
 /// strings at +0x10 and +0xc, republish the vtable and delete on bit 0.
 pub fn net_event102_lock_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
-    gcall(c, BXSTRING_DTOR, [this.wrapping_add(0x10), 2])?;
-    gcall(c, BXSTRING_DTOR, [this.wrapping_add(0xc), 2])?;
+    ssx3_game_bx::bxstring::call_bx_string_dtor(c, this.wrapping_add(0x10), 2)?;
+    ssx3_game_bx::bxstring::call_bx_string_dtor(c, this.wrapping_add(0xc), 2)?;
     wr32(c, this.wrapping_add(NET_EVENT_VTABLE), VT_NET_EVENT_BASE);
     if flags & 1 != 0 {
-        gcall(c, OPERATOR_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -218,11 +188,7 @@ pub fn net_event102_lock_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
 /// `NetEvent102Lock* NetEvent102Lock_Clone(NetEvent102Lock* self)` (0x268308): allocate 0x14
 /// bytes, fill type/vtable/tag, construct the strings at +0xc and +0x10 from `self+0xc/+0x10`.
 pub fn net_event102_lock_clone(c: &mut Cpu, this: u32) -> R<u64> {
-    gcall(
-        c,
-        EA_MEM_ALLOC_NAMED,
-        [0x14, ALLOC_TAG_EVENT, ALLOC_FLAGS, 0],
-    )?;
+    ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, 0x14, ALLOC_TAG_EVENT, ALLOC_FLAGS, 0)?;
     let clone_full = c.g[V0][0];
     let clone = clone_full as u32;
     let f10 = rd32(c, this.wrapping_add(0x10));
@@ -230,18 +196,18 @@ pub fn net_event102_lock_clone(c: &mut Cpu, this: u32) -> R<u64> {
     wr32(c, clone.wrapping_add(0x8), NET_EVENT_TAG_LOCK);
     wr32(c, clone.wrapping_add(0x4), VT_NET_EVENT_102_LOCK);
     wr32(c, clone, NET_EVENT_TYPE_TOOY);
-    gcall(c, BXSTRING_CTOR, [clone.wrapping_add(0xc), f0c])?;
-    gcall(c, BXSTRING_CTOR, [clone.wrapping_add(0x10), f10])?;
+    ssx3_game_bx::bxstring::call_bx_string_ctor_cstr(c, clone.wrapping_add(0xc), f0c)?;
+    ssx3_game_bx::bxstring::call_bx_string_ctor_cstr(c, clone.wrapping_add(0x10), f10)?;
     Ok(clone_full)
 }
 
 /// `void NetEvent102Down_dtor(NetEvent102Down* self, int flags)` (0x268398): destroy the string
 /// at +0xc, republish the vtable and delete on bit 0.
 pub fn net_event102_down_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
-    gcall(c, BXSTRING_DTOR, [this.wrapping_add(0xc), 2])?;
+    ssx3_game_bx::bxstring::call_bx_string_dtor(c, this.wrapping_add(0xc), 2)?;
     wr32(c, this.wrapping_add(NET_EVENT_VTABLE), VT_NET_EVENT_BASE);
     if flags & 1 != 0 {
-        gcall(c, OPERATOR_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -249,29 +215,25 @@ pub fn net_event102_down_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
 /// `NetEvent102Down* NetEvent102Down_Clone(NetEvent102Down* self)` (0x2683f0): allocate 0x10
 /// bytes, fill type/vtable/tag and construct the string at +0xc from `self+0xc`.
 pub fn net_event102_down_clone(c: &mut Cpu, this: u32) -> R<u64> {
-    gcall(
-        c,
-        EA_MEM_ALLOC_NAMED,
-        [0x10, ALLOC_TAG_EVENT, ALLOC_FLAGS, 0],
-    )?;
+    ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, 0x10, ALLOC_TAG_EVENT, ALLOC_FLAGS, 0)?;
     let clone_full = c.g[V0][0];
     let clone = clone_full as u32;
     let f0c = rd32(c, this.wrapping_add(0xc));
     wr32(c, clone.wrapping_add(0x4), VT_NET_EVENT_102_DOWN);
     wr32(c, clone.wrapping_add(0x8), NET_EVENT_TAG_DOWN);
     wr32(c, clone, NET_EVENT_TYPE_TOOY);
-    gcall(c, BXSTRING_CTOR, [clone.wrapping_add(0xc), f0c])?;
+    ssx3_game_bx::bxstring::call_bx_string_ctor_cstr(c, clone.wrapping_add(0xc), f0c)?;
     Ok(clone_full)
 }
 
 /// `void NetEventE3_dtor(NetEventE3* self, int flags)` (0x268460): destroy the strings at +0xc
 /// and +8, republish the vtable and delete on bit 0.
 pub fn net_event_e3_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
-    gcall(c, BXSTRING_DTOR, [this.wrapping_add(0xc), 2])?;
-    gcall(c, BXSTRING_DTOR, [this.wrapping_add(0x8), 2])?;
+    ssx3_game_bx::bxstring::call_bx_string_dtor(c, this.wrapping_add(0xc), 2)?;
+    ssx3_game_bx::bxstring::call_bx_string_dtor(c, this.wrapping_add(0x8), 2)?;
     wr32(c, this.wrapping_add(NET_EVENT_VTABLE), VT_NET_EVENT_BASE);
     if flags & 1 != 0 {
-        gcall(c, OPERATOR_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -280,11 +242,7 @@ pub fn net_event_e3_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
 /// type/vtable, construct the strings at +8 and +0xc from `self+8/+0xc`, copy +0x10/+0x14 and
 /// copy the two unaligned qwords at +0x18/+0x20 and the word at +0x28.
 pub fn net_event_e3_clone(c: &mut Cpu, this: u32) -> R<u64> {
-    gcall(
-        c,
-        EA_MEM_ALLOC_NAMED,
-        [0x2c, ALLOC_TAG_EVENT, ALLOC_FLAGS, 0],
-    )?;
+    ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, 0x2c, ALLOC_TAG_EVENT, ALLOC_FLAGS, 0)?;
     let clone_full = c.g[V0][0];
     let clone = clone_full as u32;
     let f8 = rd32(c, this.wrapping_add(0x8));
@@ -293,8 +251,8 @@ pub fn net_event_e3_clone(c: &mut Cpu, this: u32) -> R<u64> {
     let f0c = rd32(c, this.wrapping_add(0xc));
     let f10 = rd32(c, this.wrapping_add(0x10));
     let f14 = rd32(c, this.wrapping_add(0x14));
-    gcall(c, BXSTRING_CTOR, [clone.wrapping_add(0x8), f8])?;
-    gcall(c, BXSTRING_CTOR, [clone.wrapping_add(0xc), f0c])?;
+    ssx3_game_bx::bxstring::call_bx_string_ctor_cstr(c, clone.wrapping_add(0x8), f8)?;
+    ssx3_game_bx::bxstring::call_bx_string_ctor_cstr(c, clone.wrapping_add(0xc), f0c)?;
     wr32(c, clone.wrapping_add(0x10), f10);
     wr32(c, clone.wrapping_add(0x14), f14);
     let q0 = Addr(this.wrapping_add(0x18)).read_u64_unaligned(c);
@@ -309,10 +267,10 @@ pub fn net_event_e3_clone(c: &mut Cpu, this: u32) -> R<u64> {
 /// `void NetEventE5_dtor(NetEventE5* self, int flags)` (0x268588): destroy the string at +8,
 /// republish the vtable and delete on bit 0.
 pub fn net_event_e5_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
-    gcall(c, BXSTRING_DTOR, [this.wrapping_add(0x8), 2])?;
+    ssx3_game_bx::bxstring::call_bx_string_dtor(c, this.wrapping_add(0x8), 2)?;
     wr32(c, this.wrapping_add(NET_EVENT_VTABLE), VT_NET_EVENT_BASE);
     if flags & 1 != 0 {
-        gcall(c, OPERATOR_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -320,18 +278,14 @@ pub fn net_event_e5_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
 /// `NetEventE5* NetEventE5_Clone(NetEventE5* self)` (0x2685e0): allocate 0x10 bytes, fill
 /// type/vtable, construct the string at +8 from `self+8`, copy `self+0xc`.
 pub fn net_event_e5_clone(c: &mut Cpu, this: u32) -> R<u64> {
-    gcall(
-        c,
-        EA_MEM_ALLOC_NAMED,
-        [0x10, ALLOC_TAG_EVENT, ALLOC_FLAGS, 0],
-    )?;
+    ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, 0x10, ALLOC_TAG_EVENT, ALLOC_FLAGS, 0)?;
     let clone_full = c.g[V0][0];
     let clone = clone_full as u32;
     let f0c = rd32(c, this.wrapping_add(0xc));
     let f8 = rd32(c, this.wrapping_add(0x8));
     wr32(c, clone.wrapping_add(0x4), VT_NET_EVENT_E5);
     wr32(c, clone, NET_EVENT_TYPE_E5);
-    gcall(c, BXSTRING_CTOR, [clone.wrapping_add(0x8), f8])?;
+    ssx3_game_bx::bxstring::call_bx_string_ctor_cstr(c, clone.wrapping_add(0x8), f8)?;
     wr32(c, clone.wrapping_add(0xc), f0c);
     Ok(clone_full)
 }
@@ -341,7 +295,7 @@ pub fn net_event_e5_clone(c: &mut Cpu, this: u32) -> R<u64> {
 pub fn net_event_fb_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     wr32(c, this.wrapping_add(NET_EVENT_VTABLE), VT_NET_EVENT_BASE);
     if flags & 1 != 0 {
-        gcall(c, OPERATOR_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -349,11 +303,7 @@ pub fn net_event_fb_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
 /// `NetEventFB* NetEventFB_Clone(NetEventFB* self)` (0x268688): allocate 0x10 bytes, fill
 /// type/vtable and copy the two words at `self+8/+0xc`.
 pub fn net_event_fb_clone(c: &mut Cpu, this: u32) -> R<u64> {
-    gcall(
-        c,
-        EA_MEM_ALLOC_NAMED,
-        [0x10, ALLOC_TAG_EVENT, ALLOC_FLAGS, 0],
-    )?;
+    ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, 0x10, ALLOC_TAG_EVENT, ALLOC_FLAGS, 0)?;
     let clone_full = c.g[V0][0];
     let clone = clone_full as u32;
     let f0c = rd32(c, this.wrapping_add(0xc));
@@ -370,7 +320,7 @@ pub fn net_event_fb_clone(c: &mut Cpu, this: u32) -> R<u64> {
 pub fn net_event_fc_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     wr32(c, this.wrapping_add(NET_EVENT_VTABLE), VT_NET_EVENT_BASE);
     if flags & 1 != 0 {
-        gcall(c, OPERATOR_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -378,11 +328,7 @@ pub fn net_event_fc_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
 /// `NetEventFC* NetEventFC_Clone(NetEventFC* self)` (0x268720): allocate 0x14 bytes, fill
 /// type/vtable and copy the three words at `self+8/+0xc/+0x10`.
 pub fn net_event_fc_clone(c: &mut Cpu, this: u32) -> R<u64> {
-    gcall(
-        c,
-        EA_MEM_ALLOC_NAMED,
-        [0x14, ALLOC_TAG_EVENT, ALLOC_FLAGS, 0],
-    )?;
+    ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, 0x14, ALLOC_TAG_EVENT, ALLOC_FLAGS, 0)?;
     let clone_full = c.g[V0][0];
     let clone = clone_full as u32;
     let f10 = rd32(c, this.wrapping_add(0x10));
@@ -401,7 +347,7 @@ pub fn net_event_fc_clone(c: &mut Cpu, this: u32) -> R<u64> {
 pub fn net_event10d_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     wr32(c, this.wrapping_add(NET_EVENT_VTABLE), VT_NET_EVENT_BASE);
     if flags & 1 != 0 {
-        gcall(c, OPERATOR_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -430,19 +376,21 @@ pub fn lobby_man_compare_room_names(c: &mut Cpu, a2: u32, a3: u32) -> R<u64> {
 /// incoming lobby message through the lobby API at `self+0x54`; returns the callee's `v0`.
 pub fn lobby_man_on_recv_debug(c: &mut Cpu, this: u32, msg: u32) -> R<u64> {
     let api = rd32(c, this.wrapping_add(LOBBY_MAN_API));
-    gcall(c, LOBBY_API_PRINT_MESSAGE, [api, msg])?;
+    crate::lobbyapi_4::call_lobby_api_debug_packet(c, api, msg)?;
     Ok(c.g[V0][0])
 }
 
 /// `LobbyMan* LobbyMan_Create(void)` (0x25b650): allocate 0x300 bytes tagged "LobbyMan",
 /// construct it, store the result in the lobby singleton global, and return the ctor's `v0`.
 pub fn lobby_man_create(c: &mut Cpu) -> R<u64> {
-    let object = gcall(
+    let object = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
         c,
-        EA_MEM_ALLOC_NAMED,
-        [0x300, ALLOC_TAG_LOBBY_MAN, ALLOC_FLAGS, 0],
+        0x300,
+        ALLOC_TAG_LOBBY_MAN,
+        ALLOC_FLAGS,
+        0,
     )?;
-    gcall(c, LOBBY_MAN_CTOR, [object])?;
+    crate::tagsunk_13::call_lobby_man_ctor(c, object)?;
     let result = c.g[V0][0];
     wr32(c, gp(c, LOBBY_MAN_GP), result as u32);
     Ok(result)
@@ -458,7 +406,7 @@ pub fn lobby_man_cancel_login(c: &mut Cpu, this: u32) -> R<u64> {
     }
     let request = rd32(c, this.wrapping_add(LOBBY_MAN_REQUEST_ID));
     let api = rd32(c, this.wrapping_add(LOBBY_MAN_API));
-    gcall(c, LOBBY_API_CANCEL_CALLBACKS, [api, request])?;
+    crate::lobbyapi_4::call_lobby_api_cancel_request(c, api, request)?;
     Ok(c.g[V0][0])
 }
 
@@ -467,7 +415,7 @@ pub fn lobby_man_cancel_login(c: &mut Cpu, this: u32) -> R<u64> {
 pub fn lobby_man_select_persona_index(c: &mut Cpu, this: u32, index: u32) -> R<u64> {
     let at = this.wrapping_add(index.wrapping_shl(2));
     let persona = rd32(c, at.wrapping_add(LOBBY_MAN_PERSONAS));
-    gcall(c, LOBBY_MAN_SELECT_PERSONA, [this, persona])?;
+    crate::tagsunk_18::call_lobby_man_select_persona(c, this, persona)?;
     Ok(c.g[V0][0])
 }
 
@@ -479,7 +427,7 @@ pub fn lobby_man_on_mesg_reply(_c: &mut Cpu) -> R<()> {
 /// `int LobbyMan_SendDecline(LobbyMan* self, int to)` (0x25fc28): send the decline text
 /// `0x4a3270` through `LobbyMan_SendPrivateMessage`; returns the callee's whole `v0`.
 pub fn lobby_man_send_decline(c: &mut Cpu, this: u32, to: u32) -> R<u64> {
-    gcall(c, LOBBY_MAN_SEND_PRIVATE_MESSAGE, [this, to, STR_DECLINE])?;
+    crate::tagsunk_2::call_lobby_man_send_private_message(c, this, to, STR_DECLINE)?;
     Ok(c.g[V0][0])
 }
 
@@ -487,11 +435,7 @@ pub fn lobby_man_send_decline(c: &mut Cpu, this: u32, to: u32) -> R<u64> {
 /// `0x4807f8` to the opponent at `self+0x98`; returns the callee's whole `v0`.
 pub fn lobby_man_send_abort_chal(c: &mut Cpu, this: u32) -> R<u64> {
     let opponent = rd32(c, this.wrapping_add(LOBBY_MAN_OPPONENT));
-    gcall(
-        c,
-        LOBBY_MAN_SEND_PRIVATE_MESSAGE,
-        [this, opponent, STR_ABORT_CHAL],
-    )?;
+    crate::tagsunk_2::call_lobby_man_send_private_message(c, this, opponent, STR_ABORT_CHAL)?;
     Ok(c.g[V0][0])
 }
 
@@ -505,7 +449,7 @@ pub fn buddy_man_on_send_message_reply(_c: &mut Cpu) -> R<()> {
 /// `bool BuddyMan_IsBuddyAt(BuddyMan* self, int index)` (0x262390): whether the roster entry at
 /// `index` is non-null (full 64-bit `v0` test).
 pub fn buddy_man_is_buddy_at(c: &mut Cpu, this: u32, index: u32) -> R<u32> {
-    gcall(c, BUDDY_MAN_GET_BUDDY_AT, [this, index])?;
+    call_buddy_man_get_buddy_at(c, this, index)?;
     let entry = c.g[V0][0];
     Ok((0u64 < entry) as u32)
 }
@@ -513,7 +457,7 @@ pub fn buddy_man_is_buddy_at(c: &mut Cpu, this: u32, index: u32) -> R<u32> {
 /// `bool BuddyMan_IsBlockedAt(BuddyMan* self, int index)` (0x2623e0): whether the roster entry
 /// at `index` is non-null (full 64-bit `v0` test).
 pub fn buddy_man_is_blocked_at(c: &mut Cpu, this: u32, index: u32) -> R<u32> {
-    gcall(c, BUDDY_MAN_GET_BLOCKED_AT, [this, index])?;
+    call_buddy_man_get_blocked_at(c, this, index)?;
     let entry = c.g[V0][0];
     Ok((0u64 < entry) as u32)
 }
@@ -521,7 +465,7 @@ pub fn buddy_man_is_blocked_at(c: &mut Cpu, this: u32, index: u32) -> R<u32> {
 /// `void* BuddyMan_GetBuddyAt(BuddyMan* self, int index)` (0x262620): return the roster entry
 /// when its flags word at +0xa8 has bit 4 set, else 0.
 pub fn buddy_man_get_buddy_at(c: &mut Cpu, this: u32, index: u32) -> R<u64> {
-    gcall(c, BUDDY_MAN_GET_ROSTER_ENTRY, [this, index])?;
+    crate::tagsunk_3::call_buddy_man_get_roster_entry(c, this, index)?;
     let entry = c.g[V0][0];
     if entry == 0 {
         return Ok(0);
@@ -537,7 +481,7 @@ pub fn buddy_man_get_buddy_at(c: &mut Cpu, this: u32, index: u32) -> R<u64> {
 /// `void* BuddyMan_GetBlockedAt(BuddyMan* self, int index)` (0x262658): return the roster entry
 /// when its flags word at +0xa8 has bit 0x200 set, else 0.
 pub fn buddy_man_get_blocked_at(c: &mut Cpu, this: u32, index: u32) -> R<u64> {
-    gcall(c, BUDDY_MAN_GET_ROSTER_ENTRY, [this, index])?;
+    crate::tagsunk_3::call_buddy_man_get_roster_entry(c, this, index)?;
     let entry = c.g[V0][0];
     if entry == 0 {
         return Ok(0);
@@ -572,12 +516,14 @@ pub fn fe_net_hook2_ctor(c: &mut Cpu, this: u32) -> R<u32> {
 /// "cSharedLoginMan", construct it, store it in `SharedLoginMan` (gp+0x2e0) and return the ctor's
 /// whole `v0`.
 pub fn c_shared_login_man_create(c: &mut Cpu) -> R<u64> {
-    let object = gcall(
+    let object = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
         c,
-        EA_MEM_ALLOC_NAMED,
-        [0x8, ALLOC_TAG_SHARED_LOGIN, ALLOC_FLAGS, 0],
+        0x8,
+        ALLOC_TAG_SHARED_LOGIN,
+        ALLOC_FLAGS,
+        0,
     )?;
-    gcall(c, SHARED_LOGIN_MAN_CTOR, [object])?;
+    call_c_shared_login_man_ctor(c, object)?;
     let result = c.g[V0][0];
     wr32(c, gp(c, SHARED_LOGIN_MAN_GP), result as u32);
     Ok(result)
@@ -586,7 +532,7 @@ pub fn c_shared_login_man_create(c: &mut Cpu) -> R<u64> {
 /// `cSharedLoginMan* cSharedLoginMan_ctor(cSharedLoginMan* self)` (0x2658e0): initialise the
 /// shared-login manager in place and return `self`.
 pub fn c_shared_login_man_ctor(c: &mut Cpu, this: u32) -> R<u32> {
-    gcall(c, SHARED_LOGIN_MAN_INIT, [this])?;
+    crate::tagsunk_4::call_c_shared_login_man_init(c, this)?;
     Ok(this)
 }
 
@@ -649,12 +595,14 @@ pub fn c_shared_login_man_mc_seek(c: &mut Cpu, offset: u32, origin: u64) -> R<u3
 /// `cUsbKeyboard* cUsbKeyboard_Create(void)` (0x266788): allocate 0x464 bytes tagged
 /// "cUsbKeyboard", construct it, store it at gp+0x300 and return the ctor's whole `v0`.
 pub fn c_usb_keyboard_create(c: &mut Cpu) -> R<u64> {
-    let object = gcall(
+    let object = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
         c,
-        EA_MEM_ALLOC_NAMED,
-        [0x464, ALLOC_TAG_USB_KEYBOARD, ALLOC_FLAGS, 0],
+        0x464,
+        ALLOC_TAG_USB_KEYBOARD,
+        ALLOC_FLAGS,
+        0,
     )?;
-    gcall(c, USB_KEYBOARD_CTOR, [object])?;
+    crate::tagsunk_5::call_c_usb_keyboard_ctor(c, object)?;
     let result = c.g[V0][0];
     wr32(c, gp(c, USB_KEYBOARD_GP), result as u32);
     Ok(result)
@@ -665,7 +613,7 @@ pub fn c_usb_keyboard_create(c: &mut Cpu) -> R<u64> {
 pub fn c_usb_keyboard_destroy(c: &mut Cpu) -> R<()> {
     let object = rd32(c, gp(c, USB_KEYBOARD_GP));
     if object != 0 {
-        gcall(c, USB_KEYBOARD_DTOR, [object, 3])?;
+        crate::tagsunk_11::call_c_usb_keyboard_dtor(c, object, 3)?;
         wr32(c, gp(c, USB_KEYBOARD_GP), 0);
     }
     Ok(())
@@ -675,9 +623,9 @@ pub fn c_usb_keyboard_destroy(c: &mut Cpu) -> R<()> {
 /// `self+4` is nonzero, otherwise activate; returns the callee's whole `v0`.
 pub fn c_voip_man_toggle_active(c: &mut Cpu, this: u32) -> R<u64> {
     if rd32(c, this.wrapping_add(VOIP_MAN_ACTIVE)) == 0 {
-        gcall(c, VOIP_MAN_ACTIVATE, [this])?;
+        crate::tagsunk_5::call_c_voip_man_activate(c, this)?;
     } else {
-        gcall(c, VOIP_MAN_DEACTIVATE, [this])?;
+        crate::tagsunk_5::call_voip_man_deactivate(c, this)?;
     }
     Ok(c.g[V0][0])
 }
@@ -688,21 +636,21 @@ pub fn c_voip_man_query_state(c: &mut Cpu, this: u32) -> R<u64> {
     if rd32(c, this) == 0 {
         return Ok(0);
     }
-    gcall(c, VOIP_RPC_GET_STATUS_BIT0, [this])?;
+    crate::buddyapi_7::call_voip_rpc_is_active(c)?;
     Ok(c.g[V0][0])
 }
 
 /// `int cVoipMan_GetSharedStatus(void)` (0x266f38): forward to `voipRpc_getStatusWord` and return
 /// its whole `v0`.
-pub fn c_voip_man_get_shared_status(c: &mut Cpu, this: u32) -> R<u64> {
-    gcall(c, VOIP_RPC_GET_STATUS_WORD, [this])?;
+pub fn c_voip_man_get_shared_status(c: &mut Cpu, _this: u32) -> R<u64> {
+    crate::buddyapi_7::call_voip_rpc_get_shared_status(c)?;
     Ok(c.g[V0][0])
 }
 
 /// `void cDSockChannel_BaseDisconnect(cDSockChannel* self)` (0x267da8): forward to the channel
 /// close and return its whole `v0`.
 pub fn c_dsock_channel_base_disconnect(c: &mut Cpu, this: u32) -> R<u64> {
-    gcall(c, COMM_CHANNEL_CLOSE, [this])?;
+    ssx3_game_mem::memstd::call_c_dsock_channel_reset_state(c, this)?;
     Ok(c.g[V0][0])
 }
 
@@ -722,16 +670,24 @@ pub fn net_update_connect(c: &mut Cpu, this: u32) -> R<()> {
         if comm_state == COMM_STATE_CONNECTED {
             wr32(c, this, CONN_STATE_CONNECTED);
             let lobby = rd32(c, gp(c, NET_LOBBY_MAN_GP));
-            gcall(
+            ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
                 c,
-                EA_MEM_ALLOC_NAMED,
-                [0x8, ALLOC_TAG_EVENT, ALLOC_FLAGS, 0],
+                0x8,
+                ALLOC_TAG_EVENT,
+                ALLOC_FLAGS,
+                0,
             )?;
             let msg = c.g[V0][0] as u32;
             wr32(c, msg, NET_EVENT_TYPE_105);
             wr32(c, msg.wrapping_add(NET_EVENT_VTABLE), VT_NET_EVENT_BASE);
             let head = rd32(c, lobby.wrapping_add(LOBBY_MAN_EVENT_HEAD));
-            gcall(c, EA_MEM_ALLOC_NAMED, [0xc, ALLOC_TAG_NODE, ALLOC_FLAGS, 0])?;
+            ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
+                c,
+                0xc,
+                ALLOC_TAG_NODE,
+                ALLOC_FLAGS,
+                0,
+            )?;
             let node = c.g[V0][0] as u32;
             if node.wrapping_add(0x8) != 0 {
                 wr32(c, node.wrapping_add(0x8), msg);
@@ -744,12 +700,12 @@ pub fn net_update_connect(c: &mut Cpu, this: u32) -> R<()> {
             wr32(c, head.wrapping_add(0x4), node);
         } else if comm_state == COMM_STATE_FAILED {
             let error = rd32(c, comm.wrapping_add(COMM_SYSTEM_ERROR));
-            gcall(c, CONN_MAN_DISCONNECT, [this, error])?;
+            crate::tagsunk_8::call_net_disconnect_all(c, this, error)?;
         } else {
             let timer = FpuF32(c.bus.read32(this.wrapping_add(0x4)));
             let expired = timer.lt(FpuF32::ZERO);
             if expired {
-                gcall(c, CONN_MAN_DISCONNECT, [this, NET_TIMEOUT_ERROR])?;
+                crate::tagsunk_8::call_net_disconnect_all(c, this, NET_TIMEOUT_ERROR)?;
             } else {
                 let app = rd32(c, gp(c, APP_GP));
                 let frame_time = FpuF32(c.bus.read32(app.wrapping_add(APP_TIMER_PERIOD)));
@@ -762,7 +718,7 @@ pub fn net_update_connect(c: &mut Cpu, this: u32) -> R<()> {
         let comm_state = rd32(c, comm.wrapping_add(COMM_SYSTEM_STATE));
         if comm_state == COMM_STATE_FAILED {
             let error = rd32(c, comm.wrapping_add(COMM_SYSTEM_ERROR));
-            gcall(c, CONN_MAN_DISCONNECT, [this, error])?;
+            crate::tagsunk_8::call_net_disconnect_all(c, this, error)?;
         }
     }
     Ok(())
@@ -945,6 +901,264 @@ u64_adapter!(
 void_adapter!(a_net_update_connect, net_update_connect, 0);
 
 /// The replacements of this unit: (address, adapter, name).
+/// LobbyMan_SendDecline called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_lobby_man_send_decline(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0025fc28;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_lobby_man_send_decline)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = lobby_man_send_decline(c, x0, x1);
+        done_u64(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// BuddyMan_IsBuddyAt called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_buddy_man_is_buddy_at(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00262390;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_buddy_man_is_buddy_at)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = buddy_man_is_buddy_at(c, x0, x1);
+        done_u32(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// BuddyMan_IsBlockedAt called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_buddy_man_is_blocked_at(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002623e0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_buddy_man_is_blocked_at)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = buddy_man_is_blocked_at(c, x0, x1);
+        done_u32(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// BuddyMan_GetBuddyAt called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_buddy_man_get_buddy_at(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00262620;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_buddy_man_get_buddy_at)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = buddy_man_get_buddy_at(c, x0, x1);
+        done_u64(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// BuddyMan_GetBlockedAt called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_buddy_man_get_blocked_at(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00262658;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_buddy_man_get_blocked_at)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = buddy_man_get_blocked_at(c, x0, x1);
+        done_u64(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// cSharedLoginMan_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_c_shared_login_man_ctor(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002658e0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_c_shared_login_man_ctor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = c_shared_login_man_ctor(c, x0);
+        done_u32(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// cVoipMan_GetSharedStatus called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_c_voip_man_get_shared_status(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00266f38;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_c_voip_man_get_shared_status)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = c_voip_man_get_shared_status(c, x0);
+        done_u64(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// cUsbKeyboard_Create called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_c_usb_keyboard_create(c: &mut Cpu) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00266788;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_c_usb_keyboard_create)
+    {
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = c_usb_keyboard_create(c);
+        done_u64(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0026_81b0, a_net_event_e2_clone, "NetEventE2_Clone"),
     (
@@ -1116,7 +1330,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
 
@@ -1171,14 +1385,14 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

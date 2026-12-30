@@ -34,37 +34,6 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-/// `int Rider_GetSubState(Rider*)`.
-const GET_SUB_STATE: u32 = 0x0011_fee8;
-/// `int Rider_GetMainState(Rider*)`.
-const GET_MAIN_STATE: u32 = 0x0011_fe98;
-/// `void Rider_SetSubState(Rider*, int state)`.
-const SET_SUB_STATE: u32 = 0x0011_fec8;
-/// `void Rider_PlayBumpAnim(Rider*, void* info, int flag)`.
-const PLAY_BUMP_ANIM: u32 = 0x0010_8388;
-/// `void Rider_Translate(Rider*, sVec4 offset)`.
-const TRANSLATE: u32 = 0x0010_6538;
-/// `void Rider_DeflectAlongWall(Rider*, WallHit*)`.
-const DEFLECT_ALONG_WALL: u32 = 0x0010_65b0;
-/// `void Rider_BuildWorldMatrix(Rider*)`.
-const BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
-/// `void Rider_BankTrickBoost(Rider*, int, int, int, WallHit*, float)` (the hit is in `t0`).
-const BANK_TRICK_BOOST: u32 = 0x0010_e910;
-/// `void RiderMetrix_InterruptTrick(RiderMetrix*, bool switched, int arg)`.
-const INTERRUPT_TRICK: u32 = 0x0011_9e38;
-/// `void AirPredictor_Prime(AirPredictor*, sVec4* pos, sVec4* vel, float arg)`.
-const AIR_PREDICTOR_PRIME: u32 = 0x0011_35b8;
-/// `void Rider_HandleImpact(Rider*, void* info, int material)`.
-const HANDLE_IMPACT: u32 = 0x0010_5d98;
-/// `int AnimController_GetLayerAnimEntry(AnimController*, int layer)`.
-const ANIM_CURRENT: u32 = 0x0031_1ae8;
-/// `int AnimController_GetLayerAnimId(AnimController*, int layer)`.
-const ANIM_STATE: u32 = 0x0031_2aa0;
-/// `float AnimController_GetLayerProgress(AnimController*, int layer)` (f0).
-const ANIM_BLEND: u32 = 0x0031_2ab0;
-/// `void AnimController_PlayAnim(AnimController*, int id, int layer, float speed)`.
-const ANIM_PLAY: u32 = 0x0031_28e8;
-
 // --- Guest data and named offsets. -------------------------------------------------------------
 
 /// `gp`-relative `.lit4` constants (addresses are `gp - offset`).
@@ -246,30 +215,41 @@ fn launch_off_wall(c: &mut Cpu, rider: u32, hit: u32, bounce: FpuF32, vn: FpuF32
     vcall(c, rider, vt, IFACE_VIBRATION_BUMP)?;
 
     let anim_id = read_rider(c, rider, |r| r.rider_anim);
-    let anim_state = gcall(c, ANIM_STATE, [anim_id, ANIM_LAYER])?;
+    let anim_state =
+        ssx3_game_animation::track_blend::call_get_layer_anim_id(c, anim_id, ANIM_LAYER)?;
     let restart = if anim_state != BAIL_ANIM {
         true
     } else {
         let anim_id = read_rider(c, rider, |r| r.rider_anim);
-        gcall(c, ANIM_BLEND, [anim_id, ANIM_LAYER])?;
+        ssx3_game_animation::rideranimbase::call_anim_controller_get_layer_progress(
+            c, anim_id, ANIM_LAYER,
+        )?;
         let blend = FpuF32(c.f[0]);
         let limit = gp_f(c, GP_BAIL_BLEND);
         limit.lt(blend)
     };
     if restart {
         with_rider(c, rider, |r| r.surface_type = 0);
-        c.f[12] = along_speed.0;
-        gcall(c, BANK_TRICK_BOOST, [rider, 0, 0, 0, hit])?;
+        ssx3_game_ai::computer_7::call_rider_bank_trick_boost(
+            c,
+            rider,
+            0,
+            0,
+            0,
+            hit,
+            along_speed.0,
+        )?;
         let (natural, stance, metrix) = read_rider(c, rider, |r| {
             (r.is_goofy_stance as u32, r.is_riding_fakie as u32, r.metrix)
         });
         let switched = ((stance ^ natural) != 0) as u32;
-        gcall(c, INTERRUPT_TRICK, [metrix, switched, 0])?;
-        gcall(c, SET_SUB_STATE, [rider, SUB_STATE_BAIL])?;
-        gcall(c, SET_SUB_STATE, [rider, SUB_STATE_5])?;
+        ssx3_game_ai::ridermetrix_4::call_interrupt_trick(c, metrix, switched, 0)?;
+        ssx3_game_ai::rider_main_state::call_rider_set_sub_state(c, rider, SUB_STATE_BAIL)?;
+        ssx3_game_ai::rider_main_state::call_rider_set_sub_state(c, rider, SUB_STATE_5)?;
         let anim_id = read_rider(c, rider, |r| r.rider_anim);
-        c.f[12] = NEG_ONE;
-        gcall(c, ANIM_PLAY, [anim_id, BAIL_ANIM, PLAY_LAYER])?;
+        ssx3_game_animation::anim_play::call_anim_controller_play_anim(
+            c, anim_id, BAIL_ANIM, PLAY_LAYER, NEG_ONE,
+        )?;
     }
 
     let iface = rider.wrapping_add(RIDER_IFACE);
@@ -280,8 +260,7 @@ fn launch_off_wall(c: &mut Cpu, rider: u32, hit: u32, bounce: FpuF32, vn: FpuF32
     let (prime, predictor) = read_rider(c, rider, |r| {
         (FpuF32::from_f32(r.terminal_velocity), r.air_predictor)
     });
-    c.f[12] = prime.0;
-    gcall(c, AIR_PREDICTOR_PRIME, [predictor, pos, vel])?;
+    ssx3_game_ai::airpredictor::call_air_predictor_prime(c, predictor, pos, vel, prime.0)?;
     Ok(())
 }
 
@@ -302,7 +281,7 @@ pub fn rider_bounce_off_wall(
     hit: u32,
     depth: FpuF32,
 ) -> R<()> {
-    let sub_state = gcall(c, GET_SUB_STATE, [rider])?;
+    let sub_state = ssx3_game_ai::rider_accessors::call_get_sub_state(c, rider)?;
     if sub_state == SUB_STATE_NO_BOUNCE {
         return Ok(());
     }
@@ -320,7 +299,7 @@ pub fn rider_bounce_off_wall(
     };
     let bounce0 = rdf(c, entry);
     if bounce0.eq_s(FpuF32::ZERO) {
-        gcall(c, PLAY_BUMP_ANIM, [rider, info, PLAY_BUMP_FLAG])?;
+        ssx3_game_ai::rider_17::call_rider_play_bump_anim(c, rider, info, PLAY_BUMP_FLAG)?;
         return Ok(());
     }
 
@@ -345,7 +324,7 @@ pub fn rider_bounce_off_wall(
         let offset = vscale(normal, push);
         lend(c, 0x10, |c, at| {
             wrq(c, at, offset);
-            gcall(c, TRANSLATE, [rider, at])
+            ssx3_game_ai::rider_motion::call_translate(c, rider, at)
         })?;
         if vn.lt(FpuF32::ZERO) {
             vn = FpuF32::ZERO;
@@ -355,11 +334,11 @@ pub fn rider_bounce_off_wall(
         let hi = gp_f(c, GP_REBOUND_MAX);
         let clamped = if lo.le(rebound) { rebound.min(hi) } else { lo };
         bounce = vn + clamped;
-        let state = gcall(c, GET_MAIN_STATE, [rider])?;
+        let state = ssx3_game_ai::rider_accessors::call_get_main_state(c, rider)?;
         if state == MAIN_STATE_GROUND {
-            gcall(c, DEFLECT_ALONG_WALL, [rider, hit])?;
+            ssx3_game_ai::rider_motion::call_deflect_along_wall(c, rider, hit)?;
         }
-        gcall(c, BUILD_WORLD_MATRIX, [rider])?;
+        ssx3_game_ai::rider_orientation::call_rider_build_world_matrix(c, rider)?;
     } else {
         let hundred = FpuF32(SOFT_HUNDRED);
         let one = FpuF32::ONE;
@@ -380,11 +359,11 @@ pub fn rider_bounce_off_wall(
         )
         .0,
     );
-    let state = gcall(c, GET_MAIN_STATE, [rider])?;
+    let state = ssx3_game_ai::rider_accessors::call_get_main_state(c, rider)?;
     let slow_hit_state = if state == MAIN_STATE_RIDING {
         true
     } else {
-        let state2 = gcall(c, GET_MAIN_STATE, [rider])?;
+        let state2 = ssx3_game_ai::rider_accessors::call_get_main_state(c, rider)?;
         if state2 != MAIN_STATE_AIR {
             false
         } else {
@@ -414,8 +393,8 @@ pub fn rider_bounce_off_wall(
     }
 
     let anim_id = read_rider(c, rider, |r| r.rider_anim);
-    let anim = gcall(c, ANIM_CURRENT, [anim_id, ANIM_LAYER])?;
-    let launch_state = gcall(c, GET_MAIN_STATE, [rider])?;
+    let anim = ssx3_game_animation::root_rotation::call_layer_anim_entry(c, anim_id, ANIM_LAYER)?;
+    let launch_state = ssx3_game_ai::rider_accessors::call_get_main_state(c, rider)?;
     let launch = if launch_state == MAIN_STATE_RIDING {
         let cruising =
             anim == ANIM_ID_9 || anim == ANIM_ID_2 || anim == ANIM_ID_0B || anim == launch_state;
@@ -435,7 +414,7 @@ pub fn rider_bounce_off_wall(
         let vel = vadd(rider_velocity(c, rider), vscale(normal, bounce));
         with_rider(c, rider, |r| r.velocity = floats(vel));
         let material = rd32(c, hit.wrapping_add(HIT_MATERIAL));
-        gcall(c, HANDLE_IMPACT, [rider, info, material])?;
+        crate::misc_10::call_rider_handle_impact(c, rider, info, material)?;
     }
     Ok(())
 }
@@ -477,7 +456,7 @@ mod tests {
     const RIDER_ANIM: u32 = 0x784;
     const RIDER_AIR_PREDICTOR: u32 = 0x788;
     const RIDER_METRIX: u32 = 0x790;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, put_vec, put_words};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -543,14 +522,14 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

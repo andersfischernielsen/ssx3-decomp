@@ -15,8 +15,11 @@
 //! lent guest memory, `scratch::lend`), VU0 register/accumulator leftovers, FCC leftovers and stale argument registers.
 //! Kernel services: none.
 
+/// `operator delete(void* p)` (the old body passes the masked delete flag in `a1` too).
+const OPERATOR_DELETE: u32 = 0x0031_7e50;
 use crate::abi::{arg, arg64, set_ret};
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
+use crate::call::gcall;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{RA, V0};
@@ -28,11 +31,6 @@ type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
-
-/// `Math_SinCos(float angle in f12, float* sin, float* cos)`.
-const SINCOS: u32 = 0x0031_be50;
-/// `operator delete(void* p)` (the old body passes the masked delete flag in `a1` too).
-const OPERATOR_DELETE: u32 = 0x0031_7e50;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -169,7 +167,7 @@ fn sincos_call(c: &mut Cpu, angle: FpuF32, f13: Option<FpuF32>) -> R<(FpuF32, Fp
     }
     lend(c, 0x10, |c, sin_at| -> R<(FpuF32, FpuF32)> {
         let cos_at = sin_at.wrapping_add(4);
-        gcall(c, SINCOS, [sin_at, cos_at])?;
+        ssx3_game_util::math_sincos::call_sin_cos(c, sin_at, cos_at, c.f[12])?;
         Ok((rdf(c, sin_at), rdf(c, cos_at)))
     })
 }
@@ -284,6 +282,7 @@ pub fn bounded_camera_algorithm_base_dtor(c: &mut Cpu, this: u32, flags: u64) ->
     c.g[V0][0] = sx(BASE_VTABLE);
     wr32(c, this.wrapping_add(VTABLE_OFFSET), BASE_VTABLE);
     if delete != 0 {
+        // Stays on `gcall`: a test's fake records the argument a direct call would drop.
         gcall(c, OPERATOR_DELETE, [this, delete as u32])?;
     }
     Ok(c.g[V0][0])
@@ -320,6 +319,42 @@ fn a_bounded_camera_algorithm_base_dtor(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// BoundedCameraAlgorithmBase_dtor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_bounded_camera_algorithm_base_dtor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x001732b8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_bounded_camera_algorithm_base_dtor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, ssx3_ee_rt::cpu::sx(x1), 0, 0, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = bounded_camera_algorithm_base_dtor(c, x0, ssx3_ee_rt::cpu::sx(x1));
+        done_u64(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0017_28f8,
@@ -336,7 +371,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, Rng, fill, put_vec};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, V0};
@@ -395,7 +430,7 @@ mod tests {
     /// a zero-magnitude angle and non-trivial sine/cosine otherwise.
     fn fake_sincos(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_sincos));
+            return fall_back(c);
         }
         let x = FpuF32(c.f[12]);
         let zero = x.0 & 0x7fff_ffff == 0;
@@ -419,7 +454,7 @@ mod tests {
     /// Gated `operator delete` fake: answers a 64-bit value from `a0` and `a1` only.
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_delete));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -428,8 +463,8 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x0031_be50, fake_sincos, prev_cell(fake_sincos));
-        hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
+        hook(0x0031_be50, fake_sincos);
+        hook(0x0031_7e50, fake_delete);
         c.bus.write32(GATE, MAGIC);
     }
 

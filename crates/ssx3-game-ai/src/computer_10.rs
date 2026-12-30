@@ -53,14 +53,8 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ----------------------------------------------------
 
-/// `RiderBase_LoadState(this, stream)` (0x111d98).
-const RIDER_BASE_LOAD_STATE: u32 = 0x0011_1d98;
 /// `int ComputerActorRider_FindBoardPressMarker(self, int *direction_out)` (0x10bbf8).
 const FIND_BOARD_PRESS_MARKER: u32 = 0x0010_bbf8;
-/// `ComputerActorRider_GetSteerTarget(out, self)` (0x100610).
-const GET_STEER_TARGET: u32 = 0x0010_0610;
-/// `float ComputerActorRider_ComputeSteer(self, const Vec4 *target)` (0x100348): `f0` out.
-const COMPUTE_STEER: u32 = 0x0010_0348;
 /// `int ComputerActorRider_FindJumpMarker(self, dist, o0 /*a2*/, o1 /*a3*/, o2 /*t0*/, o3 /*t1*/,
 /// o4 /*t2*/)` (0x10b980).
 const FIND_JUMP_MARKER: u32 = 0x0010_b980;
@@ -68,8 +62,6 @@ const FIND_JUMP_MARKER: u32 = 0x0010_b980;
 const PLAN_AIR_TRICKS: u32 = 0x0010_bfa8;
 /// `int ComputerActorRider_FindSpeedMarker(self, dist, int *out)` (0x10bb18).
 const FIND_SPEED_MARKER: u32 = 0x0010_bb18;
-/// `AnimController_GetLayerAnimEntry(ctl, layer)` (0x311ae8).
-const GET_LAYER_ANIM: u32 = 0x0031_1ae8;
 /// `BELibrary_GetInstance()` (0x14dc80).
 const GET_BE_INSTANCE: u32 = 0x0014_dc80;
 /// `BELibrary_GetInterface(be, index)` (0x14dd58).
@@ -80,12 +72,8 @@ const GET_DIFFICULTY: u32 = 0x0014_7cb8;
 const GET_TRACK: u32 = 0x0014_4be0;
 /// `BENewRaceInt_GetTrackPeak(iface)` (0x144c98).
 const GET_TRACK_PEAK: u32 = 0x0014_4c98;
-/// `BECharInt_SetAllAttribs(iface, rider_index, level)` (0x148aa8).
-const SET_ALL_ATTRIBS: u32 = 0x0014_8aa8;
 /// `short ComputerActorRider_GetAggressionMode(self, level, mode)` (0x10c450): in this file.
 const GET_AGGRESSION_MODE: u32 = 0x0010_c450;
-/// `ComputerActorRider_ApplyDifficulty(self, level, difficulty)` (0x10c4f8).
-const APPLY_DIFFICULTY: u32 = 0x0010_c4f8;
 /// `SSXAudioSystem_GetInstance()` (0x28b180).
 const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
 /// `SSXAudioSystem_PlayRiderCollisionSound(audio, a, b)` (0x298488).
@@ -100,10 +88,6 @@ const SPEECH_COLLISION: u32 = 0x002a_0a30;
 const AGGRESSION_GET_INSTANCE: u32 = 0x0015_5a50;
 /// `BEAggressionInt_AddAggression(agg, rider, rival, event)` (0x155bf0).
 const ADD_AGGRESSION: u32 = 0x0015_5bf0;
-/// `RiderMetrix_OnKnockdownOpponent(metrix)` (0x119400): the boost, in `f0`.
-const ON_KNOCKDOWN_OPPONENT: u32 = 0x0011_9400;
-/// `Rider_AddBoost(rider, kind, float amount /*f12*/)` (0x10e098).
-const ADD_BOOST: u32 = 0x0010_e098;
 /// `SSXAudioSystem_PlayRiderSfx(audio, kind, rider, float volume /*f12*/)` (0x29ced8).
 const PLAY_RIDER_SFX: u32 = 0x0029_ced8;
 /// `SSXAudioSystem_ArcadeSay(audio, rider, line)` (0x2a3b18).
@@ -239,7 +223,7 @@ fn up_balance(c: &mut Cpu, rider: u32) -> FpuF32 {
 /// stream), then re-point the think handler (`+0xf44`, eight bytes) at the table entry the loaded
 /// index (`+0xf38`, a signed halfword) names.
 pub fn computer_actor_rider_load_state(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
-    gcall(c, RIDER_BASE_LOAD_STATE, [this, stream])?;
+    crate::computer_13::call_rider_base_load_state(c, this, stream)?;
     c.lend_span(own(this), AI_BLOCK_SIZE, |c| {
         gvcall(c, stream, 0, SLOT_READ, &[own(this), AI_BLOCK_SIZE])
     })?;
@@ -269,8 +253,8 @@ pub fn computer_actor_rider_think_board_press(c: &mut Cpu, this: u32, pad: u32) 
         let marker = gcall(c, FIND_BOARD_PRESS_MARKER, [this, at(buf, 0x10)])?;
         let direction = rd32(c, at(buf, 0x10));
         let lean = if direction != 0 { NEG_ONE } else { FpuF32::ONE };
-        gcall(c, GET_STEER_TARGET, [buf, this])?;
-        gcall(c, COMPUTE_STEER, [this, buf])?;
+        crate::computer_think::call_steer_target(c, buf, this)?;
+        crate::computer::call_computer_actor_rider_compute_steer(c, this, buf)?;
         let steer = FpuF32(c.f[0]);
         let flags = pack(rd32(c, at(pad, PAD_FLAGS)), 18, steer);
         wr32(c, at(pad, PAD_FLAGS), flags);
@@ -343,7 +327,7 @@ pub fn computer_actor_rider_think_railslide(c: &mut Cpu, this: u32, pad: u32) ->
         let rider = vbase(c, at(this, AI_RIDER));
         let (state, ctl) = read_rider(c, rider, |x| (x.railslide_mode as u32, x.rider_anim));
         if state.wrapping_sub(3) >= 2 {
-            let layer = gcall(c, GET_LAYER_ANIM, [ctl, 2])?;
+            let layer = ssx3_game_animation::root_rotation::call_layer_anim_entry(c, ctl, 2)?;
             if layer != 0xe {
                 let side = FpuF32::from_f32(read_computer_fields(c, own(this), |f| f.spin_axis));
                 let lean = if side.lt(FpuF32::ZERO) {
@@ -450,6 +434,7 @@ pub fn computer_actor_rider_init_difficulty(c: &mut Cpu, this: u32) -> R<()> {
     let mode = read_game_mode_man(c, gmm, |m| m.heat_num) as u32;
     let got = gvcall(c, at(rider, R_IFACE), 0, SLOT_INDEX, &[])? as i32;
     let level = if got > -1 { got as u32 } else { 1 };
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let aggression = gcall(c, GET_AGGRESSION_MODE, [this, level, mode])?;
     let top_level = if level == 1 && mode == 3 { level } else { 0 };
     with_computer_fields(c, own(this), |f| {
@@ -459,6 +444,7 @@ pub fn computer_actor_rider_init_difficulty(c: &mut Cpu, this: u32) -> R<()> {
 
     // Race kinds 1, 5 and 6 set the race flag.
     let be = gcall(c, GET_BE_INSTANCE, NO_ARGS)?;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     gcall(c, GET_BE_INTERFACE, [be, 0])?;
     let kind = c.lb(at(RACE_SETTINGS, RACE_KIND)) as u8;
     let race_flag = matches!(kind, 1 | 5 | 6) as i32;
@@ -466,11 +452,14 @@ pub fn computer_actor_rider_init_difficulty(c: &mut Cpu, this: u32) -> R<()> {
 
     // The individual difficulty from the player interface.
     let be = gcall(c, GET_BE_INSTANCE, NO_ARGS)?;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let player = gcall(c, GET_BE_INTERFACE, [be, 1])?;
     let kind = c.lb(at(RACE_SETTINGS, RACE_KIND)) as u8;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let difficulty = gcall(c, GET_DIFFICULTY, [player, (kind == 0) as u32])?;
-    gcall(c, APPLY_DIFFICULTY, [this, level, difficulty])?;
+    crate::computer_2::call_computer_actor_rider_apply_difficulty(c, this, level, difficulty)?;
     let be = gcall(c, GET_BE_INSTANCE, NO_ARGS)?;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let race = gcall(c, GET_BE_INTERFACE, [be, 0])?;
 
     // The aggression override: 4 -> 0, 5 -> 2.
@@ -503,11 +492,14 @@ pub fn computer_actor_rider_init_difficulty(c: &mut Cpu, this: u32) -> R<()> {
     // The course boost of skill B: +25% on track 4, +10% on tracks 2 and 3.
     let skill_b =
         |c: &mut Cpu| FpuF32::from_f32(read_computer_fields(c, own(this), |f| f.trick_difficulty));
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let boost = if gcall(c, GET_TRACK, [race])? == 4 {
         Some((skill_b(c), QUARTER))
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     } else if gcall(c, GET_TRACK, [race])? == 2 {
         let skill = skill_b(c);
         Some((skill, lit(c, LIT_COURSE_BOOST)))
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     } else if gcall(c, GET_TRACK, [race])? == 3 {
         let skill = skill_b(c);
         Some((skill, lit(c, LIT_COURSE_BOOST)))
@@ -532,11 +524,15 @@ pub fn computer_actor_rider_init_difficulty(c: &mut Cpu, this: u32) -> R<()> {
 /// on peak 2, 4 on peak 1, else 1.
 pub fn computer_actor_rider_set_attribs_for_peak(c: &mut Cpu, this: u32) -> R<()> {
     let be = gcall(c, GET_BE_INSTANCE, NO_ARGS)?;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let attribs = gcall(c, GET_BE_INTERFACE, [be, 3])?;
     let be = gcall(c, GET_BE_INSTANCE, NO_ARGS)?;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let race = gcall(c, GET_BE_INTERFACE, [be, 0])?;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let level = if gcall(c, GET_TRACK_PEAK, [race])? == 2 {
         7
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     } else if gcall(c, GET_TRACK_PEAK, [race])? == 1 {
         4
     } else {
@@ -544,7 +540,7 @@ pub fn computer_actor_rider_set_attribs_for_peak(c: &mut Cpu, this: u32) -> R<()
     };
     let rider = vbase(c, at(this, AI_RIDER));
     let index = gvcall(c, at(rider, R_IFACE), 0, SLOT_INDEX, &[])?;
-    gcall(c, SET_ALL_ATTRIBS, [attribs, index, level])?;
+    ssx3_game_be::beintplayer_2::call_be_char_int_set_all_attribs(c, attribs, index, level)?;
     Ok(())
 }
 
@@ -569,6 +565,7 @@ fn report_rider_hit(
     let aggression = gcall(c, AGGRESSION_GET_INSTANCE, NO_ARGS)?;
     let index_b = gvcall(c, at(b, R_IFACE), 0, SLOT_INDEX, &[])?;
     let index_a = gvcall(c, at(a, R_IFACE), 0, SLOT_INDEX, &[])?;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     gcall(c, ADD_AGGRESSION, [aggression, index_b, index_a, event])?;
     Ok(())
 }
@@ -600,11 +597,11 @@ pub fn rider_report_rider_hit3(c: &mut Cpu, a: u32, b: u32) -> R<()> {
     let aggression = gcall(c, AGGRESSION_GET_INSTANCE, NO_ARGS)?;
     let index_b = gvcall(c, at(b, R_IFACE), 0, SLOT_INDEX, &[])?;
     let index_a = gvcall(c, at(a, R_IFACE), 0, SLOT_INDEX, &[])?;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     gcall(c, ADD_AGGRESSION, [aggression, index_b, index_a, 3])?;
     let metrix = read_rider(c, b, |x| x.metrix);
-    gcall(c, ON_KNOCKDOWN_OPPONENT, [metrix])?;
-    c.f[12] = c.f[0];
-    gcall(c, ADD_BOOST, [b, 2])?;
+    crate::ridermetrix_3::call_on_knockdown_opponent(c, metrix)?;
+    crate::computer_3::call_rider_add_boost(c, b, 2, c.f[0])?;
     Ok(())
 }
 
@@ -733,6 +730,103 @@ fn a_rider_v14(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// ComputerActorRider_InitDifficulty called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_computer_actor_rider_init_difficulty(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0010c758;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_computer_actor_rider_init_difficulty)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = computer_actor_rider_init_difficulty(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ComputerActorRider_SetAttribsForPeak called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_computer_actor_rider_set_attribs_for_peak(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0010c9a8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_computer_actor_rider_set_attribs_for_peak)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = computer_actor_rider_set_attribs_for_peak(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ComputerActorRider_GetAggressionMode called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_computer_actor_rider_get_aggression_mode(
+    c: &mut Cpu,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0010c450;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_computer_actor_rider_get_aggression_mode)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [0, x1, x2]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = computer_actor_rider_get_aggression_mode(x1, x2);
+        set_ret(c, v);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0010_a8e8,
@@ -796,7 +890,7 @@ mod tests {
     const AI_MARKER_DIST: u32 = 0xdf0;
     const AI_LEAN: u32 = 0xe38;
     const AI_SKILL_B: u32 = 0xdfc;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, SP as STACK, elf_image, fill};
 
     /// The gate word of this unit's fakes (the real bodies run when it is off).
@@ -1247,7 +1341,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
@@ -1256,7 +1350,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
                 for k in 0..32 {
                     c.bus.write32(CNT + 4 * k, 0);

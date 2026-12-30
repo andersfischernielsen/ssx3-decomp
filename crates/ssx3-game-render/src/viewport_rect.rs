@@ -44,12 +44,23 @@ fn smaller(a: u64, b: u64) -> u64 {
 
 /// Clamp the rectangle to the screen and store it. The origin stays on the last
 /// row and column, and the size ends at the screen edge or at zero.
-fn set_scissor(c: &mut Cpu, manager: u64, rect: [FpuF32; 4]) -> Flow {
-    let [x, y, width, height] = rect;
+fn set_scissor(
+    c: &mut Cpu,
+    manager: u64,
+    x: FpuF32,
+    y: FpuF32,
+    width: FpuF32,
+    height: FpuF32,
+) -> Flow {
+    // The rectangle stays in f12..f15 across the getters, as the old body left it.
+    c.f[12] = x.0;
+    c.f[13] = y.0;
+    c.f[14] = width.0;
+    c.f[15] = height.0;
     screen_size(c, manager, SCREEN_WIDTH, 0x0037_6980)?;
-    let screen_width = abi::reg(c, V0);
+    let screen_width = c.g[V0][0];
     screen_size(c, manager, SCREEN_HEIGHT, 0x0037_6998)?;
-    let screen_height = abi::reg(c, V0);
+    let screen_height = c.g[V0][0];
 
     let (x, width) = clip_origin(c, x, width);
     let (y, height) = clip_origin(c, y, height);
@@ -92,8 +103,9 @@ fn set_scissor(c: &mut Cpu, manager: u64, rect: [FpuF32; 4]) -> Flow {
 
 fn a_set_scissor(c: &mut Cpu) {
     let manager = abi::arg64(c, 0);
-    let rect = [0, 1, 2, 3].map(|i| abi::farg(c, i));
-    call_and_return(c, |c| set_scissor(c, manager, rect));
+    let (x, y) = (abi::farg(c, 0), abi::farg(c, 1));
+    let (width, height) = (abi::farg(c, 2), abi::farg(c, 3));
+    call_and_return(c, |c| set_scissor(c, manager, x, y, width, height));
 }
 
 /// Pass a stored rectangle to the manager's viewport method. The rect is usually one of the
@@ -119,6 +131,61 @@ fn a_set_viewport(c: &mut Cpu) {
     let rect = abi::arg64(c, 1);
     let extra = abi::arg64(c, 2);
     call_and_return(c, |c| set_viewport(c, manager, rect, extra));
+}
+
+/// PS2GraphicsMan_SetScissorClamped called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_set_scissor(
+    c: &mut Cpu,
+    x0: u32,
+    f0: u32,
+    f1: u32,
+    f2: u32,
+    f3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00376938;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_set_scissor)
+    {
+        c.f[12] = f0;
+        c.f[13] = f1;
+        c.f[14] = f2;
+        c.f[15] = f3;
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter_f(
+        AT,
+        [ssx3_ee_rt::cpu::sx(x0), 0, 0, 0, 0, 0, 0, 0],
+        [f0, f1, f2, f3],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.f[12] = f0;
+    c.f[13] = f1;
+    c.f[14] = f2;
+    c.f[15] = f3;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let manager = ssx3_ee_rt::cpu::sx(x0);
+        let (x, y) = (
+            ssx3_game_base::ps2f::FpuF32(f0),
+            ssx3_game_base::ps2f::FpuF32(f1),
+        );
+        let (width, height) = (
+            ssx3_game_base::ps2f::FpuF32(f2),
+            ssx3_game_base::ps2f::FpuF32(f3),
+        );
+        call_and_return(c, |c| set_scissor(c, manager, x, y, width, height));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
 }
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
@@ -211,12 +278,12 @@ mod tests {
         ($($name:ident $shard:ident $slot:ident $body:ident $target:ident;)*) => {
             $(fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back(c, fakes::prev_cell($name));
+                    return fakes::fall_back(c);
                 }
                 callee(c, $target);
             })*
             fn hook_fakes() {
-                $(fakes::hook(ssx3_game_base::ports::named(stringify!($shard::$slot)), $name, fakes::prev_cell($name));)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!($shard::$slot)), $name);)*
             }
         };
     }

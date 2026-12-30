@@ -44,23 +44,11 @@ macro_rules! setf {
 
 /// `ChaseCameraAlgorithm_GatherRiderState(this, info)` (`f12`..`f19` tuning).
 const GATHER_RIDER_STATE: u32 = 0x0016_2568;
-/// The chase-camera update passes.
-const UPDATE_HANDPLANT_FADE: u32 = 0x0016_2998;
-const UPDATE_AIR_TRANSITIONS: u32 = 0x0016_2a20;
-const SET_LOOK_AT_FROM_RIDER: u32 = 0x0016_2b80;
-const UPDATE_CHASE_HEADING: u32 = 0x0016_2c78;
 const APPLY_3_3010: u32 = 0x0016_3010;
 const APPLY_3_3270: u32 = 0x0016_3270;
-const APPLY_3_33B0: u32 = 0x0016_33b0;
 const APPLY_3_3450: u32 = 0x0016_3450;
 const APPLY_3_2B90: u32 = 0x0016_2b90;
-const APPLY_3_35F8: u32 = 0x0016_35f8;
-const APPLY_3_4878: u32 = 0x0016_4878;
-const APPLY_3_46A0: u32 = 0x0016_46a0;
 const APPLY_3_41C0: u32 = 0x0016_41c0;
-const APPLY_3_43A8: u32 = 0x0016_43a8;
-/// `ChaseCameraAlgorithm_ApplyFixedDirection(this)` (angle in `f12`).
-const APPLY_3_5540: u32 = 0x0016_5540;
 /// `ChaseCameraAlgorithm_dtor(this, flags)`.
 const CHASE_CAMERA_ALGORITHM_DTOR: u32 = 0x0016_2458;
 /// `DirectionNeChaseCameraAlgorithm_StaticInit(initialize, priority)`.
@@ -180,10 +168,10 @@ pub fn default_4_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> 
         );
         gcall(c, GATHER_RIDER_STATE, [this, info])?;
         let saved = lit(c, 0x6044);
-        gcall(c, UPDATE_HANDPLANT_FADE, [this, info])?;
-        gcall(c, UPDATE_AIR_TRANSITIONS, [this, info])?;
-        gcall(c, SET_LOOK_AT_FROM_RIDER, [this, info])?;
-        gcall(c, UPDATE_CHASE_HEADING, [this, info])?;
+        crate::chase_transitions::call_update_handplant_fade(c, this, info)?;
+        crate::chase_transitions::call_update_air_transitions(c, this, info)?;
+        crate::camera_fields::call_set_look_at_from_rider(c, this, info)?;
+        crate::camera::call_chase_camera_update_chase_heading(c, this, info)?;
         setf!(
             c,
             [
@@ -217,7 +205,7 @@ pub fn default_4_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> 
                 (15, lit(c, 0x600c)),
             ],
         );
-        gcall(c, APPLY_3_33B0, [this, info])?;
+        crate::chase_distance::call_apply_fov(c, this, info, c.f[12], c.f[13], c.f[14], c.f[15])?;
         setf!(
             c,
             [
@@ -252,11 +240,13 @@ pub fn default_4_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> 
                 (15, lit(c, 0x5fd8)),
             ],
         );
-        gcall(c, APPLY_3_35F8, [this, info])?;
+        crate::camera::call_chase_camera_algorithm_apply_jump_curves(
+            c, this, info, c.f[12], c.f[13], c.f[14], c.f[15],
+        )?;
         setf!(c, [(12, lit(c, 0x5fcc))]);
-        gcall(c, APPLY_3_4878, [this, info])?;
+        crate::camera_7::call_chase_camera_algorithm_apply_air_swing(c, this, info, c.f[12])?;
         setf!(c, [(12, lit(c, 0x5fc8)), (13, lit(c, 0x5fc4))]);
-        gcall(c, APPLY_3_46A0, [this, info])?;
+        crate::chase_holds::call_apply_rail_align(c, this, info, c.f[12], c.f[13])?;
         setf!(
             c,
             [
@@ -275,7 +265,7 @@ pub fn default_4_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> 
                 (14, FpuF32(0x3fc0_0000)),
             ],
         );
-        gcall(c, APPLY_3_43A8, [this, info])?;
+        crate::chase_holds::call_apply_low_speed_hold(c, this, info, c.f[12], c.f[13], c.f[14])?;
         Ok(())
     })
 }
@@ -300,10 +290,10 @@ pub fn direction_ne_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<(
             ],
         );
         gcall(c, GATHER_RIDER_STATE, [this, info])?;
-        gcall(c, UPDATE_HANDPLANT_FADE, [this, info])?;
-        gcall(c, UPDATE_AIR_TRANSITIONS, [this, info])?;
-        gcall(c, SET_LOOK_AT_FROM_RIDER, [this, info])?;
-        gcall(c, UPDATE_CHASE_HEADING, [this, info])?;
+        crate::chase_transitions::call_update_handplant_fade(c, this, info)?;
+        crate::chase_transitions::call_update_air_transitions(c, this, info)?;
+        crate::camera_fields::call_set_look_at_from_rider(c, this, info)?;
+        crate::camera::call_chase_camera_update_chase_heading(c, this, info)?;
         setf!(
             c,
             [
@@ -337,7 +327,7 @@ pub fn direction_ne_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<(
                 (15, lit(c, 0x5f7c)),
             ],
         );
-        gcall(c, APPLY_3_33B0, [this, info])?;
+        crate::chase_distance::call_apply_fov(c, this, info, c.f[12], c.f[13], c.f[14], c.f[15])?;
         setf!(
             c,
             [
@@ -358,14 +348,15 @@ pub fn direction_ne_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<(
                 (15, lit(c, 0x5f60)),
             ],
         );
-        gcall(c, APPLY_3_35F8, [this, info])?;
+        crate::camera::call_chase_camera_algorithm_apply_jump_curves(
+            c, this, info, c.f[12], c.f[13], c.f[14], c.f[15],
+        )?;
         setf!(c, [(12, lit(c, 0x5f54))]);
-        gcall(c, APPLY_3_4878, [this, info])?;
+        crate::camera_7::call_chase_camera_algorithm_apply_air_swing(c, this, info, c.f[12])?;
         setf!(c, [(12, zero), (13, lit(c, 0x5f50))]);
-        gcall(c, APPLY_3_46A0, [this, info])?;
+        crate::chase_holds::call_apply_rail_align(c, this, info, c.f[12], c.f[13])?;
         let angle = FpuF32(c.lw(this.wrapping_add(ORBIT_ANGLE)) as u32);
-        c.f[12] = angle.0;
-        gcall(c, APPLY_3_5540, [this])?;
+        crate::camera_6::call_chase_camera_apply_fixed_direction(c, this, angle.0)?;
         Ok(())
     })
 }
@@ -520,7 +511,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
 
     const SEEDS: u32 = 64;
@@ -610,7 +601,7 @@ mod tests {
     /// 32 bits, so a narrowed or dropped lane shows up in RAM.
     fn fake_chase_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_chase_dtor));
+            return fall_back(c);
         }
         let this = c.g[A0][0];
         let flags = c.g[A1][0];
@@ -625,7 +616,7 @@ mod tests {
     /// 64 bits.
     fn fake_static_init(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_static_init));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -640,7 +631,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     log_pass(c);
                     answer(c, 0);
@@ -671,24 +662,24 @@ mod tests {
     /// Hook the fakes into the override slots (once per process) and open the gate / reset the
     /// per-machine pass journal.
     fn arm(c: &mut Cpu) {
-        hook(0x0016_2568, fake_162568, prev_cell(fake_162568));
-        hook(0x0016_2998, fake_162998, prev_cell(fake_162998));
-        hook(0x0016_2a20, fake_162a20, prev_cell(fake_162a20));
-        hook(0x0016_2b80, fake_162b80, prev_cell(fake_162b80));
-        hook(0x0016_2c78, fake_162c78, prev_cell(fake_162c78));
-        hook(0x0016_3010, fake_163010, prev_cell(fake_163010));
-        hook(0x0016_3270, fake_163270, prev_cell(fake_163270));
-        hook(0x0016_33b0, fake_1633b0, prev_cell(fake_1633b0));
-        hook(0x0016_3450, fake_163450, prev_cell(fake_163450));
-        hook(0x0016_2b90, fake_162b90, prev_cell(fake_162b90));
-        hook(0x0016_35f8, fake_1635f8, prev_cell(fake_1635f8));
-        hook(0x0016_4878, fake_164878, prev_cell(fake_164878));
-        hook(0x0016_46a0, fake_1646a0, prev_cell(fake_1646a0));
-        hook(0x0016_41c0, fake_1641c0, prev_cell(fake_1641c0));
-        hook(0x0016_43a8, fake_1643a8, prev_cell(fake_1643a8));
-        hook(0x0016_5540, fake_165540, prev_cell(fake_165540));
-        hook(0x0016_2458, fake_chase_dtor, prev_cell(fake_chase_dtor));
-        hook(0x0017_7650, fake_static_init, prev_cell(fake_static_init));
+        hook(0x0016_2568, fake_162568);
+        hook(0x0016_2998, fake_162998);
+        hook(0x0016_2a20, fake_162a20);
+        hook(0x0016_2b80, fake_162b80);
+        hook(0x0016_2c78, fake_162c78);
+        hook(0x0016_3010, fake_163010);
+        hook(0x0016_3270, fake_163270);
+        hook(0x0016_33b0, fake_1633b0);
+        hook(0x0016_3450, fake_163450);
+        hook(0x0016_2b90, fake_162b90);
+        hook(0x0016_35f8, fake_1635f8);
+        hook(0x0016_4878, fake_164878);
+        hook(0x0016_46a0, fake_1646a0);
+        hook(0x0016_41c0, fake_1641c0);
+        hook(0x0016_43a8, fake_1643a8);
+        hook(0x0016_5540, fake_165540);
+        hook(0x0016_2458, fake_chase_dtor);
+        hook(0x0017_7650, fake_static_init);
         c.bus.write32(GATE, MAGIC);
         c.bus.write32(PASS_N, 0);
     }

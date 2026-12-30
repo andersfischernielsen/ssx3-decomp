@@ -11,7 +11,7 @@
 //! none. No function is held out of `TYPED`.
 
 use crate::abi::{arg, set_ret};
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::RA;
@@ -20,11 +20,6 @@ use ssx3_ee_rt::funcs::GuestFn;
 type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ------------------------------------------------
-
-/// `void HUFF_maketree(HuffEncodeContext*)` (0x2c8770).
-const HUFF_MAKETREE: u32 = 0x002c_8770;
-/// `int HUFF_minrep(HuffEncodeContext*, unsigned, unsigned)` (0x2c8970).
-const HUFF_MINREP: u32 = 0x002c_8970;
 
 // --- Guest data and named offsets (`util/huff.h`). --------------------------------------------
 
@@ -440,7 +435,7 @@ pub fn huff_analysis(c: &mut Cpu, s: u32, opt: u32, chainsaw: u32) -> R<()> {
     }
 
     // 0x002c9314: first table build, then price the run codes.
-    gcall(c, HUFF_MAKETREE, [s])?;
+    crate::misc_15::call_huff_maketree(c, s)?;
     let clues_lc = rd32(c, s.wrapping_add(CLUES));
     if clues_lc >= 2 {
         let mut s0lc = 1u32;
@@ -455,7 +450,7 @@ pub fn huff_analysis(c: &mut Cpu, s: u32, opt: u32, chainsaw: u32) -> R<()> {
                 let addr = count_base.wrapping_add(v0lc.wrapping_mul(4));
                 let count_val = rd32(c, addr);
                 if count_val != 0 {
-                    let cost = gcall(c, HUFF_MINREP, [s, s0lc, t_lc])?;
+                    let cost = crate::misc_15::call_huff_minrep(c, s, s0lc, t_lc)?;
                     let idx = rd32(c, s.wrapping_add(CLUE)).wrapping_add(s0lc);
                     let bits = rd32(c, bits_base.wrapping_add(idx.wrapping_mul(4)));
                     let cnt_base = count_base.wrapping_add(idx.wrapping_mul(4));
@@ -731,7 +726,7 @@ pub fn huff_analysis(c: &mut Cpu, s: u32, opt: u32, chainsaw: u32) -> R<()> {
     }
 
     // 0x002c9718: second table build, then limit code lengths to `chainsaw`.
-    gcall(c, HUFF_MAKETREE, [s])?;
+    crate::misc_15::call_huff_maketree(c, s)?;
     wr32(c, s.wrapping_add(CHAINUSED), 0);
     if small {
         let t3 = count_base;

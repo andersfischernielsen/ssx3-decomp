@@ -18,7 +18,7 @@
 //! `f13`, are set to the tuned tail's constants before the copy calls. Kernel services: none.
 
 use crate::abi::arg;
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -29,8 +29,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions, data and constants. ------------------------------------------------------
 
-/// `EA_MemCopy` (0x003e6574), still called through the function table.
-const EA_MEM_COPY: u32 = 0x003e_6574;
 /// The row loop's back-edge head (`l_2c2fa0`).
 const LOOP_HEAD: u32 = 0x002c_2fa0;
 /// `SurfPropCache` row stride and curve offset.
@@ -901,7 +899,7 @@ pub fn surf_prop_cache_init_defaults(c: &mut Cpu, this: u32) -> R<()> {
         let dst = this.wrapping_add(CURVE + ROW_SIZE * row);
         // `EA_MemCopy` writes the row's curve through `dst`.
         let _ = c.lend_span(dst, CURVE_BYTES, |c| {
-            gcall(c, EA_MEM_COPY, [dst, src, CURVE_BYTES])
+            ssx3_game_libc::mem::call_ea_mem_copy(c, dst, src, CURVE_BYTES)
         })?;
     }
     Ok(())
@@ -920,6 +918,42 @@ fn a_surf_prop_cache_init_defaults(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// SurfPropCache_InitDefaults called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_surf_prop_cache_init_defaults(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002c2f18;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_surf_prop_cache_init_defaults)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let this = x0;
+        let r = surf_prop_cache_init_defaults(c, this);
+        if r.is_ok() {
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[(
     0x002c_2f18,
     a_surf_prop_cache_init_defaults,
@@ -931,7 +965,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, elf_image, fill};
     use ssx3_ee_rt::cpu::reg::{A0, GP, RA};
     use ssx3_ee_rt::cpu::sx;
@@ -949,7 +983,7 @@ mod tests {
 
     fn fake_ea_mem_copy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ea_mem_copy));
+            return fall_back(c);
         }
         let dst = c.g[A0][0] as u32;
         let src = c.g[A1][0] as u32;
@@ -966,7 +1000,7 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x003e_6574, fake_ea_mem_copy, prev_cell(fake_ea_mem_copy));
+            hook(0x003e_6574, fake_ea_mem_copy);
         });
         c.bus.write32(GATE, MAGIC);
     }

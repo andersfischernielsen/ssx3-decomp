@@ -686,7 +686,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_words};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -741,7 +741,7 @@ mod tests {
 
     fn fake_add_handler(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_add_handler));
+            return fall_back(c);
         }
         c.g[V0][0] = 0x1234;
         c.pc = c.g[RA][0] as u32;
@@ -749,7 +749,7 @@ mod tests {
 
     fn fake_remove_handler_table(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_remove_handler_table));
+            return fall_back(c);
         }
         c.g[V0][0] = 0x8000_0000_1234_5678;
         c.pc = c.g[RA][0] as u32;
@@ -757,7 +757,7 @@ mod tests {
 
     fn fake_clear_slots(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_clear_slots));
+            return fall_back(c);
         }
         c.g[V0][0] = 0x22;
         c.pc = c.g[RA][0] as u32;
@@ -765,7 +765,7 @@ mod tests {
 
     fn fake_install_handlers(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_install_handlers));
+            return fall_back(c);
         }
         c.g[V0][0] = 0x33;
         c.pc = c.g[RA][0] as u32;
@@ -773,7 +773,7 @@ mod tests {
 
     fn fake_disable_intc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_disable_intc));
+            return fall_back(c);
         }
         c.g[V0][0] = 0x44;
         c.pc = c.g[RA][0] as u32;
@@ -781,7 +781,7 @@ mod tests {
 
     fn fake_remove_intc_handler(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_remove_intc_handler));
+            return fall_back(c);
         }
         c.g[V0][0] = 0xfeed_face_cafe_babe;
         c.pc = c.g[RA][0] as u32;
@@ -791,7 +791,7 @@ mod tests {
         ($name:ident, $generated:ident, $target:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $target, ra);
@@ -805,7 +805,7 @@ mod tests {
         ($name:ident, $generated:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
             }
@@ -822,7 +822,7 @@ mod tests {
     gated_fake!(fake_add_test, f_003626d8__generated, GS_PKT_ADD_TEST);
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_memset));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, 0x0041_6210, ra);
@@ -857,35 +857,19 @@ mod tests {
     ];
 
     fn arm(c: &mut Cpu) {
-        hook(0x0036_1f98, fake_add_handler, prev_cell(fake_add_handler));
-        hook(
-            0x0036_2008,
-            fake_remove_handler_table,
-            prev_cell(fake_remove_handler_table),
-        );
-        hook(0x0036_1f60, fake_clear_slots, prev_cell(fake_clear_slots));
-        hook(
-            0x0036_1e30,
-            fake_install_handlers,
-            prev_cell(fake_install_handlers),
-        );
-        hook(0x0042_4880, fake_disable_intc, prev_cell(fake_disable_intc));
-        hook(
-            0x0042_3aa0,
-            fake_remove_intc_handler,
-            prev_cell(fake_remove_intc_handler),
-        );
-        hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
-        hook(
-            0x0036_4cd0,
-            fake_material_setup,
-            prev_cell(fake_material_setup),
-        );
-        hook(0x0036_25c0, fake_add_clamp, prev_cell(fake_add_clamp));
-        hook(0x0036_2660, fake_add_zbuf, prev_cell(fake_add_zbuf));
-        hook(0x0036_26d8, fake_add_test, prev_cell(fake_add_test));
-        hook(0x0036_2478, fold_add_alpha, prev_cell(fold_add_alpha));
-        hook(0x0036_27a8, fold_finish, prev_cell(fold_finish));
+        hook(0x0036_1f98, fake_add_handler);
+        hook(0x0036_2008, fake_remove_handler_table);
+        hook(0x0036_1f60, fake_clear_slots);
+        hook(0x0036_1e30, fake_install_handlers);
+        hook(0x0042_4880, fake_disable_intc);
+        hook(0x0042_3aa0, fake_remove_intc_handler);
+        hook(0x0041_6210, fake_memset);
+        hook(0x0036_4cd0, fake_material_setup);
+        hook(0x0036_25c0, fake_add_clamp);
+        hook(0x0036_2660, fake_add_zbuf);
+        hook(0x0036_26d8, fake_add_test);
+        hook(0x0036_2478, fold_add_alpha);
+        hook(0x0036_27a8, fold_finish);
         c.bus.write32(GATE, MAGIC);
     }
 

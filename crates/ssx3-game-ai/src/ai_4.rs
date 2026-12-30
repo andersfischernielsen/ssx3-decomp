@@ -43,35 +43,9 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `AnimController_GetLayerAnimId(model, layer)`, `GetLayerAnimEntry(model, layer)`,
-/// `GetLayerSequence(model, layer)`, `IsLayerAnimFinished(model, layer)` and `PlayAnim(model,
-/// anim, flags)` (`f12` = blend).
-const ANIM_GET_LAYER_ANIM_ID: u32 = 0x0031_2aa0;
-const ANIM_GET_LAYER_ANIM_ENTRY: u32 = 0x0031_1ae8;
-const ANIM_GET_LAYER_SEQUENCE: u32 = 0x0031_1b20;
-const ANIM_IS_LAYER_FINISHED: u32 = 0x0031_2ae8;
-const ANIM_PLAY_ANIM: u32 = 0x0031_28e8;
 /// `Math_Atan(x in f12)`: the angle in `f0`.
 const MATH_ATAN: u32 = 0x0031_c228;
-/// `Rider_CheckResetPath(rider, flag)`, `Rider_TryStartRailslide(rider, 0x24)`,
-/// `Rider_HandleBoostInput(rider, bit, bit)`, `Rider_SetSlew5Target(rider)` (`f12`),
-/// `Rider_SetSlew3And4Targets(rider)` (`f12`, `f13`), `Rider_GetMainState(rider)`,
-/// `Rider_SetSubState(rider, state)`, `Rider_ResetGrindOrientation(rider)`,
-/// `Rider_AddBoost(rider, 1)` (`f12` = amount).
-const RIDER_CHECK_RESET_PATH: u32 = 0x0011_6120;
-const RIDER_TRY_START_RAILSLIDE: u32 = 0x0010_6848;
-const RIDER_HANDLE_BOOST_INPUT: u32 = 0x0011_4130;
-const RIDER_SET_SLEW5_TARGET: u32 = 0x0011_3f38;
-const RIDER_SET_SLEW3_AND4_TARGETS: u32 = 0x0011_3f88;
-const RIDER_GET_MAIN_STATE: u32 = 0x0011_fe98;
-const RIDER_SET_SUB_STATE: u32 = 0x0011_fec8;
 const RIDER_RESET_GRIND_ORIENTATION: u32 = 0x0011_5640;
-const RIDER_ADD_BOOST: u32 = 0x0010_e098;
-/// `RiderMetrix_ChainUberGrind(metrix, stance)` (answers a float in `f0`).
-const METRIX_CHAIN_UBER_GRIND: u32 = 0x0011_9958;
-/// `Flags64_Test(flags, bit)` and `RiderRailslideSub_PlayEnterAnim(sub, 0)`.
-const FLAGS64_TEST: u32 = 0x0014_46a0;
-const RAILSLIDE_PLAY_ENTER_ANIM: u32 = 0x0013_26c8;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -171,7 +145,7 @@ pub fn rider_spin_sub_is_trick_anim14(c: &mut Cpu, this: u32) -> R<u32> {
     }
     let rider = rd32(c, this + SPIN_RIDER);
     let model = model_of(c, rider);
-    let anim = gcall(c, ANIM_GET_LAYER_ANIM_ENTRY, [model, 2])?;
+    let anim = ssx3_game_animation::root_rotation::call_layer_anim_entry(c, model, 2)?;
     Ok((anim == 0x14) as u32)
 }
 
@@ -257,8 +231,7 @@ pub fn rider_spin_sub_load_state(c: &mut Cpu, this: u32, iface: u32) -> R<u32> {
 fn play_anim(c: &mut Cpu, this: u32, anim: u32) -> R<()> {
     let rider = rd32(c, this + UBER_RIDER);
     let model = model_of(c, rider);
-    c.f[12] = MINUS_ONE;
-    gcall(c, ANIM_PLAY_ANIM, [model, anim, 0])?;
+    ssx3_game_animation::anim_play::call_anim_controller_play_anim(c, model, anim, 0, MINUS_ONE)?;
     Ok(())
 }
 
@@ -267,7 +240,7 @@ fn start_phase(c: &mut Cpu, this: u32, anim: u32, phase: u32) -> R<()> {
     play_anim(c, this, anim)?;
     let rider = rd32(c, this + UBER_RIDER);
     let model = model_of(c, rider);
-    let seq = gcall(c, ANIM_GET_LAYER_SEQUENCE, [model, 2])?;
+    let seq = ssx3_game_animation::anim_layers::call_anim_get_layer_sequence(c, model, 2)?;
     with_sequence(c, seq, |q| q.time_scale = FpuF32::ONE.to_f32());
     with_uber_grind_control(c, this, |u| u.grind_state = phase as i32);
     Ok(())
@@ -277,7 +250,10 @@ fn start_phase(c: &mut Cpu, this: u32, anim: u32, phase: u32) -> R<()> {
 fn layer_finished(c: &mut Cpu, this: u32) -> R<bool> {
     let rider = rd32(c, this + UBER_RIDER);
     let model = model_of(c, rider);
-    Ok(gcall(c, ANIM_IS_LAYER_FINISHED, [model, 2])? != 0)
+    Ok(
+        ssx3_game_animation::anim_pose::call_anim_controller_is_layer_anim_finished(c, model, 2)?
+            != 0,
+    )
 }
 
 /// Phase 0: aim the pose at zero and, once the entry animation is finished, start the holding
@@ -303,7 +279,7 @@ fn uber_hold(c: &mut Cpu, this: u32, rec: u32, input: u32) -> R<()> {
     let mut release = sel as u32 != kind;
     if !release {
         let rider = rd32(c, this + UBER_RIDER);
-        release = gcall(c, RIDER_GET_MAIN_STATE, [rider])? == 0;
+        release = crate::rider_accessors::call_get_main_state(c, rider)? == 0;
     }
     if release {
         let anim = rd32(c, rec + REC_RELEASE);
@@ -311,7 +287,7 @@ fn uber_hold(c: &mut Cpu, this: u32, rec: u32, input: u32) -> R<()> {
     }
     let rider = rd32(c, this + UBER_RIDER);
     let model = model_of(c, rider);
-    let id = gcall(c, ANIM_GET_LAYER_ANIM_ID, [model, 2])?;
+    let id = ssx3_game_animation::track_blend::call_get_layer_anim_id(c, model, 2)?;
     if id == rd32(c, rec + REC_INTERRUPT) && !layer_finished(c, this)? {
         return Ok(());
     }
@@ -322,7 +298,7 @@ fn uber_hold(c: &mut Cpu, this: u32, rec: u32, input: u32) -> R<()> {
 /// else at 0, then pick the hold or lean animation by the pose's size.
 fn uber_pose(c: &mut Cpu, this: u32, rec: u32) -> R<()> {
     let rider = rd32(c, this + UBER_RIDER);
-    if gcall(c, RIDER_GET_MAIN_STATE, [rider])? == 4 {
+    if crate::rider_accessors::call_get_main_state(c, rider)? == 4 {
         let rider = rd32(c, this + UBER_RIDER);
         let step = lit(c, LIT_RAIL_STEP);
         let handler = read_rider(c, rider, |r| r.rider_handler);
@@ -335,7 +311,7 @@ fn uber_pose(c: &mut Cpu, this: u32, rec: u32) -> R<()> {
     }
     let rider = rd32(c, this + UBER_RIDER);
     let model = model_of(c, rider);
-    let current = gcall(c, ANIM_GET_LAYER_ANIM_ID, [model, 2])?;
+    let current = ssx3_game_animation::track_blend::call_get_layer_anim_id(c, model, 2)?;
     let threshold = lit(c, LIT_LEAN_THRESHOLD);
     let rider = rd32(c, this + UBER_RIDER);
     let pose = FpuF32::from_f32(read_rider(c, rider, |r| r.slewed[POSE_CHANNEL].cur)).abs();
@@ -359,45 +335,43 @@ fn uber_exit(c: &mut Cpu, this: u32) -> R<()> {
     aim_pose(c, rider, FpuF32::ZERO, step);
     let rider = rd32(c, this + UBER_RIDER);
     let model = model_of(c, rider);
-    let entry = gcall(c, ANIM_GET_LAYER_ANIM_ENTRY, [model, 2])?;
+    let entry = ssx3_game_animation::root_rotation::call_layer_anim_entry(c, model, 2)?;
     if entry == 0x15 && !layer_finished(c, this)? {
         let rider = rd32(c, this + UBER_RIDER);
         let model = model_of(c, rider);
-        let seq = gcall(c, ANIM_GET_LAYER_SEQUENCE, [model, 2])?;
+        let seq = ssx3_game_animation::anim_layers::call_anim_get_layer_sequence(c, model, 2)?;
         let flags = seq + SEQ_FLAGS;
-        if c.peek_at(&[flags], |c| gcall(c, FLAGS64_TEST, [flags, 0]))? == 0 {
+        if c.peek_at(&[flags], |c| {
+            crate::handplantcontrol_6::call_flags64_test(c, flags, 0)
+        })? == 0
+        {
             return Ok(());
         }
     }
     let rider = rd32(c, this + UBER_RIDER);
-    if gcall(c, RIDER_GET_MAIN_STATE, [rider])? == 4 {
+    if crate::rider_accessors::call_get_main_state(c, rider)? == 4 {
         let rider = rd32(c, this + UBER_RIDER);
         let handler = read_rider(c, rider, |r| r.rider_handler);
-        gcall(
-            c,
-            RAILSLIDE_PLAY_ENTER_ANIM,
-            [handler + RAILSLIDE_CONTROL, 0],
-        )?;
+        crate::ai_14::call_rider_railslide_sub_play_enter_anim(c, handler + RAILSLIDE_CONTROL, 0)?;
         let rider = rd32(c, this + UBER_RIDER);
-        gcall(c, RIDER_SET_SUB_STATE, [rider, 7])?;
+        crate::rider_main_state::call_rider_set_sub_state(c, rider, 7)?;
     } else {
         let rider = rd32(c, this + UBER_RIDER);
         gcall(c, RIDER_RESET_GRIND_ORIENTATION, [rider, 0])?;
         let rider = rd32(c, this + UBER_RIDER);
-        let state = gcall(c, RIDER_GET_MAIN_STATE, [rider])?;
+        let state = crate::rider_accessors::call_get_main_state(c, rider)?;
         let rider = rd32(c, this + UBER_RIDER);
-        gcall(
+        crate::rider_main_state::call_rider_set_sub_state(
             c,
-            RIDER_SET_SUB_STATE,
-            [rider, if state == 1 { 5 } else { 0 }],
+            rider,
+            if state == 1 { 5 } else { 0 },
         )?;
     }
     let rider = rd32(c, this + UBER_RIDER);
     let (stance, metrix) = read_rider(c, rider, |r| (r.railslide_mode as u32, r.metrix));
-    gcall(c, METRIX_CHAIN_UBER_GRIND, [metrix, stance])?;
+    crate::ridermetrix_3::call_chain_uber_grind(c, metrix, stance)?;
     let rider = rd32(c, this + UBER_RIDER);
-    c.f[12] = c.f[0];
-    gcall(c, RIDER_ADD_BOOST, [rider, 1])?;
+    crate::computer_3::call_rider_add_boost(c, rider, 1, c.f[0])?;
     let rider = rd32(c, this + UBER_RIDER);
     with_rider(c, rider, |r| {
         if r.uber_level < 10 {
@@ -419,11 +393,8 @@ fn uber_exit(c: &mut Cpu, this: u32) -> R<()> {
 pub fn rider_uber_grind_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> R<()> {
     let rider = rd32(c, this + UBER_RIDER);
     let inp = rd32(c, input);
-    if gcall(
-        c,
-        RIDER_CHECK_RESET_PATH,
-        [rider, ((inp as i32) >> 12) as u32 & 1],
-    )? != 0
+    if crate::race_state::call_rider_check_reset_path(c, rider, ((inp as i32) >> 12) as u32 & 1, 0)?
+        != 0
     {
         return Ok(());
     }
@@ -432,7 +403,7 @@ pub fn rider_uber_grind_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> 
         .wrapping_mul(UBER_RECORD_SIZE)
         .wrapping_add(UBER_RECORDS);
     let rider = rd32(c, this + UBER_RIDER);
-    if gcall(c, RIDER_TRY_START_RAILSLIDE, [rider, 0x24])? != 0 {
+    if crate::rider_2::call_rider_try_start_railslide(c, rider)? != 0 {
         if uber_phase(c, this) == 1 {
             let anim = rd32(c, rec + REC_INTERRUPT);
             play_anim(c, this, anim)?;
@@ -441,25 +412,19 @@ pub fn rider_uber_grind_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> 
     }
     let inp = rd32(c, input);
     let rider = rd32(c, this + UBER_RIDER);
-    gcall(
+    crate::rider_13::call_rider_handle_boost_input(
         c,
-        RIDER_HANDLE_BOOST_INPUT,
-        [
-            rider,
-            ((inp as i32) >> 14) as u32 & 1,
-            ((inp as i32) >> 13) as u32 & 1,
-        ],
+        rider,
+        ((inp as i32) >> 14) as u32 & 1,
+        ((inp as i32) >> 13) as u32 & 1,
     )?;
     let inp = rd32(c, input);
     let axis = ((inp << 3) as i32) >> 26;
     let scale = lit(c, LIT_AXIS_SCALE);
     let rider = rd32(c, this + UBER_RIDER);
-    c.f[12] = (FpuF32::from_i32(axis) * scale).0;
-    gcall(c, RIDER_SET_SLEW5_TARGET, [rider])?;
+    crate::rider_4::call_rider_set_slew5_target(c, rider, (FpuF32::from_i32(axis) * scale).0)?;
     let rider = rd32(c, this + UBER_RIDER);
-    c.f[12] = 0;
-    c.f[13] = 0;
-    gcall(c, RIDER_SET_SLEW3_AND4_TARGETS, [rider])?;
+    crate::rider_13::call_rider_set_slew3_and4_targets(c, rider, 0, 0)?;
     if uber_phase(c, this) == 0 {
         uber_enter(c, this, rec)?;
     }
@@ -538,6 +503,75 @@ fn a_rider_uber_grind_sub_load_state(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// RiderSpinSub_GetSpinHUDBlend called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_spin_sub_get_spin_hud_blend(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00136100;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_spin_sub_get_spin_hud_blend)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let input = x0;
+        c.f[0] = rider_spin_sub_get_spin_hud_blend(c, input).0;
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// RiderSpinSub_GetHUDDirAngle called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_spin_sub_get_hud_dir_angle(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00135f70;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_spin_sub_get_hud_dir_angle)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let (input, centred) = (x0, x1);
+        if let Ok(v) = rider_spin_sub_get_hud_dir_angle(c, input, centred) {
+            c.f[0] = v.0;
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0013_5f30,
@@ -574,7 +608,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::sx;
@@ -672,7 +706,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     let f: fn(&mut Cpu) -> u32 = $ans;
                     let v = f(c);
@@ -683,7 +717,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

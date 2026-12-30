@@ -777,7 +777,7 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[];
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, FAKE, fall_back, hook};
     use crate::difftest::hold_live;
     use crate::difftest::maybe_stale;
     use crate::difftest::{DATA, Rng};
@@ -843,7 +843,7 @@ mod tests {
 
     fn fake_relocate_mesh(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_relocate_mesh));
+            return fall_back(c);
         }
         c.g[V0][0] = 1;
         c.pc = c.g[RA][0] as u32;
@@ -851,7 +851,7 @@ mod tests {
 
     fn fake_relocate_instance(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_relocate_instance));
+            return fall_back(c);
         }
         c.g[V0][0] = 1;
         c.pc = c.g[RA][0] as u32;
@@ -859,7 +859,7 @@ mod tests {
 
     fn fake_wscript_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_wscript_alloc));
+            return fall_back(c);
         }
         c.g[V0][0] = 0x1234_5678;
         c.pc = c.g[RA][0] as u32;
@@ -867,7 +867,7 @@ mod tests {
 
     fn fake_patch_instance(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_patch_instance));
+            return fall_back(c);
         }
         let cur = c.g[A3][0];
         c.g[V0][0] = cur.wrapping_add(0x20);
@@ -877,26 +877,10 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x003a_bf20,
-                fake_relocate_mesh,
-                prev_cell(fake_relocate_mesh),
-            );
-            hook(
-                0x003a_c358,
-                fake_relocate_instance,
-                prev_cell(fake_relocate_instance),
-            );
-            hook(
-                0x003a_c800,
-                fake_wscript_alloc,
-                prev_cell(fake_wscript_alloc),
-            );
-            hook(
-                0x003a_c508,
-                fake_patch_instance,
-                prev_cell(fake_patch_instance),
-            );
+            hook(0x003a_bf20, fake_relocate_mesh);
+            hook(0x003a_c358, fake_relocate_instance);
+            hook(0x003a_c800, fake_wscript_alloc);
+            hook(0x003a_c508, fake_patch_instance);
         });
         c.bus.write32(GATE, MAGIC);
     }
@@ -1178,7 +1162,7 @@ mod tests {
         ($name:ident, $m:ident, $gen:ident, $zero:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE2) != MAGIC2 {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let n = c.bus.read32(COUNTER) + 1;
                 c.bus.write32(COUNTER, n);
@@ -1218,7 +1202,7 @@ mod tests {
     /// `SpatialHash_Insert`: logs the root, kind, item and the key words the lent buffer holds.
     fn rs_insert(c: &mut Cpu) {
         if c.bus.read32(GATE2) != MAGIC2 {
-            return fall_back(c, prev_cell(rs_insert));
+            return fall_back(c);
         }
         let n = c.bus.read32(LOG_LEN);
         c.bus.write32(LOG_LEN, n + 1);
@@ -1243,14 +1227,14 @@ mod tests {
     /// frame work are not compared; the typed side computes the key in Rust).
     fn rs_key(c: &mut Cpu) {
         if c.bus.read32(GATE2) != MAGIC2 {
-            return fall_back(c, prev_cell(rs_key));
+            return fall_back(c);
         }
         fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     macro_rules! hook_slots {
         ($(($fake:ident, $m:ident, $slot:ident)),+ $(,)?) => {
-            $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$m::$slot)), $fake, prev_cell($fake));)+
+            $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$m::$slot)), $fake);)+
         };
     }
 

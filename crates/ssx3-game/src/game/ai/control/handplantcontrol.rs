@@ -363,7 +363,7 @@ pub(crate) mod tests {
             $(
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(OC425_CTRL) != OC425_MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($fake), ssx3_game_base::difftest::fakes::deleted_body);
+                        return fakes::fall_back(c);
                     }
                     $( $pre(c); )?
                     oc425_fake_body(c, $addr);

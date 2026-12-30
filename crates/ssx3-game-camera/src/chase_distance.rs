@@ -361,7 +361,12 @@ fn a_apply_fov(c: &mut Cpu) {
     let algorithm = abi::arg64(c, 0);
     let algo = Addr(algorithm as u32);
     let rider = Addr(abi::arg(c, 1));
-    let tuning = std::array::from_fn(|i| abi::farg(c, i));
+    let tuning = [
+        abi::farg(c, 0),
+        abi::farg(c, 1),
+        abi::farg(c, 2),
+        abi::farg(c, 3),
+    ];
     returning(c, |c| {
         let speed = rider.off(SPEED).read_fpu(c);
         let boost = rider.off(BOOST).read_fpu(c);
@@ -378,6 +383,133 @@ fn a_apply_fov(c: &mut Cpu) {
         abi::set_reg(c, V1, algorithm);
         call_ptr(c, CHECK_DISTANCE, 0x0016_3444)
     });
+}
+
+/// ChaseCameraAlgorithm_ApplySideOffset called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_apply_side_offset(
+    c: &mut Cpu,
+    x0: u32,
+    f0: u32,
+    f1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00163158;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_apply_side_offset)
+    {
+        c.f[12] = f0;
+        c.f[13] = f1;
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter_f(
+        AT,
+        [x0 as u64, 0, 0, 0, 0, 0, 0, 0],
+        [f0, f1, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.f[12] = f0;
+    c.f[13] = f1;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let algo = Addr(x0);
+        let side = ssx3_game_base::ps2f::FpuF32(f0);
+        let look_factor = ssx3_game_base::ps2f::FpuF32(f1);
+        returning(c, |c| {
+            let (look, eye) = read_chase(c, algo.0, |x| (vec(x.target_pos), vec(x.position)));
+            let up = WORLD_UP.read_vec4(c);
+            let mut vu = Vu0Left::default();
+            let moved = side_offset(c, &mut vu, look, eye, up, side, look_factor);
+            vu.flush(c);
+            if let Some((eye, look)) = moved {
+                with_chase(c, algo.0, |x| {
+                    x.position = field(eye);
+                    x.target_pos = field(look);
+                });
+            }
+            call_ptr(c, CHECK_DISTANCE, 0x0016_3264)
+        });
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ChaseCameraAlgorithm_ApplyFov called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_apply_fov(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    f0: u32,
+    f1: u32,
+    f2: u32,
+    f3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const START: u32 = 0x001633b0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(START))
+        .rehooked(a_apply_fov)
+    {
+        c.f[12] = f0;
+        c.f[13] = f1;
+        c.f[14] = f2;
+        c.f[15] = f3;
+        return ssx3_game_base::call::gcall(c, START, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter_f(
+        START,
+        [ssx3_ee_rt::cpu::sx(x0), x1 as u64, 0, 0, 0, 0, 0, 0],
+        [f0, f1, f2, f3],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.f[12] = f0;
+    c.f[13] = f1;
+    c.f[14] = f2;
+    c.f[15] = f3;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = START;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let algorithm = ssx3_ee_rt::cpu::sx(x0);
+        let algo = Addr(algorithm as u32);
+        let rider = Addr(x1);
+        let tuning = [
+            ssx3_game_base::ps2f::FpuF32(f0),
+            ssx3_game_base::ps2f::FpuF32(f1),
+            ssx3_game_base::ps2f::FpuF32(f2),
+            ssx3_game_base::ps2f::FpuF32(f3),
+        ];
+        returning(c, |c| {
+            let speed = rider.off(SPEED).read_fpu(c);
+            let boost = rider.off(BOOST).read_fpu(c);
+            let state = rider.off(MAIN_STATE).lw(c);
+            let old = FpuF32(read_chase(c, algo.0, |x| x.last_view_scalar));
+            let (scale, angle) = fov(c, state, speed, boost, old, tuning);
+            with_chase(c, algo.0, |x| {
+                x.last_view_scalar = scale.0;
+                x.fov = angle.0;
+            });
+            abi::set_reg(c, A2, state);
+            abi::set_reg(c, AT, u64::from(ONE.0));
+            abi::set_reg(c, V0, 1);
+            abi::set_reg(c, V1, algorithm);
+            call_ptr(c, CHECK_DISTANCE, 0x0016_3444)
+        });
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
 }
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[

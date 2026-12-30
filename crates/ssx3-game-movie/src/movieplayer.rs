@@ -23,6 +23,24 @@
 //! the old bodies left in registers (the delay-slot `a1` of `OnCardScanned`, the leftover
 //! `a0` of the callbacks), the `f0`/`f1` leftovers of `CreateCard`.
 
+/// `cPS2MemCard_Create()`: the new card object.
+#[cfg(test)]
+const PS2_MEMCARD_CREATE: u32 = 0x002c_22c8;
+/// `cUStr_FromAscii(dst, ascii)` (wide string from an ASCII literal).
+#[cfg(test)]
+const USTR_FROM_ASCII: u32 = 0x002c_2540;
+/// `MCManager_SetStateNoCard(self)`.
+#[cfg(test)]
+const SET_STATE_NO_CARD: u32 = 0x0023_eb50;
+/// `MCManager_Reset(self)`.
+#[cfg(test)]
+const RESET: u32 = 0x0023_fb58;
+/// `MCManager_FinishLoad(self)`.
+#[cfg(test)]
+const FINISH_LOAD: u32 = 0x0024_1240;
+/// `MCManager_CardSetState1E(self)`.
+#[cfg(test)]
+const CARD_SET_STATE_1E: u32 = 0x0023_ca70;
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use ssx3_ee_rt::Cpu;
@@ -38,30 +56,36 @@ const NO_ARGS: [u32; 0] = [];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `cPS2MemCard_Create()`: the new card object.
-const PS2_MEMCARD_CREATE: u32 = 0x002c_22c8;
 /// `cPS2MemCard_Destroy(card)`.
+#[cfg(test)]
 const PS2_MEMCARD_DESTROY: u32 = 0x002c_2300;
 /// `MCManager_UpdateStates(self)` (the state machine, update step 0).
+#[cfg(test)]
 const UPDATE_STATES: u32 = 0x0023_d7d8;
 /// `MCManager_UpdateMode1(self)` (update step 1).
+#[cfg(test)]
 const UPDATE_MODE1: u32 = 0x0023_d660;
 /// `MCManager_EndOperation(self, v)`.
+#[cfg(test)]
 const END_OPERATION: u32 = 0x0023_ea30;
 /// `MCManager_EndProgress(self, v)`.
+#[cfg(test)]
 const END_PROGRESS: u32 = 0x0024_1180;
 /// `MCManager_OnOperationDone(self)`.
+#[cfg(test)]
 const ON_OPERATION_DONE: u32 = 0x0023_ea90;
 /// `MCManager_OnCardScanned(self)`.
+#[cfg(test)]
 const ON_CARD_SCANNED: u32 = 0x0024_1fd0;
 /// `MCManager_ReturnToSlotState(self)`.
+#[cfg(test)]
 const RETURN_TO_SLOT_STATE: u32 = 0x0024_2050;
 /// `MCManager_SetSlot(self, slot)`.
+#[cfg(test)]
 const SET_SLOT: u32 = 0x0023_fb18;
 /// `MCManager_RefreshSlot(self)`.
+#[cfg(test)]
 const REFRESH_SLOT: u32 = 0x0023_fae0;
-/// `MCManager_HasStatusError(self)`.
-const HAS_STATUS_ERROR: u32 = 0x0023_c8d0;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -217,7 +241,7 @@ pub fn card_set_state18(c: &mut Cpu, this: u32) -> R<()> {
 /// `void MCManager_CreateCard(this)` (0x23d5a8): create the card object and reset the download
 /// state (`+0x104` 0, `+0x110` 1.0, `+0x114` the timer step).
 pub fn create_card(c: &mut Cpu, this: u32) -> R<()> {
-    let card = gcall(c, PS2_MEMCARD_CREATE, [this])?;
+    let card = ssx3_game_worldpainter::quadtree::call_c_ps2_mem_card_create(c)?;
     let step = rd32(c, TIMER_STEP);
     wr32(c, this + mgr::CARD, card);
     wr32(c, this + mgr::DOWNLOAD_STEP, step);
@@ -229,7 +253,7 @@ pub fn create_card(c: &mut Cpu, this: u32) -> R<()> {
 /// `void MCManager_DestroyCard(this)` (0x23d5e8): destroy the card object and forget it.
 pub fn destroy_card(c: &mut Cpu, this: u32) -> R<()> {
     let card = rd32(c, this + mgr::CARD);
-    gcall(c, PS2_MEMCARD_DESTROY, [card])?;
+    ssx3_game_worldpainter::quadtree::call_c_ps2_mem_card_destroy(c, card)?;
     wr32(c, this + mgr::CARD, 0);
     Ok(())
 }
@@ -301,10 +325,10 @@ pub fn update(c: &mut Cpu, this: u32) -> R<()> {
     }
     match rd32(c, this + mgr::UPDATE_STEP) {
         0 => {
-            gcall(c, UPDATE_STATES, [this])?;
+            call_update_states(c, this)?;
         }
         1 => {
-            gcall(c, UPDATE_MODE1, [this])?;
+            call_update_mode1(c, this)?;
         }
         _ => {}
     }
@@ -359,7 +383,7 @@ pub fn state36(c: &mut Cpu, this: u32) -> R<()> {
     let slot = rd32(c, this + mgr::SLOT);
     let has_card = gvcall(c, card, 0, card_slot::SLOT_HAS_CARD, &[slot, card])? != 0;
     if has_card {
-        gcall(c, ON_CARD_SCANNED, [this])?;
+        call_on_card_scanned(c, this)?;
         let cb = rd32(c, this + mgr::CB_SCANNED);
         gcall(c, cb, NO_ARGS)?;
     } else {
@@ -393,9 +417,9 @@ pub fn state38(c: &mut Cpu, this: u32) -> R<()> {
     if gcall(c, cb, NO_ARGS)? == 0 {
         return Ok(());
     }
-    gcall(c, END_OPERATION, [this, 0])?;
+    call_end_operation(c, this, 0)?;
     wr32(c, this + mgr::FLAG_C8, 0);
-    gcall(c, RETURN_TO_SLOT_STATE, [this])?;
+    call_return_to_slot_state(c, this)?;
     Ok(())
 }
 
@@ -407,12 +431,12 @@ pub fn state04_no_card(c: &mut Cpu, this: u32) -> R<()> {
     }
     let done = rd32(c, this + mgr::CB_DONE);
     if gcall(c, done, NO_ARGS)? != 0 {
-        gcall(c, END_OPERATION, [this, 0])?;
+        call_end_operation(c, this, 0)?;
         return Ok(());
     }
     let retry = rd32(c, this + mgr::CB_RETRY);
     if gcall(c, retry, NO_ARGS)? != 0 {
-        gcall(c, ON_OPERATION_DONE, [this])?;
+        call_on_operation_done(c, this)?;
     }
     Ok(())
 }
@@ -425,7 +449,7 @@ pub fn end_operation(c: &mut Cpu, this: u32, v: u32) -> R<()> {
     wr32(c, SAVE_ACTIVE, 0);
     if running != 0 {
         wr32(c, this + mgr::OPERATION, 0);
-        gcall(c, END_PROGRESS, [this, v])?;
+        call_end_progress(c, this, v)?;
     }
     wr32(c, this + mgr::FLAG_C0, 0);
     wr32(c, this + mgr::FLAG_C4, 0);
@@ -450,14 +474,14 @@ pub fn on_operation_done(c: &mut Cpu, this: u32) -> R<()> {
     let flag = rd32(c, this + mgr::FLAG_12C);
     wr32(c, this + mgr::SLOT_DIRTY, 0);
     if flag != 0 {
-        gcall(c, SET_SLOT, [this, 0])?;
-        gcall(c, REFRESH_SLOT, [this])?;
+        call_set_slot(c, this, 0)?;
+        call_refresh_slot(c, this)?;
         return request_state(c, this, 0x31);
     }
-    if gcall(c, HAS_STATUS_ERROR, [this])? == 0 {
-        gcall(c, ON_CARD_SCANNED, [this])?;
+    if call_has_status_error(c, this)? == 0 {
+        call_on_card_scanned(c, this)?;
     } else {
-        gcall(c, RETURN_TO_SLOT_STATE, [this])?;
+        call_return_to_slot_state(c, this)?;
     }
     Ok(())
 }
@@ -469,6 +493,7 @@ use crate::ps2f::FpuF32;
 /// `MCManager_SetMode(self, mode)`.
 const SET_MODE: u32 = 0x0023_d570;
 /// `MCManager_RequestCardInfo(self, slot)`.
+#[cfg(test)]
 const REQUEST_CARD_INFO: u32 = 0x0023_fb20;
 
 /// More `MCManager` fields (the C++ names are not known: named by use).
@@ -528,11 +553,11 @@ fn end_or_done(c: &mut Cpu, this: u32, v: u32) -> R<()> {
         return Ok(());
     }
     if callback(c, this, mgr::CB_DONE)? != 0 {
-        gcall(c, END_OPERATION, [this, v])?;
+        call_end_operation(c, this, v)?;
         return Ok(());
     }
     if callback(c, this, mgr::CB_RETRY)? != 0 {
-        gcall(c, ON_OPERATION_DONE, [this])?;
+        call_on_operation_done(c, this)?;
     }
     Ok(())
 }
@@ -565,7 +590,7 @@ pub fn state0a_format(c: &mut Cpu, this: u32) -> R<()> {
         }
     }
     if callback(c, this, mgr::CB_DONE)? != 0 {
-        gcall(c, END_OPERATION, [this, 0])?;
+        call_end_operation(c, this, 0)?;
         return Ok(());
     }
     if callback(c, this, mgr_more::CB_88)? != 0 {
@@ -594,9 +619,9 @@ pub fn state0b_format(c: &mut Cpu, this: u32) -> R<()> {
 /// ask for the card info of the current slot and flag the format as pending.
 pub fn state0c(c: &mut Cpu, this: u32) -> R<()> {
     if callback(c, this, mgr::CB_DONE)? != 0 {
-        gcall(c, END_OPERATION, [this, 0])?;
+        call_end_operation(c, this, 0)?;
         let slot = rd32(c, this + mgr::SLOT);
-        gcall(c, REQUEST_CARD_INFO, [this, slot])?;
+        call_request_card_info(c, this, slot)?;
         wr32(c, this + mgr_more::FORMAT_PENDING, 1);
     }
     Ok(())
@@ -610,12 +635,12 @@ pub fn state14(c: &mut Cpu, this: u32) -> R<()> {
         return Ok(());
     }
     if callback(c, this, mgr::CB_DONE)? != 0 {
-        gcall(c, END_OPERATION, [this, 0])?;
+        call_end_operation(c, this, 0)?;
         return Ok(());
     }
     if callback(c, this, mgr::CB_RETRY)? != 0 {
         wr32(c, this + mgr::OPERATION, 1);
-        gcall(c, ON_OPERATION_DONE, [this])?;
+        call_on_operation_done(c, this)?;
         wr32(c, this + mgr::SLOT_DIRTY, 0);
     }
     Ok(())
@@ -628,11 +653,11 @@ pub fn state17(c: &mut Cpu, this: u32) -> R<()> {
         return Ok(());
     }
     if callback(c, this, mgr::CB_RETRY)? != 0 {
-        gcall(c, ON_OPERATION_DONE, [this])?;
+        call_on_operation_done(c, this)?;
         return Ok(());
     }
     if callback(c, this, mgr::CB_DONE)? != 0 {
-        gcall(c, END_OPERATION, [this, 0])?;
+        call_end_operation(c, this, 0)?;
     }
     Ok(())
 }
@@ -680,7 +705,7 @@ pub fn state10_save(c: &mut Cpu, this: u32) -> R<()> {
     let total = FpuF32::from_i32(rd32(c, this + mgr_more::PROGRESS_TOTAL) as i32);
     wr32(c, this + mgr_more::PROGRESS_FRACTION, done.div(total).0);
     if card_query(c, this, card_more::QUERY_248)? {
-        gcall(c, END_PROGRESS, [this, 1])?;
+        call_end_progress(c, this, 1)?;
         Ok(())
     } else {
         request_state(c, this, 0x11)
@@ -697,7 +722,7 @@ pub fn refresh_slot(c: &mut Cpu, this: u32) -> R<()> {
         wr32(c, this + mgr::SLOT_DIRTY, 0);
     }
     let slot = rd32(c, this + mgr::SLOT);
-    gcall(c, REQUEST_CARD_INFO, [this, slot])?;
+    call_request_card_info(c, this, slot)?;
     Ok(())
 }
 
@@ -760,7 +785,7 @@ pub fn state24(c: &mut Cpu, this: u32) -> R<()> {
 /// `void MCManager_State26(this)` (0x23fd08): end the operation with 1, then run the `+0x38`
 /// callback.
 pub fn state26(c: &mut Cpu, this: u32) -> R<()> {
-    gcall(c, END_OPERATION, [this, 1])?;
+    call_end_operation(c, this, 1)?;
     callback(c, this, mgr_more::CB_38)?;
     Ok(())
 }
@@ -772,11 +797,11 @@ pub fn state25(c: &mut Cpu, this: u32) -> R<()> {
         return Ok(());
     }
     if callback(c, this, mgr::CB_DONE)? != 0 {
-        gcall(c, END_OPERATION, [this, 1])?;
+        call_end_operation(c, this, 1)?;
         return Ok(());
     }
     if callback(c, this, mgr::CB_RETRY)? != 0 {
-        gcall(c, ON_OPERATION_DONE, [this])?;
+        call_on_operation_done(c, this)?;
         return Ok(());
     }
     callback(c, this, mgr_more::CB_68)?;
@@ -977,7 +1002,7 @@ pub fn state18(c: &mut Cpu, this: u32) -> R<()> {
         return request_state(c, this, 0x19);
     }
     if callback(c, this, mgr::CB_DONE)? != 0 {
-        gcall(c, END_OPERATION, [this, 1])?;
+        call_end_operation(c, this, 1)?;
     }
     Ok(())
 }
@@ -1003,7 +1028,7 @@ pub fn state1c(c: &mut Cpu, this: u32) -> R<()> {
         return Ok(());
     }
     if callback(c, this, mgr::CB_DONE)? != 0 {
-        gcall(c, END_OPERATION, [this, 0])?;
+        call_end_operation(c, this, 0)?;
     }
     Ok(())
 }
@@ -1063,11 +1088,11 @@ pub fn state27_format(c: &mut Cpu, this: u32) -> R<()> {
         return request_state(c, this, 0x28);
     }
     if callback(c, this, mgr::CB_DONE)? != 0 {
-        gcall(c, END_OPERATION, [this, 1])?;
+        call_end_operation(c, this, 1)?;
         return Ok(());
     }
     if callback(c, this, mgr::CB_RETRY)? != 0 {
-        gcall(c, ON_OPERATION_DONE, [this])?;
+        call_on_operation_done(c, this)?;
     }
     Ok(())
 }
@@ -1094,7 +1119,7 @@ pub fn state29(c: &mut Cpu, this: u32) -> R<()> {
     if callback(c, this, mgr::CB_DONE)? != 0 {
         request_state(c, this, 1)?;
         let slot = rd32(c, this + mgr::SLOT);
-        gcall(c, REQUEST_CARD_INFO, [this, slot])?;
+        call_request_card_info(c, this, slot)?;
         wr32(c, this + mgr_more::FORMAT_PENDING, 1);
     }
     Ok(())
@@ -1112,11 +1137,11 @@ pub fn state30(c: &mut Cpu, this: u32) -> R<()> {
         return Ok(());
     }
     if callback(c, this, mgr::CB_RETRY)? != 0 {
-        gcall(c, ON_OPERATION_DONE, [this])?;
+        call_on_operation_done(c, this)?;
         return Ok(());
     }
     if callback(c, this, mgr::CB_DONE)? != 0 {
-        gcall(c, END_OPERATION, [this, 1])?;
+        call_end_operation(c, this, 1)?;
     }
     Ok(())
 }
@@ -1240,27 +1265,35 @@ use crate::ps2f::VuF32;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_game_base::scratch::lend;
 
-/// `cUStr_FromAscii(dst, ascii)` (wide string from an ASCII literal).
-const USTR_FROM_ASCII: u32 = 0x002c_2540;
 /// `cUStr_Sprintf(dst, fmt, ...)`.
 const USTR_SPRINTF: u32 = 0x002c_26d0;
 /// `MCManager_WriteSaveByNameW(self, name, a, b)`.
+#[cfg(test)]
 const WRITE_SAVE_BY_NAME_W: u32 = 0x0024_1000;
 /// `MCManager_GetSaveTypeTag(self, mode, buf, n)`.
+#[cfg(test)]
 const GET_SAVE_TYPE_TAG: u32 = 0x0024_1d40;
 /// `MCManager_GetProductCode(buf, n)`.
+#[cfg(test)]
 const GET_PRODUCT_CODE: u32 = 0x0024_1aa0;
 /// `BELibrary_GetInstance()`, `BELibrary_GetInterface(be, 5)`, `BESaveInt_BuildSystemSave(iface)`,
 /// `BESaveInt_GetSystemSaveSize(iface, 5)`.
 const BE_GET_INSTANCE: u32 = 0x0014_dc80;
+#[cfg(test)]
 const BE_GET_INTERFACE: u32 = 0x0014_dd58;
+#[cfg(test)]
 const BE_BUILD_SYSTEM_SAVE: u32 = 0x0015_2758;
+#[cfg(test)]
 const BE_SYSTEM_SAVE_SIZE: u32 = 0x0015_2948;
 /// `MCManager_ReadCardStatus(self)`: the status flags.
+#[cfg(test)]
 const READ_CARD_STATUS: u32 = 0x0024_1b20;
 /// `operator delete(p)`, `EA_MemAllocNamed(size, name, 0, 0)`, `MCManager_ctor(p)`.
+#[cfg(test)]
 const OPERATOR_DELETE: u32 = 0x0031_7e50;
+#[cfg(test)]
 const MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
+#[cfg(test)]
 const MC_MANAGER_CTOR: u32 = 0x0024_2288;
 /// `qsort(base, n, size, cmp)`, `OcclusionMan_CompareByDistance`, `OcclusionMan_BuildOccluderPlanes`
 /// and `Vu0_UploadOccluder(index, plane, frustum)`.
@@ -1268,6 +1301,7 @@ const QSORT: u32 = 0x0041_8ef8;
 /// `OcclusionMan_BuildVisible`, named when it stops the machine.
 const BUILD_VISIBLE: u32 = 0x0024_25c0;
 const COMPARE_BY_DISTANCE: u32 = 0x0024_2978;
+#[cfg(test)]
 const BUILD_OCCLUDER_PLANES: u32 = 0x0024_29b0;
 const UPLOAD_OCCLUDER: u32 = 0x0022_9f88;
 
@@ -1374,8 +1408,8 @@ pub fn format_slot_total_space(c: &mut Cpu, this: u32, slot: u32, dst: u32) -> R
     lend(c, 0x400, |c, base| {
         let unit = base;
         let fmt = base + 0x200;
-        gcall(c, USTR_FROM_ASCII, [unit, STR_TOTAL_UNIT])?;
-        gcall(c, USTR_FROM_ASCII, [fmt, STR_TOTAL_FMT])?;
+        ssx3_game_worldpainter::quadtree::call_ustr_from_ascii_2(c, unit, STR_TOTAL_UNIT)?;
+        ssx3_game_worldpainter::quadtree::call_ustr_from_ascii_2(c, fmt, STR_TOTAL_FMT)?;
         let total = rd32(c, dev.wrapping_add(dev_rec::TOTAL_SPACE));
         gcall(c, USTR_SPRINTF, [dst, fmt, total, unit])?;
         Ok(())
@@ -1385,7 +1419,7 @@ pub fn format_slot_total_space(c: &mut Cpu, this: u32, slot: u32, dst: u32) -> R
 /// `void MCManager_GetProductCode(buf, n)` (0x241aa0): the product code, widened into `buf`
 /// (the first argument is the buffer; the old body passes it straight on).
 pub fn get_product_code(c: &mut Cpu, buf: u32) -> R<()> {
-    gcall(c, USTR_FROM_ASCII, [buf, STR_PRODUCT_CODE])?;
+    ssx3_game_worldpainter::quadtree::call_ustr_from_ascii_2(c, buf, STR_PRODUCT_CODE)?;
     Ok(())
 }
 
@@ -1410,7 +1444,7 @@ pub fn get_num_slots(c: &mut Cpu, this: u32) -> R<u32> {
 /// last change was not acknowledged) remember it and, on a change, ask the acknowledge callback;
 /// the result is 1 while the current state is not acknowledged.
 pub fn poll_card_status(c: &mut Cpu, this: u32) -> R<u32> {
-    let new = gcall(c, READ_CARD_STATUS, [this])?;
+    let new = call_read_card_status(c, this)?;
     let acked = rd32(c, this + mgr::SLOT_DIRTY);
     let changed = rd32(c, this + mgr::STATUS) != new;
     if acked != 0 && !changed {
@@ -1434,7 +1468,7 @@ pub fn get_save_type_tag(c: &mut Cpu, mode: u32, buf: u32) -> R<()> {
         2 => STR_TAG_OTHER,
         _ => return Ok(()),
     };
-    gcall(c, USTR_FROM_ASCII, [buf, tag])?;
+    ssx3_game_worldpainter::quadtree::call_ustr_from_ascii_2(c, buf, tag)?;
     Ok(())
 }
 
@@ -1442,7 +1476,7 @@ pub fn get_save_type_tag(c: &mut Cpu, mode: u32, buf: u32) -> R<()> {
 /// formatted with `n + 1` into `dst`.
 pub fn format_slot_name(c: &mut Cpu, dst: u32, n: u32) -> R<()> {
     lend(c, 0x200, |c, buf| {
-        gcall(c, USTR_FROM_ASCII, [buf, STR_SLOT_NAME])?;
+        ssx3_game_worldpainter::quadtree::call_ustr_from_ascii_2(c, buf, STR_SLOT_NAME)?;
         gcall(c, USTR_SPRINTF, [dst, buf, n.wrapping_add(1)])?;
         Ok(())
     })
@@ -1470,7 +1504,7 @@ pub fn mc_manager_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     wr32(c, this + mgr::NOTIFIER, NOTIFIER_DTOR_TABLE);
     wr32(c, SAVE_ACTIVE, 0);
     if flags & 1 != 0 {
-        gcall(c, OPERATOR_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -1485,8 +1519,8 @@ pub fn begin_slot_select(c: &mut Cpu, this: u32) -> R<()> {
     wr32(c, this + mgr_more::SHOWN_SLOT, u32::MAX);
     wr32(c, this + mgr_more::PENDING, u32::MAX);
     wr32(c, this + mgr_4::FILE_LAST, u32::MAX);
-    gcall(c, SET_SLOT, [this, 0])?;
-    gcall(c, REFRESH_SLOT, [this])?;
+    call_set_slot(c, this, 0)?;
+    call_refresh_slot(c, this)?;
     wr32(c, this + mgr_more::FORMAT_PENDING, 1);
     wr32(c, this + mgr::STATE, 2);
     let card = rd32(c, this + mgr::CARD);
@@ -1499,24 +1533,20 @@ pub fn begin_slot_select(c: &mut Cpu, this: u32) -> R<()> {
 /// (+1) and start the write of the system save under that name.
 pub fn begin_replay_write(c: &mut Cpu, this: u32) -> R<()> {
     wr32(c, SAVE_ACTIVE, 1);
-    let be = gcall(c, BE_GET_INSTANCE, [this])?;
-    let iface = gcall(c, BE_GET_INTERFACE, [be, 5])?;
-    let system_save = gcall(c, BE_BUILD_SYSTEM_SAVE, [iface])?;
-    let save_size = gcall(c, BE_SYSTEM_SAVE_SIZE, [iface, 5])?;
+    let _be = gcall(c, BE_GET_INSTANCE, [this])?;
+    let iface = ssx3_game_be::library::call_be_library_get_interface(c, 5)?;
+    let system_save = ssx3_game_be::beintsavefile::call_be_save_int_build_system_save(c, iface)?;
+    let save_size = ssx3_game_be::beintsavefile::call_be_save_int_get_system_save_size(c)?;
     lend(c, 0x520, |c, base| {
         let (text, name, desc, fmt) = (base, base + 0x90, base + 0x120, base + 0x320);
-        gcall(c, USTR_FROM_ASCII, [fmt, STR_REPLAY_FMT])?;
-        gcall(c, GET_SAVE_TYPE_TAG, [this, 2, name, 0x82])?;
-        gcall(c, GET_PRODUCT_CODE, [desc, 0x200])?;
+        ssx3_game_worldpainter::quadtree::call_ustr_from_ascii_2(c, fmt, STR_REPLAY_FMT)?;
+        call_get_save_type_tag(c, 2, name)?;
+        call_get_product_code(c, desc)?;
         let cursor = rd32(c, this + mgr_4::FILE_CURSOR);
         // The fifth argument of the variadic formatter.
         c.g[T0][0] = sx(cursor.wrapping_add(1));
         gcall(c, USTR_SPRINTF, [text, fmt, desc, name])?;
-        gcall(
-            c,
-            WRITE_SAVE_BY_NAME_W,
-            [this, text, system_save, save_size],
-        )?;
+        call_write_save_by_name_w(c, this, text, system_save, save_size)?;
         Ok(())
     })
 }
@@ -1525,8 +1555,14 @@ pub fn begin_replay_write(c: &mut Cpu, this: u32) -> R<()> {
 /// constructor) on first use.
 pub fn get_instance(c: &mut Cpu) -> R<u32> {
     if rd32(c, MANAGER_PTR) == 0 {
-        let mem = gcall(c, MEM_ALLOC_NAMED, [MANAGER_SIZE, STR_MANAGER_NAME, 0, 0])?;
-        let manager = gcall(c, MC_MANAGER_CTOR, [mem])?;
+        let mem = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
+            c,
+            MANAGER_SIZE,
+            STR_MANAGER_NAME,
+            0,
+            0,
+        )?;
+        let manager = call_mc_manager_ctor(c, mem)?;
         wr32(c, MANAGER_PTR, manager);
     }
     Ok(rd32(c, MANAGER_PTR))
@@ -1547,7 +1583,7 @@ pub fn occlusion_man_ctor(c: &mut Cpu, this: u32) -> u32 {
 /// `void OcclusionMan_dtor(this, flags)` (0x242518): free the object when flag 1 is set.
 pub fn occlusion_man_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     if flags & 1 != 0 {
-        gcall(c, OPERATOR_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -1806,7 +1842,7 @@ pub fn occlusion_man_build_visible(c: &mut Cpu, this: u32, bbox: u32) -> R<()> {
         man.active = active as i32;
         man.mask = (1 << active) - 1;
         for (i, curtain_at) in (0..active).zip(nearest) {
-            gcall(c, BUILD_OCCLUDER_PLANES, [this, eye_at, curtain_at])?;
+            call_occlusion_man_build_occluder_planes(c, eye_at, curtain_at)?;
             gcall(
                 c,
                 UPLOAD_OCCLUDER,
@@ -1934,30 +1970,22 @@ fn a_occlusion_man_build_visible(c: &mut Cpu) {
 
 // --- List 5: the load and save setup, the per-frame state machine and more state handlers. ----
 
-/// `MCManager_GetNumSlots(self)`.
-const GET_NUM_SLOTS: u32 = 0x0024_1ac0;
-/// `MCManager_State31/33/36(self)`.
-const STATE31: u32 = 0x0023_e268;
-const STATE33: u32 = 0x0023_e498;
-const STATE36: u32 = 0x0023_e320;
 /// `MCManager_NextSlot(self)`, `MCManager_PrevSlot(self)`.
 const NEXT_SLOT: u32 = 0x0024_1400;
 const PREV_SLOT: u32 = 0x0024_1540;
 /// `MCManager_ReadDirInfo(self, slot)`.
+#[cfg(test)]
 const READ_DIR_INFO: u32 = 0x0024_20c8;
-/// `EA_MemSet(dst, byte, n)`.
-const MEM_FILL: u32 = 0x003e_6448;
-/// `MCManager_SetDataSize(self, size)`.
-const SET_DATA_SIZE: u32 = 0x0023_caa0;
 /// `MCManager_FormatSaveDesc(self, n, dst)`.
+#[cfg(test)]
 const FORMAT_SAVE_DESC: u32 = 0x0023_cc78;
-/// `MCManager_CardSetState18(self)`.
-const CARD_SET_STATE18: u32 = 0x0023_cc20;
 /// `BESaveInt_GetProfileSaveSize(iface)`.
+#[cfg(test)]
 const BE_PROFILE_SAVE_SIZE: u32 = 0x0015_2ba8;
 /// `BENewPlayerInt_GetName(iface, id)`.
 const BE_NEW_PLAYER_NAME: u32 = 0x0014_7170;
 /// `UStr_Copy(dst, src)`.
+#[cfg(test)]
 const USTR_COPY: u32 = 0x002c_2508;
 /// `GetHashValue32(str)`.
 const GET_HASH_VALUE_32: u32 = 0x0031_7670;
@@ -2159,25 +2187,25 @@ fn begin_card_op(c: &mut Cpu, this: u32, mode: u32, last_file: u32, save: bool) 
         }
         1 => {
             wr32(c, this + mgr_5::MAX_FILES, 6);
-            let be = gcall(c, BE_GET_INSTANCE, [this])?;
-            gcall(c, BE_GET_INTERFACE, [be, 5])?;
-            gcall(c, BE_PROFILE_SAVE_SIZE, [be, 5])?
+            let _be = gcall(c, BE_GET_INSTANCE, [this])?;
+            ssx3_game_be::library::call_be_library_get_interface(c, 5)?;
+            ssx3_game_be::beintsavefile::call_be_save_int_get_profile_save_size(c)?
         }
         _ => {
             wr32(c, this + mgr_5::MAX_FILES, 1);
-            let be = gcall(c, BE_GET_INSTANCE, [this])?;
-            gcall(c, BE_GET_INTERFACE, [be, 5])?;
-            gcall(c, BE_SYSTEM_SAVE_SIZE, [be, 5])?
+            let _be = gcall(c, BE_GET_INSTANCE, [this])?;
+            ssx3_game_be::library::call_be_library_get_interface(c, 5)?;
+            ssx3_game_be::beintsavefile::call_be_save_int_get_system_save_size(c)?
         }
     };
     let card = rd32(c, this + mgr::CARD);
     gvcall(c, card, 0, card_5::SET_DATA_SIZE, &[size, card])?;
     lend(c, 0x600, |c, base| {
         let (desc, tag, fmt) = (base, base + 0x200, base + 0x400);
-        gcall(c, USTR_FROM_ASCII, [fmt, STR_MATCH_FMT])?;
-        gcall(c, GET_PRODUCT_CODE, [desc, 0x200])?;
+        ssx3_game_worldpainter::quadtree::call_ustr_from_ascii_2(c, fmt, STR_MATCH_FMT)?;
+        call_get_product_code(c, desc)?;
         let mode = rd32(c, this + mgr_5::SAVE_MODE);
-        gcall(c, GET_SAVE_TYPE_TAG, [this, mode, tag, 0x100])?;
+        call_get_save_type_tag(c, mode, tag)?;
         gcall(c, USTR_SPRINTF, [this + mgr_5::REQUEST, fmt, desc, tag])?;
         Ok(())
     })
@@ -2205,7 +2233,7 @@ pub fn set_data_size(c: &mut Cpu, this: u32, size: u32) -> R<u32> {
 
 /// `void* MCManager_SetDataSize_Wrapper(this, size)` (0x23cc58): `SetDataSize` and its result.
 pub fn set_data_size_wrapper(c: &mut Cpu, this: u32, size: u32) -> R<u32> {
-    gcall(c, SET_DATA_SIZE, [this, size])
+    call_set_data_size(c, this, size)
 }
 
 /// `void MCManager_FormatSaveDesc(this, n, dst)` (0x23cc78): the title of file `n` as a wide
@@ -2215,15 +2243,15 @@ pub fn format_save_desc(c: &mut Cpu, this: u32, n: u32, dst: u32) -> R<()> {
     match rd32(c, this + mgr_5::SAVE_MODE) as i32 {
         0 | 1 => lend(c, 0x300, |c, base| {
             let (tag, fmt) = (base, base + 0x100);
-            gcall(c, USTR_FROM_ASCII, [fmt, STR_TITLE_FMT])?;
+            ssx3_game_worldpainter::quadtree::call_ustr_from_ascii_2(c, fmt, STR_TITLE_FMT)?;
             let mode = rd32(c, this + mgr_5::SAVE_MODE);
-            gcall(c, GET_SAVE_TYPE_TAG, [this, mode, tag, 0x80])?;
+            call_get_save_type_tag(c, mode, tag)?;
             gcall(c, USTR_SPRINTF, [dst, fmt, tag, n.wrapping_add(1)])?;
             Ok(())
         }),
         2 => {
             let text = locale_string(c, STR_OV_GAME_OPTIONS)?;
-            gcall(c, USTR_COPY, [dst, text])?;
+            ssx3_game_worldpainter::view_blend::call_ustr_copy(c, dst, text)?;
             Ok(())
         }
         _ => Ok(()),
@@ -2236,8 +2264,8 @@ pub fn format_save_desc(c: &mut Cpu, this: u32, n: u32, dst: u32) -> R<()> {
 pub fn build_save_title(c: &mut Cpu, this: u32, n: u32) -> R<()> {
     lend(c, 0x800, |c, base| {
         let (title, tmp, fmt, name) = (base, base + 0x200, base + 0x400, base + 0x600);
-        gcall(c, FORMAT_SAVE_DESC, [this, n, tmp])?;
-        gcall(c, USTR_FROM_ASCII, [fmt, STR_SSX3_FMT])?;
+        call_format_save_desc(c, this, n, tmp)?;
+        ssx3_game_worldpainter::quadtree::call_ustr_from_ascii_2(c, fmt, STR_SSX3_FMT)?;
         match rd32(c, this + mgr_5::SAVE_MODE) {
             0 => {
                 let text = locale_string(c, STR_MEM_FILE_NAME_REPLAY)?;
@@ -2245,22 +2273,22 @@ pub fn build_save_title(c: &mut Cpu, this: u32, n: u32) -> R<()> {
                 gcall(c, USTR_SPRINTF, [title, tmp, n])?;
             }
             1 => {
-                let be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
-                let iface = gcall(c, BE_GET_INTERFACE, [be, 1])?;
+                let _be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
+                let iface = ssx3_game_be::library::call_be_library_get_interface(c, 1)?;
                 let id = rd32(c, this + mgr_4::FILE_LAST);
                 let player = gcall(c, BE_NEW_PLAYER_NAME, [iface, id])?;
-                gcall(c, USTR_FROM_ASCII, [name, player])?;
+                ssx3_game_worldpainter::quadtree::call_ustr_from_ascii_2(c, name, player)?;
                 gcall(c, USTR_SPRINTF, [title, fmt, name])?;
             }
             _ => {
                 let text = locale_string(c, STR_OV_GAME_OPTIONS)?;
-                gcall(c, USTR_COPY, [tmp, text])?;
+                ssx3_game_worldpainter::view_blend::call_ustr_copy(c, tmp, text)?;
                 gcall(c, USTR_SPRINTF, [title, fmt, tmp])?;
             }
         }
         let card = rd32(c, this + mgr::CARD);
         gvcall(c, card, 0, card_5::SET_TITLE, &[title, card])?;
-        gcall(c, USTR_COPY, [this + mgr_5::TITLE, title])?;
+        ssx3_game_worldpainter::view_blend::call_ustr_copy(c, this + mgr_5::TITLE, title)?;
         Ok(())
     })
 }
@@ -2279,7 +2307,7 @@ pub fn update_mode1(c: &mut Cpu, this: u32) -> R<()> {
         wr32(c, this + mgr_more::FORMAT_PENDING, 0);
     }
     if rd32(c, this + mgr_4::NUM_SLOTS) as i32 == -1 {
-        let n = gcall(c, GET_NUM_SLOTS, [this])?;
+        let n = call_get_num_slots(c, this)?;
         wr32(c, this + mgr_4::NUM_SLOTS, n);
     }
     if !card_busy(c, this)? {
@@ -2290,9 +2318,9 @@ pub fn update_mode1(c: &mut Cpu, this: u32) -> R<()> {
         }
     }
     match rd32(c, this + mgr::STATE) {
-        0x31 => gcall(c, STATE31, [this])?,
-        0x33 => gcall(c, STATE33, [this])?,
-        0x36 => gcall(c, STATE36, [this])?,
+        0x31 => call_state31(c, this)?,
+        0x33 => call_state33(c, this)?,
+        0x36 => call_state36(c, this)?,
         _ => 0,
     };
     Ok(())
@@ -2333,7 +2361,7 @@ fn clear_device(c: &mut Cpu, this: u32, slot: u32) -> R<()> {
     let dev = this
         .wrapping_add(slot.wrapping_mul(dev_rec::SIZE))
         .wrapping_add(dev_rec::PRESENT_A);
-    gcall(c, MEM_FILL, [dev, 0, dev_rec::SIZE])?;
+    ssx3_game_libc::mem::call_ea_mem_set(c, dev, 0, dev_rec::SIZE)?;
     Ok(())
 }
 
@@ -2346,7 +2374,7 @@ fn refresh_device(c: &mut Cpu, this: u32) -> R<()> {
     let there = card_call_1(c, this, card_slot::SLOT_HAS_CARD, last)? != 0;
     if plugged {
         if there {
-            gcall(c, READ_DIR_INFO, [this, last])?;
+            call_read_dir_info(c, this, last)?;
         } else {
             clear_device(c, this, last)?;
         }
@@ -2358,7 +2386,7 @@ fn refresh_device(c: &mut Cpu, this: u32) -> R<()> {
         if last == rd32(c, this + mgr::SLOT) {
             request_state(c, this, 0x31)?;
         } else {
-            gcall(c, READ_DIR_INFO, [this, last])?;
+            call_read_dir_info(c, this, last)?;
         }
         return Ok(());
     }
@@ -2387,7 +2415,7 @@ fn refresh_device(c: &mut Cpu, this: u32) -> R<()> {
     if callback(c, this, mgr_5::CB_LOAD_PRESSED)? != 0 {
         return Ok(());
     }
-    gcall(c, NEXT_SLOT, [this])?;
+    call_next_slot(c, this)?;
     Ok(())
 }
 
@@ -2396,7 +2424,7 @@ fn step_slot(c: &mut Cpu, this: u32, step: u32) -> R<()> {
     let old = rd32(c, this + mgr::SLOT);
     gcall(c, step, [this])?;
     if old != rd32(c, this + mgr::SLOT) {
-        gcall(c, ON_CARD_SCANNED, [this])?;
+        call_on_card_scanned(c, this)?;
     }
     Ok(())
 }
@@ -2406,7 +2434,7 @@ fn step_slot(c: &mut Cpu, this: u32, step: u32) -> R<()> {
 fn scan_devices(c: &mut Cpu, this: u32) -> R<()> {
     let mut slot = 0u32;
     loop {
-        let n = gcall(c, GET_NUM_SLOTS, [this])?;
+        let n = call_get_num_slots(c, this)?;
         if (slot as i32) >= (n as i32) {
             return Ok(());
         }
@@ -2416,7 +2444,7 @@ fn scan_devices(c: &mut Cpu, this: u32) -> R<()> {
         }
         let last = rd32(c, this + mgr_5::LAST_CHECK);
         if (last as i32) >= (slot as i32) {
-            let n = gcall(c, GET_NUM_SLOTS, [this])?;
+            let n = call_get_num_slots(c, this)?;
             if rd32(c, this + mgr_5::LAST_CHECK) != n.wrapping_sub(1) {
                 slot = slot.wrapping_add(1);
                 continue;
@@ -2434,7 +2462,7 @@ fn scan_devices(c: &mut Cpu, this: u32) -> R<()> {
     card_call_1(c, this, card_5::START_CHECK, curr)?;
     if refresh {
         let selected = rd32(c, this + mgr::SLOT);
-        gcall(c, REQUEST_CARD_INFO, [this, selected])?;
+        call_request_card_info(c, this, selected)?;
     }
     Ok(())
 }
@@ -2589,26 +2617,26 @@ pub fn state11_save(c: &mut Cpu, this: u32) -> R<()> {
     let fraction = FpuF32::from_i32(done as i32).div(FpuF32::from_i32(total as i32));
     wr32(c, this + mgr_more::PROGRESS_FRACTION, fraction.0);
     if card_query(c, this, card_more::QUERY_248)? {
-        gcall(c, END_PROGRESS, [this, 1])?;
+        call_end_progress(c, this, 1)?;
         return Ok(());
     }
     let card = rd32(c, this + mgr::CARD);
     if gvcall(c, card, 0, card_5::SAVE_STATE, &[card])? != 1 {
         if card_query(c, this, card_more::QUERY_248)? {
-            gcall(c, END_PROGRESS, [this, 1])?;
+            call_end_progress(c, this, 1)?;
         }
         return Ok(());
     }
     let done = rd32(c, this + mgr_more::PROGRESS_DONE) as i32;
     let total = rd32(c, this + mgr_more::PROGRESS_TOTAL) as i32;
     if done >= total {
-        gcall(c, CARD_SET_STATE18, [this])?;
+        call_card_set_state18(c, this)?;
         callback(c, this, mgr_5::CB_SAVE_DONE)?;
         request_state(c, this, 0x12)
     } else {
         let f = rd32(c, this + mgr_5::CB_PROGRESS);
         if gcall(c, f, [total.wrapping_sub(done) as u32])? == 0 {
-            gcall(c, END_PROGRESS, [this, 1])?;
+            call_end_progress(c, this, 1)?;
         }
         Ok(())
     }
@@ -2632,11 +2660,11 @@ pub fn state16(c: &mut Cpu, this: u32) -> R<()> {
         return request_state(c, this, 4);
     }
     if callback(c, this, mgr::CB_DONE)? != 0 {
-        gcall(c, END_OPERATION, [this, 0])?;
+        call_end_operation(c, this, 0)?;
         return Ok(());
     }
     if callback(c, this, mgr::CB_RETRY)? != 0 {
-        gcall(c, ON_OPERATION_DONE, [this])?;
+        call_on_operation_done(c, this)?;
         return Ok(());
     }
     if callback(c, this, mgr_5::CB_DELETE_PRESSED)? == 0 {
@@ -2812,9 +2840,8 @@ fn a_set_slot(c: &mut Cpu) {
 
 // --- List 6: the file and slot navigation, the save writes. -------------------------------------
 
-/// `MCManager_Reset(self)`.
-const RESET: u32 = 0x0023_fb58;
 /// `MCManager_ClampFileIndex(self)`.
+#[cfg(test)]
 const CLAMP_FILE_INDEX: u32 = 0x0024_10d0;
 /// The unit text of the free-space line (the total's is `STR_TOTAL_UNIT`).
 const STR_FREE_UNIT: u32 = 0x004a_2c90;
@@ -2838,7 +2865,7 @@ mod card_6 {
 
 /// `void MCManager_State2F(this)` (0x240f10): reset the manager.
 pub fn state2f(c: &mut Cpu, this: u32) -> R<()> {
-    gcall(c, RESET, [this])?;
+    call_reset(c, this)?;
     Ok(())
 }
 
@@ -2893,7 +2920,7 @@ pub fn prev_file(c: &mut Cpu, this: u32) -> R<()> {
     if cursor > 0 {
         wr32(c, this + mgr_4::FILE_CURSOR, cursor.wrapping_sub(1) as u32);
     } else if rd32(c, this + mgr_6::WRAP) != 0 {
-        let n = gcall(c, CLAMP_FILE_INDEX, [this])?;
+        let n = call_clamp_file_index(c, this)?;
         wr32(c, this + mgr_4::FILE_CURSOR, n.wrapping_sub(1));
     }
     Ok(())
@@ -2902,7 +2929,7 @@ pub fn prev_file(c: &mut Cpu, this: u32) -> R<()> {
 /// `void MCManager_NextFile(this)` (0x2416c0): the file cursor one up; past the last file to 0
 /// when the list wraps.
 pub fn next_file(c: &mut Cpu, this: u32) -> R<()> {
-    let last = (gcall(c, CLAMP_FILE_INDEX, [this])? as i32).wrapping_sub(1);
+    let last = (call_clamp_file_index(c, this)? as i32).wrapping_sub(1);
     let cursor = rd32(c, this + mgr_4::FILE_CURSOR) as i32;
     if cursor < last {
         wr32(c, this + mgr_4::FILE_CURSOR, cursor.wrapping_add(1) as u32);
@@ -2920,8 +2947,8 @@ fn slot_has_file(c: &mut Cpu, this: u32, s: i32) -> R<bool> {
 /// The end of the slot steps: when the slot changed, set it and refresh; then clear `+0xe0`.
 fn finish_slot_step(c: &mut Cpu, this: u32, s: i32) -> R<()> {
     if rd32(c, this + mgr::SLOT) as i32 != s {
-        gcall(c, SET_SLOT, [this, s as u32])?;
-        gcall(c, REFRESH_SLOT, [this, s as u32])?;
+        call_set_slot(c, this, s as u32)?;
+        call_refresh_slot(c, this)?;
     }
     wr32(c, this + mgr_6::CLEARED, 0);
     Ok(())
@@ -3027,8 +3054,8 @@ pub fn format_slot_free_space(c: &mut Cpu, this: u32, slot: u32, dst: u32) -> R<
     lend(c, 0x400, |c, base| {
         let unit = base;
         let fmt = base + 0x200;
-        gcall(c, USTR_FROM_ASCII, [unit, STR_FREE_UNIT])?;
-        gcall(c, USTR_FROM_ASCII, [fmt, STR_TOTAL_FMT])?;
+        ssx3_game_worldpainter::quadtree::call_ustr_from_ascii_2(c, unit, STR_FREE_UNIT)?;
+        ssx3_game_worldpainter::quadtree::call_ustr_from_ascii_2(c, fmt, STR_TOTAL_FMT)?;
         let free = rd32(c, dev.wrapping_add(dev_rec::FREE_SPACE));
         gcall(c, USTR_SPRINTF, [dst, fmt, free, unit])?;
         Ok(())
@@ -3039,7 +3066,7 @@ pub fn format_slot_free_space(c: &mut Cpu, this: u32, slot: u32, dst: u32) -> R<
 /// slot.
 pub fn read_current_dir_info(c: &mut Cpu, this: u32) -> R<()> {
     let slot = rd32(c, this + mgr_more::REQUESTED_SLOT);
-    gcall(c, READ_DIR_INFO, [this, slot])?;
+    call_read_dir_info(c, this, slot)?;
     Ok(())
 }
 
@@ -3080,11 +3107,11 @@ fn a_format_slot_free_space(c: &mut Cpu) {
 
 // --- List 6: the checks of the idle states. -------------------------------------------------------
 
-/// `MCManager_SetStateNoCard(self)`.
-const SET_STATE_NO_CARD: u32 = 0x0023_eb50;
 /// `MCManager_PollCardStatus(self)`.
+#[cfg(test)]
 const POLL_CARD_STATUS: u32 = 0x0024_1cd8;
 /// `MCManager_ReadCurrentDirInfo(self)`.
+#[cfg(test)]
 const READ_CURRENT_DIR_INFO: u32 = 0x0024_1fb0;
 
 /// More `MCManager` fields: what the screen offers, as flags.
@@ -3129,11 +3156,11 @@ pub fn state03_check(c: &mut Cpu, this: u32) -> R<()> {
         return request_state(c, this, 0x38);
     }
     let held = rd32(c, this + mgr::STATUS);
-    if gcall(c, POLL_CARD_STATUS, [this])? != 0 {
+    if call_poll_card_status(c, this)? != 0 {
         let status = rd32(c, this + mgr::STATUS);
         let mut skip_scan = false;
         if (rd32(c, this + mgr_7::FLAG_124) != 0 || quit) && status & 8 != 0 {
-            gcall(c, SET_STATE_NO_CARD, [this])?;
+            call_set_state_no_card(c, this)?;
             return Ok(());
         }
         if status & 8 == 0 {
@@ -3147,14 +3174,14 @@ pub fn state03_check(c: &mut Cpu, this: u32) -> R<()> {
             skip_scan = true;
         }
         if !skip_scan && held & 8 != 0 || status == 0 && held & !4 != 0 {
-            gcall(c, ON_CARD_SCANNED, [this])?;
+            call_on_card_scanned(c, this)?;
             return Ok(());
         }
     }
     if !quit {
         if rd32(c, this + mgr::FLAG_C8) != 0 {
             wr32(c, this + mgr::FLAG_C8, 0);
-            gcall(c, RETURN_TO_SLOT_STATE, [this])?;
+            call_return_to_slot_state(c, this)?;
             return Ok(());
         }
         if rd32(c, this + mgr::STATUS) & 8 != 0 {
@@ -3173,7 +3200,7 @@ pub fn state03_check(c: &mut Cpu, this: u32) -> R<()> {
 /// `void MCManager_State06_Check(this)` (0x23ec00): as state 3 while the card is read: counts the
 /// wait down, then decides from the status word and the card's predicates.
 pub fn state06_check(c: &mut Cpu, this: u32) -> R<()> {
-    let polled = gcall(c, POLL_CARD_STATUS, [this])? != 0;
+    let polled = call_poll_card_status(c, this)? != 0;
     let wait = rd32(c, this + mgr::WAIT) as i32;
     wr32(c, this + mgr::WAIT, wait.wrapping_sub(1) as u32);
     if wait > 0 {
@@ -3207,10 +3234,10 @@ pub fn state06_check(c: &mut Cpu, this: u32) -> R<()> {
                 }
             }
         } else if polled {
-            gcall(c, SET_STATE_NO_CARD, [this])?;
+            call_set_state_no_card(c, this)?;
             return Ok(());
         }
-        gcall(c, READ_CURRENT_DIR_INFO, [this])?;
+        call_read_current_dir_info(c, this)?;
         return request_state(c, this, 7);
     }
     let busy = rd32(c, this + mgr::FLAG_C0) != 0 || callback(c, this, mgr_7::CB_LOAD_PRESSED)? != 0;
@@ -3218,13 +3245,13 @@ pub fn state06_check(c: &mut Cpu, this: u32) -> R<()> {
     if rd32(c, this + mgr_7::FLAG_124) != 0 || busy {
         status = rd32(c, this + mgr::STATUS);
         if status & 8 != 0 {
-            gcall(c, SET_STATE_NO_CARD, [this])?;
+            call_set_state_no_card(c, this)?;
             return Ok(());
         }
     } else {
         status = rd32(c, this + mgr::STATUS);
         if status & 8 != 0 {
-            gcall(c, READ_CURRENT_DIR_INFO, [this])?;
+            call_read_current_dir_info(c, this)?;
             return request_state(c, this, 0x1d);
         }
     }
@@ -3232,7 +3259,7 @@ pub fn state06_check(c: &mut Cpu, this: u32) -> R<()> {
         let pressed = callback(c, this, mgr_7::CB_LOAD_PRESSED)? != 0;
         return request_state(c, this, if pressed { 0x24 } else { 5 });
     }
-    gcall(c, READ_CURRENT_DIR_INFO, [this])?;
+    call_read_current_dir_info(c, this)?;
     request_state(c, this, 0x1d)
 }
 
@@ -3241,11 +3268,6 @@ fn card_query_raw_v(c: &mut Cpu, this: u32, slot: u32) -> R<u32> {
     let card = rd32(c, this + mgr::CARD);
     gvcall(c, card, 0, slot, &[card])
 }
-
-/// `MCManager_FinishLoad(self)`.
-const FINISH_LOAD: u32 = 0x0024_1240;
-/// `MCManager_CardSetState1E(self)`.
-const CARD_SET_STATE_1E: u32 = 0x0023_ca70;
 
 /// More callbacks and card slots of the load states.
 mod load_cb {
@@ -3280,14 +3302,14 @@ pub fn state20_load(c: &mut Cpu, this: u32) -> R<()> {
         if (done as i32) < (size as i32) {
             let f = rd32(c, this + load_cb::CB_MORE);
             if gcall(c, f, [size.wrapping_sub(done)])? == 0 {
-                gcall(c, FINISH_LOAD, [this])?;
+                call_finish_load(c, this)?;
             }
         } else if callback(c, this, load_cb::CB_COMPLETE)? == 0 {
             let cursor = rd32(c, this + mgr_4::FILE_CURSOR);
             card_call_1(c, this, load_cb::CARD_V40, cursor)?;
-            gcall(c, FINISH_LOAD, [this])?;
+            call_finish_load(c, this)?;
         } else {
-            gcall(c, CARD_SET_STATE_1E, [this])?;
+            call_card_set_state_1e(c, this)?;
             request_state(c, this, 0x21)?;
         }
         return Ok(());
@@ -3309,9 +3331,8 @@ this_only! {
 
 // --- List 6: the status and error texts, the card status word. -----------------------------------
 
-/// `MCManager_FormatSlotName(self, dst, n)`.
-const FORMAT_SLOT_NAME: u32 = 0x0024_1dc8;
 /// `UStr_Length(str)` (the wide string's length).
+#[cfg(test)]
 const USTR_LENGTH: u32 = 0x002c_24d0;
 
 /// The device record's name (a wide string of 100 characters).
@@ -3346,17 +3367,17 @@ mod card_8 {
 /// `void MCManager_GetStatusText(this, out, n)` (0x241e18): the status line of the current
 /// state: a locale text with the current slot's name, or a plain locale text, or nothing.
 pub fn get_status_text(c: &mut Cpu, this: u32, out: u32, _n: u32) -> R<()> {
-    gcall(c, USTR_FROM_ASCII, [out, text::STATUS_EMPTY])?;
+    ssx3_game_worldpainter::quadtree::call_ustr_from_ascii_2(c, out, text::STATUS_EMPTY)?;
     lend(c, 0x400, |c, base| {
         let (num, num2) = (base, base + 0x200);
         let slot = rd32(c, this + mgr::SLOT);
-        gcall(c, FORMAT_SLOT_NAME, [this, num, slot])?;
+        call_format_slot_name(c, num, slot)?;
         let state = rd32(c, this + mgr::STATE);
         let (key, arg) = match state {
             0 | 2 | 3 | 6 | 7 | 0xd | 0x1d | 0x31..=0x36 => (text::CHECKING, num),
             4 => {
                 let slot = rd32(c, this + mgr::SLOT);
-                gcall(c, FORMAT_SLOT_NAME, [this, num2, slot])?;
+                call_format_slot_name(c, num2, slot)?;
                 (text::NO_CARD, num2)
             }
             0xa | 0xb | 0x27 | 0x28 => (text::FORMATTING, num),
@@ -3364,7 +3385,7 @@ pub fn get_status_text(c: &mut Cpu, this: u32, out: u32, _n: u32) -> R<()> {
             0x1f..=0x22 => (text::LOADING, num),
             0x19 | 0x1a | 0x2c => {
                 let s = locale_string(c, text::DELETING)?;
-                gcall(c, USTR_COPY, [out, s])?;
+                ssx3_game_worldpainter::view_blend::call_ustr_copy(c, out, s)?;
                 return Ok(());
             }
             _ => return Ok(()),
@@ -3463,7 +3484,7 @@ fn card_error_text(c: &mut Cpu, this: u32, idx: u32, dst: Option<u32>) -> R<Opti
             }
             (None, true)
         };
-        gcall(c, FORMAT_SLOT_NAME, [this, buf, idx])?;
+        call_format_slot_name(c, buf, idx)?;
         if copy_name {
             let name = this
                 .wrapping_add(idx.wrapping_mul(dev_rec::SIZE))
@@ -3477,8 +3498,8 @@ fn card_error_text(c: &mut Cpu, this: u32, idx: u32, dst: Option<u32>) -> R<Opti
                 let slot_name = read_wide(c, buf);
                 return Ok(Some(format_wide_s(c, s, &slot_name)));
             };
-            if gcall(c, USTR_LENGTH, [name])? != 0 {
-                gcall(c, USTR_COPY, [dst, name])?;
+            if ssx3_game_worldpainter::quadtree::call_ustr_len_2(c, name)? != 0 {
+                ssx3_game_worldpainter::view_blend::call_ustr_copy(c, dst, name)?;
                 return Ok(None);
             }
             let s = locale_string(c, text::NO_NAME)?;
@@ -3564,7 +3585,7 @@ pub fn read_dir_info(c: &mut Cpu, this: u32, i: u32) -> R<()> {
     }
     let name = dev.wrapping_add(DEV_NAME);
     // The fourth argument is the 1 the old body left in `a3`.
-    gcall(c, MEM_FILL, [name, 0, 0xc8, 1])?;
+    ssx3_game_libc::mem::call_ea_mem_set(c, name, 0, 0xc8)?;
     if card_call_1(c, this, card_8::SLOT_V48, i)? != 0
         || card_call_1(c, this, card_8::SLOT_V50, i)? != 0
         || card_call_1(c, this, card_8::SLOT_V60, i)? != 0
@@ -3722,14 +3743,14 @@ pub fn mc_manager_ctor(c: &mut Cpu, this: u32) -> R<u32> {
     wr32(c, this + 0x128, 1);
     wr32(c, this + f::FLASH, 0x3f80_0000);
     wr32(c, this + f::FLASH_STEP, step);
-    gcall(c, MEM_FILL, [devices, 0, f::DEVICE_SIZE])?;
+    ssx3_game_libc::mem::call_ea_mem_set(c, devices, 0, f::DEVICE_SIZE)?;
 
     wr32(c, this + 0x444, u32::MAX);
     wr32(c, this + f::SELECTED, 0);
     wr32(c, this + f::CURR_CHECK, 0);
     wr32(c, this + f::CARD_STATUS, 0);
     wr32(c, this + 0x440, 0);
-    gcall(c, MEM_FILL, [this.wrapping_add(f::MATCH), 0, f::MATCH_SIZE])?;
+    ssx3_game_libc::mem::call_ea_mem_set(c, this.wrapping_add(f::MATCH), 0, f::MATCH_SIZE)?;
 
     wr32(c, this + f::CARD, 0);
     wr32(c, this + f::CHECK_TICKS, 5);
@@ -3743,7 +3764,7 @@ pub fn mc_manager_ctor(c: &mut Cpu, this: u32) -> R<u32> {
         wr32(c, this + off, stub);
     }
     // The compiled slot loop runs once: the first record is cleared again.
-    gcall(c, MEM_FILL, [devices, 0, f::DEVICE_SIZE])?;
+    ssx3_game_libc::mem::call_ea_mem_set(c, devices, 0, f::DEVICE_SIZE)?;
     Ok(this)
 }
 
@@ -3781,6 +3802,1105 @@ fn a_mc_manager_null_callback_ret1(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// MCManager_HasStatusError called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_has_status_error(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0023c8d0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_has_status_error)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let r = has_status_error(c, x0);
+        set_ret(c, r as u32);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MCManager_SetDataSize called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_set_data_size(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0023caa0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_set_data_size)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = set_data_size(c, x0, x1);
+        done_v(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MCManager_FormatSaveDesc called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_format_save_desc(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0023cc78;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_format_save_desc)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = format_save_desc(c, x0, x1, x2);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MCManager_EndOperation called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_end_operation(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0023ea30;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_end_operation)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = end_operation(c, x0, x1);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MCManager_SetSlot called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_set_slot(c: &mut Cpu, x0: u32, x1: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0023fb18;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_set_slot)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        set_slot(c, x0, x1);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MCManager_RequestCardInfo called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_request_card_info(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0023fb20;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_request_card_info)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = request_card_info(c, x0, x1);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MCManager_ClampFileIndex called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_clamp_file_index(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002410d0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_clamp_file_index)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = clamp_file_index(c, x0);
+        done_v(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MCManager_EndProgress called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_end_progress(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00241180;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_end_progress)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = end_progress(c, x0, x1);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MCManager_GetNumSlots called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_get_num_slots(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00241ac0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_get_num_slots)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = get_num_slots(c, x0);
+        done_v(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MCManager_ReadCardStatus called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_read_card_status(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00241b20;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_read_card_status)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = read_card_status(c, x0);
+        done_v(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MCManager_PollCardStatus called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_poll_card_status(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00241cd8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_poll_card_status)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = poll_card_status(c, x0);
+        done_v(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MCManager_ReadDirInfo called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_read_dir_info(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002420c8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_read_dir_info)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = read_dir_info(c, x0, x1);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MCManager_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_mc_manager_ctor(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00242288;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_mc_manager_ctor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = mc_manager_ctor(c, x0);
+        done_v(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MCManager_CardSetState1E called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_card_set_state_1e(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0023ca70;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_card_set_state_1e)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = card_set_state_1e(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MCManager_CardSetState18 called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_card_set_state18(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0023cc20;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_card_set_state18)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = card_set_state18(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MCManager_UpdateMode1 called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_update_mode1(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0023d660;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_update_mode1)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = update_mode1(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MCManager_UpdateStates called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_update_states(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0023d7d8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_update_states)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = update_states(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MCManager_State31 called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_state31(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0023e268;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_state31)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = state31(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MCManager_State36 called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_state36(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0023e320;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_state36)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = state36(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MCManager_State33 called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_state33(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0023e498;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_state33)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = state33(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MCManager_OnOperationDone called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_on_operation_done(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0023ea90;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_on_operation_done)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = on_operation_done(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MCManager_SetStateNoCard called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_set_state_no_card(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0023eb50;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_set_state_no_card)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = set_state_no_card(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MCManager_RefreshSlot called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_refresh_slot(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0023fae0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_refresh_slot)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = refresh_slot(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MCManager_Reset called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_reset(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0023fb58;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_reset)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = reset(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MCManager_FinishLoad called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_finish_load(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00241240;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_finish_load)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = finish_load(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MCManager_NextSlot called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_next_slot(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00241400;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_next_slot)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = next_slot(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MCManager_ReadCurrentDirInfo called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_read_current_dir_info(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00241fb0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_read_current_dir_info)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = read_current_dir_info(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MCManager_OnCardScanned called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_on_card_scanned(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00241fd0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_on_card_scanned)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = on_card_scanned(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MCManager_ReturnToSlotState called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_return_to_slot_state(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00242050;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_return_to_slot_state)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = return_to_slot_state(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// OcclusionMan_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_occlusion_man_ctor(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00242500;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_occlusion_man_ctor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let r = occlusion_man_ctor(c, x0);
+        set_ret(c, r);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// OcclusionMan_dtor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_occlusion_man_dtor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00242518;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_occlusion_man_dtor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = occlusion_man_dtor(c, x0, x1);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MCManager_WriteSaveByNameW called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_write_save_by_name_w(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00241000;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_write_save_by_name_w)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = write_save_by_name_w(c, x0, x1, x2, x3);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MCManager_GetProductCode called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_get_product_code(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00241aa0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_get_product_code)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = get_product_code(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MCManager_GetSaveTypeTag called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_get_save_type_tag(
+    c: &mut Cpu,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00241d40;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_get_save_type_tag)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [0, x1, x2]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = get_save_type_tag(c, x1, x2);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MCManager_FormatSlotName called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_format_slot_name(
+    c: &mut Cpu,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00241dc8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_format_slot_name)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [0, x1, x2]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = format_slot_name(c, x1, x2);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// OcclusionMan_BuildOccluderPlanes called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_occlusion_man_build_occluder_planes(
+    c: &mut Cpu,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002429b0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_occlusion_man_build_occluder_planes)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [0, x1, x2]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        occlusion_man_build_occluder_planes(c, x1, x2);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0023_c850, a_exists, "MCManager_Exists"),
     (0x0023_c8f0, a_begin_load, "MCManager_BeginLoad"),
@@ -4069,7 +5189,7 @@ mod unit_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::{DATA, Rng, hold_live};
     use ssx3_ee_rt::cpu::sx;
 
@@ -4167,7 +5287,7 @@ mod tests {
         ($name:ident, $addr:expr, $generated:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 fakes::fake_call(c, $addr);
             }
@@ -4228,7 +5348,7 @@ mod tests {
     /// `UpdateStates`, counting its calls.
     fn fake_update_states(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_update_states));
+            return fall_back(c);
         }
         let n = c.bus.read32(COUNT);
         c.bus.write32(COUNT, n + 1);
@@ -4240,7 +5360,7 @@ mod tests {
     fn arm(c: &mut Cpu) {
         macro_rules! hooks {
             ($(($slot:path, $fake:ident)),* $(,)?) => {$(
-                hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, prev_cell($fake));
+                hook(ssx3_game_base::ports::named(stringify!($slot)), $fake);
             )*};
         }
         hooks! {
@@ -4528,12 +5648,8 @@ mod tests {
 
     /// The fakes of the callees of this list (`SetMode`, `RequestCardInfo`), hooked once.
     fn arm_extra(c: &mut Cpu) {
-        hook(0x0023_d570, fake_set_mode, prev_cell(fake_set_mode));
-        hook(
-            0x0023_fb20,
-            fake_request_card_info,
-            prev_cell(fake_request_card_info),
-        );
+        hook(0x0023_d570, fake_set_mode);
+        hook(0x0023_fb20, fake_request_card_info);
         c.bus.write32(GATE, MAGIC);
     }
 
@@ -5085,7 +6201,7 @@ mod tests {
     /// A sort that exchanges the first and the last entry: the nearest two are read after it.
     fn fake_qsort(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC || c.bus.read32(REAL_SORT) != 0 {
-            return fall_back(c, prev_cell(fake_qsort));
+            return fall_back(c);
         }
         let first = arg(c, 0);
         let last = first + 8 * (arg(c, 1) - 1);
@@ -5111,7 +6227,7 @@ mod tests {
     fn arm_z(c: &mut Cpu) {
         macro_rules! hooks {
             ($(($slot:path, $fake:ident)),* $(,)?) => {$(
-                hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, prev_cell($fake));
+                hook(ssx3_game_base::ports::named(stringify!($slot)), $fake);
             )*};
         }
         hooks! {
@@ -5769,7 +6885,7 @@ mod tests {
         ($(($addr:literal, $slot:ident, $gen:ident, $fake:ident)),* $(,)?) => {
             $( gated!($fake, $addr, ssx3_game_base::difftest::fakes::deleted_body); )*
             fn arm_handlers() {
-                $( hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::s06::$slot)), $fake, prev_cell($fake)); )*
+                $( hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::s06::$slot)), $fake); )*
             }
         };
     }
@@ -5834,7 +6950,7 @@ mod tests {
     fn arm_n(c: &mut Cpu) {
         macro_rules! hooks {
             ($(($slot:path, $fake:ident)),* $(,)?) => {$(
-                hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, prev_cell($fake));
+                hook(ssx3_game_base::ports::named(stringify!($slot)), $fake);
             )*};
         }
         hooks! {
@@ -6296,11 +7412,11 @@ mod tests {
 
     /// The fakes of the callees of this list, hooked once.
     fn arm_q(c: &mut Cpu) {
-        hook(0x0023_fb58, fake_reset, prev_cell(fake_reset));
-        hook(0x0024_10d0, fake_clamp, prev_cell(fake_clamp));
+        hook(0x0023_fb58, fake_reset);
+        hook(0x0024_10d0, fake_clamp);
         macro_rules! hooks {
             ($(($slot:path, $fake:ident)),* $(,)?) => {$(
-                hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, prev_cell($fake));
+                hook(ssx3_game_base::ports::named(stringify!($slot)), $fake);
             )*};
         }
         hooks! {

@@ -29,7 +29,7 @@
 //! alone halts with a message.
 
 use crate::abi::{arg, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -43,12 +43,10 @@ const BALLOC: u32 = 0x0042_0510;
 const BFREE: u32 = 0x0042_05b8;
 const MULTADD: u32 = 0x0042_05f0;
 const HI0BITS: u32 = 0x0042_0830;
-const LO0BITS: u32 = 0x0042_08b8;
 const I2B: u32 = 0x0042_0978;
 const MULTIPLY: u32 = 0x0042_09b0;
 const MCMP: u32 = 0x0042_0e28;
 const B2D: u32 = 0x0042_10e8;
-const CALLOC_R: u32 = 0x0042_24a0;
 const MEMCPY: u32 = 0x0041_605c;
 const MULDF3: u32 = 0x0041_1fd8;
 const DIVDF3: u32 = 0x0041_2280;
@@ -67,7 +65,6 @@ const FIXDFSI: u32 = 0x0041_2608;
 const FLOATSIDF: u32 = 0x0041_2550;
 const STRTOD_R: u32 = 0x0041_98d8;
 const STRCPY: u32 = 0x0041_66f4;
-const REALLOC_R: u32 = 0x0042_1f20;
 const DTOA_R: u32 = 0x0042_2780;
 const FLOOR: u32 = 0x0041_ed60;
 const FMOD: u32 = 0x0041_ef50;
@@ -229,7 +226,7 @@ fn a_ulp(c: &mut Cpu) {
 /// Clears `sign` and `wds`; NULL when an allocation fails.
 pub fn balloc(c: &mut Cpu, r: u32, k: u32) -> R<u32> {
     if rd(c, r.wrapping_add(REENT_FREELIST)) == 0 {
-        let heads = gcall(c, CALLOC_R, [r, FREELIST_HEAD_SIZE, FREELIST_HEADS])?;
+        let heads = crate::malloc::call_calloc_r(c, r, FREELIST_HEAD_SIZE, FREELIST_HEADS)?;
         wr(c, r.wrapping_add(REENT_FREELIST), heads);
         if heads == 0 {
             return Ok(0);
@@ -244,7 +241,7 @@ pub fn balloc(c: &mut Cpu, r: u32, k: u32) -> R<u32> {
         wr(c, bucket, next);
     } else {
         let x = 1u32 << (k & 31);
-        rv = gcall(c, CALLOC_R, [r, 1, (x << 2).wrapping_add(BIGINT_X)])?;
+        rv = crate::malloc::call_calloc_r(c, r, 1, (x << 2).wrapping_add(BIGINT_X))?;
         if rv == 0 {
             return Ok(0);
         }
@@ -291,18 +288,15 @@ pub fn multadd(c: &mut Cpu, r: u32, mut b: u32, m: u32, a: u32) -> R<u32> {
         if (wds as i32) >= (maxwds as i32) {
             // Move `b` into a Bigint of the next size.
             let k = rd(c, b.wrapping_add(BIGINT_K));
-            let b1 = gcall(c, BALLOC, [r, k.wrapping_add(1)])?;
+            let b1 = call_balloc(c, r, k.wrapping_add(1))?;
             let n = rd(c, b.wrapping_add(BIGINT_WDS));
-            gcall(
+            ssx3_game_lib::memory::call_memcpy_a(
                 c,
-                MEMCPY,
-                [
-                    b1.wrapping_add(BIGINT_SIGN),
-                    b.wrapping_add(BIGINT_SIGN),
-                    (n << 2).wrapping_add(BIGINT_COPY_HEADER),
-                ],
+                b1.wrapping_add(BIGINT_SIGN),
+                b.wrapping_add(BIGINT_SIGN),
+                (n << 2).wrapping_add(BIGINT_COPY_HEADER),
             )?;
-            gcall(c, BFREE, [r, b])?;
+            crate::malloc::call_bfree(c, r, b)?;
             b = b1;
         }
         wr(c, b.wrapping_add(BIGINT_X).wrapping_add(wds << 2), carry);
@@ -336,7 +330,7 @@ pub fn s2b(c: &mut Cpu, r: u32, s: u32, nd0: i32, nd: i32, y9: u32) -> R<u32> {
             }
         }
     }
-    let mut b = gcall(c, BALLOC, [r, k])?;
+    let mut b = call_balloc(c, r, k)?;
     wr(c, b.wrapping_add(BIGINT_X), y9);
     wr(c, b.wrapping_add(BIGINT_WDS), 1);
     let mut s = s;
@@ -349,7 +343,7 @@ pub fn s2b(c: &mut Cpu, r: u32, s: u32, nd0: i32, nd: i32, y9: u32) -> R<u32> {
             let d = (c.lb(s) as u32).wrapping_sub(b'0' as u32);
             i = i.wrapping_add(1);
             s = s.wrapping_add(1);
-            b = gcall(c, MULTADD, [r, b, 10, d])?;
+            b = call_multadd(c, r, b, 10, d)?;
             if !(i < nd0) {
                 break;
             }
@@ -362,7 +356,7 @@ pub fn s2b(c: &mut Cpu, r: u32, s: u32, nd0: i32, nd: i32, y9: u32) -> R<u32> {
             let d = (c.lb(s) as u32).wrapping_sub(b'0' as u32);
             s = s.wrapping_add(1);
             left = left.wrapping_sub(1);
-            b = gcall(c, MULTADD, [r, b, 10, d])?;
+            b = call_multadd(c, r, b, 10, d)?;
             if left == 0 {
                 break;
             }
@@ -399,7 +393,7 @@ pub fn multiply(c: &mut Cpu, r: u32, mut a: u32, mut b: u32) -> R<u32> {
     let k = rd(c, a.wrapping_add(BIGINT_K));
     let mut wc = wa.wrapping_add(wb);
     let k1 = k.wrapping_add((maxwds < wc) as u32);
-    let prod = gcall(c, BALLOC, [r, k1])?;
+    let prod = call_balloc(c, r, k1)?;
     let xa = a.wrapping_add(BIGINT_X);
     let xb = b.wrapping_add(BIGINT_X);
     let n = wc.max(0) as usize;
@@ -502,7 +496,7 @@ pub fn pow5mult(c: &mut Cpu, r: u32, mut b: u32, k: i32) -> R<u32> {
     let low = (k & 3) as u32;
     if low != 0 {
         let m = rd(c, P05.wrapping_add((low - 1) << 2));
-        b = gcall(c, MULTADD, [r, b, m, 0])?;
+        b = call_multadd(c, r, b, m, 0)?;
     }
     let mut k = k >> 2;
     if k == 0 {
@@ -510,14 +504,14 @@ pub fn pow5mult(c: &mut Cpu, r: u32, mut b: u32, k: i32) -> R<u32> {
     }
     let mut p5 = rd(c, r.wrapping_add(REENT_P5S));
     if p5 == 0 {
-        p5 = gcall(c, I2B, [r, 625])?;
+        p5 = call_i2b(c, r, 625)?;
         wr(c, r.wrapping_add(REENT_P5S), p5);
         wr(c, p5.wrapping_add(BIGINT_NEXT), 0);
     }
     loop {
         if k & 1 != 0 {
-            let b1 = gcall(c, MULTIPLY, [r, b, p5])?;
-            gcall(c, BFREE, [r, b])?;
+            let b1 = call_multiply(c, r, b, p5)?;
+            crate::malloc::call_bfree(c, r, b)?;
             b = b1;
         }
         k >>= 1;
@@ -526,7 +520,7 @@ pub fn pow5mult(c: &mut Cpu, r: u32, mut b: u32, k: i32) -> R<u32> {
         }
         let mut p51 = rd(c, p5.wrapping_add(BIGINT_NEXT));
         if p51 == 0 {
-            p51 = gcall(c, MULTIPLY, [r, p5, p5])?;
+            p51 = call_multiply(c, r, p5, p5)?;
             wr(c, p5.wrapping_add(BIGINT_NEXT), p51);
             wr(c, p51.wrapping_add(BIGINT_NEXT), 0);
         }
@@ -562,7 +556,7 @@ pub fn lshift(c: &mut Cpu, r: u32, b: u32, k: i32) -> R<u32> {
             }
         }
     }
-    let b1 = gcall(c, BALLOC, [r, k1])?;
+    let b1 = call_balloc(c, r, k1)?;
     let kk = (k & 31) as u32;
     let mut x = b.wrapping_add(BIGINT_X);
     let mut x1 = b1.wrapping_add(BIGINT_X);
@@ -600,7 +594,7 @@ pub fn lshift(c: &mut Cpu, r: u32, b: u32, k: i32) -> R<u32> {
         }
     }
     wr(c, b1.wrapping_add(BIGINT_WDS), n1.wrapping_sub(1) as u32);
-    gcall(c, BFREE, [r, b])?;
+    crate::malloc::call_bfree(c, r, b)?;
     Ok(b1)
 }
 
@@ -616,9 +610,9 @@ fn a_lshift(c: &mut Cpu) {
 /// `sign` says whether `a < b` (zero for equal values, as a one-word zero). Subtracts 16 bits at
 /// a time with an arithmetic borrow, then trims zero top words.
 pub fn mdiff(c: &mut Cpu, r: u32, mut a: u32, mut b: u32) -> R<u32> {
-    let i = gcall(c, MCMP, [a, b])? as i32;
+    let i = call_mcmp(c, a, b)? as i32;
     if i == 0 {
-        let d = gcall(c, BALLOC, [r, 0])?;
+        let d = call_balloc(c, r, 0)?;
         wr(c, d.wrapping_add(BIGINT_X), 0);
         wr(c, d.wrapping_add(BIGINT_WDS), 1);
         return Ok(d);
@@ -629,7 +623,7 @@ pub fn mdiff(c: &mut Cpu, r: u32, mut a: u32, mut b: u32) -> R<u32> {
         sign = 1;
     }
     let k = rd(c, a.wrapping_add(BIGINT_K));
-    let d = gcall(c, BALLOC, [r, k])?;
+    let d = call_balloc(c, r, k)?;
     wr(c, d.wrapping_add(BIGINT_SIGN), sign);
     let wa = rd(c, a.wrapping_add(BIGINT_WDS));
     let wb = rd(c, b.wrapping_add(BIGINT_WDS));
@@ -709,7 +703,7 @@ pub fn b2d(c: &mut Cpu, a: u32, e: u32) -> R<u64> {
     let wds = rd(c, a.wrapping_add(BIGINT_WDS));
     let mut xa = xa0.wrapping_add(wds << 2).wrapping_sub(4);
     let y = rd(c, xa);
-    let mut k = gcall(c, HI0BITS, [y])?;
+    let mut k = crate::softfp::call_hi0bits_a(c, y)?;
     wr(c, e, 32u32.wrapping_sub(k));
     let (d0, d1);
     if k < DOUBLE_EBITS {
@@ -761,7 +755,7 @@ fn a_b2d(c: &mut Cpu) {
 /// its units bit and `*bits` its significant bit count (denormals: from the top word's leading
 /// zeros).
 pub fn d2b(c: &mut Cpu, r: u32, d: u64, e: u32, bits: u32) -> R<u32> {
-    let b = gcall(c, BALLOC, [r, 1])?;
+    let b = call_balloc(c, r, 1)?;
     let hi = (d >> 32) as u32;
     let d0 = hi & 0x7fff_ffff;
     let dabs = (d & 0xffff_ffff) | ((d0 as u64) << 32);
@@ -777,7 +771,7 @@ pub fn d2b(c: &mut Cpu, r: u32, d: u64, e: u32, bits: u32) -> R<u32> {
         wr(c, buf.wrapping_add(4), z0);
         wr(c, buf, y0);
         if y0 != 0 {
-            let k = gcall(c, LO0BITS, [buf])?;
+            let k = crate::softfp::call_lo0bits_a(c, buf)?;
             let y = rd(c, buf);
             let z = rd(c, buf.wrapping_add(4));
             if k != 0 {
@@ -792,7 +786,7 @@ pub fn d2b(c: &mut Cpu, r: u32, d: u64, e: u32, bits: u32) -> R<u32> {
             wr(c, b.wrapping_add(BIGINT_WDS), i);
             Ok((k, i))
         } else {
-            let k = gcall(c, LO0BITS, [buf.wrapping_add(4)])?;
+            let k = crate::softfp::call_lo0bits_a(c, buf.wrapping_add(4))?;
             let z = rd(c, buf.wrapping_add(4));
             wr(c, b.wrapping_add(BIGINT_WDS), 1);
             wr(c, x, z);
@@ -805,7 +799,7 @@ pub fn d2b(c: &mut Cpu, r: u32, d: u64, e: u32, bits: u32) -> R<u32> {
     } else {
         wr(c, e, k.wrapping_sub(DOUBLE_UNIT_EXP - 1));
         let top = rd(c, x.wrapping_add(i << 2).wrapping_sub(4));
-        let h = gcall(c, HI0BITS, [top])?;
+        let h = crate::softfp::call_hi0bits_a(c, top)?;
         wr(c, bits, (i << 5).wrapping_sub(h));
     }
     Ok(b)
@@ -1059,7 +1053,7 @@ fn a_strtof(c: &mut Cpu) {
 
 /// `_Bigint *__i2b(struct _reent *r, int i)`: a one-word Bigint holding `i`.
 pub fn i2b(c: &mut Cpu, r: u32, i: u32) -> R<u32> {
-    let b = gcall(c, BALLOC, [r, 1])?;
+    let b = call_balloc(c, r, 1)?;
     wr(c, b.wrapping_add(BIGINT_X), i);
     wr(c, b.wrapping_add(BIGINT_WDS), 1);
     Ok(b)
@@ -1180,7 +1174,7 @@ fn cvt_buffer(c: &mut Cpu, ndigits: i32) -> R<u32> {
     if ndigits >= cap {
         let size = (ndigits as u32).wrapping_add(1);
         let old = rd(c, r.wrapping_add(REENT_CVTBUF));
-        let new = gcall(c, REALLOC_R, [r, old, size])?;
+        let new = crate::malloc::call_realloc_r(c, r, old, size)?;
         if new == 0 {
             return Ok(0);
         }
@@ -2877,6 +2871,166 @@ fn a_print_then_tail_421eb0(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, register adapter, name).
+/// _Balloc called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_balloc(c: &mut Cpu, x0: u32, x1: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00420510;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_balloc)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = balloc(c, x0, x1);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// __multadd called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_multadd(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x004205f0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_multadd)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = multadd(c, x0, x1, x2, x3);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// __i2b called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_i2b(c: &mut Cpu, x0: u32, x1: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00420978;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_i2b)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = i2b(c, x0, x1);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// __multiply called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_multiply(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x004209b0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_multiply)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = multiply(c, x0, x1, x2);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// __mcmp called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_mcmp(c: &mut Cpu, x0: u32, x1: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00420e28;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_mcmp)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = mcmp(c, x0, x1);
+        done(c, ra, Ok(r as u32));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (MCMP, a_mcmp, "__mcmp"),
     (0x0042_1020, a_ulp, "__ulp"),
@@ -2920,7 +3074,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng};
 
     const SEEDS: u32 = 200;
@@ -2952,7 +3106,7 @@ mod tests {
 
     fn fake_calloc_r(c: &mut Cpu) {
         if c.bus.read32(CALLOC) != CALLOC_MAGIC {
-            return fall_back(c, prev_cell(fake_calloc_r));
+            return fall_back(c);
         }
         let size = (c.g[A1][0] as u32).wrapping_mul(c.g[A2][0] as u32);
         let left = c.bus.read32(CALLOC + 8);
@@ -2974,7 +3128,7 @@ mod tests {
 
     /// Arms the fake `_calloc_r` on this machine for `successes` blocks.
     fn arm_calloc(c: &mut Cpu, successes: u32) {
-        hook(0x0042_24a0, fake_calloc_r, prev_cell(fake_calloc_r));
+        hook(0x0042_24a0, fake_calloc_r);
         c.bus.write32(CALLOC, CALLOC_MAGIC);
         c.bus.write32(CALLOC + 4, ARENA);
         c.bus.write32(CALLOC + 8, successes);
@@ -2984,7 +3138,7 @@ mod tests {
         ($name:ident, $gen:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != GATE_MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 c.g[V0][0] = c.bus.read64(ANSWER);
                 c.pc = c.g[RA][0] as u32;
@@ -2999,14 +3153,14 @@ mod tests {
 
     /// Gates the fakes of the wrapper tests' callees on, answering `answer`.
     fn arm_fakes(c: &mut Cpu, answer: u64) {
-        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 4] = [
-            (0x0041_a7e8, fake_strtod, prev_cell(fake_strtod)),
-            (0x0042_18d8, fake_fcvtbuf, prev_cell(fake_fcvtbuf)),
-            (0x0041_8d48, fake_fcvt, prev_cell(fake_fcvt)),
-            (0x0041_3af8, fake_extendsfdf2, prev_cell(fake_extendsfdf2)),
+        let slots: [(u32, fn(&mut Cpu)); 4] = [
+            (0x0041_a7e8, fake_strtod),
+            (0x0042_18d8, fake_fcvtbuf),
+            (0x0041_8d48, fake_fcvt),
+            (0x0041_3af8, fake_extendsfdf2),
         ];
-        for (slot, f, prev) in slots {
-            hook(slot, f, prev);
+        for (slot, f) in slots {
+            hook(slot, f);
         }
         c.bus.write32(GATE, GATE_MAGIC);
         c.bus.write64(ANSWER, answer);
@@ -3609,7 +3763,7 @@ mod tests {
         ($name:ident, $gen:ident, $cell:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE2) != GATE2_MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 c.g[V0][0] = c.bus.read64($cell);
                 c.pc = c.g[RA][0] as u32;
@@ -3627,21 +3781,17 @@ mod tests {
 
     /// Gates the second set of fakes on: the callees answer `answer`, `__cmpdf2` answers `cmp`.
     fn arm_fakes2(c: &mut Cpu, answer: u64, cmp: u64) {
-        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 7] = [
-            (
-                0x0041_8e68,
-                fake_gcvt_dispatch,
-                prev_cell(fake_gcvt_dispatch),
-            ),
-            (0x0042_1a50, fake_ecvtbuf, prev_cell(fake_ecvtbuf)),
-            (0x0041_8df8, fake_ecvt, prev_cell(fake_ecvt)),
-            (0x0042_1b98, fake_gcvt_r, prev_cell(fake_gcvt_r)),
-            (0x0041_2500, fake_cmpdf2, prev_cell(fake_cmpdf2)),
-            (0x0041_27a8, fake_truncdfsf2, prev_cell(fake_truncdfsf2)),
-            (0x0041_98d8, fake_strtod_r, prev_cell(fake_strtod_r)),
+        let slots: [(u32, fn(&mut Cpu)); 7] = [
+            (0x0041_8e68, fake_gcvt_dispatch),
+            (0x0042_1a50, fake_ecvtbuf),
+            (0x0041_8df8, fake_ecvt),
+            (0x0042_1b98, fake_gcvt_r),
+            (0x0041_2500, fake_cmpdf2),
+            (0x0041_27a8, fake_truncdfsf2),
+            (0x0041_98d8, fake_strtod_r),
         ];
-        for (slot, f, prev) in slots {
-            hook(slot, f, prev);
+        for (slot, f) in slots {
+            hook(slot, f);
         }
         c.bus.write32(GATE2, GATE2_MAGIC);
         c.bus.write64(ANSWER2, answer);
@@ -3844,7 +3994,7 @@ mod tests {
 
     fn fake_dtoa_r(c: &mut Cpu) {
         if c.bus.read32(DT_GATE) != DT_MAGIC {
-            return fall_back(c, prev_cell(fake_dtoa_r));
+            return fall_back(c);
         }
         let text = DT_TEXT;
         let mut end = text;
@@ -3862,7 +4012,7 @@ mod tests {
 
     fn fake_realloc_r(c: &mut Cpu) {
         if c.bus.read32(RE_GATE) != RE_MAGIC {
-            return fall_back(c, prev_cell(fake_realloc_r));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read32(RE_ANS) as u64;
         c.pc = c.g[RA][0] as u32;
@@ -3871,12 +4021,10 @@ mod tests {
     /// Arms the fake `_dtoa_r` (point position `decpt`, sign word, the digits `text` and a NUL)
     /// and `_realloc_r` (answering `realloc`), junk in the output buffer and the pointer cells.
     fn dtoa_world(c: &mut Cpu, decpt: i32, text: &[u8], realloc: u32) {
-        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 2] = [
-            (0x0042_2780, fake_dtoa_r, prev_cell(fake_dtoa_r)),
-            (0x0042_1f20, fake_realloc_r, prev_cell(fake_realloc_r)),
-        ];
-        for (slot, f, prev) in slots {
-            hook(slot, f, prev);
+        let slots: [(u32, fn(&mut Cpu)); 2] =
+            [(0x0042_2780, fake_dtoa_r), (0x0042_1f20, fake_realloc_r)];
+        for (slot, f) in slots {
+            hook(slot, f);
         }
         c.bus.write32(DT_GATE, DT_MAGIC);
         c.bus.write32(DT_DECPT, decpt as u32);
@@ -4095,7 +4243,7 @@ mod tests {
 
     fn fake_cmpdf2_denormal(c: &mut Cpu) {
         if c.bus.read32(DEN_GATE) != DEN_MAGIC {
-            return fall_back(c, prev_cell(fake_cmpdf2_denormal));
+            return fall_back(c);
         }
         let (a, b) = (f64::from_bits(c.g[A0][0]), f64::from_bits(c.g[A1][0]));
         let order: i32 = if a < b {
@@ -4118,11 +4266,7 @@ mod tests {
     /// callees read) and, for denormal inputs, the denormal-aware `__cmpdf2`.
     fn real_dtoa_world(c: &mut Cpu, value: u64) {
         crate::difftest::elf_image(c);
-        hook(
-            0x0041_2500,
-            fake_cmpdf2_denormal,
-            prev_cell(fake_cmpdf2_denormal),
-        );
+        hook(0x0041_2500, fake_cmpdf2_denormal);
         if is_denormal(value) {
             c.bus.write32(DEN_GATE, DEN_MAGIC);
         }

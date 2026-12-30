@@ -749,6 +749,114 @@ fn a_c_board_trail_fx_dtor(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// TransitionEffect_UpdateScreenRect called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_transition_effect_update_screen_rect(
+    c: &mut Cpu,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002eb8f0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_transition_effect_update_screen_rect)
+    {
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = transition_effect_update_screen_rect(c);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// cBoardTrailFX_RenderBatch called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_cboard_trail_fx_render_batch(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002ea538;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_cboard_trail_fx_render_batch)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, ssx3_ee_rt::cpu::sx(x1), 0, 0, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = cboard_trail_fx_render_batch(c, x0, ssx3_ee_rt::cpu::sx(x1));
+        done_u32(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// TransitionEffect_DrawRect called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_transition_effect_draw_rect(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    f0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002eb938;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_transition_effect_draw_rect)
+    {
+        c.f[12] = f0;
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter_f(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0],
+        [f0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.f[12] = f0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = transition_effect_draw_rect(c, x0, x1, x2, ssx3_game_base::ps2f::FpuF32(f0));
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x002e_86f0,
@@ -801,7 +909,7 @@ mod tests {
     const RIDER_GROUNDED: u32 = 0xac4;
     const RIDER_GRINDING: u32 = 0xad0;
     const RIDER_RAIL: u32 = 0xafc;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -897,7 +1005,7 @@ mod tests {
 
     fn fake_base_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_base_ctor));
+            return fall_back(c);
         }
         let ret = c.bus.read64(CFG_RET0);
         finish(c, ret, UNWIND_BASE_CTOR);
@@ -905,7 +1013,7 @@ mod tests {
 
     fn fake_rider_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_rider_dtor));
+            return fall_back(c);
         }
         journal_stack(c);
         let ret = c.bus.read64(CFG_RET0);
@@ -914,7 +1022,7 @@ mod tests {
 
     fn fake_operator_new(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_operator_new));
+            return fall_back(c);
         }
         let ret = c.bus.read64(CFG_ALLOC);
         finish(c, ret, UNWIND_OP_NEW);
@@ -922,7 +1030,7 @@ mod tests {
 
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_memset));
+            return fall_back(c);
         }
         let ret = c.bus.read64(CFG_RET1);
         finish(c, ret, UNWIND_MEMSET);
@@ -930,7 +1038,7 @@ mod tests {
 
     fn fake_board_reset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_board_reset));
+            return fall_back(c);
         }
         journal_stack(c);
         let ret = c.bus.read64(CFG_RET0);
@@ -939,7 +1047,7 @@ mod tests {
 
     fn fake_rider_reset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_rider_reset));
+            return fall_back(c);
         }
         journal_stack(c);
         let ret = c.bus.read64(CFG_RET0);
@@ -948,7 +1056,7 @@ mod tests {
 
     fn fake_mem_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mem_free));
+            return fall_back(c);
         }
         journal_stack(c);
         let ret = c.bus.read64(CFG_RET0);
@@ -957,7 +1065,7 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_delete));
+            return fall_back(c);
         }
         journal_stack(c);
         let ret = c.bus.read64(CFG_RET0);
@@ -966,7 +1074,7 @@ mod tests {
 
     fn fake_getter(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_getter));
+            return fall_back(c);
         }
         let ret = c.bus.read64(CFG_RET0);
         finish(c, ret, UNWIND_GETTER);
@@ -974,7 +1082,7 @@ mod tests {
 
     fn fake_fade(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_fade));
+            return fall_back(c);
         }
         journal_bytes(c, c.g[A1][0] as u32, 20);
         let ret = c.bus.read64(CFG_RET1);
@@ -983,7 +1091,7 @@ mod tests {
 
     fn fake_draw_rect(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_draw_rect));
+            return fall_back(c);
         }
         journal_bytes(c, c.g[A2][0] as u32, RECT_VERTS);
         let ret = c.bus.read64(CFG_RET0);
@@ -992,7 +1100,7 @@ mod tests {
 
     fn fake_render_draw(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_render_draw));
+            return fall_back(c);
         }
         // Per strip: the six vertex-buffer pointers its points word leads to (the trail's own
         // `BufVerts` on the old side, the batch's copy on the typed side), then its start,
@@ -1019,18 +1127,18 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0011_b698, fake_base_ctor, prev_cell(fake_base_ctor));
-            hook(0x0011_b978, fake_rider_dtor, prev_cell(fake_rider_dtor));
-            hook(0x0031_7e30, fake_operator_new, prev_cell(fake_operator_new));
-            hook(0x003e_6448, fake_memset, prev_cell(fake_memset));
-            hook(0x002e_8560, fake_board_reset, prev_cell(fake_board_reset));
-            hook(0x002e_adc0, fake_rider_reset, prev_cell(fake_rider_reset));
-            hook(0x0031_7e98, fake_mem_free, prev_cell(fake_mem_free));
-            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
-            hook(0x002e_4d70, fake_getter, prev_cell(fake_getter));
-            hook(0x002e_4d88, fake_fade, prev_cell(fake_fade));
-            hook(0x002e_4d30, fake_draw_rect, prev_cell(fake_draw_rect));
-            hook(0x002e_4f10, fake_render_draw, prev_cell(fake_render_draw));
+            hook(0x0011_b698, fake_base_ctor);
+            hook(0x0011_b978, fake_rider_dtor);
+            hook(0x0031_7e30, fake_operator_new);
+            hook(0x003e_6448, fake_memset);
+            hook(0x002e_8560, fake_board_reset);
+            hook(0x002e_adc0, fake_rider_reset);
+            hook(0x0031_7e98, fake_mem_free);
+            hook(0x0031_7e50, fake_delete);
+            hook(0x002e_4d70, fake_getter);
+            hook(0x002e_4d88, fake_fade);
+            hook(0x002e_4d30, fake_draw_rect);
+            hook(0x002e_4f10, fake_render_draw);
         });
     }
 

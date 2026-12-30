@@ -150,7 +150,6 @@ mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, GP, T0, T1, T2, T3};
-    use std::sync::atomic::AtomicUsize;
 
     const GATE: u32 = DATA + 0x3f100;
     const MAGIC: u32 = 0x6e13_0001;
@@ -209,10 +208,9 @@ mod tests {
 
     macro_rules! fake {
         ($name:ident, $previous:ident, $generated:path, $body:expr) => {
-            static $previous: AtomicUsize = AtomicUsize::new(0);
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back(c, &$previous);
+                    return fakes::fall_back(c);
                 }
                 ($body)(c);
             }
@@ -312,11 +310,7 @@ mod tests {
         c.pc = entry;
         macro_rules! hook {
             ($slot:path, $fake:ident, $previous:ident) => {
-                fakes::hook(
-                    ssx3_game_base::ports::named(stringify!($slot)),
-                    $fake,
-                    &$previous,
-                );
+                fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $fake);
             };
         }
         hook!(ee::s13::OVERRIDE_0039E510, update, PREV_UPDATE);

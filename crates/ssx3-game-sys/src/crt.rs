@@ -31,18 +31,12 @@ const NO_ARGS: [u32; 0] = [];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `__deregister_frame_info(void *begin)`.
-const DEREGISTER_FRAME_INFO: u32 = 0x0041_4780;
 /// `__do_global_ctors()`.
 const DO_GLOBAL_CTORS: u32 = 0x0040_fbe0;
 /// `__terminate()`: calls the installed terminate handler.
 const TERMINATE: u32 = 0x0041_03b0;
-/// `_fwalk(struct _reent *, int (*fn)(FILE *))`.
-const FWALK: u32 = 0x0041_7418;
 /// `_cleanup_r(struct _reent *)`.
 const CLEANUP_R: u32 = 0x0041_6fc0;
-/// `_exit(int status)`, the crt0 stub.
-const EXIT: u32 = 0x0010_01c8;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -90,7 +84,7 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
 
 /// `void __do_global_dtors_aux(void)` (0x100218): deregister the EH frame info once.
 pub fn do_global_dtors_aux(c: &mut Cpu) -> R<()> {
-    gcall(c, DEREGISTER_FRAME_INFO, [EH_FRAME_BEGIN])?;
+    crate::eh::call_deregister_frame_info_a(c, EH_FRAME_BEGIN)?;
     Ok(())
 }
 
@@ -150,19 +144,19 @@ pub fn pure_virtual(c: &mut Cpu) -> R<()> {
 /// `int _cleanup_r(struct _reent *ptr)` (0x416fc0): flush every open stream
 /// (`_fwalk(ptr, <stream flush>)`); the result is `_fwalk`'s.
 pub fn cleanup_r(c: &mut Cpu, ptr: u32) -> R<u32> {
-    gcall(c, FWALK, [ptr, CLEANUP_STREAM])
+    crate::stdio::call_fwalk(c, ptr, CLEANUP_STREAM)
 }
 
 /// `void _cleanup(void)` (0x416fe0): `_cleanup_r(_REENT)`; the result is `_fwalk`'s.
 pub fn cleanup(c: &mut Cpu) -> R<u32> {
     let reent = rd32(c, REENT_PTR);
-    gcall(c, CLEANUP_R, [reent])
+    call_cleanup_r(c, reent)
 }
 
 /// `void abort(void)` (0x418790): `_exit(1)`. `_exit` never returns; if it does, halt (the old
 /// body fell into `atof`, which is dead code here).
 pub fn abort(c: &mut Cpu) -> R<()> {
-    gcall(c, EXIT, [1])?;
+    crate::kernel::call_crt_exit_a(c)?;
     let pc = c.pc;
     (c.hooks.fatal)(c, pc, "abort: _exit returned");
     Ok(())
@@ -231,6 +225,94 @@ fn a_abort(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, register adapter, name).
+/// __getreent called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_getreent(c: &mut Cpu) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00415fb8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_getreent)
+    {
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = getreent(c);
+        set_ret(c, v);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// _cleanup_r called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_cleanup_r(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00416fc0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_cleanup_r)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let ptr = x0;
+        let r = cleanup_r(c, ptr);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// abort called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_abort(c: &mut Cpu) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00418790;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_abort)
+    {
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = abort(c);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0010_0218, a_do_global_dtors_aux, "__do_global_dtors_aux"),
     (0x0040_fb88, a_do_global_dtors, "__do_global_dtors"),

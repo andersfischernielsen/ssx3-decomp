@@ -1112,7 +1112,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name));
+                        return fakes::fall_back(c);
                     }
                     fake(c, $target);
                 }
@@ -1120,9 +1120,7 @@ mod tests {
             fn install() {
                 $(fakes::hook(
                     ssx3_game_base::ports::named(stringify!(ee::$section::$slot)),
-                    $name,
-                    fakes::prev_cell($name),
-                );)*
+                    $name);)*
             }
         };
     }

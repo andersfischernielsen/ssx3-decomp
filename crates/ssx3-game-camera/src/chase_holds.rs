@@ -13,6 +13,175 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{read_chase, with_chase};
 
+/// ChaseCameraAlgorithm_ApplyLowSpeedHold called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_apply_low_speed_hold(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    f0: u32,
+    f1: u32,
+    f2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const START: u32 = 0x001643a8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(START))
+        .rehooked(a_apply_low_speed_hold)
+    {
+        c.f[12] = f0;
+        c.f[13] = f1;
+        c.f[14] = f2;
+        return ssx3_game_base::call::gcall(c, START, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter_f(
+        START,
+        [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0],
+        [f0, f1, f2, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.f[12] = f0;
+    c.f[13] = f1;
+    c.f[14] = f2;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = START;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let camera = Addr(x0);
+        let rider = Addr(x1);
+        let [threshold, in_time, out_time] = [
+            ssx3_game_base::ps2f::FpuF32(f0),
+            ssx3_game_base::ps2f::FpuF32(f1),
+            ssx3_game_base::ps2f::FpuF32(f2),
+        ];
+        returning(c, |c| {
+            let to_kmh = gp_float(c, 0x692c);
+            let kmh = rider.off(SPEED).read_fpu(c) * to_kmh;
+            let want = abi::c_lt_s(c, kmh, threshold)
+                && rider.off(IS_AIR).read_u32(c) == 0
+                && rider.off(IS_HANDPLANT).read_u32(c) == 0;
+            abi::set_reg(c, A2, want as u64);
+            let mut vu = Vu0Left::default();
+            match advance_hold(c, &mut vu, camera, want, in_time, out_time) {
+                Hold::Inactive => {
+                    abi::set_word(c, V0, OFF);
+                    abi::set_word(c, V1, OFF);
+                    abi::set_fret(c, kmh);
+                    abi::set_fpr(c, 1, to_kmh);
+                }
+                Hold::Released {
+                    step,
+                    weight,
+                    from_held,
+                } => {
+                    if from_held {
+                        abi::set_word(c, AT, F::ONE.0);
+                    }
+                    abi::set_word(c, V0, OFF);
+                    abi::set_word(c, V1, OFF);
+                    c.f[..3].copy_from_slice(&[step.0, weight.0, F::ZERO.0]);
+                }
+                Hold::Active(progress) => {
+                    let position = rider.off(POSITION).read_vec4(c);
+                    let view = held_view(c, &mut vu, camera, position, progress);
+                    abi::set_word(c, AT, HALF.0);
+                    abi::set_gpr128(c, V0, view.eye.to_bits());
+                    abi::set_reg(c, V1, abi::mfc1(view.weight));
+                    c.f[..6].copy_from_slice(&[
+                        view.correction.0,
+                        view.half_length.0,
+                        view.magnitude.0,
+                        (F::ONE - view.weight).0,
+                        view.weight.0,
+                        F::ONE.0,
+                    ]);
+                }
+            }
+            vu.flush(c);
+            call_ptr(c, CHECK_DISTANCE, 0x0016_4694)
+        });
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ChaseCameraAlgorithm_ApplyRailAlign called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_apply_rail_align(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    f0: u32,
+    f1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const START: u32 = 0x001646a0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(START))
+        .rehooked(a_apply_rail_align)
+    {
+        c.f[12] = f0;
+        c.f[13] = f1;
+        return ssx3_game_base::call::gcall(c, START, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter_f(
+        START,
+        [ssx3_ee_rt::cpu::sx(x0), x1 as u64, 0, 0, 0, 0, 0, 0],
+        [f0, f1, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.f[12] = f0;
+    c.f[13] = f1;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = START;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let algorithm = ssx3_ee_rt::cpu::sx(x0);
+        let camera = Addr(algorithm as u32);
+        let rider = Addr(x1);
+        let [height, keep] = [
+            ssx3_game_base::ps2f::FpuF32(f0),
+            ssx3_game_base::ps2f::FpuF32(f1),
+        ];
+        returning(c, |c| {
+            let speed = rider.off(SPEED).read_fpu(c);
+            let moving = abi::c_lt_s(c, F::ZERO, speed);
+            let velocity = moving.then(|| rider.off(VELOCITY).read_vec4(c));
+            let mut vu = Vu0Left::default();
+            let (correction, magnitude) = rail_correction(c, &mut vu, camera, velocity, height);
+            let target = if rider.off(IS_RAIL_SLIDING).read_u32(c) != 0 {
+                correction
+            } else {
+                ZERO_VECTOR.read_vec4(c)
+            };
+            let (offset, applied) = rail_align(c, &mut vu, camera, target, keep);
+            vu.flush(c);
+
+            abi::set_reg(c, A2, algorithm);
+            abi::set_word(c, AT, F::ONE.0);
+            abi::set_gpr128(c, V0, offset.to_bits());
+            if let Some(direction) = velocity {
+                // The scalar transfer below overwrites only the low half.
+                abi::set_gpr128(c, V1, direction.to_bits());
+            }
+            abi::set_reg(c, V1, abi::mfc1(applied));
+            abi::set_fret(c, applied);
+            abi::set_fpr(c, 1, magnitude);
+            call_ptr(c, CHECK_DISTANCE, 0x0016_4858)
+        });
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0016_3450,
@@ -264,7 +433,12 @@ fn rail_pullback(
 fn a_apply_rail_pullback(c: &mut Cpu) {
     let algorithm = abi::arg64(c, 0);
     let camera = Addr(algorithm as u32);
-    let [side, back, height, keep] = [0, 1, 2, 3].map(|i| abi::farg(c, i));
+    let [side, back, height, keep] = [
+        abi::farg(c, 0),
+        abi::farg(c, 1),
+        abi::farg(c, 2),
+        abi::farg(c, 3),
+    ];
     returning(c, |c| {
         let target = sx(read_chase(c, camera.0, |x| x.target));
         let table = Addr(target as u32).lw(c);
@@ -275,11 +449,7 @@ fn a_apply_rail_pullback(c: &mut Cpu) {
         abi::set_reg(c, A0, sliding.this(target));
         call_ptr(c, sliding.func as u32, 0x0016_4208)?;
 
-        let rail = if abi::reg(c, V0) != 0 {
-            F::ONE
-        } else {
-            F::ZERO
-        };
+        let rail = if c.g[V0][0] != 0 { F::ONE } else { F::ZERO };
         let mut vu = Vu0Left::default();
         let result = rail_pullback(c, &mut vu, camera, rail, side, back, height, keep);
         vu.flush(c);
@@ -429,7 +599,7 @@ fn held_view(c: &mut Cpu, vu: &mut Vu0Left, camera: Addr, position: Vec4, progre
 fn a_apply_low_speed_hold(c: &mut Cpu) {
     let camera = Addr(abi::arg(c, 0));
     let rider = Addr(abi::arg(c, 1));
-    let [threshold, in_time, out_time] = [0, 1, 2].map(|i| abi::farg(c, i));
+    let [threshold, in_time, out_time] = [abi::farg(c, 0), abi::farg(c, 1), abi::farg(c, 2)];
     returning(c, |c| {
         let to_kmh = gp_float(c, 0x692c);
         let kmh = rider.off(SPEED).read_fpu(c) * to_kmh;
@@ -524,7 +694,7 @@ fn a_apply_rail_align(c: &mut Cpu) {
     let algorithm = abi::arg64(c, 0);
     let camera = Addr(algorithm as u32);
     let rider = Addr(abi::arg(c, 1));
-    let [height, keep] = [0, 1].map(|i| abi::farg(c, i));
+    let [height, keep] = [abi::farg(c, 0), abi::farg(c, 1)];
     returning(c, |c| {
         let speed = rider.off(SPEED).read_fpu(c);
         let moving = abi::c_lt_s(c, F::ZERO, speed);

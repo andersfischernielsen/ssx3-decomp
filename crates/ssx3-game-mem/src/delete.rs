@@ -62,8 +62,7 @@ pub fn ea_mem_free(c: &mut Cpu, block: u64) -> Flow {
 /// Reads the whole `a0`, runs `body` and returns to the caller. `gcall` overwrites `ra`: the
 /// register-level caller's goes back before returning. A body that was unwound leaves the
 /// machine as it is.
-fn adapt(c: &mut Cpu, body: fn(&mut Cpu, u64) -> Flow) {
-    let block = abi::arg64(c, 0);
+fn adapt(c: &mut Cpu, body: fn(&mut Cpu, u64) -> Flow, block: u64) {
     let ra = c.g[RA][0];
     if body(c, block).is_ok() {
         c.g[RA][0] = ra;
@@ -72,14 +71,70 @@ fn adapt(c: &mut Cpu, body: fn(&mut Cpu, u64) -> Flow) {
 }
 
 fn builtin_delete_a(c: &mut Cpu) {
-    adapt(c, builtin_delete);
+    adapt(c, builtin_delete, abi::arg64(c, 0));
 }
 
 fn ea_mem_free_a(c: &mut Cpu) {
-    adapt(c, ea_mem_free);
+    adapt(c, ea_mem_free, abi::arg64(c, 0));
 }
 
 /// The replacements of this unit: (address, register adapter, name).
+/// __builtin_delete called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_builtin_delete_a(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00317e50;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(builtin_delete_a)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [ssx3_ee_rt::cpu::sx(x0), 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        adapt(c, builtin_delete, ssx3_ee_rt::cpu::sx(x0));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EA_MemFree called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ea_mem_free_a(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00317e98;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(ea_mem_free_a)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [ssx3_ee_rt::cpu::sx(x0), 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        adapt(c, ea_mem_free, ssx3_ee_rt::cpu::sx(x0));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0031_7e50, builtin_delete_a, "__builtin_delete"),
     (0x0031_7e98, ea_mem_free_a, "EA_MemFree"),
@@ -92,7 +147,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, RA as FIXTURE_RA, fresh};
     use ssx3_ee_rt::cpu::reg::{S0, S1, SP as SP_REG};
 
@@ -119,7 +174,7 @@ mod tests {
         ($name:ident, $target:expr, $gen:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let n = c.bus.read32(CALLS);
                 c.bus.write32(CALLS, n + 1);
@@ -149,9 +204,9 @@ mod tests {
     );
 
     fn arm(c: &mut Cpu, unwind_at: u32) {
-        hook(0x003e_5700, fake_lock, prev_cell(fake_lock));
-        hook(0x0031_9b48, fake_free, prev_cell(fake_free));
-        hook(0x003e_5760, fake_unlock, prev_cell(fake_unlock));
+        hook(0x003e_5700, fake_lock);
+        hook(0x0031_9b48, fake_free);
+        hook(0x003e_5760, fake_unlock);
         c.bus.write32(GATE, MAGIC);
         c.bus.write32(CALLS, 0);
         c.bus.write32(UNWIND_AT, unwind_at);

@@ -59,11 +59,6 @@ const VIEW_COUNT: u32 = 6;
 const VIEW_OBJECT: u32 = 0x20;
 const VIEW_VTABLE: u32 = 4;
 
-/// `float* RiderBase_ClearCheatCode(this)` and `RiderBase_MatchCheatCode(this)`.
-const CLEAR_CHEAT_CODE: u32 = 0x002f_64f0;
-const MATCH_CHEAT_CODE: u32 = 0x002f_6910;
-/// `BEOverlay_Set(be, 7)`-style call of the cheat code update (`be` is `world + 0x78`).
-const BE_CALL: u32 = 0x0014_dd58;
 /// `sinf(f12)` (result in `f0`).
 const SINE: u32 = 0x0031_c040;
 
@@ -390,14 +385,18 @@ pub fn rider_base_update_cheat_code(c: &mut Cpu, this: u32) -> R<()> {
         return Ok(());
     }
     if (gp_rd(c, 0xad0) as i32) >= 2 {
-        c.lend_at(&[this], |c| gcall(c, CLEAR_CHEAT_CODE, [this]))?;
+        c.lend_at(&[this], |c| {
+            crate::worldlightman_4::call_rider_base_clear_cheat_code(c, this)
+        })?;
         let n = gp_rd(c, 0xad0).wrapping_sub(1);
         wr32(c, GP_BASE.wrapping_add(0xad0), n);
     }
-    c.lend_at(&[this], |c| gcall(c, MATCH_CHEAT_CODE, [this]))?;
+    c.lend_at(&[this], |c| {
+        crate::worldlightman_3::call_rider_base_match_cheat_code(c, this)
+    })?;
     let world = gp_rd(c, -0x848);
-    let be = rd32(c, world.wrapping_add(0x78));
-    gcall(c, BE_CALL, [be, 7])?;
+    let _be = rd32(c, world.wrapping_add(0x78));
+    ssx3_game_be::library::call_be_library_get_interface(c, 7)?;
     if rd32(c, 0x0053_0000 + 0x4b30) != 0 {
         with_cheat_fx(c, this, |x| x.m_cheat_state.m_state = 0);
     }
@@ -481,9 +480,6 @@ fn max_speed_scale(max_speed: FpuF32, blend: FpuF32, len: FpuF32) -> FpuF32 {
 
 // --- cAngerFX_Update. ----------------------------------------------------------------------------
 
-/// `int AI_GetAngerSource()` / `int AI_PickAngerLevel(source, own_ai, rival_ai)`.
-const ANGER_SOURCE: u32 = 0x0015_5a50;
-const ANGER_PICK: u32 = 0x0015_5b50;
 /// The colours of the four anger levels (16 bytes each, level 4+, 3, 2, below 2).
 const ANGER_COLOURS: u32 = 0x004d_5b30;
 /// The per-slot tables of the glow, indexed by the three counters (period 41, 31, 24).
@@ -558,10 +554,10 @@ fn anger_view(c: &mut Cpu, this: u32, game: u32, i: u32, other: u32) -> R<bool> 
         with_anger_slots(c, buf, |a| a.slots[index].level = 0.0);
         return Ok(true);
     }
-    let source = gcall(c, ANGER_SOURCE, [])?;
+    let _source = ssx3_game_be::singletons::call_aggression(c)?;
     let own = gvcall(c, rider.wrapping_add(RIDER_SUB), 0, 7, &[])?;
     let rival = gvcall(c, other.wrapping_add(RIDER_SUB), 0, 7, &[])?;
-    let now = gcall(c, ANGER_PICK, [source, own, rival])?;
+    let now = ssx3_game_be::player_queries::call_rival_level(c, own, rival)?;
     let mut s = read_anger_slots(c, buf, |a| a.slots[index]);
     let old = s.aggression as u32;
     s.aggression = now as i32;
@@ -896,8 +892,8 @@ pub fn pulse_render(c: &mut Cpu, this: u32) -> R<()> {
             }
         }
         let world = gp_rd(c, -0x848);
-        let be = rd32(c, world.wrapping_add(0x78));
-        gcall(c, BE_CALL, [be, 7])?;
+        let _be = rd32(c, world.wrapping_add(0x78));
+        ssx3_game_be::library::call_be_library_get_interface(c, 7)?;
         if rd32(c, 0x0053_0000 + 0x4b30) != 0 {
             let rider = vbase(c, this);
             show = read_rider(c, rider, |r| r.is_local) == 0;
@@ -905,8 +901,8 @@ pub fn pulse_render(c: &mut Cpu, this: u32) -> R<()> {
     } else {
         let rider = vbase(c, this);
         if !vcall_nz(c, rider.wrapping_add(RIDER_SUB), 0, 8)? {
-            let be = gcall(c, BE_GET, [])?;
-            gcall(c, BE_CALL, [be, 0])?;
+            let _be = gcall(c, BE_GET, [])?;
+            ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
             let mode = c.lb(0x0053_0000 + 0x5c12) as u32;
             if mode.wrapping_sub(4) < 2 {
                 let game = world_game(c);
@@ -976,11 +972,6 @@ pub fn pulse_render(c: &mut Cpu, this: u32) -> R<()> {
 
 // --- cDynamicSprayFX_Update. ---------------------------------------------------------------------
 
-/// `cDynamicSprayFX_SetupEmitters(fx)` and `cDynamicSprayFX_FindBones(fx)`.
-const SPRAY_SETUP: u32 = 0x002d_f448;
-const SPRAY_BONES: u32 = 0x002d_f4d0;
-/// `int AnimLayer_GetId(anim, layer)`.
-const ANIM_LAYER_ID: u32 = 0x0031_2aa0;
 /// `int RiderBase_GetState(rider)` and `int RiderBase_GetSubState(rider)`.
 const RIDER_STATE: u32 = 0x0011_fe98;
 const RIDER_SUB_STATE: u32 = 0x0011_fee8;
@@ -989,7 +980,6 @@ const RIDER_SUB_STATE: u32 = 0x0011_fee8;
 const SPRAY_BURST: u32 = 0x002e_23e0;
 /// The spray part's size: the span lent to the register-level callees.
 const SPRAY_LEN: u32 = 0x130;
-const SPRAY_ENABLES: u32 = 0x002e_2550;
 /// The emitters of the spray (the element of `*(fx + 0x28)` whose `m_enabled` enables each) and
 /// the update that runs it, in the order they run.
 const SPRAY_EMITTERS: [(u32, u32); 8] = [
@@ -1014,10 +1004,14 @@ const SPRAY_COLOURS: u32 = 0x0050_0000 - 0x5c68;
 /// changed, samples the snow colour under the board and runs every enabled emitter.
 pub fn spray_update(c: &mut Cpu, this: u32) -> R<()> {
     if read_dynamic_spray_fx(c, this, |x| x.mb_reinit_emitters) != 0 {
-        c.lend_span(this, SPRAY_LEN, |c| gcall(c, SPRAY_SETUP, [this]))?;
+        c.lend_span(this, SPRAY_LEN, |c| {
+            crate::boardwakefx_2::call_c_dynamic_spray_fx_setup_emitters(c, this)
+        })?;
     }
     if read_dynamic_spray_fx(c, this, |x| x.bone_indicies_valid) == 0 {
-        c.lend_span(this, SPRAY_LEN, |c| gcall(c, SPRAY_BONES, [this]))?;
+        c.lend_span(this, SPRAY_LEN, |c| {
+            crate::boardwakefx_14::call_cdynamic_spray_fx_find_bones(c, this)
+        })?;
     }
     with_dynamic_spray_fx(c, this, |x| x.lean_side = 0.0);
 
@@ -1026,7 +1020,7 @@ pub fn spray_update(c: &mut Cpu, this: u32) -> R<()> {
     let (press_mode, rider_anim) = read_rider(c, rider, |r| (r.press_mode, r.rider_anim));
     if press_mode != 0 {
         let layer = rider_anim;
-        let anim = gcall(c, ANIM_LAYER_ID, [layer, 2])?;
+        let anim = ssx3_game_animation::track_blend::call_get_layer_anim_id(c, layer, 2)?;
         let stance_side = anim.wrapping_sub(0x17) < 6 || anim == 0x25 || anim == 0x26;
         let side = if stance_side != flipped(c) {
             FpuF32::ONE
@@ -1134,7 +1128,9 @@ pub fn spray_update(c: &mut Cpu, this: u32) -> R<()> {
     with_dynamic_spray_fx(c, this, |x| x.last_speed = speed);
     let lod = read_rider(c, rider, |r| r.lod);
     if read_dynamic_spray_fx(c, this, |x| x.lod) != lod {
-        c.lend_span(this, SPRAY_LEN, |c| gcall(c, SPRAY_ENABLES, [this]))?;
+        c.lend_span(this, SPRAY_LEN, |c| {
+            crate::boardwakefx_12::call_dynamic_spray_fx_update_emitter_enables(c, this)
+        })?;
     }
 
     let surface = gvcall(c, rider.wrapping_add(RIDER_SUB), 0, 7, &[])?;
@@ -1216,6 +1212,180 @@ void_adapter!(a_pulse_render, pulse_render);
 void_adapter!(a_spray_update, spray_update);
 
 /// The replacements of this unit: (address, adapter, name).
+/// cTransitionMan_Stop called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_transition_stop(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002e4578;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_transition_stop)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = transition_stop(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// WorldPainter_GetWeather20 called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_get_weather20(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002ee570;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_get_weather20)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = world_painter_get_weather20(c, x0);
+        done_float(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// WorldPainter_GetLighting30 called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_get_lighting30(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002eefa8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_get_lighting30)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = world_painter_get_lighting30(c, x0);
+        done_float(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// WorldPainter_GetWeather28 called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_get_weather28(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002ef0a0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_get_weather28)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = world_painter_get_weather28(c, x0);
+        done_float(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// WorldPainter_SaveViewState called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_save_view_state(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002ef248;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_save_view_state)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = world_painter_save_view_state(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// WorldPainter_LoadViewState called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_load_view_state(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002ef2d8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_load_view_state)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = world_painter_load_view_state(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x002e_e570, a_get_weather20, "WorldPainter_GetWeather20"),
     (0x002e_efa8, a_get_lighting30, "WorldPainter_GetLighting30"),
@@ -1236,7 +1406,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::difftest::Portable as _;
@@ -1378,7 +1548,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     let f: fn(&mut Cpu) -> u32 = $ans;
                     let v = f(c);
@@ -1389,7 +1559,7 @@ mod tests {
             // Hook the fakes into the override slots (once per process) and open the gate for
             // this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -1870,7 +2040,7 @@ mod tests {
     /// `EA_MemSet(dst, value, size)`: fills the block bytewise and answers `dst`.
     fn fake_mem_fill(c: &mut Cpu) {
         if c.bus.read32(MEM_GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mem_fill));
+            return fall_back(c);
         }
         let (dst, value, size) = (arg(c, 0), arg(c, 1) as u8, arg(c, 2).min(0x1000));
         for i in 0..size {
@@ -1884,7 +2054,7 @@ mod tests {
     /// arguments are compared as well).
     #[test]
     fn anger_reset_boundary() {
-        hook(0x003e_6448, fake_mem_fill, prev_cell(fake_mem_fill));
+        hook(0x003e_6448, fake_mem_fill);
         run_with(
             a_anger_reset,
             0x002d_4be0,

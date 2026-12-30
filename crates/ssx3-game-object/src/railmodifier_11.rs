@@ -796,7 +796,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::maybe_stale;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
@@ -839,7 +839,7 @@ mod tests {
         ($fake:ident, $shard:ident, $generated:ident) => {
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($fake));
+                    return fall_back(c);
                 }
                 c.g[V0][0] = 0;
                 c.pc = c.g[RA][0] as u32;
@@ -860,7 +860,7 @@ mod tests {
 
     fn fake_uv_scroll_get_matrix(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_uv_scroll_get_matrix));
+            return fall_back(c);
         }
         let v = (c.g[A0][0] ^ c.g[A1][0]).rotate_left(13) ^ 0x5a5a_a5a5_1234_5678;
         c.g[V0][0] = v;
@@ -868,57 +868,17 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(
-            0x0034_fbf0,
-            fake_world_obj_dtor,
-            prev_cell(fake_world_obj_dtor),
-        );
-        hook(
-            0x0037_0c08,
-            fake_dynamic_emitter_dtor,
-            prev_cell(fake_dynamic_emitter_dtor),
-        );
-        hook(
-            0x0035_fc20,
-            fake_uv_scroll_get_matrix,
-            prev_cell(fake_uv_scroll_get_matrix),
-        );
-        hook(
-            0x0035_13d0,
-            fake_intersect_info_clear,
-            prev_cell(fake_intersect_info_clear),
-        );
-        hook(
-            0x0035_30d0,
-            fake_free_transform,
-            prev_cell(fake_free_transform),
-        );
-        hook(
-            0x0035_3118,
-            fake_free_uv_scroll,
-            prev_cell(fake_free_uv_scroll),
-        );
-        hook(
-            0x0035_3150,
-            fake_free_tex_flip,
-            prev_cell(fake_free_tex_flip),
-        );
-        hook(0x0035_3188, fake_free_boost, prev_cell(fake_free_boost));
-        hook(
-            0x0035_3278,
-            fake_remove_dead_particles,
-            prev_cell(fake_remove_dead_particles),
-        );
-        hook(
-            0x0035_31d0,
-            fake_free_particles,
-            prev_cell(fake_free_particles),
-        );
-        hook(
-            0x0035_3228,
-            fake_reset_particles,
-            prev_cell(fake_reset_particles),
-        );
+        hook(0x0034_fbf0, fake_world_obj_dtor);
+        hook(0x0037_0c08, fake_dynamic_emitter_dtor);
+        hook(0x0035_fc20, fake_uv_scroll_get_matrix);
+        hook(0x0035_13d0, fake_intersect_info_clear);
+        hook(0x0035_30d0, fake_free_transform);
+        hook(0x0035_3118, fake_free_uv_scroll);
+        hook(0x0035_3150, fake_free_tex_flip);
+        hook(0x0035_3188, fake_free_boost);
+        hook(0x0035_3278, fake_remove_dead_particles);
+        hook(0x0035_31d0, fake_free_particles);
+        hook(0x0035_3228, fake_reset_particles);
         c.bus.write32(GATE, MAGIC);
     }
 
