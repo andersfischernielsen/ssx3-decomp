@@ -40,6 +40,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::nash::{read_hash, with_hash};
 use ssx3_game_base::race::{OverlapKind, overlaps};
 
@@ -213,11 +214,7 @@ fn length(d: V4) -> FpuF32 {
 /// their own registers on as they got them); its `v0`, all 64 bits. The registers beyond `a`
 /// are not set.
 fn gcall64(c: &mut Cpu, f: u32, a: [u64; 4]) -> R<u64> {
-    for (i, v) in a.into_iter().enumerate() {
-        c.g[A0 + i][0] = v;
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, f, &Args::whole(&a))?.v0)
 }
 
 // --- Nash_DestroyFwdDiffCache. ---------------------------------------------------------------------

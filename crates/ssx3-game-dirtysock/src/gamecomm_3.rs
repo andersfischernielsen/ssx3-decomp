@@ -34,13 +34,14 @@
 //! Kernel services: none.
 
 use crate::abi::{arg, arg64, div, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
 use crate::gamecomm_2::pop_packet_value;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::scratch::lend;
 
@@ -189,11 +190,7 @@ fn gp_sub(c: &Cpu, off: u32) -> u32 {
 /// Call a guest function with four whole 64-bit register arguments, returning the whole
 /// 64-bit `v0`.
 fn call4(c: &mut Cpu, target: u32, a: [u64; 4]) -> R<u64> {
-    for i in 0..4 {
-        c.g[A0 + i][0] = a[i];
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(&a))?.v0)
 }
 
 /// `cGameComm_SendPacket(self, 3, &record, 12)` with the 12-byte command record lent to it:

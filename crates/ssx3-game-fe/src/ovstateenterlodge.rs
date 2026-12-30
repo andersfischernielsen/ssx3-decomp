@@ -11,6 +11,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::GameModule;
 use ssx3_game_base::wscript_state::{
     MissionMenuQueue, WScriptMan, read_menu_queue, read_wscript_man,
@@ -80,12 +81,7 @@ fn global(globals: u32, offset: i32) -> u32 {
 // Several legacy continuations forward untouched lanes, notably GetInterface.
 // Write only genuine preparations; neither zero missing arguments nor snapshot GPRs.
 fn call(c: &mut Cpu, target: u32, arguments: &[u64]) -> R<u64> {
-    assert!(arguments.len() <= 8);
-    for (index, &argument) in arguments.iter().enumerate() {
-        c.g[A0 + index][0] = argument;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(arguments))?.v0)
 }
 
 fn call_destructor(c: &mut Cpu, this: u64, flags: u64, context: u64) -> Flow {

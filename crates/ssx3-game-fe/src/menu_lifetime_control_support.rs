@@ -1,11 +1,14 @@
 //! Menu lifetime controls over layouts still shared with legacy readers.
 
 use crate::abi;
-use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
+use crate::call::{Flow, Unwound};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, RA, V0};
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::A0;
+use ssx3_ee_rt::cpu::reg::{RA, V0};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 
 const STATE_VTABLE: u32 = 8;
 const STATE_NAME: u32 = 0xc;
@@ -38,12 +41,7 @@ fn field(object: u64, offset: u32) -> u32 {
 // before the continuation. This bridge preserves that boundary, not a proof
 // that an upstream caller may omit those lanes.
 fn legacy_call(c: &mut Cpu, target: u32, arguments: &[u64]) -> Result<u64, Unwound> {
-    assert!(arguments.len() <= 8);
-    for (index, &argument) in arguments.iter().enumerate() {
-        c.g[A0 + index][0] = argument;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(arguments))?.v0)
 }
 
 pub fn c_fe_state_lodge_ctor(c: &mut Cpu, state: u64, engine: u64) -> Result<u64, Unwound> {

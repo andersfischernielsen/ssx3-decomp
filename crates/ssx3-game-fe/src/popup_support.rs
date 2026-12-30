@@ -1,14 +1,17 @@
 //! Popup construction and keyboard state shared with legacy front-end readers.
 
 use crate::abi;
-use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
+use crate::call::{Flow, Unwound};
 use crate::ps2f::FpuF32;
 use crate::widget_support::{UiColor, ui_object_set_color_virtual};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::A0;
+use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{read_audio, with_audio};
+use ssx3_game_base::icall::{Args, icall};
 
 mod state {
     pub const VTABLE: u32 = 0x08;
@@ -122,23 +125,13 @@ fn write(c: &mut Cpu, base: u64, field: u32, value: u64) {
 }
 
 fn call(c: &mut Cpu, target: u32, args: &[u64]) -> Result<u64, Unwound> {
-    assert!(args.len() <= 8);
-    for i in 0..args.len().max(4) {
-        c.g[A0 + i][0] = args.get(i).copied().unwrap_or(0);
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole_zeroed(args, 4))?.v0)
 }
 
 // These callers replace only a prefix of the argument registers. Preserve opaque
 // trailing ABI arguments, including changes made by the preceding virtual call.
 fn call_live(c: &mut Cpu, target: u32, args: &[u64]) -> Result<u64, Unwound> {
-    assert!(args.len() <= 8);
-    for (i, argument) in args.iter().copied().enumerate() {
-        c.g[A0 + i][0] = argument;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(args))?.v0)
 }
 
 fn method(c: &mut Cpu, table: u32, object: u64, slot: u32) -> (u64, u32) {

@@ -28,11 +28,12 @@
 //! fixtures unwind the virtual calls to reach the early-return paths). Kernel services: none.
 
 use crate::abi::{arg, arg64, farg, ret, set_ret};
-use crate::call::{JOB_RA, Unwound, VSlot, call_ptr};
+use crate::call::{Unwound, VSlot};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::world_painter::{
     WpAmbience, WpCamera, WpDanger, WpFog, WpKind, WpLightGlow, WpMix, WpMusicTrigger,
     WpScreenTint, WpSkyBox, WpSpeech, WpSun, WpSurface, read_kind, with_kind,
@@ -131,10 +132,8 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
 
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`).
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<()> {
-    for (r, v) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().zip(regs) {
-        c.g[r][0] = v;
-    }
-    call_ptr(c, target, JOB_RA)
+    icall(c, target, &Args::whole(&regs))?;
+    Ok(())
 }
 
 /// The world-painter instance's notify/blend virtual call (`this + delta`).

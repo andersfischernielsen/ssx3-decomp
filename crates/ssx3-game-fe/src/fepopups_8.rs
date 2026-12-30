@@ -18,16 +18,19 @@
 //! register-level text and show/hide calls) are typed too.
 
 use crate::abi;
-use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
+use crate::call::{Flow, Unwound};
 use crate::festates_6::fs_rider_characters;
 use crate::ps2f::FpuF32;
 use crate::ui_boundaries::str_hash_bytes;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::{A0, T0};
+use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
 use ssx3_game_base::gamemode::read_game_mode_man;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::input::read_input;
 use ssx3_game_base::race::{GameModule, ai_table_word, read_rider};
 use ssx3_game_base::scratch::lend;
@@ -63,15 +66,7 @@ fn global(c: &Cpu, offset: i32) -> u32 {
 /// Call guest code at `target`: a0..a3 are set from `args` (unlisted ones zero), arguments five
 /// to eight go to t0..t3. Whole 64-bit register values are passed on unchanged.
 fn call(c: &mut Cpu, target: u32, args: &[u64]) -> Result<u64, Unwound> {
-    assert!(args.len() <= 8);
-    for i in 0..4 {
-        c.g[A0 + i][0] = args.get(i).copied().unwrap_or(0);
-    }
-    for (i, value) in args.iter().copied().enumerate().skip(4) {
-        c.g[T0 + i - 4][0] = value;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole_zeroed(args, 4))?.v0)
 }
 
 /// Like [`call`], but only the listed registers are set: every other argument register keeps the
@@ -80,12 +75,7 @@ fn call(c: &mut Cpu, target: u32, args: &[u64]) -> Result<u64, Unwound> {
 /// whole 64-bit words as in the old body; the audit decisions of this unit name the callees whose
 /// reading of such a lane could not be excluded (`audit-decisions.tsv`, entries marked FIXED).
 fn call_keep(c: &mut Cpu, target: u32, args: &[u64]) -> Result<u64, Unwound> {
-    assert!(args.len() <= 4);
-    for (i, value) in args.iter().copied().enumerate() {
-        c.g[A0 + i][0] = value;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(args))?.v0)
 }
 
 /// Lends `units` (NUL-terminated) in scratch below the stack pointer to one register-level callee.

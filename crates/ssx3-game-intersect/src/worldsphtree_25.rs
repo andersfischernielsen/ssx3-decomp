@@ -33,12 +33,13 @@
 //! and the scratch `v0` of `CollSphereTree_ResetTransform`. No kernel service is used.
 
 use crate::abi::{arg, arg64, ret, set_fret};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -100,11 +101,7 @@ fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
 /// A guest call whose argument registers are whole 64-bit words (the registers `t0`.. are the
 /// caller's to set); its `v0`, all 64 bits.
 fn gcall64(c: &mut Cpu, f: u32, a: [u64; 4]) -> R<u64> {
-    for (i, v) in a.into_iter().enumerate() {
-        c.g[A0 + i][0] = v;
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, f, &Args::whole(&a))?.v0)
 }
 
 /// Stop the machine with a diagnostic at `pc`; the caller returns the `Unwound` this gives.

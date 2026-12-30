@@ -27,12 +27,13 @@
 //! comparison did. Kernel services: none.
 
 use crate::abi::{arg64, farg, ret, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world::current_world;
@@ -190,11 +191,7 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
 /// whole 64-bit `v0`.
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
-    for (r, v) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().zip(regs) {
-        c.g[r][0] = v;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(&regs))?.v0)
 }
 
 /// An unaligned little-endian 64-bit load (`ldl(rt, addr+7); ldr(rt, addr)`).

@@ -39,7 +39,7 @@
 //! `railmodifier.rs` does; at 60 the value is stored as it is).
 
 use crate::abi::{arg64, farg, ret};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::object_actions::spline_modifier_set_speed;
 use crate::ps2f::FpuF32;
 use crate::transform_modifiers::{SplineModifier, with_spline_modifier};
@@ -48,6 +48,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -138,10 +139,8 @@ fn wr_float(c: &mut Cpu, a: u32, v: FpuF32) {
 
 /// Call the guest function at `f` with the whole 64-bit registers `a0`..`a3`.
 fn call64(c: &mut Cpu, f: u32, args: [u64; 4]) -> R<()> {
-    for (reg, v) in [A0, A1, A2, A3].into_iter().zip(args) {
-        c.g[reg][0] = v;
-    }
-    call_ptr(c, f, JOB_RA)
+    icall(c, f, &Args::whole(&args))?;
+    Ok(())
 }
 
 // --- The signals. ------------------------------------------------------------------------------

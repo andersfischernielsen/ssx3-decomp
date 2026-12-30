@@ -1,13 +1,16 @@
 //! The final UI forwarding boundaries: native control flow with live legacy ABI lanes.
 
 use crate::abi;
-use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
+use crate::call::{Flow, Unwound};
 use crate::ps2f::FpuF32;
 use crate::ui_runtime_support::ui_text_set_wide_string_internal;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::{A0, V0};
+use ssx3_ee_rt::cpu::reg::{GP, RA};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch::lend;
 
 const OBJECT_FLAGS: u32 = 0x14;
@@ -45,12 +48,7 @@ const CHAR_WIDTH: u32 = 0x0039_2c60;
 // Unlike gcall, this genuine legacy boundary replaces only the supplied prefix.
 // In particular, callback-produced argument lanes must survive to the next call.
 fn legacy_call(c: &mut Cpu, target: u32, arguments: &[u64]) -> Result<u64, Unwound> {
-    assert!(arguments.len() <= 8);
-    for (i, &argument) in arguments.iter().enumerate() {
-        c.g[A0 + i][0] = argument;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(arguments))?.v0)
 }
 
 /// The operator a Group's unproved virtual edge receives: the pointer-ABI input visitor. Until

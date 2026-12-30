@@ -43,12 +43,13 @@
 //! read or write past their frames) stop the machine with a message.
 
 use crate::abi::{arg64, farg, set_fret};
-use crate::call::{JOB_RA, Unwound, VSlot, call_ptr};
+use crate::call::{Unwound, VSlot};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::{OverlapKind, overlaps};
 use ssx3_game_base::scratch::lend;
 
@@ -162,6 +163,7 @@ const MAX_PARTS: u32 = 24;
 const ZERO_VECTOR: u32 = 0x004f_f120;
 
 /// The integer argument registers `a0`..`a3`, `t0`..`t3`.
+#[cfg(test)]
 const ARG_REGS: [usize; 8] = [A0, A1, A2, A3, T0, T1, T2, T3];
 
 /// `-1.0` as the VU lanes see it.
@@ -245,11 +247,7 @@ fn mat_mul(rows: [V4; 4], v: V4) -> V4 {
 /// Call the guest function at `f` with the whole argument registers `a` (`a0`..`a3`, then
 /// `t0`.. for the ones the callee reads; the others keep what they hold); its whole `v0`.
 fn gcall_regs(c: &mut Cpu, f: u32, a: &[u64]) -> R<u64> {
-    for (reg, v) in ARG_REGS.into_iter().zip(a) {
-        c.g[reg][0] = *v;
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, f, &Args::whole(a))?.v0)
 }
 
 /// Call the virtual method at `off` of the vtable `vt` of `obj` (`this` adjusted by the slot's

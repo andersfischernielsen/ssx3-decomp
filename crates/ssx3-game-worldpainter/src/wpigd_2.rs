@@ -26,12 +26,13 @@
 //! directly.
 
 use crate::abi::{arg, arg64, farg, ret, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{Unwound, gcall};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::world_painter::{
     WpKind, WpLightGlow, WpLighting, WpMix, WpMusicTrigger, WpScreenTint, WpSkyBox, WpSun,
     WpSurface, read_kind, read_name_field, with_kind,
@@ -192,10 +193,8 @@ fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
 
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, then `t0`..`t3`).
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<()> {
-    for (r, v) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().zip(regs) {
-        c.g[r][0] = v;
-    }
-    call_ptr(c, target, JOB_RA)
+    icall(c, target, &Args::whole(&regs))?;
+    Ok(())
 }
 
 /// Call the notify/update slot of a record whose vtable is `vt` (read at the original point),

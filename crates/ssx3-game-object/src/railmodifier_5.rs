@@ -29,11 +29,12 @@
 //! `InvalidDCache`/`SyncDCache` calls are forwarded by address to the installed kernel wrappers.
 
 use crate::abi::{arg64, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::obj_node::{node_sort_index, read_box, with_frame_matrix};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_intersect::mod_state::{ModifierBlock, tex_flip_of, uv_scroll_of};
@@ -193,11 +194,7 @@ fn concat(a: &Mat4, b: &Mat4) -> Mat4 {
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
 /// whole 64-bit `v0`.
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
-    for (r, v) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().zip(regs) {
-        c.g[r][0] = v;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(&regs))?.v0)
 }
 
 /// A v-table slot `{ i16 delta; i16; u32 fn }` at `vt + off`.

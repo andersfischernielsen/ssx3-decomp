@@ -14,7 +14,7 @@
 //! the stale argument lanes of callees that ignore them. Kernel services: none.
 
 use crate::abi::{arg, arg64, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::slogin_2::ICON_BYTES;
 use crate::slogin_5::{dir_path, sjis_text};
@@ -22,6 +22,7 @@ use crate::tagsunk_2::call_wide;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -78,11 +79,7 @@ fn gp(c: &Cpu, off: u32) -> u32 {
 
 /// Call `target` with whole 64-bit `a0..a3` and return the whole 64-bit `v0`.
 fn call_regs(c: &mut Cpu, target: u32, args: [u64; 4]) -> R<u64> {
-    for i in 0..4 {
-        c.g[A0 + i][0] = args[i];
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(&args))?.v0)
 }
 
 // --- Leaves. -----------------------------------------------------------------------------------

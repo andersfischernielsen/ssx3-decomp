@@ -25,12 +25,13 @@
 //! cycles, so no event becomes due inside it). Kernel services: none.
 
 use crate::abi::{arg, arg64};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall, gvcall};
+use crate::call::{Unwound, gcall, gvcall};
 use crate::multiparticle::rail_ref_part;
 use crate::ps2f::{FpuF32, VuF32, floats};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::obj_node::{
     NODE_BOX_AT, adopt_box, adopt_mod_link, read_box, with_box, with_mod_link,
 };
@@ -165,11 +166,7 @@ fn gp_minus(c: &Cpu, off: u32) -> u32 {
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
 /// whole 64-bit `v0`.
 pub(crate) fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
-    for (r, v) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().zip(regs) {
-        c.g[r][0] = v;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(&regs))?.v0)
 }
 
 // --- MultiSplineModifier_ctor (0x00359f88). ----------------------------------------------------

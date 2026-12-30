@@ -24,13 +24,14 @@
 //! the early `gp+0x1420` word are returned by the adapter). Kernel services: none.
 
 use crate::abi::{arg, arg64};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -159,10 +160,7 @@ fn wr64_unaligned(c: &mut Cpu, a: u32, v: u64) {
 
 /// Call `target` with eight whole 64-bit argument lanes (`a0..a3`, `t0..t3`).
 fn call_guest(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<()> {
-    for (r, v) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().zip(regs) {
-        c.g[r][0] = v;
-    }
-    call_ptr(c, target, JOB_RA)?;
+    icall(c, target, &Args::whole(&regs))?;
     Ok(())
 }
 

@@ -28,7 +28,7 @@
 //! held out of `TYPED`.
 
 use crate::abi::{arg64, div, ret};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::gamemode::man_word;
 use crate::ps2f::FpuF32;
@@ -36,6 +36,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::gamemode::read_game_mode_man;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::input::{Input, read_input};
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::scratch::lend;
@@ -189,11 +190,7 @@ fn call_ai(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
 }
 
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
-    for (r, v) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().zip(regs) {
-        c.g[r][0] = v;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(&regs))?.v0)
 }
 
 /// Event check at a structured loop back edge (the result is ignored, as in the old structured

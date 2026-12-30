@@ -11,6 +11,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A3, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 use ssx3_game_sys::wprintf::{WArg, ustr_sprintf_ascii_checked, ustr_sprintf_checked};
 
@@ -53,12 +54,7 @@ fn global(c: &Cpu, offset: i32) -> u32 {
 // Unlike gcall's compact u32 ABI, these UI boundaries carry whole registers.
 // Unspecified lanes stay transparent: no-read is not an all-return kill.
 fn bridge(c: &mut Cpu, target: u32, arguments: &[u64]) -> Result<u64, Unwound> {
-    assert!(arguments.len() <= 8);
-    for (index, &value) in arguments.iter().enumerate() {
-        c.g[A0 + index][0] = value;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(arguments))?.v0)
 }
 
 fn virtual_target(c: &mut Cpu, object: u64, table_field: u32, slot: u32) -> (u64, u32) {

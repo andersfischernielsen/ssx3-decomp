@@ -24,12 +24,13 @@
 //! Kernel services: none (all callees are guest functions).
 
 use crate::abi::{arg, arg64, ret, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use crate::sound_state::{WorldSoundList, WorldTriggerInstance};
 use ssx3_ee_rt::Cpu;
 use ssx3_game_base::audio::{SsxAudio, audio_vbase};
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::vbase::vbase;
 
 type Wtm = crate::sound_state::WorldTriggerManager;
@@ -138,12 +139,7 @@ fn gp(c: &Cpu, off: u32) -> u32 {
 /// Call a guest function by address with all eight register arguments supplied (a0..a3, t0..t3)
 /// as whole 64-bit register values, returning the callee's full `v0`.
 fn call_words64(c: &mut Cpu, f: u32, a: [u64; 8]) -> R<u64> {
-    const R8: [usize; 8] = [A0, A1, A2, A3, T0, T1, T2, T3];
-    for (i, v) in a.into_iter().enumerate() {
-        c.g[R8[i]][0] = v;
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, f, &Args::whole(&a))?.v0)
 }
 
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {

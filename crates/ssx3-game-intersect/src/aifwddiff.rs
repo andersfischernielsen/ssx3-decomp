@@ -61,7 +61,7 @@
 
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::aifwddiff_2::spatial_hash_move_key;
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, VuF32};
 use crate::worldsphtree::box_corners;
@@ -69,6 +69,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::nash::{NashCell, NashHash, NashRoot, read_cell, read_hash, with_hash};
 use ssx3_game_base::obj_node::read_box;
 use ssx3_game_base::race::{
@@ -217,10 +218,8 @@ fn vdot(a: V4, b: V4) -> VuF32 {
 /// `gcall` with whole 64-bit argument registers (the old bodies hand their arguments on as they
 /// got them, upper halves included); the callee's `v0` stays in the register, whole.
 pub(crate) fn gcall_wide(c: &mut Cpu, f: u32, a: [u64; 4]) -> R<()> {
-    for (i, v) in a.into_iter().enumerate() {
-        c.g[A0 + i][0] = v;
-    }
-    call_ptr(c, f, JOB_RA)
+    icall(c, f, &Args::whole(&a))?;
+    Ok(())
 }
 
 /// Stop the machine with a diagnostic at `pc`; the caller returns the `Unwound` this gives.

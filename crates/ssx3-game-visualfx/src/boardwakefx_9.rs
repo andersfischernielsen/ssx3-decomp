@@ -30,13 +30,14 @@
 use crate::abi::{arg, arg64, ret};
 use crate::avalanche::vu_length_sq;
 use crate::boardwakefx_2::scatter_emit_position_value;
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{Unwound, gcall};
 use crate::fx_buffers::{WAKE_LINES, with_wake_lines};
 use crate::lensfx_state::FlareElement;
 use crate::ps2f::{FpuF32, Vec4, VuF32, floats, lanes, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::{
     read_board_wake_fx, read_dynamic_spray_fx, with_dynamic_spray_fx,
@@ -147,11 +148,7 @@ fn vscale(v: V4, s: VuF32) -> V4 {
 /// whole 64-bit `v0`.
 #[inline]
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
-    for (r, v) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().zip(regs) {
-        c.g[r][0] = v;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(&regs))?.v0)
 }
 
 /// The lanes as a VU0 register value (for the residue `vu0_scratch` writes).

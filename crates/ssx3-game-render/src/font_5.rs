@@ -29,12 +29,13 @@
 #[cfg(test)]
 const EA_MEM_FREE: u32 = 0x0031_7e98;
 use crate::abi::{arg, arg64, ret, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::lighting::with_player_lights;
 use ssx3_game_base::scratch::lend;
 
@@ -128,10 +129,7 @@ fn gp(c: &Cpu) -> u32 {
 
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`).
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<()> {
-    for (r, v) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().zip(regs) {
-        c.g[r][0] = v;
-    }
-    call_ptr(c, target, JOB_RA)?;
+    icall(c, target, &Args::whole(&regs))?;
     Ok(())
 }
 

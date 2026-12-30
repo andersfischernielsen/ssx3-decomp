@@ -37,13 +37,14 @@
 //! Not reproduced on purpose: cycle charges, stack frames, the stale a0 of `getBE`.
 
 use crate::abi::{arg, arg64, ret, set_fret, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::chase_post::{ChaseTuning, store_tuning};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_bx::bxstring as bx;
 use ssx3_game_sys::eafile::ea_file_load_file_get_size_value;
@@ -206,11 +207,7 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 
 /// Call `f` with four whole 64-bit register arguments and keep its whole `v0`.
 fn call_full(c: &mut Cpu, f: u32, a: [u64; 4]) -> R<u64> {
-    for (r, v) in [A0, A1, A2, A3].into_iter().zip(a) {
-        c.g[r][0] = v;
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, f, &Args::whole(&a))?.v0)
 }
 
 fn row_at(this: u32, i: u32) -> u32 {

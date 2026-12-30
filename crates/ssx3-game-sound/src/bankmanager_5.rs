@@ -27,7 +27,7 @@
 //! and stale caller-saved argument registers a callee ignores.
 
 use crate::abi::{arg, arg64, ret, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -37,6 +37,7 @@ use ssx3_game_base::audio::{
     BANK_MANAGER, SsxAudio, read_audio, read_audio_base, with_audio, with_audio_base,
 };
 use ssx3_game_base::gamemode::read_game_mode_man;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -209,11 +210,7 @@ fn gcall_v0(c: &mut Cpu, f: u32, a: impl AsRef<[u32]>) -> R<u64> {
 
 /// Call `f` with up to eight whole 64-bit argument registers (`a0`..`a3`, `t0`..`t3`).
 fn gcall_words(c: &mut Cpu, f: u32, a: [u64; 8]) -> R<u32> {
-    for (i, v) in a.into_iter().enumerate() {
-        c.g[A0 + i][0] = v;
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0] as u32)
+    Ok(icall(c, f, &Args::whole(&a))?.word())
 }
 
 /// Finish a void function that made calls.

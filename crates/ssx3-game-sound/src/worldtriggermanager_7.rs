@@ -20,10 +20,11 @@
 //! save area of `cWorldSound_DebugPrintf`, and stale register leftovers. Kernel services: none.
 
 use crate::abi::{arg64, ret, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::worldtriggermanager_6::region_bounds_value;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::icall::{Args, icall};
 
 type Wtm = crate::sound_state::WorldTriggerManager;
 use ssx3_ee_rt::cpu::reg::*;
@@ -84,11 +85,7 @@ fn copy_gp_word(c: &mut Cpu, dst: u32, off: u32) {
 /// Call a guest function by address with `a0..a3` as whole 64-bit values; leaves
 /// `t0..t3` untouched: the old bodies leave whatever the previous callee put there.
 fn call_words(c: &mut Cpu, f: u32, a: [u64; 4]) -> R<u64> {
-    for (i, v) in a.into_iter().enumerate() {
-        c.g[A0 + i][0] = v;
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, f, &Args::whole(&a))?.v0)
 }
 
 // --- cWorldSound_UnlinkEmitters (0x002b6c20). --------------------------------------------------

@@ -77,6 +77,15 @@ impl Args {
             .fold(Args::new(), |a, (lane, &v)| a.int(lane, v))
     }
 
+    /// Whole 64-bit values in the lanes from a0 on, and the lanes below `zeroed` they do not
+    /// reach set to 0 (`zeroed` 4: a0..a3 always set, as `gcall` sets them).
+    pub fn whole_zeroed(values: &[u64], zeroed: usize) -> Args {
+        assert!(values.len() <= 8, "at most eight register arguments");
+        (0..values.len().max(zeroed)).fold(Args::new(), |a, lane| {
+            a.int(lane, values.get(lane).copied().unwrap_or(0))
+        })
+    }
+
     /// Integer lane `lane` (0..4: a0..a3, 4..8: t0..t3) set to `value`.
     pub fn int(mut self, lane: usize, value: u64) -> Args {
         self.ints[lane] = value;
@@ -252,6 +261,17 @@ mod tests {
         assert_eq!(&log[..5], &[u64::MAX, 2, 3, 4, 5]);
         assert_eq!(&log[5..8], &[0xdead_0005, 0xdead_0006, 0xdead_0007]);
         assert_eq!(log[8], sx(JOB_RA));
+    }
+
+    #[test]
+    fn whole_zeroed_fills_the_first_lanes() {
+        let mut c = machine();
+        icall(&mut c, TARGET, &Args::whole_zeroed(&[9], 4)).unwrap();
+        let log = logged(&mut c);
+        assert_eq!(&log[..5], &[9, 0, 0, 0, 0xdead_0004]);
+        let mut c = machine();
+        icall(&mut c, TARGET, &Args::whole_zeroed(&[1, 2, 3, 4, 5], 4)).unwrap();
+        assert_eq!(&logged(&mut c)[..6], &[1, 2, 3, 4, 5, 0xdead_0005]);
     }
 
     #[test]

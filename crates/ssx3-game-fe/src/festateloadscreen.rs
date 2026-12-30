@@ -3,14 +3,17 @@
 //! Candidates remain uninstalled until the n14 argument/continuation audit.
 
 use crate::abi;
-use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
+use crate::call::{Flow, Unwound};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, A1, A3, GP, RA, V0};
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::A0;
+use ssx3_ee_rt::cpu::reg::{A1, A3, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SsxAudio, audio_vbase, read_audio, with_audio};
 use ssx3_game_base::gamemode::read_game_mode_man;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::{Ai, GameCamera, GameModule, with_rider};
 use ssx3_game_base::replay::{is_playback, replay_state};
 use ssx3_game_base::scratch::lend;
@@ -349,12 +352,7 @@ fn read(c: &mut Cpu, object: u64, offset: u32) -> u64 {
 // Only the genuinely prepared argument prefix is replaced. In particular,
 // BELibrary's cached/default returns are not certificates that a2/a3 died.
 fn legacy_call(c: &mut Cpu, target: u32, arguments: &[u64]) -> Result<u64, Unwound> {
-    assert!(arguments.len() <= 8);
-    for (index, &argument) in arguments.iter().enumerate() {
-        c.g[A0 + index][0] = argument;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(arguments))?.v0)
 }
 
 fn method(c: &mut Cpu, object: u64, table_offset: u32, slot: u32) -> (u64, u32) {

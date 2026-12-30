@@ -1,11 +1,14 @@
 //! Request-line menu actions over the live front-end compatibility layout.
 
 use crate::abi;
-use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
+use crate::call::{Flow, Unwound};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::A0;
+use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 
 mod state {
     pub const KIND: u32 = 0x0c;
@@ -120,22 +123,13 @@ fn pointer(object: u64, offset: u32) -> u64 {
 }
 
 fn call(c: &mut Cpu, target: u32, arguments: &[u64]) -> Result<u64, Unwound> {
-    assert!(arguments.len() <= 8);
-    for i in 0..arguments.len().max(4) {
-        c.g[A0 + i][0] = arguments.get(i).copied().unwrap_or(0);
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole_zeroed(arguments, 4))?.v0)
 }
 
 // Prepare only explicit arguments at a remaining ABI call. Omitted lanes stay
 // in the Cpu; they are never captured, restored, or carried as native locals.
 fn legacy_call(c: &mut Cpu, target: u32, arguments: &[u64]) -> Result<u64, Unwound> {
-    for (i, &argument) in arguments.iter().enumerate() {
-        c.g[A0 + i][0] = argument;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(arguments))?.v0)
 }
 
 fn show(c: &mut Cpu, object: u64, visible: bool) -> Flow {

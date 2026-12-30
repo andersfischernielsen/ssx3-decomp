@@ -24,11 +24,12 @@
 //! Kernel services: none.
 
 use crate::abi::{arg64, ret};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::emitter::{PARTICLE_IN_DYNAMIC, read_particle_emitter};
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::rider_handler::{read_board_spark_fx, with_board_spark_fx};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::{set_vbase, vbase};
@@ -195,11 +196,7 @@ fn gp_word(c: &mut Cpu, gp: u32, off: u32) -> u32 {
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
 /// whole 64-bit `v0`.
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
-    for (r, v) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().zip(regs) {
-        c.g[r][0] = v;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(&regs))?.v0)
 }
 
 /// Copy one `0x20`-byte chunk as four 8-byte loads followed by four stores (the old grouping).

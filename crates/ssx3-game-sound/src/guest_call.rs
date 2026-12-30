@@ -1,9 +1,10 @@
 //! Calls from typed code into guest functions, with whole registers.
 
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
 /// Stops the game with a message where the port does not know what the game would do.
@@ -18,16 +19,7 @@ pub(crate) fn halt(c: &mut Cpu, what: &str) -> Unwound {
 /// `t0..t3` keep what they hold, so a register the game passes on untouched stays untouched.
 /// `v0` is not set either: a caller whose callee may leave it alone sets it first.
 pub(crate) fn call_words(c: &mut Cpu, target: u32, args: &[u64]) -> Result<u64, Unwound> {
-    const REGS: [usize; 8] = [A0, A1, A2, A3, T0, T1, T2, T3];
-    for (i, reg) in REGS.into_iter().enumerate() {
-        match args.get(i) {
-            Some(&v) => c.g[reg][0] = v,
-            None if i < 4 => c.g[reg][0] = 0,
-            None => {}
-        }
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole_zeroed(args, 4))?.v0)
 }
 
 /// Call a method of the object whose address is the first of `args`. Its entry in the table of

@@ -20,7 +20,7 @@
 //! behind, and stale argument registers a callee ignores. Kernel services: none.
 
 use crate::abi::{arg, arg64, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
@@ -28,6 +28,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SPEECH_SYS, read_audio_base, with_audio_base};
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::vbase::vbase;
 
@@ -131,11 +132,7 @@ fn store_u64_at(c: &mut Cpu, a: u32, v: u64) {
 
 /// Call `f` with all eight whole 64-bit argument registers (`a0`..`a3`, `t0`..`t3`).
 fn gcall_words(c: &mut Cpu, f: u32, a: [u64; 8]) -> R<u32> {
-    for (i, v) in a.into_iter().enumerate() {
-        c.g[A0 + i][0] = v;
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0] as u32)
+    Ok(icall(c, f, &Args::whole(&a))?.word())
 }
 
 /// `mSpeechInstance` of the speech system at `this`: the array of the two instance pointers.

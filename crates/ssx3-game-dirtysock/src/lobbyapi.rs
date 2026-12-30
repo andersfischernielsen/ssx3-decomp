@@ -42,8 +42,8 @@
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::buddyapi_4::{Request, answer_at};
 use crate::buddyapi_5::received;
+use crate::call::Unwound;
 use crate::call::gcall;
-use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::tags::write_text;
@@ -51,6 +51,7 @@ use crate::tagsunk_2::call_wide;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
@@ -130,15 +131,7 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 /// Call a guest function with whole 64-bit register arguments `a0`..`a3`, `t0`..`t3` (unlisted
 /// lanes zero), returning the whole 64-bit `v0`.
 fn call_regs(c: &mut Cpu, target: u32, args: &[u64]) -> R<u64> {
-    assert!(args.len() <= 8);
-    for i in 0..4 {
-        c.g[A0 + i][0] = args.get(i).copied().unwrap_or(0);
-    }
-    for i in 0..4 {
-        c.g[T0 + i][0] = args.get(4 + i).copied().unwrap_or(0);
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole_zeroed(args, 8))?.v0)
 }
 
 /// An unaligned 32-bit load as `lwl a+3; lwr a` performs it (straight to the bus, two aligned

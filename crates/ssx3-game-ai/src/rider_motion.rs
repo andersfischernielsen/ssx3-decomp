@@ -21,12 +21,13 @@
 //! the event delivery points inside the loops of `AI_UpdateRivals`.
 
 use crate::abi::{arg, farg, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::{Ai, GameModule, Rider, read_rider, with_metrix, with_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -163,11 +164,7 @@ fn qmul(a: V4, b: V4) -> V4 {
 /// A call whose whole 64-bit `v0` the caller tests or forwards; the integer arguments are whole
 /// 64-bit registers (the unused ones zero).
 fn gcall_wide(c: &mut Cpu, f: u32, a: [u64; 4]) -> R<u64> {
-    for (reg, v) in [A0, A1, A2, A3].into_iter().zip(a) {
-        c.g[reg][0] = v;
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, f, &Args::whole(&a))?.v0)
 }
 
 /// `Rider* ComputerActorRider_GetHumanRider(ComputerActorRider* this)` (0x10deb0): the rider the

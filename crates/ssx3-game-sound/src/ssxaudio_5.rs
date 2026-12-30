@@ -21,12 +21,13 @@
 //! constructor's fixed member-clear loops, and its dead no-op loop (`l_284fc0`) with its 3
 //! register-only iterations. Kernel services: none.
 
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::with_audio;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch;
 use ssx3_game_base::vbase::{adopt_vbases, audio_vbase_offsets, set_vbase, vbase};
 
@@ -113,11 +114,7 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 /// `jal target` with all eight argument registers (`a0`..`a3`, `t0`..`t3`) set to `regs`;
 /// returns the whole 64-bit `v0`.
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
-    for (i, v) in regs.into_iter().enumerate() {
-        c.g[A0 + i][0] = v;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(&regs))?.v0)
 }
 
 /// Copy `count` qwords from guest `src` to guest `dst` (the old bodies' `ld`/`sd` pairs).

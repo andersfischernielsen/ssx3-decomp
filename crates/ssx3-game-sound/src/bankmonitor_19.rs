@@ -25,7 +25,7 @@
 //! steppers (the 16-bit duration is zero-extended). Kernel services: none.
 
 use crate::abi::{arg, arg64, ret, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
@@ -34,6 +34,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::{GuestFn, call_indirect};
 use ssx3_game_base::audio::{BANK_MONITOR, MUSIC_SYS, SsxAudio, read_audio_base, with_audio_base};
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::pathfinder::{PathTrack, read_track, with_track};
 use ssx3_game_base::scratch::lend;
 
@@ -246,18 +247,14 @@ fn mon_set<T>(c: &mut Cpu, mon: u32, f: impl FnOnce(&mut SsxAudio) -> T) -> T {
 
 /// Call `f` with whole 64-bit `a0`..`a3` (leaving `t0`..`t3` untouched), returning to `JOB_RA`.
 fn call_regs4(c: &mut Cpu, f: u32, a: [u64; 4]) -> R<()> {
-    for (i, v) in a.into_iter().enumerate() {
-        c.g[A0 + i][0] = v;
-    }
-    call_ptr(c, f, JOB_RA)
+    icall(c, f, &Args::whole(&a))?;
+    Ok(())
 }
 
 /// Call `f` with whole 64-bit `a0`..`a3` and `t0`..`t3`, returning to `JOB_RA`.
 fn call_words8(c: &mut Cpu, f: u32, a: [u64; 8]) -> R<()> {
-    for (i, v) in a.into_iter().enumerate() {
-        c.g[A0 + i][0] = v;
-    }
-    call_ptr(c, f, JOB_RA)
+    icall(c, f, &Args::whole(&a))?;
+    Ok(())
 }
 
 /// The common epilogue of functions whose old body saves `ra` in a 0x10/0x20 frame.

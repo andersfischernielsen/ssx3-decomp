@@ -14,12 +14,13 @@
 //! and stale argument registers for callees that do not read them. Kernel services: none.
 
 use crate::abi::{arg, arg64};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{read_audio, with_audio};
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::Ai;
 
 type R<T> = Result<T, Unwound>;
@@ -59,11 +60,7 @@ fn post_hook(c: &mut Cpu) -> u32 {
 /// Call `f` with eight whole 64-bit argument registers (`a0`..`a3`, `t0`..`t3`) and return the low
 /// word of `v0`. Used where the callee compares a forwarded argument as a full 64-bit register.
 fn gcall_full(c: &mut Cpu, f: u32, regs: [u64; 8]) -> R<u32> {
-    for (i, v) in regs.into_iter().enumerate() {
-        c.g[A0 + i][0] = v;
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0] as u32)
+    Ok(icall(c, f, &Args::whole(&regs))?.word())
 }
 
 /// The shared body of the six `DJSay` wrappers: when DJ speech is on, set the speech event context,

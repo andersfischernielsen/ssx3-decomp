@@ -18,7 +18,7 @@
 //! calls in this list).
 
 use crate::abi::{arg, arg64, ret, set_fcc, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -26,6 +26,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{read_audio, with_audio};
 use ssx3_game_base::gamemode::read_game_mode_man;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::{Ai, read_metrix, read_rider};
 use ssx3_game_base::vbase::vbase;
 
@@ -122,20 +123,12 @@ fn gp(c: &Cpu, off: u32) -> u32 {
 
 /// Call `f` with whole 64-bit `a0`..`a3`, returning its whole `v0`.
 fn call4(c: &mut Cpu, f: u32, a: [u64; 4]) -> R<u64> {
-    for (i, v) in a.into_iter().enumerate() {
-        c.g[A0 + i][0] = v;
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, f, &Args::whole(&a))?.v0)
 }
 
 /// Call `f` with whole 64-bit `a0`..`a3` and `t0`..`t3`, returning its whole `v0`.
 fn call8(c: &mut Cpu, f: u32, a: [u64; 8]) -> R<u64> {
-    for (i, v) in a.into_iter().enumerate() {
-        c.g[A0 + i][0] = v;
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, f, &Args::whole(&a))?.v0)
 }
 
 /// Call `f` with 32-bit arguments (`gcall` sign-extends them) and capture its whole `v0`.

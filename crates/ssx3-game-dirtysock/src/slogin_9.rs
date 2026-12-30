@@ -35,11 +35,12 @@
 //! in `DnasRel_Load` (called by address); none in the converted functions.
 
 use crate::abi::{arg, arg64, ret};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -133,11 +134,12 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
 /// Call `target` with up to four whole 64-bit register arguments in `a0`..`a3` (unpassed lanes
 /// zeroed) and return its whole 64-bit `v0`.
 fn gcall_wide(c: &mut Cpu, target: u32, args: &[u64]) -> R<u64> {
-    for (i, r) in [A0, A1, A2, A3].into_iter().enumerate() {
-        c.g[r][0] = args.get(i).copied().unwrap_or(0);
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(
+        c,
+        target,
+        &Args::whole_zeroed(&args[..args.len().min(4)], 4),
+    )?
+    .v0)
 }
 
 // --- DnasRel entry wrappers. -------------------------------------------------------------------

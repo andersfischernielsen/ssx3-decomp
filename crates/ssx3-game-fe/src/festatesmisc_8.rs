@@ -24,16 +24,19 @@
 //! boundaries; the card text, the default player name and the measured rectangles are Rust values).
 
 use crate::abi;
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::ps2f::FpuF32;
 use crate::text_layout;
 use crate::ui_boundaries::str_hash_bytes;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::{A0, T0};
+use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
 use ssx3_game_base::gamemode::read_game_mode_man;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::printf::{Arg, sprintf_bytes, sprintf_guest_format};
 
@@ -86,15 +89,7 @@ fn gp_at(c: &Cpu, offset: i32) -> u32 {
 /// A guest call with whole-register arguments (a0..a3, then t0..t3); unlisted a0..a3 are zero,
 /// unlisted t0..t3 stay as they are. Returns the whole `v0`.
 fn call(c: &mut Cpu, target: u32, args: &[u64]) -> R<u64> {
-    assert!(args.len() <= 8);
-    for i in 0..4 {
-        c.g[A0 + i][0] = args.get(i).copied().unwrap_or(0);
-    }
-    for (i, &value) in args.iter().enumerate().skip(4) {
-        c.g[T0 + i - 4][0] = value;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole_zeroed(args, 4))?.v0)
 }
 
 /// A guest call that also hands the callee a float in `f12` (`mtc1 at, f12`).

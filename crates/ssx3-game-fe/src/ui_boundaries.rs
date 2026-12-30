@@ -7,6 +7,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 
 const NODE_PREV: u32 = 0;
 const NODE_NEXT: u32 = 4;
@@ -79,12 +80,7 @@ const NODE_DTOR: u32 = 0x003a_4868;
 const DELETE: u32 = 0x0031_7e50;
 
 fn gcall_wide(c: &mut Cpu, target: u32, arguments: &[u64]) -> Result<u64, Unwound> {
-    assert!(arguments.len() <= 8);
-    for i in 0..arguments.len().max(4) {
-        c.g[A0 + i][0] = arguments.get(i).copied().unwrap_or(0);
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole_zeroed(arguments, 4))?.v0)
 }
 
 /// Cleanup's remaining legacy callees can forward untouched argument registers into

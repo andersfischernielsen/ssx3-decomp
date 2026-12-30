@@ -30,7 +30,7 @@
 #![allow(unused_assignments)]
 
 use crate::abi::{arg, arg64, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gvcall};
+use crate::call::{Unwound, call_ptr, gvcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
@@ -38,6 +38,7 @@ use crate::worldview::{set_streamer_section_priority, set_streamer_section_state
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::section_cache::{
     FILE_SECTION_SIZE, FILE_SECTIONS, HULL_SLOT_SIZE, HullSlot, MAX_HULLS, MAX_SECTIONS,
     SectionCache, Streamer, cache_mut, hull_slot, hull_slot_address, set_section_tables,
@@ -194,11 +195,7 @@ fn with_slot<R>(c: &mut Cpu, cache: u32, hull: u32, f: impl FnOnce(&mut HullSlot
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
 /// whole 64-bit `v0`.
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
-    for (r, v) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().zip(regs) {
-        c.g[r][0] = v;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(&regs))?.v0)
 }
 
 fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {

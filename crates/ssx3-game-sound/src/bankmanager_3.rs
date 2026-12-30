@@ -17,7 +17,7 @@
 //! registers the old bodies leave for callees that do not read them. Kernel services: none.
 
 use crate::abi::{arg, arg64, ret, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -25,6 +25,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
     BANK_MANAGER, SsxAudio, audio_vbase, read_audio, read_audio_base, with_audio, with_audio_base,
 };
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::{set_vbase, vbase};
 use ssx3_game_base::world_painter::{WpMusicTrigger, read_kind};
@@ -149,11 +150,7 @@ fn lh_u32(c: &mut Cpu, a: u32) -> u32 {
 /// Call `f` with all eight integer argument registers (`a0`..`a3`, `t0`..`t3`) set explicitly
 /// to `regs`; return its low `v0` word.
 fn call_full(c: &mut Cpu, f: u32, regs: [u64; 8]) -> R<u32> {
-    for (i, v) in regs.into_iter().enumerate() {
-        c.g[A0 + i][0] = v;
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0] as u32)
+    Ok(icall(c, f, &Args::whole(&regs))?.word())
 }
 
 // --- SSXAudioSystem_HandleMusicTrigger (0x28d988). -------------------------------------------

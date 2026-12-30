@@ -1,11 +1,12 @@
 //! Backend/profile compatibility fields, with native decisions and loop state.
 
 use crate::abi;
-use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
+use crate::call::{Flow, Unwound};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch::lend;
 
 const BE_INSTANCE_GP: u32 = 0x1f04;
@@ -77,12 +78,7 @@ fn global(c: &Cpu, offset: u32) -> u32 {
 // Keep whole-register handles and the legacy arguments not overwritten at a
 // call site. The native body itself never uses volatile registers as locals.
 fn call_live(c: &mut Cpu, target: u32, arguments: &[u64]) -> Result<u64, Unwound> {
-    assert!(arguments.len() <= 8);
-    for (index, &argument) in arguments.iter().enumerate() {
-        c.g[A0 + index][0] = argument;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(arguments))?.v0)
 }
 
 fn state_method(c: &mut Cpu, object: u32, slot: u32) -> Flow {

@@ -70,11 +70,12 @@
 //! `GameProcess_PostUpdate` is the old body's `jr ra` and nothing else: a typed no-op.
 
 use crate::abi::{arg, arg64, ret};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::obj_node::{
     BUCKET_ADD_HEAD, BUCKET_HEAD, adopt_links, adopt_node, bucket_addr, bucket_flags, node_flags,
     node_next, node_type, read_bucket_man, set_node_flags, set_node_next, set_node_prev, with_node,
@@ -135,11 +136,7 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 
 /// Call the guest function at `f` with the whole 64-bit registers `a0`..`a3`; its whole `v0`.
 fn call64(c: &mut Cpu, f: u32, args: [u64; 4]) -> R<u64> {
-    for (reg, v) in [A0, A1, A2, A3].into_iter().zip(args) {
-        c.g[reg][0] = v;
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, f, &Args::whole(&args))?.v0)
 }
 
 /// The method at `slot` of the v-table the word at `obj + vtable_at` points to, called with

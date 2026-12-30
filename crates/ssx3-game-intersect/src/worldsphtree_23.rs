@@ -19,12 +19,13 @@
 //! registers of callees that take fewer.
 
 use crate::abi::{arg, arg64};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -163,10 +164,8 @@ fn mat_mul(rows: [V4; 4], v: V4) -> V4 {
 /// Call the guest function at `f` with the argument registers as given (doublewords the old body
 /// hands on unchanged, or sign-extended words it loaded).
 fn call_regs(c: &mut Cpu, f: u32, a: [u64; 4]) -> R<()> {
-    for (i, v) in a.into_iter().enumerate() {
-        c.g[A0 + i][0] = v;
-    }
-    call_ptr(c, f, JOB_RA)
+    icall(c, f, &Args::whole(&a))?;
+    Ok(())
 }
 
 /// The method at `slot` of the v-table of `obj`, called with `this = obj + adjustment` (the

@@ -38,11 +38,12 @@
 //! function is held out of `TYPED`.
 
 use crate::abi::{arg, arg64, farg};
-use crate::call::{JOB_RA, Unwound, call_ptr, gvcall};
+use crate::call::{Unwound, gvcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::obj_node::{
     MODIFIER_BOX_AT, NODE_BOX_AT, adopt_box, mod_link_next, mod_link_prev, read_box,
     set_mod_link_next, set_mod_link_prev, with_box, with_mod_link,
@@ -188,11 +189,7 @@ fn wrq(c: &mut Cpu, a: u32, v: [VuF32; 4]) {
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
 /// whole 64-bit `v0`.
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
-    for (r, v) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().zip(regs) {
-        c.g[r][0] = v;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(&regs))?.v0)
 }
 
 // --- SplineModifier_ctor_2 (0x003595d8). -------------------------------------------------------

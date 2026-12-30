@@ -13,13 +13,14 @@
 //! services: none.
 
 use crate::abi::{arg64, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::slogin_10::finish_checksum;
 use crate::tagsunk_2::{call_through, call_wide};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -137,11 +138,7 @@ fn wr64(c: &mut Cpu, a: u32, v: u64) {
 /// Call `f` with the four whole 64-bit argument registers `a0`..`a3` and return its whole
 /// 64-bit `v0`.
 fn call_lanes(c: &mut Cpu, f: u32, lanes: [u64; 4]) -> R<u64> {
-    for (i, v) in lanes.into_iter().enumerate() {
-        c.g[A0 + i][0] = v;
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, f, &Args::whole(&lanes))?.v0)
 }
 
 /// Copy the `SLogin_SetStep` snapshot: fields 0xd8..0x104 to 0x10c..0x138.

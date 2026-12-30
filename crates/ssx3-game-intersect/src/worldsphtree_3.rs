@@ -51,12 +51,13 @@
 //! authority for the compare order.
 
 use crate::abi::{arg, arg64};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::ps2f::FpuF32;
 use crate::worldsphtree::box_corners;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -179,10 +180,8 @@ fn wrq(c: &mut Cpu, a: u32, v: u128) {
 /// Call the guest function at `f` with whole 64-bit registers `a0`..`a3`, `t0`..`t3` (the ones
 /// the callee does not take are zero); its `v0` stays in the register, whole.
 fn call_args(c: &mut Cpu, f: u32, args: [u64; 8]) -> R<()> {
-    for (reg, v) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().zip(args) {
-        c.g[reg][0] = v;
-    }
-    call_ptr(c, f, JOB_RA)
+    icall(c, f, &Args::whole(&args))?;
+    Ok(())
 }
 
 /// Finish a function that made calls: put the caller's return address back (nothing if a callee

@@ -31,6 +31,7 @@ use ssx3_game_base::audio::{
     BANK_MONITOR, Ps2SoundManager, SsxAudio, audio_vbase, read_audio, read_audio_base,
     read_ps2_sound_manager, with_audio, with_ps2_sound_manager,
 };
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::scratch;
 use ssx3_game_base::vbase::vbase;
@@ -285,11 +286,7 @@ fn gp(c: &Cpu, off: u32) -> u32 {
 
 /// Call `f` with whole 64-bit `a0`..`a3` (other lanes untouched) and return its whole `v0`.
 fn call_a(c: &mut Cpu, f: u32, a: [u64; 4]) -> R<u64> {
-    for (i, v) in a.into_iter().enumerate() {
-        c.g[A0 + i][0] = v;
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, f, &Args::whole(&a))?.v0)
 }
 
 /// Call `f` with whole 64-bit `a0`..`a3`, `t0`..`t2` (t3 untouched), return its whole `v0`.
@@ -303,11 +300,7 @@ fn call_7(c: &mut Cpu, f: u32, a: [u64; 7]) -> R<u64> {
 
 /// Call `f` with whole 64-bit `a0`..`a3`, `t0`..`t3`, return its whole `v0`.
 fn call_8(c: &mut Cpu, f: u32, a: [u64; 8]) -> R<u64> {
-    for (i, v) in a.into_iter().enumerate() {
-        c.g[A0 + i][0] = v;
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, f, &Args::whole(&a))?.v0)
 }
 
 // --- SSXAudioSystem_PASay20C4. -----------------------------------------------------------------

@@ -30,7 +30,7 @@
 use crate::abi::{arg, arg64, div as abi_div, divu as abi_divu, mult as abi_mult, ret, set_ret};
 use crate::bankmonitor_14::{float_from_u32, track_position};
 use crate::bankmonitor_20::path_track_status;
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::guest_call;
@@ -39,6 +39,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::pathfinder::{PathTrack, read_track, with_track};
 use ssx3_game_base::scratch::lend;
 
@@ -140,11 +141,7 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 /// Call `f` with full 64-bit `a0`..`a3` lanes (no sign-extension or zeroing of the pass-through
 /// registers), return the low word of `v0`.
 fn call_full(c: &mut Cpu, f: u32, a: [u64; 4]) -> R<u32> {
-    for (i, v) in a.into_iter().enumerate() {
-        c.g[A0 + i][0] = v;
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0] as u32)
+    Ok(icall(c, f, &Args::whole(&a))?.word())
 }
 
 // --- PATH_TrackGetBeatPos. ---------------------------------------------------------------------

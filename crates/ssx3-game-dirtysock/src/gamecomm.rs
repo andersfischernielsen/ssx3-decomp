@@ -21,12 +21,13 @@
 //! holds private guest-stack scratch across calls (Rule 4).
 
 use crate::abi::{arg, arg64};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
@@ -169,11 +170,7 @@ fn gp_below(c: &Cpu, off: u32) -> u32 {
 /// constructor and singleton creation forward noncanonical upper words and return the pointer
 /// register unchanged).
 fn gcall_full4(c: &mut Cpu, f: u32, regs: [u64; 4]) -> R<u64> {
-    for (i, v) in regs.into_iter().enumerate() {
-        c.g[A0 + i][0] = v;
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, f, &Args::whole(&regs))?.v0)
 }
 
 /// Signed 32-bit division with the R5900's `div` results for divide-by-zero and `INT_MIN / -1`

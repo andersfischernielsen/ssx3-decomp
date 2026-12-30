@@ -35,12 +35,13 @@
 //! bodies touches the FPU or the VU0).
 
 use crate::abi::{addu, arg, arg64, ret, set_ret};
-use crate::call::{JOB_RA, Unwound, VSlot, call_ptr};
+use crate::call::{Unwound, VSlot};
 use crate::transform_modifiers::MultiSplineModifier;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::obj_node::{node_flags, read_anim_node, read_frame_matrix};
 
 type R<T> = Result<T, Unwound>;
@@ -92,11 +93,7 @@ const ROLLER_MATRIX: u32 = 0x240;
 /// Call the guest function at `f` with the whole registers `a` (`a0`..`a3`; the registers `a`
 /// does not reach are zeroed, so nothing stale gets through); its whole `v0`.
 fn call_regs(c: &mut Cpu, f: u32, a: &[u64]) -> R<u64> {
-    for (i, reg) in [A0, A1, A2, A3].into_iter().enumerate() {
-        c.g[reg][0] = a.get(i).copied().unwrap_or(0);
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, f, &Args::whole_zeroed(&a[..a.len().min(4)], 4))?.v0)
 }
 
 /// Call the virtual method at `off` of the v-table `vtable` for `object` (`this` adjusted by the

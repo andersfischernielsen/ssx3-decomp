@@ -33,13 +33,16 @@
 
 const PATH_PLAT_GET_TIME_MS: u32 = 0x002a_f370;
 use crate::abi::{arg, arg64, farg, set_fret, set_ret};
-use crate::call::{JOB_RA, Unwound, VSlot, call_ptr, gcall};
+use crate::call::{Unwound, VSlot, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, VuF32, lanes};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, T2, T3, V0};
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::{A0, A1, A2};
+use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_computer_fields};
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
 use ssx3_game_base::scratch::lend;
@@ -244,11 +247,7 @@ fn a_ea_timer_rcnt1_handler(c: &mut Cpu) {
 /// Call `target` with whole 64-bit argument lanes (`a0`..`a3`, `t0`..`t3`) and return its whole
 /// 64-bit `v0`.
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
-    for (r, v) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().zip(regs) {
-        c.g[r][0] = v;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(&regs))?.v0)
 }
 
 // --- WScriptFn_GetObjectSlot32 (0x003019c8). ---------------------------------------------------

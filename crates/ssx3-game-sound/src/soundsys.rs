@@ -25,7 +25,7 @@
 //! functions. Kernel services: none.
 
 use crate::abi::{arg, arg64, farg, ret, set_fcc, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
@@ -36,6 +36,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
     BANK_MANAGER, SsxAudio, audio_of, audio_vbase, read_audio, with_audio,
 };
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::{Ai, read_rider, with_rider};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::vbase;
@@ -180,11 +181,7 @@ fn gp_word(c: &Cpu, off: u32) -> u32 {
 /// Call a guest function with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`)
 /// and return its whole 64-bit `v0`.
 fn call_full(c: &mut Cpu, f: u32, regs: [u64; 8]) -> R<u64> {
-    for (i, v) in regs.into_iter().enumerate() {
-        c.g[A0 + i][0] = v;
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, f, &Args::whole(&regs))?.v0)
 }
 
 /// Call `cBankMonitor::BANKMONITOR_DestroyAll1(callback)` through the monitor vtable slot

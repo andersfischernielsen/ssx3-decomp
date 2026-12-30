@@ -62,7 +62,7 @@
 //! (`object_spline_segment`). The other ten bodies run no VU code.
 
 use crate::abi::{addu, arg64};
-use crate::call::{JOB_RA, Unwound, VSlot, call_ptr};
+use crate::call::{Unwound, VSlot};
 use crate::mod_state::{block_of, transform_of};
 use crate::object_spline_segment::spline_eval_segment;
 use crate::ps2f::{FpuF32, Vec4, VuF32, lanes, vu0_scratch};
@@ -74,6 +74,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::obj_node::{node_flags, node_instance, read_anim_node, set_node_flags};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world_tables::table_word;
@@ -260,11 +261,7 @@ fn halt(c: &mut Cpu, msg: &str) -> Unwound {
 /// Call the guest function at `f` with the whole registers `a` (`a0`..`a3`; the registers `a`
 /// does not reach are zeroed, so nothing stale gets through); its whole `v0`.
 fn call_regs(c: &mut Cpu, f: u32, a: &[u64]) -> R<u64> {
-    for (i, reg) in [A0, A1, A2, A3].into_iter().enumerate() {
-        c.g[reg][0] = a.get(i).copied().unwrap_or(0);
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, f, &Args::whole_zeroed(&a[..a.len().min(4)], 4))?.v0)
 }
 
 /// Call the virtual method at `off` of the v-table `vtable` for `object` (`this` adjusted by the

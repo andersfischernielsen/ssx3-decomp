@@ -16,11 +16,12 @@
 //! that ignore them. Kernel services: none.
 
 use crate::abi::{arg, arg64, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -98,11 +99,7 @@ fn sx64(v: u32) -> u64 {
 
 /// Call `f` with all eight whole 64-bit register arguments and return the full `v0`.
 fn call_full(c: &mut Cpu, f: u32, regs: [u64; 8]) -> R<u64> {
-    for (i, v) in regs.into_iter().enumerate() {
-        c.g[A0 + i][0] = v;
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, f, &Args::whole(&regs))?.v0)
 }
 
 /// `gcall` returning the full `v0` the callee left.

@@ -25,7 +25,7 @@
 
 use crate::abi::{arg64, ret, set_ret};
 use crate::board_loops::LoopOutput;
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
 use crate::soundsys_20::{mgr_word, opts_word, set_mgr_dword, set_mgr_word};
@@ -33,6 +33,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SsxAudio, audio_vbase, read_audio, with_audio};
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::{read_air_predictor, read_rider};
 use ssx3_game_base::scratch;
 use ssx3_game_base::vbase::vbase;
@@ -158,11 +159,7 @@ fn gp32(c: &Cpu) -> u32 {
 /// Call `target` with the eight argument registers prepared directly as 64-bit words
 /// (`a0..a3`, `t0..t3`) and return its whole 64-bit `v0`; unspecified lanes are zero.
 fn call_words(c: &mut Cpu, target: u32, args: &[u64]) -> R<u64> {
-    for (i, reg) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().enumerate() {
-        c.g[reg][0] = args.get(i).copied().unwrap_or(0);
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole_zeroed(args, 8))?.v0)
 }
 
 /// `mCurTrickPower[index]` as float bits: the guest word at the same address past the array.

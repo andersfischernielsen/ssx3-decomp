@@ -1,11 +1,14 @@
 //! Autosave popup state over the live FE layouts.
 
 use crate::abi;
-use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
+use crate::call::{Flow, Unwound};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, RA, V0};
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::A0;
+use ssx3_ee_rt::cpu::reg::{RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 
 const STATE_VTABLE: u32 = 8;
 const STATE_ENGINE: u32 = 0x10;
@@ -30,12 +33,7 @@ fn field(object: u64, offset: u32) -> u32 {
 
 // Keep whole-register results and only replace the ABI arguments this caller supplies.
 fn call(c: &mut Cpu, target: u32, args: &[u64]) -> Result<u64, Unwound> {
-    assert!(args.len() <= 8);
-    for (index, &value) in args.iter().enumerate() {
-        c.g[A0 + index][0] = value;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(args))?.v0)
 }
 
 pub fn autosave_popup_update(c: &mut Cpu, this: u64) -> Flow {

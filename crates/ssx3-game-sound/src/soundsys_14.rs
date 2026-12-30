@@ -27,7 +27,7 @@
 
 use crate::abi::{arg, arg64, farg};
 use crate::board_loops::LoopOutput;
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{Unwound, gcall};
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, Vec4, VuF32, mul4, vu0_scratch};
 use crate::sound_state::{BankMonitorInstance, CrowdInstance};
@@ -36,6 +36,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SsxAudio, audio_vbase, read_audio, with_audio};
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::{Rider, read_rider, with_rider};
 use ssx3_game_base::scratch;
 use ssx3_game_base::vbase::vbase;
@@ -123,11 +124,7 @@ fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
 /// `call_ptr` with all four argument registers forwarded whole 64-bit, returning the full
 /// 64-bit `v0` of the callee.
 fn call_full(c: &mut Cpu, f: u32, a: [u64; 4]) -> R<u64> {
-    for i in 0..4 {
-        c.g[A0 + i][0] = a[i];
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, f, &Args::whole(&a))?.v0)
 }
 
 /// A float of the crowd bend table (`gp + 0x608` points at the audio system, whose `crowd_data`

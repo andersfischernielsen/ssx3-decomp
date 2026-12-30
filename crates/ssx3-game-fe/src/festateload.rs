@@ -2,11 +2,14 @@
 //! legacy UI; temporaries and control flow are native.
 
 use crate::abi;
-use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
+use crate::call::{Flow, Unwound};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::A0;
+use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 
 mod state {
     pub const VTABLE: u32 = 0x08;
@@ -123,12 +126,12 @@ fn write(c: &mut Cpu, base: u64, field: u32, value: u32) {
 // The UI passes whole pointer/handle registers and tests several answers as 64 bits.
 // Keep that ABI at the remaining guest boundaries instead of truncating through gcall.
 fn call(c: &mut Cpu, target: u32, args: &[u64]) -> Result<u64, Unwound> {
-    assert!(args.len() <= 4);
-    for i in 0..4 {
-        c.g[A0 + i][0] = args.get(i).copied().unwrap_or(0);
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(
+        c,
+        target,
+        &Args::whole_zeroed(&args[..args.len().min(4)], 4),
+    )?
+    .v0)
 }
 
 fn virtual_method(c: &mut Cpu, object: u64, vtable_field: u32, slot: u32) -> (u64, u32) {

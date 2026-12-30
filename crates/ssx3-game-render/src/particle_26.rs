@@ -26,11 +26,12 @@
 //! old `v0` of `RestoreRenderTarget`'s intermediate values (it returns 0). Kernel services: none.
 
 use crate::abi::{arg, arg64, ret, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
+use ssx3_ee_rt::cpu::reg::RA;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -139,11 +140,7 @@ fn store64_bytes(c: &mut Cpu, a: u32, v: u64) {
 /// Call `target` with whole 64-bit `a0`..`a3` lanes and return its whole 64-bit `v0`. `t0`..`t3`
 /// and the float arguments are left as the old body left them.
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 4]) -> R<u64> {
-    for (r, v) in [A0, A1, A2, A3].into_iter().zip(regs) {
-        c.g[r][0] = v;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(&regs))?.v0)
 }
 
 /// Build the viewport scissor qword from the four halfwords at `gm + 0x5900` as the old body

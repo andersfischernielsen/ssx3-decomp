@@ -22,7 +22,7 @@
 //! functions).
 
 use crate::abi::{arg, arg64};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{Unwound, gcall};
 use crate::tags::{TagRecord, write_text};
 use crate::tags_3::string_value;
 use crate::tagsunk_2::{call_wide, send_direct, send_request};
@@ -33,6 +33,7 @@ use crate::tagsunk_17::{
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -134,12 +135,7 @@ fn gp(c: &Cpu, off: u32) -> u32 {
 /// Call `target` with whole 64-bit register lanes (`a0`..`a3`, `t0`..`t3`), zeroing unlisted
 /// lanes, and return the callee's whole 64-bit `v0`.
 fn call_full(c: &mut Cpu, target: u32, lanes: &[u64]) -> R<u64> {
-    const REGS: [usize; 8] = [A0, A1, A2, A3, T0, T1, T2, T3];
-    for (i, r) in REGS.into_iter().enumerate() {
-        c.g[r][0] = lanes.get(i).copied().unwrap_or(0);
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole_zeroed(lanes, 8))?.v0)
 }
 
 /// Splice a 12-byte list node in front of the saved `head` (`node[0] = head`,

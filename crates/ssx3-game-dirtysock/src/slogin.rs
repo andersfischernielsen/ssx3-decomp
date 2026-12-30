@@ -26,6 +26,7 @@ use crate::tagsunk_2::{call_through, call_wide};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -150,11 +151,7 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 /// Call `f` by address with whole 64-bit values in `a0`..`a3`; `t0`..`t3` keep the incoming
 /// values the old bodies left untouched, and the whole `v0` is returned.
 fn call_regs(c: &mut Cpu, f: u32, regs: [u64; 4]) -> R<u64> {
-    for (i, v) in regs.into_iter().enumerate() {
-        c.g[A0 + i][0] = v;
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, f, &Args::whole(&regs))?.v0)
 }
 
 /// As [`call_regs`], with the fifth register argument `t0` (the `0x11` record size).
