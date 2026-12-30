@@ -29,6 +29,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::gamemode::read_game_mode_man;
 use ssx3_game_base::race::rider_handler::{RIDER_HANDLER_STATE, read_rider_handler_state};
 use ssx3_game_base::race::{Ai, GameModule, read_rider, with_rider};
 use ssx3_game_base::vbase::vbase;
@@ -91,8 +92,8 @@ const WORLD_PAINTER_RESET_ALL: u32 = 0x002c_03e8;
 
 /// The value of `gp` the game runs with.
 const GP_BASE: u32 = 0x004a_30f0;
-/// The AI manager pointer, at `gp - 0x848`.
-const AI_MANAGER_PTR: u32 = GP_BASE - 0x848;
+/// The application pointer, at `gp - 0x848`.
+const APPLICATION_PTR: u32 = GP_BASE - 0x848;
 /// The game option word (`0x530000 + 0x8d0`): bit 9 turns the rider metrics off.
 const GAME_OPTIONS: u32 = 0x0053_08d0;
 /// The metrics-enabled byte (`0x530000 + 0x5c12`): the split marker is reported when it is 1.
@@ -118,11 +119,12 @@ const R_MOTION: u32 = 0x6c0;
 /// query (`+0x38`) and the "rider is on a path" query (`+0x48`).
 const SLOT_CHECKPOINT: u32 = 7;
 const SLOT_ON_PATH: u32 = 9;
-/// The application: the race state object (`+0xc0`, its `+0x98` word) and the `GameModule`
+/// The application: the game-mode manager (`+0xc0`) and the `GameModule`
 /// (`+0x84`; `race::GameModule`, its `replay` pointer is the checkpoint list's owner).
-const AIM_RACE_STATE: u32 = 0xc0;
-const AIM_HOLDER: u32 = 0x84;
-const RACE_STATE_FLAG: u32 = 0x98;
+const APP_MODE_MAN: u32 = 0xc0;
+const APP_GAME_MODULE: u32 = 0x84;
+#[cfg(test)]
+const MODE_MAN_LAST_HEAT: u32 = 0x98;
 /// The splash manager's vtable pointer (`+0xc`) and its method at `+0x70` (slot 14).
 const SPLASH_VTABLE: u32 = 0xc;
 const SLOT_SPLASH_RESET: u32 = 14;
@@ -223,13 +225,13 @@ pub fn rider_on_split_marker(c: &mut Cpu, this: u32, marker: u32) -> R<()> {
 // --- Rider_HandleRacePathEvent. ------------------------------------------------------------------
 
 /// Whether the race rules let the event act (the `t1` flag of the old body): the rule byte 0..3
-/// always, rules 5 and 6 when the race state's flag word is set, then by the race mode (5..13 and
+/// always, rules 5 and 6 in the last heat, then by the race mode (5..13 and
 /// 1), otherwise the "always" byte.
-fn race_event_allowed(c: &mut Cpu, rule: i8, mode: u32, race_state: u32) -> bool {
+fn race_event_allowed(c: &mut Cpu, rule: i8, mode: u32, manager: u32) -> bool {
     if matches!(rule, 0..=3) {
         return true;
     }
-    if (rule == 5 || rule == 6) && rd32(c, race_state + RACE_STATE_FLAG) != 0 {
+    if (rule == 5 || rule == 6) && read_game_mode_man(c, manager, |m| m.is_last_heat) != 0 {
         return true;
     }
     if mode == 1 || (5..=13).contains(&mode) {
@@ -266,12 +268,12 @@ fn event_word(c: &mut Cpu, this: u32, event: u32, word: u32) -> u32 {
 fn handle_race_path_event(c: &mut Cpu, this: u32, event: u32) -> R<()> {
     let be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
     let iface = gcall(c, BE_GET_INTERFACE, [be, 0])?;
-    let mgr = rd32(c, AI_MANAGER_PTR);
-    let race_state = rd32(c, mgr + AIM_RACE_STATE);
+    let mgr = rd32(c, APPLICATION_PTR);
+    let manager = rd32(c, mgr + APP_MODE_MAN);
     let track = gcall(c, GET_TRACK_INFO, [iface])?;
     let mode = rd32(c, track);
     let rule = c.lb(RACE_RULES + RULE_KIND) as i8;
-    let allowed = race_event_allowed(c, rule, mode, race_state);
+    let allowed = race_event_allowed(c, rule, mode, manager);
 
     if event_word(c, this, event, 0) == 1 && allowed {
         let dist = FpuF32::from_f32(read_rider(c, this, |x| x.finish_time));
@@ -280,8 +282,8 @@ fn handle_race_path_event(c: &mut Cpu, this: u32, event: u32) -> R<()> {
         }
     }
     if event_word(c, this, event, 0) == 11 {
-        let mgr = rd32(c, AI_MANAGER_PTR);
-        let holder = rd32(c, mgr + AIM_HOLDER);
+        let mgr = rd32(c, APPLICATION_PTR);
+        let holder = rd32(c, mgr + APP_GAME_MODULE);
         let replay = c.read_object::<GameModule, _>(holder, |g| g.replay);
         let checkpoint = gvcall(c, this + R_MOTION, 0, SLOT_CHECKPOINT, &[])?;
         let index = event_word(c, this, event, 1);
@@ -558,8 +560,8 @@ pub fn rider_base_reset_fx(c: &mut Cpu, this: u32) -> R<()> {
     if slot < 0 {
         return Ok(());
     }
-    let mgr = rd32(c, AI_MANAGER_PTR);
-    let holder = rd32(c, mgr + AIM_HOLDER);
+    let mgr = rd32(c, APPLICATION_PTR);
+    let holder = rd32(c, mgr + APP_GAME_MODULE);
     // The second argument is the rider's attack slot, as the old body loads it into `a1`.
     let slot = slot as u32;
     // The callee reads the game module through its typed view, so the holder needs no write-back.
@@ -1080,12 +1082,13 @@ mod tests {
         arm(c);
         fill(c, r, RIDER, 0x400);
         fill(c, r, EV, 4);
-        put32(c, AI_MANAGER_PTR, AIMGR);
-        put32(c, AIMGR + AIM_RACE_STATE, S1OBJ);
-        put32(c, AIMGR + AIM_HOLDER, HOLDER);
+        put32(c, APPLICATION_PTR, AIMGR);
+        put32(c, AIMGR + APP_MODE_MAN, S1OBJ);
+        put32(c, AIMGR + APP_GAME_MODULE, HOLDER);
         put32(c, HOLDER + HOLDER_REPLAY, REPLAY);
         let v = pick(r, &[0, 1]);
-        put32(c, S1OBJ + RACE_STATE_FLAG, v);
+        put32(c, S1OBJ + MODE_MAN_LAST_HEAT, v);
+        crate::difftest::adopt_stale::<ssx3_game_base::gamemode::GameModeMan>(c, S1OBJ);
         let mode = pick(
             r,
             &[
@@ -1463,8 +1466,8 @@ mod tests {
             put32(c, RIDER + RB_RIDER, MODEL);
             let v = pick(r, &[0, 5, 0xffff_ffff, 0x8000_0000, 0x7fff_ffff]);
             put32(c, MODEL + RIDER_ATTACK_SLOT, v);
-            put32(c, AI_MANAGER_PTR, AIMGR);
-            put32(c, AIMGR + AIM_HOLDER, HOLDER);
+            put32(c, APPLICATION_PTR, AIMGR);
+            put32(c, AIMGR + APP_GAME_MODULE, HOLDER);
             let splash = pick(r, &[0, SPLASH, SPLASH]);
             put32(c, A_SPLASH, splash);
             put32(c, SPLASH + SPLASH_VTABLE, VT2);

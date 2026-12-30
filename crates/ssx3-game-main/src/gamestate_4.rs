@@ -30,10 +30,12 @@
 use crate::abi::{arg64, div, ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
+use crate::gamemode::man_word;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::gamemode::read_game_mode_man;
 use ssx3_game_base::input::{Input, read_input};
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::scratch::lend;
@@ -141,11 +143,13 @@ const SECTION_FIELD: u32 = 0x1bc;
 const RACE_SETTINGS: u32 = 0x0053_5bc8;
 const RACE_SETTINGS_MODE: u32 = 0x48;
 const RACE_SETTINGS_FLAG: u32 = 0x49;
+#[cfg(test)]
 const MODE_MAN_COUNT: u32 = 0x10;
+#[cfg(test)]
 const MODE_MAN_F14: u32 = 0x14;
 const MODE_MAN_CHARS: u32 = 0x18;
 const MODE_MAN_ALT_CHARS: u32 = 0x40;
-const MODE_MAN_CHARS_FROM_ALT: u32 = MODE_MAN_ALT_CHARS - MODE_MAN_CHARS;
+#[cfg(test)]
 const MODE_MAN_F98: u32 = 0x98;
 const VTABLE_FIELD: u32 = 0x0c;
 const VSLOT_DELTA: u32 = 0x08;
@@ -698,7 +702,8 @@ pub fn game_state_reset_enter(c: &mut Cpu, this: u32) -> R<()> {
 
 /// `void GameStateRestartRace_Enter(GameState* self)` (0x235aa0): reset the game mode and the
 /// race; bail to state 3 when the race mode is 5 or 6 or the course flag is set; otherwise
-/// re-add the AI riders (`n = gm->iNumberAI - gm->f14`, base `state_man->race->numPlayers`),
+/// re-add the AI riders (`n = iNumberAI - iSimAI` of the game-mode manager, base
+/// `state_man->race->numPlayers`),
 /// restart the replay/camera/scripts/audio and set the state words to 0.
 pub fn game_state_restart_race_enter(c: &mut Cpu, this: u32) -> R<()> {
     let gp = c.g[GP][0] as u32;
@@ -731,10 +736,9 @@ pub fn game_state_restart_race_enter(c: &mut Cpu, this: u32) -> R<()> {
         wr32(c, this.wrapping_add(GS_RESET_STATE), 3);
         return Ok(());
     }
-    let ai_count = c.lw((gm as u32).wrapping_add(MODE_MAN_COUNT));
-    let f14 = c.lw((gm as u32).wrapping_add(MODE_MAN_F14));
+    let (ai_count, sim_ai) = read_game_mode_man(c, gm as u32, |m| (m.number_ai, m.sim_ai));
     let state_race = sx(c.read_object::<GameModule, _>(state_man as u32, |g| g.ai));
-    let n_full = sx((ai_count as u32).wrapping_sub(f14 as u32));
+    let n_full = sx(ai_count.wrapping_sub(sim_ai) as u32);
     let base = c.read_object::<Ai, _>(state_race as u32, |a| a.players_allocated as u32);
     call_full(c, RACE_SET_NUM_AI, [race, n_full, 0, 0, 0, 0, 0, 0])?;
     let vt = c.lw((race as u32).wrapping_add(VTABLE_FIELD));
@@ -743,15 +747,11 @@ pub fn game_state_restart_race_enter(c: &mut Cpu, this: u32) -> R<()> {
     let this_adj = sx((race as u32).wrapping_add(delta as u32));
     call_full(c, method, [this_adj, 0, 0, 0, 0, 0, 0, 0])?;
     if (n_full as i64) > 0 {
-        let base_offset = sx(base.wrapping_mul(4));
-        let gm_low = gm as u32;
-        let mut s1 = sx(gm_low
-            .wrapping_add(MODE_MAN_ALT_CHARS)
-            .wrapping_add(base_offset as u32)) as u32;
         let mut player_index = base;
         let mut i: u32 = 0;
         loop {
-            let char_id = c.lw(s1.wrapping_sub(MODE_MAN_CHARS_FROM_ALT));
+            let word = player_index.wrapping_mul(4);
+            let char_id = sx(man_word(c, gm as u32, MODE_MAN_CHARS.wrapping_add(word)));
             call_full(
                 c,
                 PLAYER_SET_CHAR,
@@ -759,8 +759,11 @@ pub fn game_state_restart_race_enter(c: &mut Cpu, this: u32) -> R<()> {
             )?;
             let next_i = sx(i.wrapping_add(1));
             i = next_i as u32;
-            let alt_id = c.lw(s1);
-            s1 = sx(s1.wrapping_add(4)) as u32;
+            let alt_id = sx(man_word(
+                c,
+                gm as u32,
+                MODE_MAN_ALT_CHARS.wrapping_add(word),
+            ));
             call_full(
                 c,
                 PLAYER_SET_ALT,
@@ -798,9 +801,9 @@ pub fn game_state_restart_race_enter(c: &mut Cpu, this: u32) -> R<()> {
         script = c.lw(gp.wrapping_sub(GP_SCRIPT_ENGINE));
     }
     call_full(c, SCRIPT_RESTART_B, [script, 0, 0, 0, 0, 0, 0, 0])?;
-    let gm_f98 = c.lw((gm as u32).wrapping_add(MODE_MAN_F98));
+    let last_heat = read_game_mode_man(c, gm as u32, |m| m.is_last_heat) != 0;
     let script_next = c.lw(gp.wrapping_sub(GP_SCRIPT_ENGINE));
-    let list_mode = if gm_f98 == 0 { 2u64 } else { 3u64 };
+    let list_mode = if last_heat { 3u64 } else { 2u64 };
     call_full(
         c,
         SCRIPT_RESTART_C,
@@ -927,6 +930,8 @@ mod tests {
     const CTRL_MUTATE_550: u32 = CTRL + 0x50;
     const CTRL_SCRIPT_OBJ: u32 = CTRL + 0x54;
     const CTRL_MUTATE_MODE: u32 = CTRL + 0x58;
+    /// The manager that [`fake_player_set_char`] and [`fake_script_restart_b`] change, 0 for none.
+    const CTRL_MODE_MAN: u32 = CTRL + 0x5c;
 
     fn put32(c: &mut Cpu, a: u32, v: u32) {
         c.bus.write32(a, v);
@@ -1207,12 +1212,42 @@ mod tests {
         s01,
         f_00144d98__generated
     );
-    gated_fake!(
-        fake_player_set_char,
-        PLAYER_SET_CHAR,
-        s01,
-        f_00147338__generated
-    );
+    /// `PLAYER_SET_CHAR`. The fake flips the manager's cheat characters, so that reading them
+    /// before the call fails; the real function leaves them alone.
+    fn fake_player_set_char(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(c, prev_cell(fake_player_set_char));
+        }
+        assert_eq!(c.g[A2][0], sx(c.g[A2][0] as u32));
+        let ra = c.g[RA][0] as u32;
+        fakes::fake(c, PLAYER_SET_CHAR, ra);
+        flip_mode_man(c, MODE_MAN_ALT_CHARS, 8);
+    }
+
+    /// `SCRIPT_RESTART_B`. The fake flips the manager's last-heat word, so that reading it before
+    /// the call fails; the real function leaves it alone.
+    fn fake_script_restart_b(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(c, prev_cell(fake_script_restart_b));
+        }
+        let ra = c.g[RA][0] as u32;
+        fakes::fake(c, SCRIPT_RESTART_B, ra);
+        flip_mode_man(c, MODE_MAN_F98, 1);
+    }
+
+    /// Flip the low bit of `count` words at `offset` of the manager in [`CTRL_MODE_MAN`].
+    fn flip_mode_man(c: &mut Cpu, offset: u32, count: u32) {
+        let gm = c.bus.read32(CTRL_MODE_MAN);
+        if gm == 0 {
+            return;
+        }
+        for i in 0..count {
+            let at = gm + offset + 4 * i;
+            let word = c.peek_span(at, 4, |c| c.bus.read32(at));
+            store32(c, at, word ^ 1);
+        }
+    }
+
     gated_fake!(
         fake_player_set_alt,
         PLAYER_SET_ALT,
@@ -1230,12 +1265,6 @@ mod tests {
         SCRIPT_RESTART_A,
         s07,
         f_0027a860__generated
-    );
-    gated_fake!(
-        fake_script_restart_b,
-        SCRIPT_RESTART_B,
-        s07,
-        f_002790a0__generated
     );
     gated_fake!(
         fake_script_restart_c,
@@ -1633,7 +1662,7 @@ mod tests {
     // Branches: modes 5,6 (bail), other modes with flag 1 (bail) and flag 0 (normal); n negative,
     // 0, 1, 2 and 4 (zero iterations, one, and several; `n >= 2` second race call); base 0..2;
     // both virtual calls with signed deltas; race mode 0 with a mid-call rewrite to nonzero and
-    // without; gm->f98 0/1 (list mode 2 vs 3); high halves forwarded on BE/race/player results;
+    // without; last heat 0/1 (list mode 2 vs 3); high halves forwarded on BE/race/player results;
     // unwinds are not reached (fake_det always returns).
 
     pair_void!(
@@ -1680,6 +1709,8 @@ mod tests {
                 put32(c, gm + MODE_MAN_CHARS + 4 * i, r.next_u32());
                 put32(c, gm + MODE_MAN_ALT_CHARS + 4 * i, r.next_u32());
             }
+            put32(c, CTRL_MODE_MAN, gm);
+            adopt_stale::<ssx3_game_base::gamemode::GameModeMan>(c, gm);
             let modes = [5u8, 6, 0, 3];
             let mode = modes[(seed % 4) as usize];
             let flag = ((seed >> 2) & 1) as u8;

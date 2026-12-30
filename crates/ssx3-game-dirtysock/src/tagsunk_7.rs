@@ -11,6 +11,7 @@ use crate::tagsunk_17::post_plain_event;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::gamemode::read_game_mode_man;
 use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::softfp::fixunssfsi;
 
@@ -24,12 +25,11 @@ const BE_NEW_RACE_INT_GET_TRACK: u32 = 0x0014_4be0;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
 
-/// `gp - 0x204`: `cGameComm_mGameComm`; `gp - 0x848`: the BE library singleton pointer.
+/// `gp - 0x204`: `cGameComm_mGameComm`; `gp - 0x848`: the application.
 const GP_GAME_COMM: u32 = 0x204;
-const GP_BE_LIBRARY: u32 = 0x848;
+const GP_APPLICATION: u32 = 0x848;
 const BE_INTERFACE_OBJECT: u32 = 0x78;
-const BE_INTERFACE_A: u32 = 0xc0;
-const IFACE_RSLTSLCK_FLAG: u32 = 0x9c;
+const APP_MODE_MAN: u32 = 0xc0;
 
 /// `0x534b30`: player table (`+0x8`: 0 on the console in the second seat, `+0x328`: one character
 /// per seat).
@@ -212,13 +212,13 @@ pub fn lobby_man_send_race_report(
     c.g[V0][0] = state;
     let instance = call_wide(c, BE_LIBRARY_GET_INSTANCE, [])?;
     let race = call_wide(c, BE_LIBRARY_GET_INTERFACE, [instance, 0])? as u32;
-    let library_at = gp_minus(c, GP_BE_LIBRARY);
-    let library = c.lw(library_at);
-    c.g[V0][0] = library;
-    let interfaces = c.lw((library as u32).wrapping_add(BE_INTERFACE_OBJECT));
+    let app_at = gp_minus(c, GP_APPLICATION);
+    let app = c.lw(app_at);
+    c.g[V0][0] = app;
+    let interfaces = c.lw((app as u32).wrapping_add(BE_INTERFACE_OBJECT));
     call_wide(c, BE_LIBRARY_GET_INTERFACE, [interfaces, RACE_INTERFACE])?;
-    let library = rd32(c, library_at);
-    let results = rd32(c, library.wrapping_add(BE_INTERFACE_A));
+    let app = rd32(c, app_at);
+    let manager = rd32(c, app.wrapping_add(APP_MODE_MAN));
 
     let comm = game_comm(c);
     let lost = rd32(c, comm.wrapping_add(G_SCOMERR)) != 0;
@@ -254,7 +254,7 @@ pub fn lobby_man_send_race_report(
     }
     let flag = |c: &mut Cpu, at: u32| u64::from(c.lw(at) != 0);
     let did_not_finish = players.map(|player| flag(c, DNF_TABLE.wrapping_add(player)));
-    let results_locked = flag(c, results.wrapping_add(IFACE_RSLTSLCK_FLAG));
+    let results_locked = read_game_mode_man(c, manager, |m| m.are_results_locked) != 0;
     let did_quit = |ending: &Ending| u64::from(ending.quit_word != 0);
     let flags = [
         (TAG_DIDQUIT[0], did_quit(&endings[0])),
@@ -265,7 +265,7 @@ pub fn lobby_man_send_race_report(
         (TAG_DNF[1], did_not_finish[1]),
     ];
     set_numbers(c, &mut record, &flags)?;
-    c.g[V0][0] = record.set_number(c, TAG_RSLTSLCK, results_locked)?;
+    c.g[V0][0] = record.set_number(c, TAG_RSLTSLCK, results_locked.into())?;
 
     let track = call_wide(c, BE_NEW_RACE_INT_GET_TRACK, [sx(race)])?;
     record.set_number(c, TAG_RACETRA0, track)?;
@@ -355,6 +355,8 @@ mod request_tests {
     const NEXT_LIBRARY: u32 = ROOM + 0x304;
     const RESULTS: u32 = ROOM + 0x408;
     const NEXT_RESULTS: u32 = ROOM + 0x508;
+    /// `GameModeMan::are_results_locked`.
+    const RESULTS_LOCKED: u32 = 0x9c;
     const BLOCKS: [u32; 2] = [ROOM + 0x60c, ROOM + 0x810];
     const NEXT_COMM: u32 = ROOM + 0xa14;
 
@@ -421,18 +423,19 @@ mod request_tests {
 
     /// The 0x200 flag cases of a report. `wide` puts the flags in the upper half of their words.
     fn race(c: &mut Cpu, seed: u32) {
-        use crate::difftest::{GAME_GP, fill};
+        use crate::difftest::{GAME_GP, adopt_stale, fill};
+        use ssx3_game_base::gamemode::GameModeMan;
         let mut rng = setup(c, seed, 0x0025_fd50, RECORD_SIZE);
         report_data(c);
         let bit = |n: u32| (seed >> n & 1) << (seed % 31);
         fill(c, &mut rng, ROOM, 0xc00 / 4);
         put32(c, GAME_GP - GP_GAME_COMM, COMM);
-        put32(c, GAME_GP - GP_BE_LIBRARY, LIBRARY);
+        put32(c, GAME_GP - GP_APPLICATION, LIBRARY);
         // Another library after the query, with other results.
         put32(c, LIBRARY + BE_INTERFACE_OBJECT, 0x8000_1230);
-        put32(c, LIBRARY + BE_INTERFACE_A, RESULTS);
-        put32(c, NEXT_LIBRARY + BE_INTERFACE_A, NEXT_RESULTS);
-        poke(c, 2, GAME_GP - GP_BE_LIBRARY, NEXT_LIBRARY);
+        put32(c, LIBRARY + APP_MODE_MAN, RESULTS);
+        put32(c, NEXT_LIBRARY + APP_MODE_MAN, NEXT_RESULTS);
+        poke(c, 2, GAME_GP - GP_APPLICATION, NEXT_LIBRARY);
         put32(c, PLAYER_FIRST_SEAT, bit(0));
         put32(c, COMM + G_SCOMERR, bit(1));
         put32(c, COMM + G_PINGRSLT, bit(2));
@@ -446,8 +449,9 @@ mod request_tests {
         }
         // Neither seat's finish tells whether the results are locked.
         let locked = bit(4) ^ bit(6);
-        put32(c, NEXT_RESULTS + IFACE_RSLTSLCK_FLAG, locked);
-        put32(c, RESULTS + IFACE_RSLTSLCK_FLAG, u32::from(locked == 0));
+        put32(c, NEXT_RESULTS + RESULTS_LOCKED, locked);
+        put32(c, RESULTS + RESULTS_LOCKED, u32::from(locked == 0));
+        adopt_stale::<GameModeMan>(c, NEXT_RESULTS);
         for player in 0..4 {
             put32(c, DNF_TABLE + 4 * player, (seed >> player & 1) << 31);
             put32(c, SCORE_TABLE + 4 * player, 0x7fff_fff0 + 9 * player);

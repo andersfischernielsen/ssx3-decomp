@@ -26,6 +26,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SsxAudio, audio_vbase, read_audio, with_audio};
+use ssx3_game_base::gamemode::read_game_mode_man;
 use ssx3_game_base::race::{Ai, GameCamera, GameModule, Rider, read_rider};
 use ssx3_game_base::vbase::vbase;
 use ssx3_game_base::view_man::view_camera;
@@ -580,10 +581,10 @@ pub fn ssx_audio_system_on_reset_race(c: &mut Cpu, this: u32) -> R<()> {
         let event_mode = call_v0(c, IS_EVENT_MODE_4, [this])?;
         if event_mode == 0 {
             let world = rd32(c, gp(c).wrapping_sub(0x848));
-            let current = read_audio(c, this, |a| sx(a.gate_drop_heat as u32));
-            let chain = rd32(c, world.wrapping_add(0xc0));
-            let target = c.lw(chain.wrapping_add(0x70));
-            if !((current as i64) < (target as i64)) {
+            let current = read_audio(c, this, |a| a.gate_drop_heat);
+            let manager = rd32(c, world.wrapping_add(0xc0));
+            let target = read_game_mode_man(c, manager, |m| m.next_heat);
+            if current >= target {
                 let playing = call_v0(c, IS_TRACKED_SOUND_PLAYING, [this, 0, 0])?;
                 if playing == 0 {
                     call_v0(c, TRACK_SOUND, [this, 0, 0, 0xffff_ffff, 0, 0])?;
@@ -1735,7 +1736,7 @@ mod tests {
                 let (self_val, target_val) = match (seed / 12) % 3 {
                     0 => (0xffff_ffffu32, 0u32),
                     1 => (0u32, 1u32),
-                    _ => (0u32, 0x8000_0000u32),
+                    _ => (7u32, 7u32),
                 };
                 let (self_val, target_val) = match seed % 12 {
                     0 | 4 | 8 => (self_val, target_val),
@@ -1745,6 +1746,7 @@ mod tests {
                 };
                 put32(c, SELF + 0x5824, self_val);
                 put32(c, MODFP + 0x70, target_val);
+                crate::difftest::adopt_stale::<ssx3_game_base::gamemode::GameModeMan>(c, MODFP);
                 let nz = |r: &mut Rng| -> u64 {
                     if r.next_u32() % 3 == 0 {
                         1u64 << 32
