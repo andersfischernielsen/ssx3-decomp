@@ -28,7 +28,7 @@
 //! calls), the FPU condition bit left by `PlaySong`'s volume test, and the alignment branch of
 //! the stack copy the old body makes of the location record.
 
-use crate::abi::{arg, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
@@ -700,54 +700,59 @@ fn done_value(c: &mut Cpu, ra: u64, r: R<u32>) {
     }
 }
 
-macro_rules! void_adapter {
-    ($name:ident, $f:ident, $($i:expr),*) => {
-        fn $name(c: &mut Cpu) {
-            let ra = c.g[ssx3_ee_rt::cpu::reg::RA][0];
-            let r = $f(c, $(arg(c, $i)),*);
-            done_void(c, ra, r);
-        }
-    };
+fn a_ssx_audio_system_play_music(c: &mut Cpu) {
+    adapt(c, e_ssx_audio_system_play_music)
 }
 
-void_adapter!(
-    a_ssx_audio_system_play_music,
-    ssx_audio_system_play_music,
-    0,
-    1,
-    2,
-    3,
-    4
-);
-void_adapter!(
-    a_ssx_audio_system_on_event_select_enter,
-    ssx_audio_system_on_event_select_enter,
-    0
-);
-void_adapter!(
-    a_ssx_audio_system_load_loading_screen_bank,
-    ssx_audio_system_load_loading_screen_bank,
-    0
-);
-void_adapter!(
-    a_ssx_audio_system_play_loading_screen_loop,
-    ssx_audio_system_play_loading_screen_loop,
-    0
-);
-void_adapter!(
-    a_ssx_audio_system_select_random_song,
-    ssx_audio_system_select_random_song,
-    0
-);
-void_adapter!(
-    a_ssx_audio_system_on_song_changed,
-    ssx_audio_system_on_song_changed,
-    0,
-    1,
-    2,
-    3,
-    4
-);
+fn e_ssx_audio_system_play_music(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_play_music(c, a.w(0), a.w(1), a.w(2), a.w(3), a.w(4))?;
+    Ok(Out::VOID)
+}
+
+fn a_ssx_audio_system_on_event_select_enter(c: &mut Cpu) {
+    adapt(c, e_ssx_audio_system_on_event_select_enter)
+}
+
+fn e_ssx_audio_system_on_event_select_enter(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_on_event_select_enter(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_ssx_audio_system_load_loading_screen_bank(c: &mut Cpu) {
+    adapt(c, e_ssx_audio_system_load_loading_screen_bank)
+}
+
+fn e_ssx_audio_system_load_loading_screen_bank(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_load_loading_screen_bank(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_ssx_audio_system_play_loading_screen_loop(c: &mut Cpu) {
+    adapt(c, e_ssx_audio_system_play_loading_screen_loop)
+}
+
+fn e_ssx_audio_system_play_loading_screen_loop(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_play_loading_screen_loop(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_ssx_audio_system_select_random_song(c: &mut Cpu) {
+    adapt(c, e_ssx_audio_system_select_random_song)
+}
+
+fn e_ssx_audio_system_select_random_song(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_select_random_song(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_ssx_audio_system_on_song_changed(c: &mut Cpu) {
+    adapt(c, e_ssx_audio_system_on_song_changed)
+}
+
+fn e_ssx_audio_system_on_song_changed(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_on_song_changed(c, a.w(0), a.w(1), a.w(2), a.w(3), a.w(4))?;
+    Ok(Out::VOID)
+}
 
 fn a_ssx_audio_system_get_track_music_group(c: &mut Cpu) {
     adapt(c, e_ssx_audio_system_get_track_music_group)

@@ -16,7 +16,7 @@
 //! frame), stale argument registers for callees that ignore them, and stale FPU/FCC leftovers.
 //! Kernel services: none.
 
-use crate::abi::{arg, ret, set_ret};
+use crate::abi::ret;
 use crate::call::{Unwound, gcall};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
@@ -735,33 +735,92 @@ fn e_wp_file_relocate(c: &mut Cpu, a: &Args) -> Done {
     Ok(Out::raw(wp_file_relocate(c, a.w(0))?))
 }
 
-macro_rules! equal_adapter {
-    ($adapter:ident, $typed:ident) => {
-        fn $adapter(c: &mut Cpu) {
-            let v = $typed(c, arg(c, 0), arg(c, 1));
-            set_ret(c, v);
-            ret(c);
-        }
-    };
+fn a_wp_igd_music_trigger_is_equal(c: &mut Cpu) {
+    adapt(c, e_wp_igd_music_trigger_is_equal)
 }
 
-equal_adapter!(
-    a_wp_igd_music_trigger_is_equal,
-    wp_igd_music_trigger_is_equal
-);
-equal_adapter!(a_camera_is_equal, camera_is_equal);
-equal_adapter!(a_twpin_fog_is_equal, twpin_fog_is_equal);
-equal_adapter!(a_light_glow_is_equal, light_glow_is_equal);
-equal_adapter!(a_twpin_screen_tint_is_equal, twpin_screen_tint_is_equal);
-equal_adapter!(a_sky_box_is_equal, sky_box_is_equal);
-equal_adapter!(a_twpin_sun_is_equal, twpin_sun_is_equal);
-equal_adapter!(a_surface_is_equal, surface_is_equal);
-equal_adapter!(a_twpin_weather_is_equal, twpin_weather_is_equal);
-equal_adapter!(a_wp_igd_danger_is_equal, wp_igd_danger_is_equal);
+fn e_wp_igd_music_trigger_is_equal(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(wp_igd_music_trigger_is_equal(c, a.w(0), a.w(1))))
+}
+
+fn a_camera_is_equal(c: &mut Cpu) {
+    adapt(c, e_camera_is_equal)
+}
+
+fn e_camera_is_equal(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(camera_is_equal(c, a.w(0), a.w(1))))
+}
+
+fn a_twpin_fog_is_equal(c: &mut Cpu) {
+    adapt(c, e_twpin_fog_is_equal)
+}
+
+fn e_twpin_fog_is_equal(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(twpin_fog_is_equal(c, a.w(0), a.w(1))))
+}
+
+fn a_light_glow_is_equal(c: &mut Cpu) {
+    adapt(c, e_light_glow_is_equal)
+}
+
+fn e_light_glow_is_equal(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(light_glow_is_equal(c, a.w(0), a.w(1))))
+}
+
+fn a_twpin_screen_tint_is_equal(c: &mut Cpu) {
+    adapt(c, e_twpin_screen_tint_is_equal)
+}
+
+fn e_twpin_screen_tint_is_equal(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(twpin_screen_tint_is_equal(c, a.w(0), a.w(1))))
+}
+
+fn a_sky_box_is_equal(c: &mut Cpu) {
+    adapt(c, e_sky_box_is_equal)
+}
+
+fn e_sky_box_is_equal(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(sky_box_is_equal(c, a.w(0), a.w(1))))
+}
+
+fn a_twpin_sun_is_equal(c: &mut Cpu) {
+    adapt(c, e_twpin_sun_is_equal)
+}
+
+fn e_twpin_sun_is_equal(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(twpin_sun_is_equal(c, a.w(0), a.w(1))))
+}
+
+fn a_surface_is_equal(c: &mut Cpu) {
+    adapt(c, e_surface_is_equal)
+}
+
+fn e_surface_is_equal(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(surface_is_equal(c, a.w(0), a.w(1))))
+}
+
+fn a_twpin_weather_is_equal(c: &mut Cpu) {
+    adapt(c, e_twpin_weather_is_equal)
+}
+
+fn e_twpin_weather_is_equal(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(twpin_weather_is_equal(c, a.w(0), a.w(1))))
+}
+
+fn a_wp_igd_danger_is_equal(c: &mut Cpu) {
+    adapt(c, e_wp_igd_danger_is_equal)
+}
+
+fn e_wp_igd_danger_is_equal(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(wp_igd_danger_is_equal(c, a.w(0), a.w(1))))
+}
 
 fn a_tw_ingame_lighting_set_defaults(c: &mut Cpu) {
-    c.g[V0][0] = tw_ingame_lighting_set_defaults(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_tw_ingame_lighting_set_defaults)
+}
+
+fn e_tw_ingame_lighting_set_defaults(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(tw_ingame_lighting_set_defaults(c, a.w(0))))
 }
 
 fn a_wp_in_game_weather_set_defaults(c: &mut Cpu) {

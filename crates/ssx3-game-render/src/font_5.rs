@@ -1193,8 +1193,11 @@ fn a_detail_system_v05_00396958(c: &mut Cpu) {
 }
 
 fn a_ps2_graphics_man_emit_lighting_packet(c: &mut Cpu) {
-    c.g[V0][0] = ps2_graphics_man_emit_lighting_packet(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_ps2_graphics_man_emit_lighting_packet)
+}
+
+fn e_ps2_graphics_man_emit_lighting_packet(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_graphics_man_emit_lighting_packet(c, a.w(0))))
 }
 
 /// The replacements of this unit: (address, adapter, name).

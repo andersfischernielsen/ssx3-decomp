@@ -15,7 +15,7 @@
 //! `__errno`), and event back-edge delivery timing in the pow2 growth loop and binary search
 //! (still delivered when already due). Kernel services: none.
 
-use crate::abi::{arg, arg64};
+use crate::abi::arg;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
@@ -652,16 +652,6 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     }
 }
 
-fn done_opt_u64(c: &mut Cpu, ra: u64, r: R<Option<u64>>) {
-    if let Ok(v) = r {
-        if let Some(x) = v {
-            c.g[V0][0] = x;
-        }
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     if r.is_ok() {
         c.g[RA][0] = ra;
@@ -728,11 +718,13 @@ fn e_dlheap_memalign(c: &mut Cpu, a: &Args) -> Done {
 }
 
 fn a_dlheap_free(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let heap = arg64(c, 0);
-    let mem = arg64(c, 1);
-    let r = dlheap_free(c, heap, mem);
-    done_opt_u64(c, ra, r);
+    adapt(c, e_dlheap_free)
+}
+
+fn e_dlheap_free(c: &mut Cpu, a: &Args) -> Done {
+    let heap = a.d(0);
+    let mem = a.d(1);
+    Ok(dlheap_free(c, heap, mem)?.map_or(Out::VOID, Out::raw))
 }
 
 fn a_c_csi_cubic_spline_add_point(c: &mut Cpu) {

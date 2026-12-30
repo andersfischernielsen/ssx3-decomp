@@ -17,7 +17,7 @@
 //! stale argument registers for callees that ignore them, and event delivery (none of these
 //! functions loop). Kernel services: none.
 
-use crate::abi::{arg, set_ret};
+use crate::abi::set_ret;
 use crate::call::{Unwound, gcall};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
@@ -727,13 +727,6 @@ pub fn net_update_connect(c: &mut Cpu, this: u32) -> R<()> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
     if let Ok(v) = r {
         set_ret(c, v);
@@ -750,136 +743,328 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     }
 }
 
-macro_rules! clone_adapter {
-    ($name:ident, $f:ident) => {
-        fn $name(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let r = $f(c, arg(c, 0));
-            done_u64(c, ra, r);
-        }
-    };
+fn a_net_event_e2_clone(c: &mut Cpu) {
+    adapt(c, e_net_event_e2_clone)
 }
 
-macro_rules! dtor_adapter {
-    ($name:ident, $f:ident) => {
-        fn $name(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let r = $f(c, arg(c, 0), arg(c, 1));
-            done_void(c, ra, r);
-        }
-    };
+fn e_net_event_e2_clone(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(net_event_e2_clone(c, a.w(0))?))
 }
 
-macro_rules! void_adapter {
-    ($name:ident, $f:ident $(, $i:expr)* $(,)?) => {
-        fn $name(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let r = $f(c, $(arg(c, $i)),*);
-            done_void(c, ra, r);
-        }
-    };
+fn a_net_event102_tooy_dtor(c: &mut Cpu) {
+    adapt(c, e_net_event102_tooy_dtor)
 }
 
-macro_rules! u32_adapter {
-    ($name:ident, $f:ident $(, $i:expr)* $(,)?) => {
-        fn $name(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let r = $f(c, $(arg(c, $i)),*);
-            done_u32(c, ra, r);
-        }
-    };
+fn e_net_event102_tooy_dtor(c: &mut Cpu, a: &Args) -> Done {
+    net_event102_tooy_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
-macro_rules! u64_adapter {
-    ($name:ident, $f:ident $(, $i:expr)* $(,)?) => {
-        fn $name(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let r = $f(c, $(arg(c, $i)),*);
-            done_u64(c, ra, r);
-        }
-    };
+fn a_net_event102_tooy_clone(c: &mut Cpu) {
+    adapt(c, e_net_event102_tooy_clone)
 }
 
-clone_adapter!(a_net_event_e2_clone, net_event_e2_clone);
-dtor_adapter!(a_net_event102_tooy_dtor, net_event102_tooy_dtor);
-clone_adapter!(a_net_event102_tooy_clone, net_event102_tooy_clone);
-dtor_adapter!(a_net_event102_lock_dtor, net_event102_lock_dtor);
-clone_adapter!(a_net_event102_lock_clone, net_event102_lock_clone);
-dtor_adapter!(a_net_event102_down_dtor, net_event102_down_dtor);
-clone_adapter!(a_net_event102_down_clone, net_event102_down_clone);
-dtor_adapter!(a_net_event_e3_dtor, net_event_e3_dtor);
-clone_adapter!(a_net_event_e3_clone, net_event_e3_clone);
-dtor_adapter!(a_net_event_e5_dtor, net_event_e5_dtor);
-clone_adapter!(a_net_event_e5_clone, net_event_e5_clone);
-dtor_adapter!(a_net_event_fb_dtor, net_event_fb_dtor);
-clone_adapter!(a_net_event_fb_clone, net_event_fb_clone);
-dtor_adapter!(a_net_event_fc_dtor, net_event_fc_dtor);
-clone_adapter!(a_net_event_fc_clone, net_event_fc_clone);
-dtor_adapter!(a_net_event10d_dtor, net_event10d_dtor);
+fn e_net_event102_tooy_clone(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(net_event102_tooy_clone(c, a.w(0))?))
+}
 
-u64_adapter!(
-    a_lobby_man_compare_user_names,
-    lobby_man_compare_user_names,
-    2,
-    3
-);
-u64_adapter!(
-    a_lobby_man_compare_room_names,
-    lobby_man_compare_room_names,
-    2,
-    3
-);
-u64_adapter!(a_lobby_man_on_recv_debug, lobby_man_on_recv_debug, 0, 1);
-u64_adapter!(a_lobby_man_create, lobby_man_create);
-u64_adapter!(a_lobby_man_cancel_login, lobby_man_cancel_login, 0);
-u64_adapter!(
-    a_lobby_man_select_persona_index,
-    lobby_man_select_persona_index,
-    0,
-    1
-);
-void_adapter!(a_lobby_man_on_mesg_reply, lobby_man_on_mesg_reply);
-u64_adapter!(a_lobby_man_send_decline, lobby_man_send_decline, 0, 1);
-u64_adapter!(a_lobby_man_send_abort_chal, lobby_man_send_abort_chal, 0);
+fn a_net_event102_lock_dtor(c: &mut Cpu) {
+    adapt(c, e_net_event102_lock_dtor)
+}
 
-void_adapter!(
-    a_buddy_man_on_send_message_reply,
-    buddy_man_on_send_message_reply
-);
-u32_adapter!(a_buddy_man_is_buddy_at, buddy_man_is_buddy_at, 0, 1);
-u32_adapter!(a_buddy_man_is_blocked_at, buddy_man_is_blocked_at, 0, 1);
-u64_adapter!(a_buddy_man_get_buddy_at, buddy_man_get_buddy_at, 0, 1);
-u64_adapter!(a_buddy_man_get_blocked_at, buddy_man_get_blocked_at, 0, 1);
+fn e_net_event102_lock_dtor(c: &mut Cpu, a: &Args) -> Done {
+    net_event102_lock_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
 
-u32_adapter!(a_fe_net_hook_ctor, fe_net_hook_ctor, 0);
-u32_adapter!(a_fe_net_hook2_ctor, fe_net_hook2_ctor, 0);
-u64_adapter!(a_c_shared_login_man_create, c_shared_login_man_create);
-u32_adapter!(a_c_shared_login_man_ctor, c_shared_login_man_ctor, 0);
-u32_adapter!(
-    a_c_shared_login_man_request_load,
-    c_shared_login_man_request_load,
-    0
-);
-u32_adapter!(
-    a_c_shared_login_man_request_update,
-    c_shared_login_man_request_update,
-    0
-);
-u32_adapter!(
-    a_c_shared_login_man_request_create,
-    c_shared_login_man_request_create,
-    0
-);
-u32_adapter!(
-    a_c_shared_login_man_request_delete,
-    c_shared_login_man_request_delete,
-    0
-);
-u32_adapter!(
-    a_c_shared_login_man_request_finish,
-    c_shared_login_man_request_finish,
-    0
-);
+fn a_net_event102_lock_clone(c: &mut Cpu) {
+    adapt(c, e_net_event102_lock_clone)
+}
+
+fn e_net_event102_lock_clone(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(net_event102_lock_clone(c, a.w(0))?))
+}
+
+fn a_net_event102_down_dtor(c: &mut Cpu) {
+    adapt(c, e_net_event102_down_dtor)
+}
+
+fn e_net_event102_down_dtor(c: &mut Cpu, a: &Args) -> Done {
+    net_event102_down_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_net_event102_down_clone(c: &mut Cpu) {
+    adapt(c, e_net_event102_down_clone)
+}
+
+fn e_net_event102_down_clone(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(net_event102_down_clone(c, a.w(0))?))
+}
+
+fn a_net_event_e3_dtor(c: &mut Cpu) {
+    adapt(c, e_net_event_e3_dtor)
+}
+
+fn e_net_event_e3_dtor(c: &mut Cpu, a: &Args) -> Done {
+    net_event_e3_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_net_event_e3_clone(c: &mut Cpu) {
+    adapt(c, e_net_event_e3_clone)
+}
+
+fn e_net_event_e3_clone(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(net_event_e3_clone(c, a.w(0))?))
+}
+
+fn a_net_event_e5_dtor(c: &mut Cpu) {
+    adapt(c, e_net_event_e5_dtor)
+}
+
+fn e_net_event_e5_dtor(c: &mut Cpu, a: &Args) -> Done {
+    net_event_e5_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_net_event_e5_clone(c: &mut Cpu) {
+    adapt(c, e_net_event_e5_clone)
+}
+
+fn e_net_event_e5_clone(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(net_event_e5_clone(c, a.w(0))?))
+}
+
+fn a_net_event_fb_dtor(c: &mut Cpu) {
+    adapt(c, e_net_event_fb_dtor)
+}
+
+fn e_net_event_fb_dtor(c: &mut Cpu, a: &Args) -> Done {
+    net_event_fb_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_net_event_fb_clone(c: &mut Cpu) {
+    adapt(c, e_net_event_fb_clone)
+}
+
+fn e_net_event_fb_clone(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(net_event_fb_clone(c, a.w(0))?))
+}
+
+fn a_net_event_fc_dtor(c: &mut Cpu) {
+    adapt(c, e_net_event_fc_dtor)
+}
+
+fn e_net_event_fc_dtor(c: &mut Cpu, a: &Args) -> Done {
+    net_event_fc_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_net_event_fc_clone(c: &mut Cpu) {
+    adapt(c, e_net_event_fc_clone)
+}
+
+fn e_net_event_fc_clone(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(net_event_fc_clone(c, a.w(0))?))
+}
+
+fn a_net_event10d_dtor(c: &mut Cpu) {
+    adapt(c, e_net_event10d_dtor)
+}
+
+fn e_net_event10d_dtor(c: &mut Cpu, a: &Args) -> Done {
+    net_event10d_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_lobby_man_compare_user_names(c: &mut Cpu) {
+    adapt(c, e_lobby_man_compare_user_names)
+}
+
+fn e_lobby_man_compare_user_names(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_compare_user_names(c, a.w(2), a.w(3))?))
+}
+
+fn a_lobby_man_compare_room_names(c: &mut Cpu) {
+    adapt(c, e_lobby_man_compare_room_names)
+}
+
+fn e_lobby_man_compare_room_names(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_compare_room_names(c, a.w(2), a.w(3))?))
+}
+
+fn a_lobby_man_on_recv_debug(c: &mut Cpu) {
+    adapt(c, e_lobby_man_on_recv_debug)
+}
+
+fn e_lobby_man_on_recv_debug(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_on_recv_debug(c, a.w(0), a.w(1))?))
+}
+
+fn a_lobby_man_create(c: &mut Cpu) {
+    adapt(c, e_lobby_man_create)
+}
+
+fn e_lobby_man_create(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(lobby_man_create(c)?))
+}
+
+fn a_lobby_man_cancel_login(c: &mut Cpu) {
+    adapt(c, e_lobby_man_cancel_login)
+}
+
+fn e_lobby_man_cancel_login(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_cancel_login(c, a.w(0))?))
+}
+
+fn a_lobby_man_select_persona_index(c: &mut Cpu) {
+    adapt(c, e_lobby_man_select_persona_index)
+}
+
+fn e_lobby_man_select_persona_index(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_select_persona_index(c, a.w(0), a.w(1))?))
+}
+
+fn a_lobby_man_on_mesg_reply(c: &mut Cpu) {
+    adapt(c, e_lobby_man_on_mesg_reply)
+}
+
+fn e_lobby_man_on_mesg_reply(c: &mut Cpu, _: &Args) -> Done {
+    lobby_man_on_mesg_reply(c)?;
+    Ok(Out::VOID)
+}
+
+fn a_lobby_man_send_decline(c: &mut Cpu) {
+    adapt(c, e_lobby_man_send_decline)
+}
+
+fn e_lobby_man_send_decline(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_send_decline(c, a.w(0), a.w(1))?))
+}
+
+fn a_lobby_man_send_abort_chal(c: &mut Cpu) {
+    adapt(c, e_lobby_man_send_abort_chal)
+}
+
+fn e_lobby_man_send_abort_chal(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_send_abort_chal(c, a.w(0))?))
+}
+
+fn a_buddy_man_on_send_message_reply(c: &mut Cpu) {
+    adapt(c, e_buddy_man_on_send_message_reply)
+}
+
+fn e_buddy_man_on_send_message_reply(c: &mut Cpu, _: &Args) -> Done {
+    buddy_man_on_send_message_reply(c)?;
+    Ok(Out::VOID)
+}
+
+fn a_buddy_man_is_buddy_at(c: &mut Cpu) {
+    adapt(c, e_buddy_man_is_buddy_at)
+}
+
+fn e_buddy_man_is_buddy_at(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(buddy_man_is_buddy_at(c, a.w(0), a.w(1))?))
+}
+
+fn a_buddy_man_is_blocked_at(c: &mut Cpu) {
+    adapt(c, e_buddy_man_is_blocked_at)
+}
+
+fn e_buddy_man_is_blocked_at(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(buddy_man_is_blocked_at(c, a.w(0), a.w(1))?))
+}
+
+fn a_buddy_man_get_buddy_at(c: &mut Cpu) {
+    adapt(c, e_buddy_man_get_buddy_at)
+}
+
+fn e_buddy_man_get_buddy_at(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(buddy_man_get_buddy_at(c, a.w(0), a.w(1))?))
+}
+
+fn a_buddy_man_get_blocked_at(c: &mut Cpu) {
+    adapt(c, e_buddy_man_get_blocked_at)
+}
+
+fn e_buddy_man_get_blocked_at(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(buddy_man_get_blocked_at(c, a.w(0), a.w(1))?))
+}
+
+fn a_fe_net_hook_ctor(c: &mut Cpu) {
+    adapt(c, e_fe_net_hook_ctor)
+}
+
+fn e_fe_net_hook_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(fe_net_hook_ctor(c, a.w(0))?))
+}
+
+fn a_fe_net_hook2_ctor(c: &mut Cpu) {
+    adapt(c, e_fe_net_hook2_ctor)
+}
+
+fn e_fe_net_hook2_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(fe_net_hook2_ctor(c, a.w(0))?))
+}
+
+fn a_c_shared_login_man_create(c: &mut Cpu) {
+    adapt(c, e_c_shared_login_man_create)
+}
+
+fn e_c_shared_login_man_create(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(c_shared_login_man_create(c)?))
+}
+
+fn a_c_shared_login_man_ctor(c: &mut Cpu) {
+    adapt(c, e_c_shared_login_man_ctor)
+}
+
+fn e_c_shared_login_man_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(c_shared_login_man_ctor(c, a.w(0))?))
+}
+
+fn a_c_shared_login_man_request_load(c: &mut Cpu) {
+    adapt(c, e_c_shared_login_man_request_load)
+}
+
+fn e_c_shared_login_man_request_load(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(c_shared_login_man_request_load(c, a.w(0))?))
+}
+
+fn a_c_shared_login_man_request_update(c: &mut Cpu) {
+    adapt(c, e_c_shared_login_man_request_update)
+}
+
+fn e_c_shared_login_man_request_update(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(c_shared_login_man_request_update(c, a.w(0))?))
+}
+
+fn a_c_shared_login_man_request_create(c: &mut Cpu) {
+    adapt(c, e_c_shared_login_man_request_create)
+}
+
+fn e_c_shared_login_man_request_create(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(c_shared_login_man_request_create(c, a.w(0))?))
+}
+
+fn a_c_shared_login_man_request_delete(c: &mut Cpu) {
+    adapt(c, e_c_shared_login_man_request_delete)
+}
+
+fn e_c_shared_login_man_request_delete(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(c_shared_login_man_request_delete(c, a.w(0))?))
+}
+
+fn a_c_shared_login_man_request_finish(c: &mut Cpu) {
+    adapt(c, e_c_shared_login_man_request_finish)
+}
+
+fn e_c_shared_login_man_request_finish(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(c_shared_login_man_request_finish(c, a.w(0))?))
+}
+
 fn a_c_shared_login_man_mc_seek(c: &mut Cpu) {
     adapt(c, e_c_shared_login_man_mc_seek)
 }
@@ -887,21 +1072,63 @@ fn a_c_shared_login_man_mc_seek(c: &mut Cpu) {
 fn e_c_shared_login_man_mc_seek(c: &mut Cpu, a: &Args) -> Done {
     Ok(Out::word(c_shared_login_man_mc_seek(c, a.w(1), a.d(2))?))
 }
-u64_adapter!(a_c_usb_keyboard_create, c_usb_keyboard_create);
-void_adapter!(a_c_usb_keyboard_destroy, c_usb_keyboard_destroy);
-u64_adapter!(a_c_voip_man_toggle_active, c_voip_man_toggle_active, 0);
-u64_adapter!(a_c_voip_man_query_state, c_voip_man_query_state, 0);
-u64_adapter!(
-    a_c_voip_man_get_shared_status,
-    c_voip_man_get_shared_status,
-    0
-);
-u64_adapter!(
-    a_c_dsock_channel_base_disconnect,
-    c_dsock_channel_base_disconnect,
-    0
-);
-void_adapter!(a_net_update_connect, net_update_connect, 0);
+fn a_c_usb_keyboard_create(c: &mut Cpu) {
+    adapt(c, e_c_usb_keyboard_create)
+}
+
+fn e_c_usb_keyboard_create(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(c_usb_keyboard_create(c)?))
+}
+
+fn a_c_usb_keyboard_destroy(c: &mut Cpu) {
+    adapt(c, e_c_usb_keyboard_destroy)
+}
+
+fn e_c_usb_keyboard_destroy(c: &mut Cpu, _: &Args) -> Done {
+    c_usb_keyboard_destroy(c)?;
+    Ok(Out::VOID)
+}
+
+fn a_c_voip_man_toggle_active(c: &mut Cpu) {
+    adapt(c, e_c_voip_man_toggle_active)
+}
+
+fn e_c_voip_man_toggle_active(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_voip_man_toggle_active(c, a.w(0))?))
+}
+
+fn a_c_voip_man_query_state(c: &mut Cpu) {
+    adapt(c, e_c_voip_man_query_state)
+}
+
+fn e_c_voip_man_query_state(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_voip_man_query_state(c, a.w(0))?))
+}
+
+fn a_c_voip_man_get_shared_status(c: &mut Cpu) {
+    adapt(c, e_c_voip_man_get_shared_status)
+}
+
+fn e_c_voip_man_get_shared_status(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_voip_man_get_shared_status(c, a.w(0))?))
+}
+
+fn a_c_dsock_channel_base_disconnect(c: &mut Cpu) {
+    adapt(c, e_c_dsock_channel_base_disconnect)
+}
+
+fn e_c_dsock_channel_base_disconnect(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_dsock_channel_base_disconnect(c, a.w(0))?))
+}
+
+fn a_net_update_connect(c: &mut Cpu) {
+    adapt(c, e_net_update_connect)
+}
+
+fn e_net_update_connect(c: &mut Cpu, a: &Args) -> Done {
+    net_update_connect(c, a.w(0))?;
+    Ok(Out::VOID)
+}
 
 /// The replacements of this unit: (address, adapter, name).
 /// LobbyMan_SendDecline called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or

@@ -122,54 +122,6 @@ fn wcall(c: &mut Cpu, widget: u64, slot: u32, args: &[u64]) -> R<u64> {
 }
 
 // Adapters: read the registers, run the typed function, write `v0` and return.
-macro_rules! flow_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if $native(c $(, $arg)*).is_ok() {
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
-macro_rules! value_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if let Ok(value) = $native(c $(, $arg)*) {
-                c.g[V0][0] = value;
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
-/// Adapters for functions that make no guest calls (no `ra` to keep, nothing can unwind).
-macro_rules! leaf_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            $(let $arg = abi::arg64(c, $index);)*
-            $native(c $(, $arg)*);
-            abi::ret(c);
-        }
-    };
-}
-
-macro_rules! leaf_float_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            $(let $arg = abi::arg64(c, $index);)*
-            let value = $native(c $(, $arg)*);
-            c.f[0] = value.0;
-            abi::ret(c);
-        }
-    };
-}
 
 // ---------------------------------------------------------------------------------------------
 // Layouts.
@@ -292,14 +244,17 @@ pub fn popup_confirm_base_ctor(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64
     wr(c, this, 0x328, 0x3f);
     Ok(this)
 }
-value_adapter!(
-    popup_confirm_base_ctor_a,
-    popup_confirm_base_ctor,
-    this = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn popup_confirm_base_ctor_a(c: &mut Cpu) {
+    adapt(c, popup_confirm_base_ctor_a_entry)
+}
+
+fn popup_confirm_base_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(popup_confirm_base_ctor(c, this, a1, a2, a3)?))
+}
 
 /// `cFEPopupConfirm_BaseDtor(this, flags)` (0x1c5a90): restore the vtable, destroy the two
 /// name strings and the configuration, then the UI-state destructor (whose answer is returned).
@@ -319,14 +274,17 @@ pub fn popup_confirm_base_dtor(c: &mut Cpu, this: u64, flags: u64, a2: u64, a3: 
     let (a2, a3) = (c.g[A2][0], c.g[A3][0]);
     call(c, UI_STATE_DTOR, &[this, flags, a2, a3])
 }
-value_adapter!(
-    popup_confirm_base_dtor_a,
-    popup_confirm_base_dtor,
-    this = 0,
-    flags = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn popup_confirm_base_dtor_a(c: &mut Cpu) {
+    adapt(c, popup_confirm_base_dtor_a_entry)
+}
+
+fn popup_confirm_base_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(popup_confirm_base_dtor(c, this, flags, a2, a3)?))
+}
 
 const NAME_SCREEN: u32 = 0x004a_1c40;
 const NAME_FRAME_LABEL: u32 = 0x004a_1c48;
@@ -344,7 +302,15 @@ pub fn popup_confirm_v04(c: &mut Cpu, this: u64) -> Flow {
     }
     Ok(())
 }
-flow_adapter!(popup_confirm_v04_a, popup_confirm_v04, this = 0);
+pub fn popup_confirm_v04_a(c: &mut Cpu) {
+    adapt(c, popup_confirm_v04_a_entry)
+}
+
+fn popup_confirm_v04_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    popup_confirm_v04(c, this)?;
+    Ok(Out::VOID)
+}
 
 /// `cFEPopupConfirm_v05(this, a1, a2, a3)` (0x1c5b68, `onDestroyScreen`): clear the ready flag
 /// and forward the caller's arguments to the base class; its answer is returned.
@@ -352,14 +318,17 @@ pub fn popup_confirm_v05(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64) -> R
     wr(c, this, pf::SCREEN_READY, 0);
     call(c, UI_STATE_DESTROY_SCREEN, &[this, a1, a2, a3])
 }
-value_adapter!(
-    popup_confirm_v05_a,
-    popup_confirm_v05,
-    this = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn popup_confirm_v05_a(c: &mut Cpu) {
+    adapt(c, popup_confirm_v05_a_entry)
+}
+
+fn popup_confirm_v05_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(popup_confirm_v05(c, this, a1, a2, a3)?))
+}
 
 const SLOT_SET_STATIC: u32 = 0x40;
 const SLOT_SET_VISIBLE: u32 = 0x48;
@@ -386,7 +355,15 @@ pub fn popup_confirm_v06(c: &mut Cpu, this: u64) -> Flow {
     vcall(c, this, pf::VTABLE, SLOT_FOCUS, &[widget, 5, 0])?;
     Ok(())
 }
-flow_adapter!(popup_confirm_v06_a, popup_confirm_v06, this = 0);
+pub fn popup_confirm_v06_a(c: &mut Cpu) {
+    adapt(c, popup_confirm_v06_a_entry)
+}
+
+fn popup_confirm_v06_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    popup_confirm_v06(c, this)?;
+    Ok(Out::VOID)
+}
 
 /// `SetFade(this, t)` through the address (the `f12` argument is the fade amount).
 fn set_fade_call(c: &mut Cpu, this: u64, fade: FpuF32) -> R<u64> {
@@ -472,12 +449,15 @@ pub fn popup_confirm_transition_in(c: &mut Cpu, this: u64, first: u64) -> R<u64>
     }
     Ok(1)
 }
-value_adapter!(
-    popup_confirm_transition_in_a,
-    popup_confirm_transition_in,
-    this = 0,
-    first = 1
-);
+pub fn popup_confirm_transition_in_a(c: &mut Cpu) {
+    adapt(c, popup_confirm_transition_in_a_entry)
+}
+
+fn popup_confirm_transition_in_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let first = a.d(1);
+    Ok(Out::raw(popup_confirm_transition_in(c, this, first)?))
+}
 
 /// `cFEPopupConfirm_TransitionOut(this)` (0x1c5dd0, `onLoseTransition`): always done.
 pub fn popup_confirm_transition_out() -> u64 {
@@ -506,12 +486,16 @@ pub fn popup_confirm_set_content_visible(c: &mut Cpu, this: u64, visible: u64) -
     }
     Ok(())
 }
-flow_adapter!(
-    popup_confirm_set_content_visible_a,
-    popup_confirm_set_content_visible,
-    this = 0,
-    visible = 1
-);
+pub fn popup_confirm_set_content_visible_a(c: &mut Cpu) {
+    adapt(c, popup_confirm_set_content_visible_a_entry)
+}
+
+fn popup_confirm_set_content_visible_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let visible = a.d(1);
+    popup_confirm_set_content_visible(c, this, visible)?;
+    Ok(Out::VOID)
+}
 
 // ---------------------------------------------------------------------------------------------
 // Fade, widget lookup and background style.
@@ -650,11 +634,15 @@ pub fn popup_confirm_find_widgets(c: &mut Cpu, this: u64) -> Flow {
     }
     Ok(())
 }
-flow_adapter!(
-    popup_confirm_find_widgets_a,
-    popup_confirm_find_widgets,
-    this = 0
-);
+pub fn popup_confirm_find_widgets_a(c: &mut Cpu) {
+    adapt(c, popup_confirm_find_widgets_a_entry)
+}
+
+fn popup_confirm_find_widgets_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    popup_confirm_find_widgets(c, this)?;
+    Ok(Out::VOID)
+}
 
 const SHOW_WIDGET: u32 = 0x001c_a4c0;
 const HIDE_WIDGET: u32 = 0x001c_a488;
@@ -737,11 +725,15 @@ pub fn popup_confirm_apply_background_style(c: &mut Cpu, this: u64) -> Flow {
     copy_words(c, quads[1], at(this, 0x33c), 4);
     Ok(())
 }
-flow_adapter!(
-    popup_confirm_apply_background_style_a,
-    popup_confirm_apply_background_style,
-    this = 0
-);
+pub fn popup_confirm_apply_background_style_a(c: &mut Cpu) {
+    adapt(c, popup_confirm_apply_background_style_a_entry)
+}
+
+fn popup_confirm_apply_background_style_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    popup_confirm_apply_background_style(c, this)?;
+    Ok(Out::VOID)
+}
 
 // ---------------------------------------------------------------------------------------------
 // Applying a configuration.
@@ -837,12 +829,16 @@ pub fn popup_confirm_apply_config(c: &mut Cpu, this: u64, config: u64) -> Flow {
     }
     Ok(())
 }
-flow_adapter!(
-    popup_confirm_apply_config_a,
-    popup_confirm_apply_config,
-    this = 0,
-    config = 1
-);
+pub fn popup_confirm_apply_config_a(c: &mut Cpu) {
+    adapt(c, popup_confirm_apply_config_a_entry)
+}
+
+fn popup_confirm_apply_config_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let config = a.d(1);
+    popup_confirm_apply_config(c, this, config)?;
+    Ok(Out::VOID)
+}
 
 // ---------------------------------------------------------------------------------------------
 // Text layout.
@@ -894,12 +890,16 @@ pub fn popup_confirm_layout_post_text(c: &mut Cpu, this: u64, config: u64) -> Fl
     }
     Ok(())
 }
-flow_adapter!(
-    popup_confirm_layout_post_text_a,
-    popup_confirm_layout_post_text,
-    this = 0,
-    config = 1
-);
+pub fn popup_confirm_layout_post_text_a(c: &mut Cpu) {
+    adapt(c, popup_confirm_layout_post_text_a_entry)
+}
+
+fn popup_confirm_layout_post_text_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let config = a.d(1);
+    popup_confirm_layout_post_text(c, this, config)?;
+    Ok(Out::VOID)
+}
 
 /// `cFEPopupConfirm_ResizeTextWidgets(this, size)` (0x1c70f0): hand the size `size` (two
 /// floats, zero meaning "keep") to the three text widgets (`0x74`, `0x78`, `0x7c`): the first
@@ -934,12 +934,16 @@ pub fn popup_confirm_resize_text_widgets(c: &mut Cpu, this: u64, size: u64) -> F
     }
     Ok(())
 }
-flow_adapter!(
-    popup_confirm_resize_text_widgets_a,
-    popup_confirm_resize_text_widgets,
-    this = 0,
-    size = 1
-);
+pub fn popup_confirm_resize_text_widgets_a(c: &mut Cpu) {
+    adapt(c, popup_confirm_resize_text_widgets_a_entry)
+}
+
+fn popup_confirm_resize_text_widgets_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let size = a.d(1);
+    popup_confirm_resize_text_widgets(c, this, size)?;
+    Ok(Out::VOID)
+}
 
 /// `cFEPopupConfirm_LayoutBodyText(this, cfg)` (0x1c7258): place and wrap the body text
 /// (`cfg + 4`) into the widget at `0x74`; with the "wide" flag first widen the text widgets to
@@ -983,12 +987,16 @@ pub fn popup_confirm_layout_body_text(c: &mut Cpu, this: u64, config: u64) -> Fl
     copy_words(c, at(this, 0x260), at(this, 0x284), 3);
     Ok(())
 }
-flow_adapter!(
-    popup_confirm_layout_body_text_a,
-    popup_confirm_layout_body_text,
-    this = 0,
-    config = 1
-);
+pub fn popup_confirm_layout_body_text_a(c: &mut Cpu) {
+    adapt(c, popup_confirm_layout_body_text_a_entry)
+}
+
+fn popup_confirm_layout_body_text_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let config = a.d(1);
+    popup_confirm_layout_body_text(c, this, config)?;
+    Ok(Out::VOID)
+}
 
 /// `cFEPopupConfirm_SelectOption(this, menu, index, max)` (0x1c75c8): select `index + 1` in the
 /// menu, clamped to `1..=max` (`max == -1` means exactly the first entry, `0..=1`). Returns the
@@ -1004,13 +1012,16 @@ pub fn popup_confirm_select_option(c: &mut Cpu, menu: u64, index: u64, max: u64)
     // `a2` still holds the incoming index, `a3` the (possibly replaced) maximum.
     call(c, SET_OPTION_INDEX, &[menu, selected & 0xff, index, max])
 }
-value_adapter!(
-    popup_confirm_select_option_a,
-    popup_confirm_select_option,
-    menu = 1,
-    index = 2,
-    max = 3
-);
+pub fn popup_confirm_select_option_a(c: &mut Cpu) {
+    adapt(c, popup_confirm_select_option_a_entry)
+}
+
+fn popup_confirm_select_option_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let menu = a.d(1);
+    let index = a.d(2);
+    let max = a.d(3);
+    Ok(Out::raw(popup_confirm_select_option(c, menu, index, max)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // Option layout.
@@ -1093,12 +1104,16 @@ pub fn popup_confirm_layout_options(c: &mut Cpu, this: u64, info: u64) -> Flow {
     }
     Ok(())
 }
-flow_adapter!(
-    popup_confirm_layout_options_a,
-    popup_confirm_layout_options,
-    this = 0,
-    info = 1
-);
+pub fn popup_confirm_layout_options_a(c: &mut Cpu) {
+    adapt(c, popup_confirm_layout_options_a_entry)
+}
+
+fn popup_confirm_layout_options_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let info = a.d(1);
+    popup_confirm_layout_options(c, this, info)?;
+    Ok(Out::VOID)
+}
 
 // ---------------------------------------------------------------------------------------------
 // Background scale and position.
@@ -1138,12 +1153,16 @@ pub fn popup_confirm_apply_background_scale(c: &mut Cpu, this: u64, scale: u64) 
         }
     }
 }
-leaf_adapter!(
-    popup_confirm_apply_background_scale_a,
-    popup_confirm_apply_background_scale,
-    this = 0,
-    scale = 1
-);
+pub fn popup_confirm_apply_background_scale_a(c: &mut Cpu) {
+    adapt(c, popup_confirm_apply_background_scale_a_entry)
+}
+
+fn popup_confirm_apply_background_scale_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let scale = a.d(1);
+    popup_confirm_apply_background_scale(c, this, scale);
+    Ok(Out::VOID)
+}
 
 /// `cFEPopupConfirm_ComputeBackgroundScale(this, pos)` (0x1c7620): the background scale
 /// (`this + 0x278`) from the position `pos`, per kind: kind 0 divides by the title size, kind 1
@@ -1184,12 +1203,16 @@ pub fn popup_confirm_compute_background_scale(c: &mut Cpu, this: u64, pos: u64) 
     }
     Ok(())
 }
-flow_adapter!(
-    popup_confirm_compute_background_scale_a,
-    popup_confirm_compute_background_scale,
-    this = 0,
-    pos = 1
-);
+pub fn popup_confirm_compute_background_scale_a(c: &mut Cpu) {
+    adapt(c, popup_confirm_compute_background_scale_a_entry)
+}
+
+fn popup_confirm_compute_background_scale_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let pos = a.d(1);
+    popup_confirm_compute_background_scale(c, this, pos)?;
+    Ok(Out::VOID)
+}
 
 /// `cFEPopupConfirm_GetCenteredX(this)` (0x1c7be0): the x that centres the popup on the 640-wide
 /// screen (0 in the wide layout).
@@ -1201,11 +1224,14 @@ pub fn popup_confirm_get_centered_x(c: &mut Cpu, this: u64) -> FpuF32 {
     let origin = rdf(c, this, 0x1b8);
     (FpuF32(0x4420_0000) - width) * FpuF32(0x3f00_0000) - origin
 }
-leaf_float_adapter!(
-    popup_confirm_get_centered_x_a,
-    popup_confirm_get_centered_x,
-    this = 0
-);
+pub fn popup_confirm_get_centered_x_a(c: &mut Cpu) {
+    adapt(c, popup_confirm_get_centered_x_a_entry)
+}
+
+fn popup_confirm_get_centered_x_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::fpu(popup_confirm_get_centered_x(c, this)))
+}
 
 const DOUBLE_ADD: u32 = 0x0041_1f70;
 /// `7.5` as a double (the old body built it with `li 0x803c; dsll 47`).
@@ -1345,11 +1371,15 @@ pub fn popup_confirm_layout_frame(c: &mut Cpu, this: u64) -> Flow {
     }
     Ok(())
 }
-flow_adapter!(
-    popup_confirm_layout_frame_a,
-    popup_confirm_layout_frame,
-    this = 0
-);
+pub fn popup_confirm_layout_frame_a(c: &mut Cpu) {
+    adapt(c, popup_confirm_layout_frame_a_entry)
+}
+
+fn popup_confirm_layout_frame_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    popup_confirm_layout_frame(c, this)?;
+    Ok(Out::VOID)
+}
 
 /// `cFEPopupConfirm_LayoutTextEntryBox(this)` (0x1c7eb0): size the text-entry widget (`0x80`) to
 /// the popup width less its distance from the label (`0x84`), and put the marker (`0x8c`) over
@@ -1393,11 +1423,15 @@ pub fn popup_confirm_layout_text_entry_box(c: &mut Cpu, this: u64) -> Flow {
     }
     Ok(())
 }
-flow_adapter!(
-    popup_confirm_layout_text_entry_box_a,
-    popup_confirm_layout_text_entry_box,
-    this = 0
-);
+pub fn popup_confirm_layout_text_entry_box_a(c: &mut Cpu) {
+    adapt(c, popup_confirm_layout_text_entry_box_a_entry)
+}
+
+fn popup_confirm_layout_text_entry_box_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    popup_confirm_layout_text_entry_box(c, this)?;
+    Ok(Out::VOID)
+}
 
 // ---------------------------------------------------------------------------------------------
 // Option descriptions: strings and measuring.
@@ -1511,12 +1545,16 @@ pub fn popup_confirm_desc_to_string(c: &mut Cpu, dst: u64, info: u64) -> Flow {
     }
     Ok(())
 }
-flow_adapter!(
-    popup_confirm_desc_to_string_a,
-    popup_confirm_desc_to_string,
-    dst = 1,
-    info = 2
-);
+pub fn popup_confirm_desc_to_string_a(c: &mut Cpu) {
+    adapt(c, popup_confirm_desc_to_string_a_entry)
+}
+
+fn popup_confirm_desc_to_string_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let dst = a.d(1);
+    let info = a.d(2);
+    popup_confirm_desc_to_string(c, dst, info)?;
+    Ok(Out::VOID)
+}
 
 /// `cFEPopupConfirm_GetWidgetText(this, dst, text)` (0x1c8258): the text widget's string as a
 /// `cBXString` in `dst` (ASCII if it has one, else the wide string, else empty).
@@ -1534,12 +1572,16 @@ pub fn popup_confirm_get_widget_text(c: &mut Cpu, dst: u64, text: u64) -> Flow {
     }
     Ok(())
 }
-flow_adapter!(
-    popup_confirm_get_widget_text_a,
-    popup_confirm_get_widget_text,
-    dst = 1,
-    text = 2
-);
+pub fn popup_confirm_get_widget_text_a(c: &mut Cpu) {
+    adapt(c, popup_confirm_get_widget_text_a_entry)
+}
+
+fn popup_confirm_get_widget_text_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let dst = a.d(1);
+    let text = a.d(2);
+    popup_confirm_get_widget_text(c, dst, text)?;
+    Ok(Out::VOID)
+}
 
 /// `cFEPopupConfirm_SetTextFromDesc(this, text, info)` (0x1c8050): put the description into the
 /// text widget: kind 1 a string object, 2 an ASCII string, 3 a locale string id, 0 empty.
@@ -1564,12 +1606,16 @@ pub fn popup_confirm_set_text_from_desc(c: &mut Cpu, text: u64, info: u64) -> Fl
     }
     Ok(())
 }
-flow_adapter!(
-    popup_confirm_set_text_from_desc_a,
-    popup_confirm_set_text_from_desc,
-    text = 1,
-    info = 2
-);
+pub fn popup_confirm_set_text_from_desc_a(c: &mut Cpu) {
+    adapt(c, popup_confirm_set_text_from_desc_a_entry)
+}
+
+fn popup_confirm_set_text_from_desc_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let text = a.d(1);
+    let info = a.d(2);
+    popup_confirm_set_text_from_desc(c, text, info)?;
+    Ok(Out::VOID)
+}
 
 /// `cFEPopupConfirm_GetWidgetSize(this, widget, out)` (0x1c8628): the widget's size (slot
 /// `0xa0`, two floats) into `out + 8` and `out + 0xc`.
@@ -1589,12 +1635,16 @@ fn widget_size_value(c: &mut Cpu, widget: u64) -> R<(FpuF32, FpuF32)> {
         Ok((rdf(c, sx(size), 0), rdf(c, sx(size), 4)))
     })
 }
-flow_adapter!(
-    popup_confirm_get_widget_size_a,
-    popup_confirm_get_widget_size,
-    widget = 1,
-    out = 2
-);
+pub fn popup_confirm_get_widget_size_a(c: &mut Cpu) {
+    adapt(c, popup_confirm_get_widget_size_a_entry)
+}
+
+fn popup_confirm_get_widget_size_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let widget = a.d(1);
+    let out = a.d(2);
+    popup_confirm_get_widget_size(c, widget, out)?;
+    Ok(Out::VOID)
+}
 
 /// `cFEPopupConfirm_AccumulateSize(this, total, item)` (0x1c9b68): `total` is `(width, height)`:
 /// widen it to the item's width (`item[2]`) and add the item's height (`item[3]`).
@@ -1613,12 +1663,16 @@ fn accumulate_size_value(c: &mut Cpu, total: u64, width: FpuF32, height: FpuF32)
     let used = rdf(c, total, 4);
     wrf(c, total, 4, used + height);
 }
-leaf_adapter!(
-    popup_confirm_accumulate_size_a,
-    popup_confirm_accumulate_size,
-    total = 1,
-    item = 2
-);
+pub fn popup_confirm_accumulate_size_a(c: &mut Cpu) {
+    adapt(c, popup_confirm_accumulate_size_a_entry)
+}
+
+fn popup_confirm_accumulate_size_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let total = a.d(1);
+    let item = a.d(2);
+    popup_confirm_accumulate_size(c, total, item);
+    Ok(Out::VOID)
+}
 
 /// How `measure_font_value` finds its string.
 enum Measured<'a> {
@@ -1801,13 +1855,17 @@ pub fn popup_confirm_measure_desc(c: &mut Cpu, text: u64, info: u64, out: u64) -
     }
     Ok(())
 }
-flow_adapter!(
-    popup_confirm_measure_desc_a,
-    popup_confirm_measure_desc,
-    text = 1,
-    info = 2,
-    out = 3
-);
+pub fn popup_confirm_measure_desc_a(c: &mut Cpu) {
+    adapt(c, popup_confirm_measure_desc_a_entry)
+}
+
+fn popup_confirm_measure_desc_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let text = a.d(1);
+    let info = a.d(2);
+    let out = a.d(3);
+    popup_confirm_measure_desc(c, text, info, out)?;
+    Ok(Out::VOID)
+}
 
 /// `MeasureLine`/`MeasureLineW(this, text, string, out)`: measure `string` in the text's font
 /// and set `out[3]` to the font's line height times the text's y scale.
@@ -1839,25 +1897,33 @@ fn measure_line_value(c: &mut Cpu, text: u64, string: u64, wide: bool) -> R<[Fpu
 pub fn popup_confirm_measure_line(c: &mut Cpu, text: u64, string: u64, out: u64) -> Flow {
     measure_line(c, text, string, out, false)
 }
-flow_adapter!(
-    popup_confirm_measure_line_a,
-    popup_confirm_measure_line,
-    text = 1,
-    string = 2,
-    out = 3
-);
+pub fn popup_confirm_measure_line_a(c: &mut Cpu) {
+    adapt(c, popup_confirm_measure_line_a_entry)
+}
+
+fn popup_confirm_measure_line_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let text = a.d(1);
+    let string = a.d(2);
+    let out = a.d(3);
+    popup_confirm_measure_line(c, text, string, out)?;
+    Ok(Out::VOID)
+}
 
 /// `cFEPopupConfirm_MeasureLineW(this, text, string, out)` (0x1c8568): a wide line.
 pub fn popup_confirm_measure_line_w(c: &mut Cpu, text: u64, string: u64, out: u64) -> Flow {
     measure_line(c, text, string, out, true)
 }
-flow_adapter!(
-    popup_confirm_measure_line_w_a,
-    popup_confirm_measure_line_w,
-    text = 1,
-    string = 2,
-    out = 3
-);
+pub fn popup_confirm_measure_line_w_a(c: &mut Cpu) {
+    adapt(c, popup_confirm_measure_line_w_a_entry)
+}
+
+fn popup_confirm_measure_line_w_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let text = a.d(1);
+    let string = a.d(2);
+    let out = a.d(3);
+    popup_confirm_measure_line_w(c, text, string, out)?;
+    Ok(Out::VOID)
+}
 
 // ---------------------------------------------------------------------------------------------
 // Title, menu and button layout, widget alignment.
@@ -1890,12 +1956,16 @@ pub fn popup_confirm_layout_title(c: &mut Cpu, this: u64, config: u64) -> Flow {
     }
     Ok(())
 }
-flow_adapter!(
-    popup_confirm_layout_title_a,
-    popup_confirm_layout_title,
-    this = 0,
-    config = 1
-);
+pub fn popup_confirm_layout_title_a(c: &mut Cpu) {
+    adapt(c, popup_confirm_layout_title_a_entry)
+}
+
+fn popup_confirm_layout_title_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let config = a.d(1);
+    popup_confirm_layout_title(c, this, config)?;
+    Ok(Out::VOID)
+}
 
 /// `cFEPopupConfirm_LayoutMenu(this)` (0x1c8758): centre the option box and the widget at
 /// `0x88` on the widest option and align the option widgets (wide layout only) to the middle.
@@ -1937,11 +2007,15 @@ pub fn popup_confirm_layout_menu(c: &mut Cpu, this: u64) -> Flow {
     wrf(c, this, 0x294, drop);
     Ok(())
 }
-flow_adapter!(
-    popup_confirm_layout_menu_a,
-    popup_confirm_layout_menu,
-    this = 0
-);
+pub fn popup_confirm_layout_menu_a(c: &mut Cpu) {
+    adapt(c, popup_confirm_layout_menu_a_entry)
+}
+
+fn popup_confirm_layout_menu_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    popup_confirm_layout_menu(c, this)?;
+    Ok(Out::VOID)
+}
 
 /// `cFEPopupConfirm_PositionButtons(this)` (0x1c88c8): the button widget (`0x70`) goes to its
 /// stored position moved by the menu shift (`0x290`, `0x294`).
@@ -1957,11 +2031,15 @@ pub fn popup_confirm_position_buttons(c: &mut Cpu, this: u64) {
     wrf(c, widget, 0x48, py + dy);
     c.sw(at(widget, 0x4c), pz);
 }
-leaf_adapter!(
-    popup_confirm_position_buttons_a,
-    popup_confirm_position_buttons,
-    this = 0
-);
+pub fn popup_confirm_position_buttons_a(c: &mut Cpu) {
+    adapt(c, popup_confirm_position_buttons_a_entry)
+}
+
+fn popup_confirm_position_buttons_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    popup_confirm_position_buttons(c, this);
+    Ok(Out::VOID)
+}
 
 const ALIGN_SHIFT: u32 = 13;
 const ALIGN_MASK: u32 = 0x3f << ALIGN_SHIFT;
@@ -2170,14 +2248,18 @@ pub fn popup_confirm_get_text_box_size_w(
     }
     Ok(())
 }
-flow_adapter!(
-    popup_confirm_get_text_box_size_w_a,
-    popup_confirm_get_text_box_size_w,
-    this = 0,
-    text = 1,
-    string = 2,
-    size = 3
-);
+pub fn popup_confirm_get_text_box_size_w_a(c: &mut Cpu) {
+    adapt(c, popup_confirm_get_text_box_size_w_a_entry)
+}
+
+fn popup_confirm_get_text_box_size_w_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let text = a.d(1);
+    let string = a.d(2);
+    let size = a.d(3);
+    popup_confirm_get_text_box_size_w(c, this, text, string, size)?;
+    Ok(Out::VOID)
+}
 
 /// `gp + offset` as an address.
 fn gp_address(c: &Cpu, offset: i32) -> u32 {
@@ -2244,14 +2326,18 @@ pub fn popup_confirm_get_text_box_size(
     }
     Ok(())
 }
-flow_adapter!(
-    popup_confirm_get_text_box_size_a,
-    popup_confirm_get_text_box_size,
-    this = 0,
-    text = 1,
-    string = 2,
-    size = 3
-);
+pub fn popup_confirm_get_text_box_size_a(c: &mut Cpu) {
+    adapt(c, popup_confirm_get_text_box_size_a_entry)
+}
+
+fn popup_confirm_get_text_box_size_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let text = a.d(1);
+    let string = a.d(2);
+    let size = a.d(3);
+    popup_confirm_get_text_box_size(c, this, text, string, size)?;
+    Ok(Out::VOID)
+}
 
 /// The owned core of `GetDescLineWrapSize(this, msg)` (0x1c93b0): the wrapped width of the
 /// description in the text widget `0x74`, by kind (as `DescToString`). `None` when the old body
@@ -2298,13 +2384,17 @@ pub fn popup_confirm_get_desc_line_wrap_size(c: &mut Cpu, this: u64, msg: u64, o
     }
     Ok(())
 }
-flow_adapter!(
-    popup_confirm_get_desc_line_wrap_size_a,
-    popup_confirm_get_desc_line_wrap_size,
-    this = 0,
-    msg = 1,
-    out = 2
-);
+pub fn popup_confirm_get_desc_line_wrap_size_a(c: &mut Cpu) {
+    adapt(c, popup_confirm_get_desc_line_wrap_size_a_entry)
+}
+
+fn popup_confirm_get_desc_line_wrap_size_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let msg = a.d(1);
+    let out = a.d(2);
+    popup_confirm_get_desc_line_wrap_size(c, this, msg, out)?;
+    Ok(Out::VOID)
+}
 
 /// Common start of the two line-wrap measurers: mark the text widget (`flags |= 0x80`) and look
 /// up its font; 0 means nothing to measure.
@@ -2380,13 +2470,17 @@ fn message_line_wrap_width_w_value(c: &mut Cpu, text: u64, string: u64) -> R<Opt
     }
     Ok(Some(result.unwrap_or(width)))
 }
-flow_adapter!(
-    popup_confirm_get_message_line_wrap_size_w_a,
-    popup_confirm_get_message_line_wrap_size_w,
-    text = 1,
-    string = 2,
-    out = 3
-);
+pub fn popup_confirm_get_message_line_wrap_size_w_a(c: &mut Cpu) {
+    adapt(c, popup_confirm_get_message_line_wrap_size_w_a_entry)
+}
+
+fn popup_confirm_get_message_line_wrap_size_w_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let text = a.d(1);
+    let string = a.d(2);
+    let out = a.d(3);
+    popup_confirm_get_message_line_wrap_size_w(c, text, string, out)?;
+    Ok(Out::VOID)
+}
 
 /// `GetMessageLineWrapSize(this, text, string, out)` (0x1c9648): the byte-string version
 /// (break character `\\`, carriage returns restart the width too).
@@ -2452,13 +2546,17 @@ fn message_line_wrap_width_value(c: &mut Cpu, text: u64, string: u64) -> R<Optio
     }
     Ok(Some(result.unwrap_or(width)))
 }
-flow_adapter!(
-    popup_confirm_get_message_line_wrap_size_a,
-    popup_confirm_get_message_line_wrap_size,
-    text = 1,
-    string = 2,
-    out = 3
-);
+pub fn popup_confirm_get_message_line_wrap_size_a(c: &mut Cpu) {
+    adapt(c, popup_confirm_get_message_line_wrap_size_a_entry)
+}
+
+fn popup_confirm_get_message_line_wrap_size_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let text = a.d(1);
+    let string = a.d(2);
+    let out = a.d(3);
+    popup_confirm_get_message_line_wrap_size(c, text, string, out)?;
+    Ok(Out::VOID)
+}
 
 /// `cFEPopupConfirm_SetTextMeasured(this, text, string, size)` (0x1c9b28): measure the string
 /// into `size` and set it as the text widget's ASCII string.
@@ -2473,14 +2571,18 @@ pub fn popup_confirm_set_text_measured(
     call(c, TEXT_SET_ASCII, &[text, string])?;
     Ok(())
 }
-flow_adapter!(
-    popup_confirm_set_text_measured_a,
-    popup_confirm_set_text_measured,
-    this = 0,
-    text = 1,
-    string = 2,
-    size = 3
-);
+pub fn popup_confirm_set_text_measured_a(c: &mut Cpu) {
+    adapt(c, popup_confirm_set_text_measured_a_entry)
+}
+
+fn popup_confirm_set_text_measured_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let text = a.d(1);
+    let string = a.d(2);
+    let size = a.d(3);
+    popup_confirm_set_text_measured(c, this, text, string, size)?;
+    Ok(Out::VOID)
+}
 
 const SET_TEXT_MEASURED: u32 = 0x001c_9b28;
 const WORD_WRAP_W: u32 = 0x001c_9938;
@@ -2621,14 +2723,18 @@ pub fn popup_confirm_word_wrap_w(c: &mut Cpu, this: u64, text: u64, string: u64,
     }
     Ok(())
 }
-flow_adapter!(
-    popup_confirm_word_wrap_w_a,
-    popup_confirm_word_wrap_w,
-    this = 0,
-    text = 1,
-    string = 2,
-    out = 3
-);
+pub fn popup_confirm_word_wrap_w_a(c: &mut Cpu) {
+    adapt(c, popup_confirm_word_wrap_w_a_entry)
+}
+
+fn popup_confirm_word_wrap_w_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let text = a.d(1);
+    let string = a.d(2);
+    let out = a.d(3);
+    popup_confirm_word_wrap_w(c, this, text, string, out)?;
+    Ok(Out::VOID)
+}
 
 // ---------------------------------------------------------------------------------------------
 // Draw layers, options, notifications and events.
@@ -2690,12 +2796,16 @@ pub fn popup_confirm_adjust_draw_layer(c: &mut Cpu, this: u64, delta: u64) -> Fl
     }
     Ok(())
 }
-flow_adapter!(
-    popup_confirm_adjust_draw_layer_a,
-    popup_confirm_adjust_draw_layer,
-    this = 0,
-    delta = 1
-);
+pub fn popup_confirm_adjust_draw_layer_a(c: &mut Cpu) {
+    adapt(c, popup_confirm_adjust_draw_layer_a_entry)
+}
+
+fn popup_confirm_adjust_draw_layer_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let delta = a.d(1);
+    popup_confirm_adjust_draw_layer(c, this, delta)?;
+    Ok(Out::VOID)
+}
 
 /// `cFEPopupConfirm_SetOptionEnabled(this, index, flag)` (0x1ca0f0): `setStatic(flag)` and the
 /// slot-25 call (1) on option widget `index`.
@@ -2709,13 +2819,17 @@ pub fn popup_confirm_set_option_enabled(c: &mut Cpu, this: u64, index: u64, flag
     }
     Ok(())
 }
-flow_adapter!(
-    popup_confirm_set_option_enabled_a,
-    popup_confirm_set_option_enabled,
-    this = 0,
-    index = 1,
-    flag = 2
-);
+pub fn popup_confirm_set_option_enabled_a(c: &mut Cpu) {
+    adapt(c, popup_confirm_set_option_enabled_a_entry)
+}
+
+fn popup_confirm_set_option_enabled_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let index = a.d(1);
+    let flag = a.d(2);
+    popup_confirm_set_option_enabled(c, this, index, flag)?;
+    Ok(Out::VOID)
+}
 
 /// `cFEPopupConfirm_GetSelection(this)` (0x1ca150): the selected option: the menu's selected
 /// index (one less when the first entry is the "none" entry), or the stored word `0x168` with
@@ -2749,11 +2863,15 @@ pub fn popup_confirm_hide_widget(c: &mut Cpu, widget: u64) -> Flow {
     }
     Ok(())
 }
-flow_adapter!(
-    popup_confirm_hide_widget_a,
-    popup_confirm_hide_widget,
-    widget = 1
-);
+pub fn popup_confirm_hide_widget_a(c: &mut Cpu) {
+    adapt(c, popup_confirm_hide_widget_a_entry)
+}
+
+fn popup_confirm_hide_widget_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let widget = a.d(1);
+    popup_confirm_hide_widget(c, widget)?;
+    Ok(Out::VOID)
+}
 
 /// `cFEPopupConfirm_ShowWidget(this, widget)` (0x1ca4c0): `setVisible(1)` on `widget`.
 pub fn popup_confirm_show_widget(c: &mut Cpu, widget: u64) -> Flow {
@@ -2762,11 +2880,15 @@ pub fn popup_confirm_show_widget(c: &mut Cpu, widget: u64) -> Flow {
     }
     Ok(())
 }
-flow_adapter!(
-    popup_confirm_show_widget_a,
-    popup_confirm_show_widget,
-    widget = 1
-);
+pub fn popup_confirm_show_widget_a(c: &mut Cpu) {
+    adapt(c, popup_confirm_show_widget_a_entry)
+}
+
+fn popup_confirm_show_widget_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let widget = a.d(1);
+    popup_confirm_show_widget(c, widget)?;
+    Ok(Out::VOID)
+}
 
 /// `cFEPopupConfirm_v24(this, a1, a2)` (0x1ca4f8): forward to slot `0xc0` of the owner
 /// (`this + 0x20`); its answer is returned.
@@ -2774,13 +2896,16 @@ pub fn popup_confirm_v24(c: &mut Cpu, this: u64, a1: u64, a2: u64) -> R<u64> {
     let owner = rd(c, this, 0x20);
     vcall(c, owner, pf::VTABLE, 0xc0, &[a1, a2, owner])
 }
-value_adapter!(
-    popup_confirm_v24_a,
-    popup_confirm_v24,
-    this = 0,
-    a1 = 1,
-    a2 = 2
-);
+pub fn popup_confirm_v24_a(c: &mut Cpu) {
+    adapt(c, popup_confirm_v24_a_entry)
+}
+
+fn popup_confirm_v24_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    Ok(Out::raw(popup_confirm_v24(c, this, a1, a2)?))
+}
 
 /// `cFEPopupConfirm_Update(this)` (0x1ca528): with the update flag (`0x2c0`) set call the
 /// owner's slot `0x60`, then the base class's update (whose answer is returned).
@@ -2800,28 +2925,34 @@ pub fn popup_confirm_update(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64) -
     }
     call(c, BASE_UPDATE, &[this, a1, a2, a3])
 }
-value_adapter!(
-    popup_confirm_update_a,
-    popup_confirm_update,
-    this = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn popup_confirm_update_a(c: &mut Cpu) {
+    adapt(c, popup_confirm_update_a_entry)
+}
+
+fn popup_confirm_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(popup_confirm_update(c, this, a1, a2, a3)?))
+}
 
 /// `cFEPopupConfirm_Render(this, a1, a2, a3)` (0x1ca578): the base class's render with the
 /// caller's arguments; its answer is returned.
 pub fn popup_confirm_render(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64) -> R<u64> {
     call(c, BASE_RENDER, &[this, a1, a2, a3])
 }
-value_adapter!(
-    popup_confirm_render_a,
-    popup_confirm_render,
-    this = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn popup_confirm_render_a(c: &mut Cpu) {
+    adapt(c, popup_confirm_render_a_entry)
+}
+
+fn popup_confirm_render_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(popup_confirm_render(c, this, a1, a2, a3)?))
+}
 
 /// `cFEPopupConfirm_OpenConfirmPopup(this, index)` (0x1c9b98): build the confirmation popup for
 /// option `index` (two options from the configuration text ids, a fixed size, the option's own
@@ -2858,12 +2989,16 @@ pub fn popup_confirm_open_confirm_popup(c: &mut Cpu, this: u64, index: u64) -> F
     )?;
     Ok(())
 }
-flow_adapter!(
-    popup_confirm_open_confirm_popup_a,
-    popup_confirm_open_confirm_popup,
-    this = 0,
-    index = 1
-);
+pub fn popup_confirm_open_confirm_popup_a(c: &mut Cpu) {
+    adapt(c, popup_confirm_open_confirm_popup_a_entry)
+}
+
+fn popup_confirm_open_confirm_popup_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let index = a.d(1);
+    popup_confirm_open_confirm_popup(c, this, index)?;
+    Ok(Out::VOID)
+}
 
 /// `cFEPopupConfirm_OnWidgetNotify(this, menu, msg)` (0x1ca180): the menu's widget messages:
 /// 5 recolours the entries (the selected one with the first quad), 6 and 7 answer whether the
@@ -2900,13 +3035,18 @@ pub fn popup_confirm_on_widget_notify(c: &mut Cpu, this: u64, menu: u64, msg: u6
         _ => Ok(0x101),
     }
 }
-value_adapter!(
-    popup_confirm_on_widget_notify_a,
-    popup_confirm_on_widget_notify,
-    this = 0,
-    menu = 1,
-    msg = 2
-);
+pub fn popup_confirm_on_widget_notify_a(c: &mut Cpu) {
+    adapt(c, popup_confirm_on_widget_notify_a_entry)
+}
+
+fn popup_confirm_on_widget_notify_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let menu = a.d(1);
+    let msg = a.d(2);
+    Ok(Out::raw(popup_confirm_on_widget_notify(
+        c, this, menu, msg,
+    )?))
+}
 
 /// The owner's notification slot `0x88` (`vt[17]`): `(owner, popup, code)`.
 fn notify_owner(c: &mut Cpu, this: u64, code: u64) -> Flow {
@@ -3011,13 +3151,17 @@ pub fn popup_confirm_on_widget_action(c: &mut Cpu, this: u64, id: u64, event: u6
         }
     }
 }
-flow_adapter!(
-    popup_confirm_on_widget_action_a,
-    popup_confirm_on_widget_action,
-    this = 0,
-    id = 1,
-    event = 2
-);
+pub fn popup_confirm_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, popup_confirm_on_widget_action_a_entry)
+}
+
+fn popup_confirm_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let id = a.d(1);
+    let event = a.d(2);
+    popup_confirm_on_widget_action(c, this, id, event)?;
+    Ok(Out::VOID)
+}
 
 /// `cFEPopupConfirm_OnChildEvent(this, child, msg)` (0x1ca598): events of the keyboard and
 /// confirmation popups: 0x15 hands the keyboard its texts, 0xf..0x14 release the controller
@@ -3075,13 +3219,17 @@ pub fn popup_confirm_on_child_event(c: &mut Cpu, this: u64, child: u64, msg: u64
     }
     Ok(())
 }
-flow_adapter!(
-    popup_confirm_on_child_event_a,
-    popup_confirm_on_child_event,
-    this = 0,
-    child = 1,
-    msg = 2
-);
+pub fn popup_confirm_on_child_event_a(c: &mut Cpu) {
+    adapt(c, popup_confirm_on_child_event_a_entry)
+}
+
+fn popup_confirm_on_child_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let child = a.d(1);
+    let msg = a.d(2);
+    popup_confirm_on_child_event(c, this, child, msg)?;
+    Ok(Out::VOID)
+}
 
 const GET_WIDGET_TEXT: u32 = 0x001c_8258;
 
@@ -3102,11 +3250,14 @@ pub fn popup_confirm_base_ctor_2(c: &mut Cpu, this: u64) -> R<u64> {
     wr(c, this, pf::STRING_2B0, default_name);
     Ok(this)
 }
-value_adapter!(
-    popup_confirm_base_ctor_2_a,
-    popup_confirm_base_ctor_2,
-    this = 0
-);
+pub fn popup_confirm_base_ctor_2_a(c: &mut Cpu) {
+    adapt(c, popup_confirm_base_ctor_2_a_entry)
+}
+
+fn popup_confirm_base_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(popup_confirm_base_ctor_2(c, this)?))
+}
 
 /// `cFEPopupConfirm_ctor_2(this)` (0x1dde78): the base constructor, then the derived vtable.
 /// Returns `this`.
@@ -3115,7 +3266,14 @@ pub fn popup_confirm_ctor_2(c: &mut Cpu, this: u64) -> R<u64> {
     wr(c, this, pf::VTABLE, sx(DERIVED_VTABLE));
     Ok(this)
 }
-value_adapter!(popup_confirm_ctor_2_a, popup_confirm_ctor_2, this = 0);
+pub fn popup_confirm_ctor_2_a(c: &mut Cpu) {
+    adapt(c, popup_confirm_ctor_2_a_entry)
+}
+
+fn popup_confirm_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(popup_confirm_ctor_2(c, this)?))
+}
 
 /// `cFEPopupConfirm_dtor(this, flags)` (0x1ddeb8): the derived vtable, then the base destructor
 /// (whose answer is returned). The old body never touches `a2`/`a3`, so the incoming lanes
@@ -3126,14 +3284,17 @@ pub fn popup_confirm_dtor(c: &mut Cpu, this: u64, flags: u64, a2: u64, a3: u64) 
     wr(c, this, pf::VTABLE, sx(DERIVED_VTABLE));
     call(c, BASE_DTOR, &[this, flags, a2, a3])
 }
-value_adapter!(
-    popup_confirm_dtor_a,
-    popup_confirm_dtor,
-    this = 0,
-    flags = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn popup_confirm_dtor_a(c: &mut Cpu) {
+    adapt(c, popup_confirm_dtor_a_entry)
+}
+
+fn popup_confirm_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(popup_confirm_dtor(c, this, flags, a2, a3)?))
+}
 
 const BASE_DTOR: u32 = 0x001c_5a90;
 
@@ -3220,11 +3381,15 @@ pub fn popup_confirm_reset_layout(c: &mut Cpu, this: u64) -> Flow {
     )?;
     Ok(())
 }
-flow_adapter!(
-    popup_confirm_reset_layout_a,
-    popup_confirm_reset_layout,
-    this = 0
-);
+pub fn popup_confirm_reset_layout_a(c: &mut Cpu) {
+    adapt(c, popup_confirm_reset_layout_a_entry)
+}
+
+fn popup_confirm_reset_layout_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    popup_confirm_reset_layout(c, this)?;
+    Ok(Out::VOID)
+}
 
 // ---------------------------------------------------------------------------------------------
 // The text entry.
@@ -3295,13 +3460,17 @@ pub fn popup_confirm_check_and_fix_text_entry(
     }
     Ok(())
 }
-flow_adapter!(
-    popup_confirm_check_and_fix_text_entry_a,
-    popup_confirm_check_and_fix_text_entry,
-    this = 0,
-    text = 1,
-    string = 2
-);
+pub fn popup_confirm_check_and_fix_text_entry_a(c: &mut Cpu) {
+    adapt(c, popup_confirm_check_and_fix_text_entry_a_entry)
+}
+
+fn popup_confirm_check_and_fix_text_entry_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let text = a.d(1);
+    let string = a.d(2);
+    popup_confirm_check_and_fix_text_entry(c, this, text, string)?;
+    Ok(Out::VOID)
+}
 
 /// `cFEPopupConfirm_LayoutTextEntry(this, info)` (0x1c6d30): lay out the text-entry widgets.
 /// With `info[0] == -1` (the entry is active): fill the label (`0x84`) from the description at
@@ -3384,12 +3553,15 @@ pub fn popup_confirm_layout_text_entry(c: &mut Cpu, this: u64, info: u64) -> R<u
         Ok(0)
     }
 }
-value_adapter!(
-    popup_confirm_layout_text_entry_a,
-    popup_confirm_layout_text_entry,
-    this = 0,
-    info = 1
-);
+pub fn popup_confirm_layout_text_entry_a(c: &mut Cpu) {
+    adapt(c, popup_confirm_layout_text_entry_a_entry)
+}
+
+fn popup_confirm_layout_text_entry_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let info = a.d(1);
+    Ok(Out::raw(popup_confirm_layout_text_entry(c, this, info)?))
+}
 
 const DESC_TO_STRING: u32 = 0x001c_80e8;
 

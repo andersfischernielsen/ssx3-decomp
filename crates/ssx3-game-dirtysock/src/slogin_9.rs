@@ -34,7 +34,7 @@
 //! stale caller-saved argument lanes for callees that do not read them. Kernel services: FlushCache
 //! in `DnasRel_Load` (called by address); none in the converted functions.
 
-use crate::abi::{arg, arg64, ret};
+use crate::abi::{arg, ret};
 use crate::call::Unwound;
 use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
@@ -1162,58 +1162,91 @@ fn a_slogin_step_nop(c: &mut Cpu) {
 }
 
 fn a_slogin_mc_sync_result_cmd00(c: &mut Cpu) {
-    c.g[V0][0] = slogin_mc_sync_result_cmd00(c, arg64(c, 0));
-    ret(c);
+    adapt(c, e_slogin_mc_sync_result_cmd00)
+}
+
+fn e_slogin_mc_sync_result_cmd00(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_mc_sync_result_cmd00(c, a.d(0))))
 }
 
 fn a_slogin_mc_sync_result_cmd01(c: &mut Cpu) {
-    c.g[V0][0] = slogin_mc_sync_result_cmd01(c, arg64(c, 0));
-    ret(c);
+    adapt(c, e_slogin_mc_sync_result_cmd01)
+}
+
+fn e_slogin_mc_sync_result_cmd01(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_mc_sync_result_cmd01(c, a.d(0))))
 }
 
 fn a_slogin_mc_sync_result_cmd02(c: &mut Cpu) {
-    c.g[V0][0] = slogin_mc_sync_result_cmd02(c, arg64(c, 0));
-    ret(c);
+    adapt(c, e_slogin_mc_sync_result_cmd02)
+}
+
+fn e_slogin_mc_sync_result_cmd02(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_mc_sync_result_cmd02(c, a.d(0))))
 }
 
 fn a_slogin_mc_sync_result_cmd07(c: &mut Cpu) {
-    c.g[V0][0] = slogin_mc_sync_result_cmd07(c, arg64(c, 0));
-    ret(c);
+    adapt(c, e_slogin_mc_sync_result_cmd07)
+}
+
+fn e_slogin_mc_sync_result_cmd07(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_mc_sync_result_cmd07(c, a.d(0))))
 }
 
 fn a_slogin_mc_sync_result_cmd08(c: &mut Cpu) {
-    c.g[V0][0] = slogin_mc_sync_result_cmd08(c, arg64(c, 0));
-    ret(c);
+    adapt(c, e_slogin_mc_sync_result_cmd08)
+}
+
+fn e_slogin_mc_sync_result_cmd08(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_mc_sync_result_cmd08(c, a.d(0))))
 }
 
 fn a_slogin_mc_sync_result_cmd09(c: &mut Cpu) {
-    c.g[V0][0] = slogin_mc_sync_result_cmd09(c, arg64(c, 0));
-    ret(c);
+    adapt(c, e_slogin_mc_sync_result_cmd09)
+}
+
+fn e_slogin_mc_sync_result_cmd09(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_mc_sync_result_cmd09(c, a.d(0))))
 }
 
 fn a_slogin_mc_sync_result_cmd1a(c: &mut Cpu) {
-    c.g[V0][0] = slogin_mc_sync_result_cmd1a(c, arg64(c, 0));
-    ret(c);
+    adapt(c, e_slogin_mc_sync_result_cmd1a)
+}
+
+fn e_slogin_mc_sync_result_cmd1a(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_mc_sync_result_cmd1a(c, a.d(0))))
 }
 
 fn a_slogin_mc_sync_result_cmd05(c: &mut Cpu) {
-    c.g[V0][0] = slogin_mc_sync_result_cmd05(c, arg64(c, 0));
-    ret(c);
+    adapt(c, e_slogin_mc_sync_result_cmd05)
+}
+
+fn e_slogin_mc_sync_result_cmd05(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_mc_sync_result_cmd05(c, a.d(0))))
 }
 
 fn a_slogin_mc_sync_result_cmd06(c: &mut Cpu) {
-    c.g[V0][0] = slogin_mc_sync_result_cmd06(c, arg64(c, 0));
-    ret(c);
+    adapt(c, e_slogin_mc_sync_result_cmd06)
+}
+
+fn e_slogin_mc_sync_result_cmd06(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_mc_sync_result_cmd06(c, a.d(0))))
 }
 
 fn a_slogin_mc_sync_result_cmd13(c: &mut Cpu) {
-    c.g[V0][0] = slogin_mc_sync_result_cmd13(c, arg64(c, 0));
-    ret(c);
+    adapt(c, e_slogin_mc_sync_result_cmd13)
+}
+
+fn e_slogin_mc_sync_result_cmd13(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_mc_sync_result_cmd13(c, a.d(0))))
 }
 
 fn a_slogin_mc_sync_result_cmd12(c: &mut Cpu) {
-    c.g[V0][0] = slogin_mc_sync_result_cmd12(c, arg64(c, 0));
-    ret(c);
+    adapt(c, e_slogin_mc_sync_result_cmd12)
+}
+
+fn e_slogin_mc_sync_result_cmd12(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_mc_sync_result_cmd12(c, a.d(0))))
 }
 
 /// The replacements of this unit: (address, adapter, name).

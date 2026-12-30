@@ -5,10 +5,12 @@ use crate::call::{Flow, Unwound};
 use ssx3_ee_rt::Cpu;
 #[cfg(test)]
 use ssx3_ee_rt::cpu::reg::A0;
-use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
+use ssx3_ee_rt::cpu::reg::GP;
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::V0;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 mod state {
     pub const VTABLE: u32 = 0x08;
@@ -423,60 +425,122 @@ pub fn rider_detail_on_widget_action(c: &mut Cpu, this: u64, item: u64, action: 
     Ok(())
 }
 
-macro_rules! flow_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if $native(c $(, $arg)*).is_ok() {
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
+fn on_render_a(c: &mut Cpu) {
+    adapt(c, on_render_a_entry)
 }
 
-flow_adapter!(on_render_a, rider_detail_on_render, this = 0);
-flow_adapter!(update_a, rider_detail_update, this = 0);
+fn on_render_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    rider_detail_on_render(c, this)?;
+    Ok(Out::VOID)
+}
+
+fn update_a(c: &mut Cpu) {
+    adapt(c, update_a_entry)
+}
+
+fn update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    rider_detail_update(c, this)?;
+    Ok(Out::VOID)
+}
 
 fn ctor_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = abi::arg64(c, 0);
-    let ui = abi::arg64(c, 1);
-    let index = abi::arg64(c, 2);
-    if let Ok(result) = uber_trick_ctor(c, this, ui, index) {
-        c.g[V0][0] = result;
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, ctor_a_entry)
 }
 
-flow_adapter!(left_panel_a, uber_trick_select_left_panel, this = 0);
-flow_adapter!(right_panel_a, uber_trick_select_right_panel, this = 0);
+fn ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let ui = a.d(1);
+    let index = a.d(2);
+    Ok(Out::raw(uber_trick_ctor(c, this, ui, index)?))
+}
 
-flow_adapter!(dtor_a, rider_detail_dtor, this = 0, flags = 1);
-flow_adapter!(init_a, rider_detail_init, this = 0);
-flow_adapter!(
-    activate_a,
-    rider_detail_on_activate,
-    this = 0,
-    activation = 1
-);
-flow_adapter!(render_a, rider_detail_render, this = 0);
-flow_adapter!(
-    child_event_a,
-    rider_detail_on_child_event,
-    this = 0,
-    item = 1,
-    message = 2
-);
-flow_adapter!(
-    widget_action_a,
-    rider_detail_on_widget_action,
-    this = 0,
-    item = 1,
-    action = 2
-);
+fn left_panel_a(c: &mut Cpu) {
+    adapt(c, left_panel_a_entry)
+}
+
+fn left_panel_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    uber_trick_select_left_panel(c, this)?;
+    Ok(Out::VOID)
+}
+
+fn right_panel_a(c: &mut Cpu) {
+    adapt(c, right_panel_a_entry)
+}
+
+fn right_panel_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    uber_trick_select_right_panel(c, this)?;
+    Ok(Out::VOID)
+}
+
+fn dtor_a(c: &mut Cpu) {
+    adapt(c, dtor_a_entry)
+}
+
+fn dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    rider_detail_dtor(c, this, flags)?;
+    Ok(Out::VOID)
+}
+
+fn init_a(c: &mut Cpu) {
+    adapt(c, init_a_entry)
+}
+
+fn init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    rider_detail_init(c, this)?;
+    Ok(Out::VOID)
+}
+
+fn activate_a(c: &mut Cpu) {
+    adapt(c, activate_a_entry)
+}
+
+fn activate_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let activation = a.d(1);
+    rider_detail_on_activate(c, this, activation)?;
+    Ok(Out::VOID)
+}
+
+fn render_a(c: &mut Cpu) {
+    adapt(c, render_a_entry)
+}
+
+fn render_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    rider_detail_render(c, this)?;
+    Ok(Out::VOID)
+}
+
+fn child_event_a(c: &mut Cpu) {
+    adapt(c, child_event_a_entry)
+}
+
+fn child_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let item = a.d(1);
+    let message = a.d(2);
+    rider_detail_on_child_event(c, this, item, message)?;
+    Ok(Out::VOID)
+}
+
+fn widget_action_a(c: &mut Cpu) {
+    adapt(c, widget_action_a_entry)
+}
+
+fn widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let item = a.d(1);
+    let action = a.d(2);
+    rider_detail_on_widget_action(c, this, item, action)?;
+    Ok(Out::VOID)
+}
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0018_3550, on_render_a, "cFEStateRiderDetail_OnRender"),

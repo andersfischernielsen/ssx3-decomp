@@ -20,7 +20,7 @@
 //! argument registers for callees that ignore them. Kernel services: none (no semaphore, thread,
 //! alarm or handler calls in these functions).
 
-use crate::abi::{arg, arg64, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
@@ -741,30 +741,33 @@ pub fn ssx_audio_system_play_rider_bump_sound(
 // --- Adapters and TYPED table. -----------------------------------------------------------------
 
 fn a_ini_parser_expect(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(v) = ini_parser_expect_2(c, arg(c, 0), arg(c, 1)) {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_ini_parser_expect)
+}
+
+fn e_ini_parser_expect(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ini_parser_expect_2(c, a.w(0), a.w(1))?))
 }
 
 fn a_ini_parser_next_section(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(v) = ini_parser_next_section(c, arg(c, 0)) {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_ini_parser_next_section)
+}
+
+fn e_ini_parser_next_section(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ini_parser_next_section(c, a.w(0))?))
 }
 
 fn a_midi_banks_base_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(v) = midi_banks_base_ctor(c, arg(c, 0), arg64(c, 1), arg(c, 2), arg(c, 3)) {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_midi_banks_base_ctor)
+}
+
+fn e_midi_banks_base_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(midi_banks_base_ctor(
+        c,
+        a.w(0),
+        a.d(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_ssx_audio_system_set_tracked_sound_expiry(c: &mut Cpu) {

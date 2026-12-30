@@ -34,7 +34,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::A0;
 use ssx3_ee_rt::cpu::reg::{RA, V0};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 /// The allocator's `EAMutex` (`cMemMan_m_mutex`).
 const MEM_MUTEX: u64 = 0x0053_8b00;
@@ -140,25 +140,25 @@ fn ea_mem_alloc_named_a(c: &mut Cpu) {
 }
 
 fn operator_new_named_a(c: &mut Cpu) {
-    let size = abi::arg64(c, 0);
-    let name = abi::arg64(c, 1);
-    let flags = abi::arg64(c, 2);
-    let extra = abi::arg64(c, 3);
-    let ra = c.g[RA][0];
-    if let Ok(block) = operator_new_named(c, size, name, flags, extra) {
-        c.g[V0][0] = block;
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, operator_new_named_a_entry)
+}
+
+fn operator_new_named_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let size = a.d(0);
+    let name = a.d(1);
+    let flags = a.d(2);
+    let extra = a.d(3);
+    Ok(Out::raw(operator_new_named(c, size, name, flags, extra)?))
 }
 
 fn mem_free_internal_a(c: &mut Cpu) {
-    let block = abi::arg64(c, 0);
-    let ra = c.g[RA][0];
-    if mem_free_internal(c, block).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, mem_free_internal_a_entry)
+}
+
+fn mem_free_internal_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let block = a.d(0);
+    mem_free_internal(c, block)?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, register adapter, name).

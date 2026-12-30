@@ -51,7 +51,7 @@
 //! `PATH_TrackSetVolume`), and stale argument registers for callees that ignore them. Kernel
 //! services: none.
 
-use crate::abi::{arg, arg64, farg, set_fret};
+use crate::abi::{arg, arg64, farg};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
@@ -1327,13 +1327,12 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_logf(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let x = farg(c, 0);
-    if let Ok(v) = logf(c, x) {
-        set_fret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_logf)
+}
+
+fn e_logf(c: &mut Cpu, a: &Args) -> Done {
+    let x = a.f(0);
+    Ok(Out::fpu(logf(c, x)?))
 }
 
 fn a_e_intr(c: &mut Cpu) {
@@ -1429,12 +1428,11 @@ fn e_stream_file_consume_bytes(c: &mut Cpu, a: &Args) -> Done {
 }
 
 fn a_rider_probe_rail(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(v) = rider_probe_rail(c, arg(c, 0), arg(c, 1), arg(c, 2)) {
-        c.g[V0][0] = v as u64;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_rider_probe_rail)
+}
+
+fn e_rider_probe_rail(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(rider_probe_rail(c, a.w(0), a.w(1), a.w(2))? as u64))
 }
 
 fn a_computer_actor_rider_cruise_approach_jump(c: &mut Cpu) {

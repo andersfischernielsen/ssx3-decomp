@@ -18,11 +18,11 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 #[cfg(test)]
 use ssx3_ee_rt::cpu::reg::A0;
-use ssx3_ee_rt::cpu::reg::{A2, GP, RA, V0};
+use ssx3_ee_rt::cpu::reg::{A2, GP, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_render::text_draw::{measure_bytes_value, measure_text_value};
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
@@ -74,67 +74,6 @@ fn vcall(c: &mut Cpu, object: u64, slot: u32, args: &[u64]) -> Result<u64, Unwou
 }
 
 // Adapters: read the registers, run the typed function, write `v0` and return.
-macro_rules! flow_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if $native(c $(, $arg)*).is_ok() {
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
-macro_rules! value_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if let Ok(value) = $native(c $(, $arg)*) {
-                c.g[V0][0] = value;
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
-/// An adapter for a function that cannot unwind (no guest calls): `v0` stays untouched.
-macro_rules! pure_unit_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            $(let $arg = abi::arg64(c, $index);)*
-            $native(c $(, $arg)*);
-            abi::ret(c);
-        }
-    };
-}
-
-/// An adapter for a function that cannot unwind and answers in `v0`.
-macro_rules! pure_value_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            $(let $arg = abi::arg64(c, $index);)*
-            let value = $native(c $(, $arg)*);
-            c.g[V0][0] = value;
-            abi::ret(c);
-        }
-    };
-}
-
-/// An adapter for a function that cannot unwind and answers a boolean in `v0`.
-macro_rules! pure_bool_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            $(let $arg = abi::arg64(c, $index);)*
-            let value = $native(c $(, $arg)*);
-            c.g[V0][0] = value as u64;
-            abi::ret(c);
-        }
-    };
-}
 
 // ---------------------------------------------------------------------------------------------
 // The popup object (`cKeyboardPopup`, derived from `UIState`): field offsets.
@@ -2287,288 +2226,553 @@ fn type_character(c: &mut Cpu, this: u64, input: u64, fail: &mut bool) -> Result
 // ---------------------------------------------------------------------------------------------
 // Adapters (read the registers, run the typed function, write `v0` and return).
 
-flow_adapter!(
-    keyboard_popup_dtor_a,
-    keyboard_popup_dtor,
-    this = 0,
-    flags = 1
-);
-flow_adapter!(keyboard_popup_init_a, keyboard_popup_init, this = 0);
-flow_adapter!(keyboard_popup_update_a, keyboard_popup_update, this = 0);
-flow_adapter!(
-    keyboard_popup_on_widget_action_a,
-    keyboard_popup_on_widget_action,
-    this = 0,
-    widget = 1,
-    action = 2
-);
-flow_adapter!(
-    keyboard_popup_on_widget_created_a,
-    keyboard_popup_on_widget_created,
-    this = 0,
-    widget = 1
-);
-value_adapter!(
-    keyboard_popup_v24_a,
-    keyboard_popup_v24,
-    this = 0,
-    a1 = 1,
-    a2 = 2
-);
-pure_unit_adapter!(keyboard_move_left_a, keyboard_move_left, this = 0, step = 1);
-pure_unit_adapter!(
-    keyboard_move_right_a,
-    keyboard_move_right,
-    this = 0,
-    step = 1
-);
-pure_unit_adapter!(
-    keyboard_popup_move_up_a,
-    keyboard_popup_move_up,
-    this = 0,
-    step = 1
-);
-pure_unit_adapter!(
-    keyboard_popup_move_down_a,
-    keyboard_popup_move_down,
-    this = 0,
-    step = 1
-);
-pure_bool_adapter!(
-    keyboard_popup_move_up_from_top_row_a,
-    keyboard_popup_move_up_from_top_row,
-    this = 0,
-    selector = 1
-);
-pure_bool_adapter!(
-    keyboard_popup_move_down_from_top_row_a,
-    keyboard_popup_move_down_from_top_row,
-    this = 0,
-    selector = 1
-);
-pure_bool_adapter!(
-    keyboard_popup_move_down_from_bottom_row_a,
-    keyboard_popup_move_down_from_bottom_row,
-    this = 0,
-    selector = 1
-);
-pure_bool_adapter!(
-    keyboard_popup_move_up_from_digit_row_a,
-    keyboard_popup_move_up_from_digit_row,
-    this = 0,
-    selector = 1
-);
-pure_bool_adapter!(
-    keyboard_popup_move_up_from_bottom_row_a,
-    keyboard_popup_move_up_from_bottom_row,
-    this = 0,
-    selector = 1
-);
-pure_bool_adapter!(
-    keyboard_popup_move_down_from_row4_a,
-    keyboard_popup_move_down_from_row4,
-    this = 0,
-    selector = 1
-);
-pure_unit_adapter!(
-    keyboard_popup_find_enabled_in_column_from_top_a,
-    keyboard_popup_find_enabled_in_column_from_top,
-    this = 0
-);
-pure_unit_adapter!(
-    keyboard_popup_find_enabled_in_column_from_bottom_a,
-    keyboard_popup_find_enabled_in_column_from_bottom,
-    this = 0,
-    start = 1
-);
-pure_unit_adapter!(
-    keyboard_popup_step_up_to_enabled_key_a,
-    keyboard_popup_step_up_to_enabled_key,
-    this = 0
-);
-pure_unit_adapter!(
-    keyboard_popup_step_down_to_enabled_key_a,
-    keyboard_popup_step_down_to_enabled_key,
-    this = 0
-);
-flow_adapter!(
-    keyboard_popup_press_key_a,
-    keyboard_popup_press_key,
-    this = 0,
-    flag = 1
-);
-flow_adapter!(
-    keyboard_popup_insert_char_a,
-    keyboard_popup_insert_char,
-    this = 0,
-    value = 1
-);
-pure_value_adapter!(
-    keyboard_popup_handle_key_char_a,
-    keyboard_popup_handle_key_char,
-    this = 0,
-    ch = 1
-);
-flow_adapter!(
-    keyboard_popup_type_current_key_a,
-    keyboard_popup_type_current_key,
-    this = 0
-);
-flow_adapter!(
-    keyboard_popup_refresh_entry_text_a,
-    keyboard_popup_refresh_entry_text,
-    this = 0,
-    direction = 1
-);
-flow_adapter!(
-    keyboard_popup_update_scroll_window_a,
-    keyboard_popup_update_scroll_window,
-    this = 0,
-    direction = 1
-);
-flow_adapter!(
-    keyboard_popup_update_cursor_a,
-    keyboard_popup_update_cursor,
-    this = 0
-);
-flow_adapter!(
-    keyboard_popup_mask_text_a,
-    keyboard_popup_mask_text,
-    this = 0,
-    text = 1
-);
-flow_adapter!(
-    keyboard_popup_set_static_wide_text_a,
-    keyboard_popup_set_static_wide_text,
-    this = 0,
-    text = 1
-);
-flow_adapter!(
-    keyboard_popup_set_static_text_id_a,
-    keyboard_popup_set_static_text_id,
-    this = 0,
-    id = 1
-);
-pure_unit_adapter!(
-    keyboard_popup_set_min_length_a,
-    keyboard_popup_set_min_length,
-    this = 0,
-    minimum = 1
-);
-pure_value_adapter!(
-    keyboard_popup_get_key_widget_name_a,
-    keyboard_popup_get_key_widget_name,
-    this = 0,
-    key = 1,
-    out = 2,
-    shifted = 3
-);
-flow_adapter!(
-    keyboard_popup_on_activate_a,
-    keyboard_popup_on_activate,
-    this = 0,
-    previous = 1
-);
-value_adapter!(
-    keyboard_popup_transition_in_a,
-    keyboard_popup_transition_in,
-    this = 0,
-    first = 1
-);
-flow_adapter!(
-    keyboard_popup_refresh_keys_a,
-    keyboard_popup_refresh_keys,
-    this = 0
-);
-flow_adapter!(
-    keyboard_popup_set_special_key_label_a,
-    keyboard_popup_set_special_key_label,
-    this = 0,
-    text = 1,
-    key = 2
-);
-value_adapter!(
-    keyboard_popup_handle_input_a,
-    keyboard_popup_handle_input,
-    this = 0,
-    input = 1
-);
-flow_adapter!(
-    keyboard_popup_build_keys_a,
-    keyboard_popup_build_keys,
-    this = 0
-);
-flow_adapter!(
-    keyboard_popup_apply_font_scale_a,
-    keyboard_popup_apply_font_scale,
-    object = 1
-);
-pure_unit_adapter!(
-    keyboard_popup_ensure_cursor_on_enabled_key_a,
-    keyboard_popup_ensure_cursor_on_enabled_key,
-    this = 0
-);
-pure_value_adapter!(
-    keyboard_popup_is_key_enabled_a,
-    keyboard_popup_is_key_enabled,
-    this = 0,
-    key = 1,
-    out = 2
-);
-flow_adapter!(
-    keyboard_popup_append_quick_message_a,
-    keyboard_popup_append_quick_message,
-    this = 0,
-    key = 1
-);
-value_adapter!(keyboard_popup_ctor_2_a, keyboard_popup_ctor_2, this = 0);
+pub fn keyboard_popup_dtor_a(c: &mut Cpu) {
+    adapt(c, keyboard_popup_dtor_a_entry)
+}
+
+fn keyboard_popup_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    keyboard_popup_dtor(c, this, flags)?;
+    Ok(Out::VOID)
+}
+
+pub fn keyboard_popup_init_a(c: &mut Cpu) {
+    adapt(c, keyboard_popup_init_a_entry)
+}
+
+fn keyboard_popup_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    keyboard_popup_init(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn keyboard_popup_update_a(c: &mut Cpu) {
+    adapt(c, keyboard_popup_update_a_entry)
+}
+
+fn keyboard_popup_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    keyboard_popup_update(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn keyboard_popup_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, keyboard_popup_on_widget_action_a_entry)
+}
+
+fn keyboard_popup_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    let action = a.d(2);
+    keyboard_popup_on_widget_action(c, this, widget, action)?;
+    Ok(Out::VOID)
+}
+
+pub fn keyboard_popup_on_widget_created_a(c: &mut Cpu) {
+    adapt(c, keyboard_popup_on_widget_created_a_entry)
+}
+
+fn keyboard_popup_on_widget_created_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    keyboard_popup_on_widget_created(c, this, widget)?;
+    Ok(Out::VOID)
+}
+
+pub fn keyboard_popup_v24_a(c: &mut Cpu) {
+    adapt(c, keyboard_popup_v24_a_entry)
+}
+
+fn keyboard_popup_v24_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    Ok(Out::raw(keyboard_popup_v24(c, this, a1, a2)?))
+}
+
+pub fn keyboard_move_left_a(c: &mut Cpu) {
+    adapt(c, keyboard_move_left_a_entry)
+}
+
+fn keyboard_move_left_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let step = a.d(1);
+    keyboard_move_left(c, this, step);
+    Ok(Out::VOID)
+}
+
+pub fn keyboard_move_right_a(c: &mut Cpu) {
+    adapt(c, keyboard_move_right_a_entry)
+}
+
+fn keyboard_move_right_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let step = a.d(1);
+    keyboard_move_right(c, this, step);
+    Ok(Out::VOID)
+}
+
+pub fn keyboard_popup_move_up_a(c: &mut Cpu) {
+    adapt(c, keyboard_popup_move_up_a_entry)
+}
+
+fn keyboard_popup_move_up_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let step = a.d(1);
+    keyboard_popup_move_up(c, this, step);
+    Ok(Out::VOID)
+}
+
+pub fn keyboard_popup_move_down_a(c: &mut Cpu) {
+    adapt(c, keyboard_popup_move_down_a_entry)
+}
+
+fn keyboard_popup_move_down_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let step = a.d(1);
+    keyboard_popup_move_down(c, this, step);
+    Ok(Out::VOID)
+}
+
+pub fn keyboard_popup_move_up_from_top_row_a(c: &mut Cpu) {
+    adapt(c, keyboard_popup_move_up_from_top_row_a_entry)
+}
+
+fn keyboard_popup_move_up_from_top_row_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let selector = a.d(1);
+    Ok(Out::raw(
+        keyboard_popup_move_up_from_top_row(c, this, selector) as u64,
+    ))
+}
+
+pub fn keyboard_popup_move_down_from_top_row_a(c: &mut Cpu) {
+    adapt(c, keyboard_popup_move_down_from_top_row_a_entry)
+}
+
+fn keyboard_popup_move_down_from_top_row_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let selector = a.d(1);
+    Ok(Out::raw(
+        keyboard_popup_move_down_from_top_row(c, this, selector) as u64,
+    ))
+}
+
+pub fn keyboard_popup_move_down_from_bottom_row_a(c: &mut Cpu) {
+    adapt(c, keyboard_popup_move_down_from_bottom_row_a_entry)
+}
+
+fn keyboard_popup_move_down_from_bottom_row_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let selector = a.d(1);
+    Ok(Out::raw(
+        keyboard_popup_move_down_from_bottom_row(c, this, selector) as u64,
+    ))
+}
+
+pub fn keyboard_popup_move_up_from_digit_row_a(c: &mut Cpu) {
+    adapt(c, keyboard_popup_move_up_from_digit_row_a_entry)
+}
+
+fn keyboard_popup_move_up_from_digit_row_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let selector = a.d(1);
+    Ok(Out::raw(
+        keyboard_popup_move_up_from_digit_row(c, this, selector) as u64,
+    ))
+}
+
+pub fn keyboard_popup_move_up_from_bottom_row_a(c: &mut Cpu) {
+    adapt(c, keyboard_popup_move_up_from_bottom_row_a_entry)
+}
+
+fn keyboard_popup_move_up_from_bottom_row_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let selector = a.d(1);
+    Ok(Out::raw(
+        keyboard_popup_move_up_from_bottom_row(c, this, selector) as u64,
+    ))
+}
+
+pub fn keyboard_popup_move_down_from_row4_a(c: &mut Cpu) {
+    adapt(c, keyboard_popup_move_down_from_row4_a_entry)
+}
+
+fn keyboard_popup_move_down_from_row4_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let selector = a.d(1);
+    Ok(Out::raw(
+        keyboard_popup_move_down_from_row4(c, this, selector) as u64,
+    ))
+}
+
+pub fn keyboard_popup_find_enabled_in_column_from_top_a(c: &mut Cpu) {
+    adapt(c, keyboard_popup_find_enabled_in_column_from_top_a_entry)
+}
+
+fn keyboard_popup_find_enabled_in_column_from_top_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    keyboard_popup_find_enabled_in_column_from_top(c, this);
+    Ok(Out::VOID)
+}
+
+pub fn keyboard_popup_find_enabled_in_column_from_bottom_a(c: &mut Cpu) {
+    adapt(c, keyboard_popup_find_enabled_in_column_from_bottom_a_entry)
+}
+
+fn keyboard_popup_find_enabled_in_column_from_bottom_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let start = a.d(1);
+    keyboard_popup_find_enabled_in_column_from_bottom(c, this, start);
+    Ok(Out::VOID)
+}
+
+pub fn keyboard_popup_step_up_to_enabled_key_a(c: &mut Cpu) {
+    adapt(c, keyboard_popup_step_up_to_enabled_key_a_entry)
+}
+
+fn keyboard_popup_step_up_to_enabled_key_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    keyboard_popup_step_up_to_enabled_key(c, this);
+    Ok(Out::VOID)
+}
+
+pub fn keyboard_popup_step_down_to_enabled_key_a(c: &mut Cpu) {
+    adapt(c, keyboard_popup_step_down_to_enabled_key_a_entry)
+}
+
+fn keyboard_popup_step_down_to_enabled_key_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    keyboard_popup_step_down_to_enabled_key(c, this);
+    Ok(Out::VOID)
+}
+
+pub fn keyboard_popup_press_key_a(c: &mut Cpu) {
+    adapt(c, keyboard_popup_press_key_a_entry)
+}
+
+fn keyboard_popup_press_key_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flag = a.d(1);
+    keyboard_popup_press_key(c, this, flag)?;
+    Ok(Out::VOID)
+}
+
+pub fn keyboard_popup_insert_char_a(c: &mut Cpu) {
+    adapt(c, keyboard_popup_insert_char_a_entry)
+}
+
+fn keyboard_popup_insert_char_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let value = a.d(1);
+    keyboard_popup_insert_char(c, this, value)?;
+    Ok(Out::VOID)
+}
+
+pub fn keyboard_popup_handle_key_char_a(c: &mut Cpu) {
+    adapt(c, keyboard_popup_handle_key_char_a_entry)
+}
+
+fn keyboard_popup_handle_key_char_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let ch = a.d(1);
+    Ok(Out::raw(keyboard_popup_handle_key_char(c, this, ch)))
+}
+
+pub fn keyboard_popup_type_current_key_a(c: &mut Cpu) {
+    adapt(c, keyboard_popup_type_current_key_a_entry)
+}
+
+fn keyboard_popup_type_current_key_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    keyboard_popup_type_current_key(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn keyboard_popup_refresh_entry_text_a(c: &mut Cpu) {
+    adapt(c, keyboard_popup_refresh_entry_text_a_entry)
+}
+
+fn keyboard_popup_refresh_entry_text_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let direction = a.d(1);
+    keyboard_popup_refresh_entry_text(c, this, direction)?;
+    Ok(Out::VOID)
+}
+
+pub fn keyboard_popup_update_scroll_window_a(c: &mut Cpu) {
+    adapt(c, keyboard_popup_update_scroll_window_a_entry)
+}
+
+fn keyboard_popup_update_scroll_window_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let direction = a.d(1);
+    keyboard_popup_update_scroll_window(c, this, direction)?;
+    Ok(Out::VOID)
+}
+
+pub fn keyboard_popup_update_cursor_a(c: &mut Cpu) {
+    adapt(c, keyboard_popup_update_cursor_a_entry)
+}
+
+fn keyboard_popup_update_cursor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    keyboard_popup_update_cursor(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn keyboard_popup_mask_text_a(c: &mut Cpu) {
+    adapt(c, keyboard_popup_mask_text_a_entry)
+}
+
+fn keyboard_popup_mask_text_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let text = a.d(1);
+    keyboard_popup_mask_text(c, this, text)?;
+    Ok(Out::VOID)
+}
+
+pub fn keyboard_popup_set_static_wide_text_a(c: &mut Cpu) {
+    adapt(c, keyboard_popup_set_static_wide_text_a_entry)
+}
+
+fn keyboard_popup_set_static_wide_text_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let text = a.d(1);
+    keyboard_popup_set_static_wide_text(c, this, text)?;
+    Ok(Out::VOID)
+}
+
+pub fn keyboard_popup_set_static_text_id_a(c: &mut Cpu) {
+    adapt(c, keyboard_popup_set_static_text_id_a_entry)
+}
+
+fn keyboard_popup_set_static_text_id_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let id = a.d(1);
+    keyboard_popup_set_static_text_id(c, this, id)?;
+    Ok(Out::VOID)
+}
+
+pub fn keyboard_popup_set_min_length_a(c: &mut Cpu) {
+    adapt(c, keyboard_popup_set_min_length_a_entry)
+}
+
+fn keyboard_popup_set_min_length_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let minimum = a.d(1);
+    keyboard_popup_set_min_length(c, this, minimum);
+    Ok(Out::VOID)
+}
+
+pub fn keyboard_popup_get_key_widget_name_a(c: &mut Cpu) {
+    adapt(c, keyboard_popup_get_key_widget_name_a_entry)
+}
+
+fn keyboard_popup_get_key_widget_name_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let key = a.d(1);
+    let out = a.d(2);
+    let shifted = a.d(3);
+    Ok(Out::raw(keyboard_popup_get_key_widget_name(
+        c, this, key, out, shifted,
+    )))
+}
+
+pub fn keyboard_popup_on_activate_a(c: &mut Cpu) {
+    adapt(c, keyboard_popup_on_activate_a_entry)
+}
+
+fn keyboard_popup_on_activate_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let previous = a.d(1);
+    keyboard_popup_on_activate(c, this, previous)?;
+    Ok(Out::VOID)
+}
+
+pub fn keyboard_popup_transition_in_a(c: &mut Cpu) {
+    adapt(c, keyboard_popup_transition_in_a_entry)
+}
+
+fn keyboard_popup_transition_in_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let first = a.d(1);
+    Ok(Out::raw(keyboard_popup_transition_in(c, this, first)?))
+}
+
+pub fn keyboard_popup_refresh_keys_a(c: &mut Cpu) {
+    adapt(c, keyboard_popup_refresh_keys_a_entry)
+}
+
+fn keyboard_popup_refresh_keys_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    keyboard_popup_refresh_keys(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn keyboard_popup_set_special_key_label_a(c: &mut Cpu) {
+    adapt(c, keyboard_popup_set_special_key_label_a_entry)
+}
+
+fn keyboard_popup_set_special_key_label_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let text = a.d(1);
+    let key = a.d(2);
+    keyboard_popup_set_special_key_label(c, this, text, key)?;
+    Ok(Out::VOID)
+}
+
+pub fn keyboard_popup_handle_input_a(c: &mut Cpu) {
+    adapt(c, keyboard_popup_handle_input_a_entry)
+}
+
+fn keyboard_popup_handle_input_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let input = a.d(1);
+    Ok(Out::raw(keyboard_popup_handle_input(c, this, input)?))
+}
+
+pub fn keyboard_popup_build_keys_a(c: &mut Cpu) {
+    adapt(c, keyboard_popup_build_keys_a_entry)
+}
+
+fn keyboard_popup_build_keys_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    keyboard_popup_build_keys(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn keyboard_popup_apply_font_scale_a(c: &mut Cpu) {
+    adapt(c, keyboard_popup_apply_font_scale_a_entry)
+}
+
+fn keyboard_popup_apply_font_scale_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let object = a.d(1);
+    keyboard_popup_apply_font_scale(c, object)?;
+    Ok(Out::VOID)
+}
+
+pub fn keyboard_popup_ensure_cursor_on_enabled_key_a(c: &mut Cpu) {
+    adapt(c, keyboard_popup_ensure_cursor_on_enabled_key_a_entry)
+}
+
+fn keyboard_popup_ensure_cursor_on_enabled_key_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    keyboard_popup_ensure_cursor_on_enabled_key(c, this);
+    Ok(Out::VOID)
+}
+
+pub fn keyboard_popup_is_key_enabled_a(c: &mut Cpu) {
+    adapt(c, keyboard_popup_is_key_enabled_a_entry)
+}
+
+fn keyboard_popup_is_key_enabled_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let key = a.d(1);
+    let out = a.d(2);
+    Ok(Out::raw(keyboard_popup_is_key_enabled(c, this, key, out)))
+}
+
+pub fn keyboard_popup_append_quick_message_a(c: &mut Cpu) {
+    adapt(c, keyboard_popup_append_quick_message_a_entry)
+}
+
+fn keyboard_popup_append_quick_message_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let key = a.d(1);
+    keyboard_popup_append_quick_message(c, this, key)?;
+    Ok(Out::VOID)
+}
+
+pub fn keyboard_popup_ctor_2_a(c: &mut Cpu) {
+    adapt(c, keyboard_popup_ctor_2_a_entry)
+}
+
+fn keyboard_popup_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(keyboard_popup_ctor_2(c, this)?))
+}
 
 pub fn keyboard_popup_transition_out_a(c: &mut Cpu) {
     c.g[V0][0] = keyboard_popup_transition_out();
     abi::ret(c);
 }
 
-value_adapter!(
-    keyboard_popup_get_text_length_a,
-    keyboard_popup_get_text_length,
-    this = 0
-);
-pure_unit_adapter!(
-    keyboard_popup_set_key_4b_enabled_a,
-    keyboard_popup_set_key_4b_enabled,
-    this = 0,
-    flag = 1
-);
-pure_unit_adapter!(
-    keyboard_popup_set_key_1c_enabled_a,
-    keyboard_popup_set_key_1c_enabled,
-    this = 0,
-    flag = 1
-);
-pure_unit_adapter!(
-    keyboard_popup_set_key_45_enabled_a,
-    keyboard_popup_set_key_45_enabled,
-    this = 0,
-    flag = 1
-);
-pure_unit_adapter!(
-    keyboard_popup_set_key_4f_enabled_a,
-    keyboard_popup_set_key_4f_enabled,
-    this = 0,
-    flag = 1
-);
-pure_unit_adapter!(
-    keyboard_popup_set_key_29_enabled_a,
-    keyboard_popup_set_key_29_enabled,
-    this = 0,
-    flag = 1
-);
-pure_unit_adapter!(
-    keyboard_popup_set_key_42_enabled_a,
-    keyboard_popup_set_key_42_enabled,
-    this = 0,
-    flag = 1
-);
+pub fn keyboard_popup_get_text_length_a(c: &mut Cpu) {
+    adapt(c, keyboard_popup_get_text_length_a_entry)
+}
+
+fn keyboard_popup_get_text_length_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(keyboard_popup_get_text_length(c, this)?))
+}
+
+pub fn keyboard_popup_set_key_4b_enabled_a(c: &mut Cpu) {
+    adapt(c, keyboard_popup_set_key_4b_enabled_a_entry)
+}
+
+fn keyboard_popup_set_key_4b_enabled_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flag = a.d(1);
+    keyboard_popup_set_key_4b_enabled(c, this, flag);
+    Ok(Out::VOID)
+}
+
+pub fn keyboard_popup_set_key_1c_enabled_a(c: &mut Cpu) {
+    adapt(c, keyboard_popup_set_key_1c_enabled_a_entry)
+}
+
+fn keyboard_popup_set_key_1c_enabled_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flag = a.d(1);
+    keyboard_popup_set_key_1c_enabled(c, this, flag);
+    Ok(Out::VOID)
+}
+
+pub fn keyboard_popup_set_key_45_enabled_a(c: &mut Cpu) {
+    adapt(c, keyboard_popup_set_key_45_enabled_a_entry)
+}
+
+fn keyboard_popup_set_key_45_enabled_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flag = a.d(1);
+    keyboard_popup_set_key_45_enabled(c, this, flag);
+    Ok(Out::VOID)
+}
+
+pub fn keyboard_popup_set_key_4f_enabled_a(c: &mut Cpu) {
+    adapt(c, keyboard_popup_set_key_4f_enabled_a_entry)
+}
+
+fn keyboard_popup_set_key_4f_enabled_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flag = a.d(1);
+    keyboard_popup_set_key_4f_enabled(c, this, flag);
+    Ok(Out::VOID)
+}
+
+pub fn keyboard_popup_set_key_29_enabled_a(c: &mut Cpu) {
+    adapt(c, keyboard_popup_set_key_29_enabled_a_entry)
+}
+
+fn keyboard_popup_set_key_29_enabled_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flag = a.d(1);
+    keyboard_popup_set_key_29_enabled(c, this, flag);
+    Ok(Out::VOID)
+}
+
+pub fn keyboard_popup_set_key_42_enabled_a(c: &mut Cpu) {
+    adapt(c, keyboard_popup_set_key_42_enabled_a_entry)
+}
+
+fn keyboard_popup_set_key_42_enabled_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flag = a.d(1);
+    keyboard_popup_set_key_42_enabled(c, this, flag);
+    Ok(Out::VOID)
+}
 
 /// The replacements of this unit (the measuring is the owned `Font_MeasureText` core; the only
 /// buffers lent to a callee are typed-filled: the cursor position record behind the cursor

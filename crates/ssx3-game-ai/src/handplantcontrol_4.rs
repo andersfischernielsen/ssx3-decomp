@@ -816,12 +816,13 @@ fn a_rider_ground_state_compute_carve_accel(c: &mut Cpu) {
 }
 
 fn a_rider_ground_state_probe_ground(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(hit) = rider_ground_state_probe_ground(c, arg(c, 0), arg(c, 1), arg(c, 2)) {
-        set_ret(c, hit as u32);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_rider_ground_state_probe_ground)
+}
+
+fn e_rider_ground_state_probe_ground(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        rider_ground_state_probe_ground(c, a.w(0), a.w(1), a.w(2))? as u32,
+    ))
 }
 
 /// The replacements of this unit: (address, adapter, name).

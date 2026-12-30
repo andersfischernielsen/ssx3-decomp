@@ -19,7 +19,6 @@
 //! constructor's callee-saved float constants (`f20`..`f23`), stale argument lanes for callees
 //! that ignore them, and FPU leftovers. Kernel services: none.
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -739,95 +738,165 @@ pub fn avalanche_menu_ctor(c: &mut Cpu, this: u64) -> R<u64> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_shadow_menu_on_activate(c: &mut Cpu) {
+    adapt(c, e_shadow_menu_on_activate)
 }
 
-macro_rules! activate_adapters {
-    ($(($adapter:ident, $native:ident)),* $(,)?) => {
-        $(
-            fn $adapter(c: &mut Cpu) {
-                let ra = c.g[RA][0];
-                let r = $native(c, arg64(c, 0), arg64(c, 1));
-                done_u64(c, ra, r);
-            }
-        )*
-    };
+fn e_shadow_menu_on_activate(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(shadow_menu_on_activate(c, a.d(0), a.d(1))?))
 }
 
-macro_rules! deactivate_adapters {
-    ($(($adapter:ident, $native:ident)),* $(,)?) => {
-        $(
-            fn $adapter(c: &mut Cpu) {
-                let ra = c.g[RA][0];
-                let r = $native(c, arg64(c, 0));
-                done_u64(c, ra, r);
-            }
-        )*
-    };
+fn a_snow_surface_menu_on_activate(c: &mut Cpu) {
+    adapt(c, e_snow_surface_menu_on_activate)
 }
 
-activate_adapters!(
-    (a_shadow_menu_on_activate, shadow_menu_on_activate),
-    (
-        a_snow_surface_menu_on_activate,
-        snow_surface_menu_on_activate
-    ),
-    (a_board_trail_menu_on_activate, board_trail_menu_on_activate),
-    (a_flags_menu_on_activate, flags_menu_on_activate),
-    (
-        a_power_up_fx_toggles_menu_on_activate,
-        power_up_fx_toggles_menu_on_activate
-    ),
-    (
-        a_snowfall_toggles_menu_on_activate,
-        snowfall_toggles_menu_on_activate
-    ),
-    (
-        a_camera_splash_menu_on_activate,
-        camera_splash_menu_on_activate
-    ),
-    (a_tube_menu_on_activate, tube_menu_on_activate),
-    (a_path_arrow_menu_on_activate, path_arrow_menu_on_activate),
-);
+fn e_snow_surface_menu_on_activate(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(snow_surface_menu_on_activate(c, a.d(0), a.d(1))?))
+}
 
-deactivate_adapters!(
-    (
-        a_screen_tint_menu_on_deactivate,
-        screen_tint_menu_on_deactivate
-    ),
-    (a_shadow_menu_on_deactivate, shadow_menu_on_deactivate),
-    (
-        a_snow_surface_menu_on_deactivate,
-        snow_surface_menu_on_deactivate
-    ),
-    (
-        a_board_trail_menu_on_deactivate,
-        board_trail_menu_on_deactivate
-    ),
-    (a_flags_menu_on_deactivate, flags_menu_on_deactivate),
-    (
-        a_power_up_fx_toggles_menu_on_deactivate,
-        power_up_fx_toggles_menu_on_deactivate
-    ),
-    (
-        a_snowfall_toggles_menu_on_deactivate,
-        snowfall_toggles_menu_on_deactivate
-    ),
-    (
-        a_camera_splash_menu_on_deactivate,
-        camera_splash_menu_on_deactivate
-    ),
-    (a_tube_menu_on_deactivate, tube_menu_on_deactivate),
-    (
-        a_path_arrow_menu_on_deactivate,
-        path_arrow_menu_on_deactivate
-    ),
-);
+fn a_board_trail_menu_on_activate(c: &mut Cpu) {
+    adapt(c, e_board_trail_menu_on_activate)
+}
+
+fn e_board_trail_menu_on_activate(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(board_trail_menu_on_activate(c, a.d(0), a.d(1))?))
+}
+
+fn a_flags_menu_on_activate(c: &mut Cpu) {
+    adapt(c, e_flags_menu_on_activate)
+}
+
+fn e_flags_menu_on_activate(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(flags_menu_on_activate(c, a.d(0), a.d(1))?))
+}
+
+fn a_power_up_fx_toggles_menu_on_activate(c: &mut Cpu) {
+    adapt(c, e_power_up_fx_toggles_menu_on_activate)
+}
+
+fn e_power_up_fx_toggles_menu_on_activate(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(power_up_fx_toggles_menu_on_activate(
+        c,
+        a.d(0),
+        a.d(1),
+    )?))
+}
+
+fn a_snowfall_toggles_menu_on_activate(c: &mut Cpu) {
+    adapt(c, e_snowfall_toggles_menu_on_activate)
+}
+
+fn e_snowfall_toggles_menu_on_activate(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(snowfall_toggles_menu_on_activate(
+        c,
+        a.d(0),
+        a.d(1),
+    )?))
+}
+
+fn a_camera_splash_menu_on_activate(c: &mut Cpu) {
+    adapt(c, e_camera_splash_menu_on_activate)
+}
+
+fn e_camera_splash_menu_on_activate(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(camera_splash_menu_on_activate(c, a.d(0), a.d(1))?))
+}
+
+fn a_tube_menu_on_activate(c: &mut Cpu) {
+    adapt(c, e_tube_menu_on_activate)
+}
+
+fn e_tube_menu_on_activate(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(tube_menu_on_activate(c, a.d(0), a.d(1))?))
+}
+
+fn a_path_arrow_menu_on_activate(c: &mut Cpu) {
+    adapt(c, e_path_arrow_menu_on_activate)
+}
+
+fn e_path_arrow_menu_on_activate(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(path_arrow_menu_on_activate(c, a.d(0), a.d(1))?))
+}
+
+fn a_screen_tint_menu_on_deactivate(c: &mut Cpu) {
+    adapt(c, e_screen_tint_menu_on_deactivate)
+}
+
+fn e_screen_tint_menu_on_deactivate(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(screen_tint_menu_on_deactivate(c, a.d(0))?))
+}
+
+fn a_shadow_menu_on_deactivate(c: &mut Cpu) {
+    adapt(c, e_shadow_menu_on_deactivate)
+}
+
+fn e_shadow_menu_on_deactivate(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(shadow_menu_on_deactivate(c, a.d(0))?))
+}
+
+fn a_snow_surface_menu_on_deactivate(c: &mut Cpu) {
+    adapt(c, e_snow_surface_menu_on_deactivate)
+}
+
+fn e_snow_surface_menu_on_deactivate(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(snow_surface_menu_on_deactivate(c, a.d(0))?))
+}
+
+fn a_board_trail_menu_on_deactivate(c: &mut Cpu) {
+    adapt(c, e_board_trail_menu_on_deactivate)
+}
+
+fn e_board_trail_menu_on_deactivate(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(board_trail_menu_on_deactivate(c, a.d(0))?))
+}
+
+fn a_flags_menu_on_deactivate(c: &mut Cpu) {
+    adapt(c, e_flags_menu_on_deactivate)
+}
+
+fn e_flags_menu_on_deactivate(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(flags_menu_on_deactivate(c, a.d(0))?))
+}
+
+fn a_power_up_fx_toggles_menu_on_deactivate(c: &mut Cpu) {
+    adapt(c, e_power_up_fx_toggles_menu_on_deactivate)
+}
+
+fn e_power_up_fx_toggles_menu_on_deactivate(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(power_up_fx_toggles_menu_on_deactivate(c, a.d(0))?))
+}
+
+fn a_snowfall_toggles_menu_on_deactivate(c: &mut Cpu) {
+    adapt(c, e_snowfall_toggles_menu_on_deactivate)
+}
+
+fn e_snowfall_toggles_menu_on_deactivate(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(snowfall_toggles_menu_on_deactivate(c, a.d(0))?))
+}
+
+fn a_camera_splash_menu_on_deactivate(c: &mut Cpu) {
+    adapt(c, e_camera_splash_menu_on_deactivate)
+}
+
+fn e_camera_splash_menu_on_deactivate(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(camera_splash_menu_on_deactivate(c, a.d(0))?))
+}
+
+fn a_tube_menu_on_deactivate(c: &mut Cpu) {
+    adapt(c, e_tube_menu_on_deactivate)
+}
+
+fn e_tube_menu_on_deactivate(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(tube_menu_on_deactivate(c, a.d(0))?))
+}
+
+fn a_path_arrow_menu_on_deactivate(c: &mut Cpu) {
+    adapt(c, e_path_arrow_menu_on_deactivate)
+}
+
+fn e_path_arrow_menu_on_deactivate(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(path_arrow_menu_on_deactivate(c, a.d(0))?))
+}
 
 fn a_visual_effects_menus_global_ctors(c: &mut Cpu) {
     adapt(c, e_visual_effects_menus_global_ctors)

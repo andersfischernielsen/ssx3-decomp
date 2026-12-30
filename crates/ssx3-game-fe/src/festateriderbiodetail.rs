@@ -10,7 +10,7 @@ use ssx3_ee_rt::cpu::reg::A0;
 use ssx3_ee_rt::cpu::reg::{RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 const STATE_VTABLE: u32 = 0x08;
 const STATE_KIND: u32 = 0x0c;
@@ -100,19 +100,6 @@ fn string_bytes(c: &mut Cpu, mut address: u32) -> Vec<u8> {
     }
 }
 
-macro_rules! state_adapter {
-    ($adapter:ident, $body:ident) => {
-        fn $adapter(c: &mut Cpu) {
-            let this = abi::arg64(c, 0);
-            let ra = c.g[RA][0];
-            if $body(c, this).is_ok() {
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
 pub fn fill_bio_info(c: &mut Cpu, this: u64) -> Flow {
     let hash = gcall_wide(c, STR_HASH, &[BIO_OBJECT_NAME as u64])?;
     let screen = c.lw(field(this, BIO_SCREEN));
@@ -131,7 +118,15 @@ pub fn fill_bio_info(c: &mut Cpu, this: u64) -> Flow {
     Ok(())
 }
 
-state_adapter!(fill_bio_info_a, fill_bio_info);
+fn fill_bio_info_a(c: &mut Cpu) {
+    adapt(c, fill_bio_info_a_entry)
+}
+
+fn fill_bio_info_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    fill_bio_info(c, this)?;
+    Ok(Out::VOID)
+}
 
 pub fn on_widget_action(c: &mut Cpu, this: u64, widget: u64, message: u64) -> Flow {
     if widget == 0 {
@@ -227,7 +222,15 @@ pub fn init(c: &mut Cpu, this: u64) -> Flow {
     Ok(())
 }
 
-state_adapter!(init_a, init);
+fn init_a(c: &mut Cpu) {
+    adapt(c, init_a_entry)
+}
+
+fn init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    init(c, this)?;
+    Ok(Out::VOID)
+}
 
 pub fn show_page(c: &mut Cpu, this: u64) -> Flow {
     let page = c.lw(field(this, BIO_PAGE));
@@ -258,7 +261,15 @@ pub fn show_page(c: &mut Cpu, this: u64) -> Flow {
     Ok(())
 }
 
-state_adapter!(show_page_a, show_page);
+fn show_page_a(c: &mut Cpu) {
+    adapt(c, show_page_a_entry)
+}
+
+fn show_page_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    show_page(c, this)?;
+    Ok(Out::VOID)
+}
 
 pub fn show_rider_image(c: &mut Cpu, this: u64) -> Flow {
     let names = std::array::from_fn::<_, 10, _>(|i| c.lw(PICTURE_NAMES + 4 * i as u32) as u32);
@@ -281,7 +292,15 @@ pub fn show_rider_image(c: &mut Cpu, this: u64) -> Flow {
     Ok(())
 }
 
-state_adapter!(show_rider_image_a, show_rider_image);
+fn show_rider_image_a(c: &mut Cpu) {
+    adapt(c, show_rider_image_a_entry)
+}
+
+fn show_rider_image_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    show_rider_image(c, this)?;
+    Ok(Out::VOID)
+}
 
 // Only rider ids 0..10 have table rows. The old out-of-range access escaped its
 // stack snapshot into unrelated locals/spills; there is no biography row to preserve.
@@ -329,21 +348,45 @@ pub fn fill_dna(c: &mut Cpu, this: u64) -> Flow {
     fill_rows(c, this, &names, b"DNA", FILL_DNA)
 }
 
-state_adapter!(fill_dna_a, fill_dna);
+fn fill_dna_a(c: &mut Cpu) {
+    adapt(c, fill_dna_a_entry)
+}
+
+fn fill_dna_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    fill_dna(c, this)?;
+    Ok(Out::VOID)
+}
 
 pub fn fill_faves(c: &mut Cpu, this: u64) -> Flow {
     let names = snapshot_names::<12>(c, FAVES_NAMES);
     fill_rows(c, this, &names, b"FAVES", FILL_FAVES)
 }
 
-state_adapter!(fill_faves_a, fill_faves);
+fn fill_faves_a(c: &mut Cpu) {
+    adapt(c, fill_faves_a_entry)
+}
+
+fn fill_faves_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    fill_faves(c, this)?;
+    Ok(Out::VOID)
+}
 
 pub fn fill_qna(c: &mut Cpu, this: u64) -> Flow {
     let names = snapshot_names::<4>(c, QNA_NAMES);
     fill_rows(c, this, &names, b"QNA", FILL_QNA)
 }
 
-state_adapter!(fill_qna_a, fill_qna);
+fn fill_qna_a(c: &mut Cpu) {
+    adapt(c, fill_qna_a_entry)
+}
+
+fn fill_qna_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    fill_qna(c, this)?;
+    Ok(Out::VOID)
+}
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (FILL_BIO, fill_bio_info_a, "cFEStateRiderBio_fillBioInfo"),

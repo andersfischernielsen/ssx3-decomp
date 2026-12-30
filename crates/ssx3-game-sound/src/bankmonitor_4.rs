@@ -22,7 +22,7 @@
 //! lent path and ninth argument) and stale argument registers for callees that ignore them. Kernel
 //! services: none.
 
-use crate::abi::{arg, arg64, mult, ret, set_ret};
+use crate::abi::{mult, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
@@ -31,6 +31,8 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+#[cfg(test)]
+use ssx3_game_base::abi::arg;
 use ssx3_game_base::audio::{BANK_MONITOR, MUSIC_SYS, read_audio_base};
 use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::pathfinder::{
@@ -951,12 +953,11 @@ fn e_path_update_tick20(c: &mut Cpu, _: &Args) -> Done {
 }
 
 fn a_speech_instance_play_event(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(v) = speech_instance_play_event(c, arg64(c, 0), arg(c, 1)) {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_speech_instance_play_event)
+}
+
+fn e_speech_instance_play_event(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(speech_instance_play_event(c, a.d(0), a.w(1))?))
 }
 
 fn a_path_set_track_control_value(c: &mut Cpu) {

@@ -23,7 +23,7 @@
 //! the quad-tree helpers' temporary registers), and stale argument lanes for callees that ignore
 //! them. Kernel services: none.
 
-use crate::abi::{ret, set_ret};
+use crate::abi::set_ret;
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{RA, V0};
@@ -967,60 +967,382 @@ fn e_world_painter_query_global_ctors(c: &mut Cpu, _: &Args) -> Done {
     Ok(Out::VOID)
 }
 
-macro_rules! zero_leaf_adapters {
-    ($($adapter:ident $typed:ident;)*) => {
-        $(
-            fn $adapter(c: &mut Cpu) {
-                set_ret(c, $typed());
-                ret(c);
-            }
-        )*
-    };
+fn a_t_wpigd_base_get_music_trigger08_002bc500(c: &mut Cpu) {
+    adapt(c, e_t_wpigd_base_get_music_trigger08_002bc500)
 }
 
-zero_leaf_adapters! {
-    a_t_wpigd_base_get_music_trigger08_002bc500 t_wpigd_base_get_music_trigger08_002bc500;
-    a_t_wpigd_base_get_music_trigger10_002bc508 t_wpigd_base_get_music_trigger10_002bc508;
-    a_t_wpigd_base_get_mix08_002bc510 t_wpigd_base_get_mix08_002bc510;
-    a_t_wpigd_base_get_ambience08_002bc518 t_wpigd_base_get_ambience08_002bc518;
-    a_t_wpigd_base_get_speech08_002bc520 t_wpigd_base_get_speech08_002bc520;
-    a_t_wpigd_base_get_camera08_002bc528 t_wpigd_base_get_camera08_002bc528;
-    a_t_wpigd_base_get_fog08_002bc530 t_wpigd_base_get_fog08_002bc530;
-    a_t_wpigd_base_get_fog10_002bc538 t_wpigd_base_get_fog10_002bc538;
-    a_t_wpigd_base_get_fog18_002bc540 t_wpigd_base_get_fog18_002bc540;
-    a_t_wpigd_base_get_fog20_002bc548 t_wpigd_base_get_fog20_002bc548;
-    a_t_wpigd_base_get_fog28_002bc550 t_wpigd_base_get_fog28_002bc550;
-    a_t_wpigd_base_get_fog30_002bc558 t_wpigd_base_get_fog30_002bc558;
-    a_t_wpigd_base_get_light_glow08_002bc560 t_wpigd_base_get_light_glow08_002bc560;
-    a_t_wpigd_base_get_light_glow10_002bc568 t_wpigd_base_get_light_glow10_002bc568;
-    a_t_wpigd_base_get_light_glow18_002bc570 t_wpigd_base_get_light_glow18_002bc570;
-    a_t_wpigd_base_get_light_glow20_002bc578 t_wpigd_base_get_light_glow20_002bc578;
-    a_t_wpigd_base_get_light_glow28_002bc580 t_wpigd_base_get_light_glow28_002bc580;
-    a_t_wpigd_base_get_light_glow30_002bc588 t_wpigd_base_get_light_glow30_002bc588;
-    a_t_wpigd_base_get_light_glow38_002bc590 t_wpigd_base_get_light_glow38_002bc590;
-    a_t_wpigd_base_get_screen_tint_red_002bc598 t_wpigd_base_get_screen_tint_red_002bc598;
-    a_t_wpigd_base_get_screen_tint_green_002bc5a0 t_wpigd_base_get_screen_tint_green_002bc5a0;
-    a_t_wpigd_base_get_screen_tint_blue_002bc5a8 t_wpigd_base_get_screen_tint_blue_002bc5a8;
-    a_t_wpigd_base_get_screen_fill_red_002bc5b0 t_wpigd_base_get_screen_fill_red_002bc5b0;
-    a_t_wpigd_base_get_screen_fill_green_002bc5b8 t_wpigd_base_get_screen_fill_green_002bc5b8;
-    a_t_wpigd_base_get_screen_fill_blue_002bc5c0 t_wpigd_base_get_screen_fill_blue_002bc5c0;
-    a_t_wpigd_base_get_sky_box08_002bc5c8 t_wpigd_base_get_sky_box08_002bc5c8;
-    a_t_wpigd_base_get_sun_elevation_002bc5d0 t_wpigd_base_get_sun_elevation_002bc5d0;
-    a_t_wpigd_base_get_sun_azimuth_002bc5d8 t_wpigd_base_get_sun_azimuth_002bc5d8;
-    a_t_wpigd_base_get_sun_red_002bc5e0 t_wpigd_base_get_sun_red_002bc5e0;
-    a_t_wpigd_base_get_sun_green_002bc5e8 t_wpigd_base_get_sun_green_002bc5e8;
-    a_t_wpigd_base_get_sun_blue_002bc5f0 t_wpigd_base_get_sun_blue_002bc5f0;
-    a_t_wpigd_base_get_sun_intensity_002bc5f8 t_wpigd_base_get_sun_intensity_002bc5f8;
-    a_t_wpigd_base_get_sun_texture_002bc600 t_wpigd_base_get_sun_texture_002bc600;
-    a_t_wpigd_base_get_sun_flare_intensity_002bc608 t_wpigd_base_get_sun_flare_intensity_002bc608;
-    a_t_wpigd_base_get_sun_size_002bc610 t_wpigd_base_get_sun_size_002bc610;
-    a_t_wpigd_base_get_surface08_002bc618 t_wpigd_base_get_surface08_002bc618;
-    a_t_wpigd_base_get_irradiance_name0_002bc620 t_wpigd_base_get_irradiance_name0_002bc620;
-    a_t_wpigd_base_get_irradiance_name1_002bc628 t_wpigd_base_get_irradiance_name1_002bc628;
-    a_t_wpigd_base_get_irradiance_name2_002bc630 t_wpigd_base_get_irradiance_name2_002bc630;
-    a_t_wpigd_base_get_irradiance_name3_002bc638 t_wpigd_base_get_irradiance_name3_002bc638;
-    a_t_wpigd_base_get_lighting48_002bc640 t_wpigd_base_get_lighting48_002bc640;
-    a_t_wpigd_base_get_lighting50_002bc648 t_wpigd_base_get_lighting50_002bc648;
+fn e_t_wpigd_base_get_music_trigger08_002bc500(c: &mut Cpu, _: &Args) -> Done {
+    set_ret(c, t_wpigd_base_get_music_trigger08_002bc500());
+    Ok(Out::VOID)
+}
+
+fn a_t_wpigd_base_get_music_trigger10_002bc508(c: &mut Cpu) {
+    adapt(c, e_t_wpigd_base_get_music_trigger10_002bc508)
+}
+
+fn e_t_wpigd_base_get_music_trigger10_002bc508(c: &mut Cpu, _: &Args) -> Done {
+    set_ret(c, t_wpigd_base_get_music_trigger10_002bc508());
+    Ok(Out::VOID)
+}
+
+fn a_t_wpigd_base_get_mix08_002bc510(c: &mut Cpu) {
+    adapt(c, e_t_wpigd_base_get_mix08_002bc510)
+}
+
+fn e_t_wpigd_base_get_mix08_002bc510(c: &mut Cpu, _: &Args) -> Done {
+    set_ret(c, t_wpigd_base_get_mix08_002bc510());
+    Ok(Out::VOID)
+}
+
+fn a_t_wpigd_base_get_ambience08_002bc518(c: &mut Cpu) {
+    adapt(c, e_t_wpigd_base_get_ambience08_002bc518)
+}
+
+fn e_t_wpigd_base_get_ambience08_002bc518(c: &mut Cpu, _: &Args) -> Done {
+    set_ret(c, t_wpigd_base_get_ambience08_002bc518());
+    Ok(Out::VOID)
+}
+
+fn a_t_wpigd_base_get_speech08_002bc520(c: &mut Cpu) {
+    adapt(c, e_t_wpigd_base_get_speech08_002bc520)
+}
+
+fn e_t_wpigd_base_get_speech08_002bc520(c: &mut Cpu, _: &Args) -> Done {
+    set_ret(c, t_wpigd_base_get_speech08_002bc520());
+    Ok(Out::VOID)
+}
+
+fn a_t_wpigd_base_get_camera08_002bc528(c: &mut Cpu) {
+    adapt(c, e_t_wpigd_base_get_camera08_002bc528)
+}
+
+fn e_t_wpigd_base_get_camera08_002bc528(c: &mut Cpu, _: &Args) -> Done {
+    set_ret(c, t_wpigd_base_get_camera08_002bc528());
+    Ok(Out::VOID)
+}
+
+fn a_t_wpigd_base_get_fog08_002bc530(c: &mut Cpu) {
+    adapt(c, e_t_wpigd_base_get_fog08_002bc530)
+}
+
+fn e_t_wpigd_base_get_fog08_002bc530(c: &mut Cpu, _: &Args) -> Done {
+    set_ret(c, t_wpigd_base_get_fog08_002bc530());
+    Ok(Out::VOID)
+}
+
+fn a_t_wpigd_base_get_fog10_002bc538(c: &mut Cpu) {
+    adapt(c, e_t_wpigd_base_get_fog10_002bc538)
+}
+
+fn e_t_wpigd_base_get_fog10_002bc538(c: &mut Cpu, _: &Args) -> Done {
+    set_ret(c, t_wpigd_base_get_fog10_002bc538());
+    Ok(Out::VOID)
+}
+
+fn a_t_wpigd_base_get_fog18_002bc540(c: &mut Cpu) {
+    adapt(c, e_t_wpigd_base_get_fog18_002bc540)
+}
+
+fn e_t_wpigd_base_get_fog18_002bc540(c: &mut Cpu, _: &Args) -> Done {
+    set_ret(c, t_wpigd_base_get_fog18_002bc540());
+    Ok(Out::VOID)
+}
+
+fn a_t_wpigd_base_get_fog20_002bc548(c: &mut Cpu) {
+    adapt(c, e_t_wpigd_base_get_fog20_002bc548)
+}
+
+fn e_t_wpigd_base_get_fog20_002bc548(c: &mut Cpu, _: &Args) -> Done {
+    set_ret(c, t_wpigd_base_get_fog20_002bc548());
+    Ok(Out::VOID)
+}
+
+fn a_t_wpigd_base_get_fog28_002bc550(c: &mut Cpu) {
+    adapt(c, e_t_wpigd_base_get_fog28_002bc550)
+}
+
+fn e_t_wpigd_base_get_fog28_002bc550(c: &mut Cpu, _: &Args) -> Done {
+    set_ret(c, t_wpigd_base_get_fog28_002bc550());
+    Ok(Out::VOID)
+}
+
+fn a_t_wpigd_base_get_fog30_002bc558(c: &mut Cpu) {
+    adapt(c, e_t_wpigd_base_get_fog30_002bc558)
+}
+
+fn e_t_wpigd_base_get_fog30_002bc558(c: &mut Cpu, _: &Args) -> Done {
+    set_ret(c, t_wpigd_base_get_fog30_002bc558());
+    Ok(Out::VOID)
+}
+
+fn a_t_wpigd_base_get_light_glow08_002bc560(c: &mut Cpu) {
+    adapt(c, e_t_wpigd_base_get_light_glow08_002bc560)
+}
+
+fn e_t_wpigd_base_get_light_glow08_002bc560(c: &mut Cpu, _: &Args) -> Done {
+    set_ret(c, t_wpigd_base_get_light_glow08_002bc560());
+    Ok(Out::VOID)
+}
+
+fn a_t_wpigd_base_get_light_glow10_002bc568(c: &mut Cpu) {
+    adapt(c, e_t_wpigd_base_get_light_glow10_002bc568)
+}
+
+fn e_t_wpigd_base_get_light_glow10_002bc568(c: &mut Cpu, _: &Args) -> Done {
+    set_ret(c, t_wpigd_base_get_light_glow10_002bc568());
+    Ok(Out::VOID)
+}
+
+fn a_t_wpigd_base_get_light_glow18_002bc570(c: &mut Cpu) {
+    adapt(c, e_t_wpigd_base_get_light_glow18_002bc570)
+}
+
+fn e_t_wpigd_base_get_light_glow18_002bc570(c: &mut Cpu, _: &Args) -> Done {
+    set_ret(c, t_wpigd_base_get_light_glow18_002bc570());
+    Ok(Out::VOID)
+}
+
+fn a_t_wpigd_base_get_light_glow20_002bc578(c: &mut Cpu) {
+    adapt(c, e_t_wpigd_base_get_light_glow20_002bc578)
+}
+
+fn e_t_wpigd_base_get_light_glow20_002bc578(c: &mut Cpu, _: &Args) -> Done {
+    set_ret(c, t_wpigd_base_get_light_glow20_002bc578());
+    Ok(Out::VOID)
+}
+
+fn a_t_wpigd_base_get_light_glow28_002bc580(c: &mut Cpu) {
+    adapt(c, e_t_wpigd_base_get_light_glow28_002bc580)
+}
+
+fn e_t_wpigd_base_get_light_glow28_002bc580(c: &mut Cpu, _: &Args) -> Done {
+    set_ret(c, t_wpigd_base_get_light_glow28_002bc580());
+    Ok(Out::VOID)
+}
+
+fn a_t_wpigd_base_get_light_glow30_002bc588(c: &mut Cpu) {
+    adapt(c, e_t_wpigd_base_get_light_glow30_002bc588)
+}
+
+fn e_t_wpigd_base_get_light_glow30_002bc588(c: &mut Cpu, _: &Args) -> Done {
+    set_ret(c, t_wpigd_base_get_light_glow30_002bc588());
+    Ok(Out::VOID)
+}
+
+fn a_t_wpigd_base_get_light_glow38_002bc590(c: &mut Cpu) {
+    adapt(c, e_t_wpigd_base_get_light_glow38_002bc590)
+}
+
+fn e_t_wpigd_base_get_light_glow38_002bc590(c: &mut Cpu, _: &Args) -> Done {
+    set_ret(c, t_wpigd_base_get_light_glow38_002bc590());
+    Ok(Out::VOID)
+}
+
+fn a_t_wpigd_base_get_screen_tint_red_002bc598(c: &mut Cpu) {
+    adapt(c, e_t_wpigd_base_get_screen_tint_red_002bc598)
+}
+
+fn e_t_wpigd_base_get_screen_tint_red_002bc598(c: &mut Cpu, _: &Args) -> Done {
+    set_ret(c, t_wpigd_base_get_screen_tint_red_002bc598());
+    Ok(Out::VOID)
+}
+
+fn a_t_wpigd_base_get_screen_tint_green_002bc5a0(c: &mut Cpu) {
+    adapt(c, e_t_wpigd_base_get_screen_tint_green_002bc5a0)
+}
+
+fn e_t_wpigd_base_get_screen_tint_green_002bc5a0(c: &mut Cpu, _: &Args) -> Done {
+    set_ret(c, t_wpigd_base_get_screen_tint_green_002bc5a0());
+    Ok(Out::VOID)
+}
+
+fn a_t_wpigd_base_get_screen_tint_blue_002bc5a8(c: &mut Cpu) {
+    adapt(c, e_t_wpigd_base_get_screen_tint_blue_002bc5a8)
+}
+
+fn e_t_wpigd_base_get_screen_tint_blue_002bc5a8(c: &mut Cpu, _: &Args) -> Done {
+    set_ret(c, t_wpigd_base_get_screen_tint_blue_002bc5a8());
+    Ok(Out::VOID)
+}
+
+fn a_t_wpigd_base_get_screen_fill_red_002bc5b0(c: &mut Cpu) {
+    adapt(c, e_t_wpigd_base_get_screen_fill_red_002bc5b0)
+}
+
+fn e_t_wpigd_base_get_screen_fill_red_002bc5b0(c: &mut Cpu, _: &Args) -> Done {
+    set_ret(c, t_wpigd_base_get_screen_fill_red_002bc5b0());
+    Ok(Out::VOID)
+}
+
+fn a_t_wpigd_base_get_screen_fill_green_002bc5b8(c: &mut Cpu) {
+    adapt(c, e_t_wpigd_base_get_screen_fill_green_002bc5b8)
+}
+
+fn e_t_wpigd_base_get_screen_fill_green_002bc5b8(c: &mut Cpu, _: &Args) -> Done {
+    set_ret(c, t_wpigd_base_get_screen_fill_green_002bc5b8());
+    Ok(Out::VOID)
+}
+
+fn a_t_wpigd_base_get_screen_fill_blue_002bc5c0(c: &mut Cpu) {
+    adapt(c, e_t_wpigd_base_get_screen_fill_blue_002bc5c0)
+}
+
+fn e_t_wpigd_base_get_screen_fill_blue_002bc5c0(c: &mut Cpu, _: &Args) -> Done {
+    set_ret(c, t_wpigd_base_get_screen_fill_blue_002bc5c0());
+    Ok(Out::VOID)
+}
+
+fn a_t_wpigd_base_get_sky_box08_002bc5c8(c: &mut Cpu) {
+    adapt(c, e_t_wpigd_base_get_sky_box08_002bc5c8)
+}
+
+fn e_t_wpigd_base_get_sky_box08_002bc5c8(c: &mut Cpu, _: &Args) -> Done {
+    set_ret(c, t_wpigd_base_get_sky_box08_002bc5c8());
+    Ok(Out::VOID)
+}
+
+fn a_t_wpigd_base_get_sun_elevation_002bc5d0(c: &mut Cpu) {
+    adapt(c, e_t_wpigd_base_get_sun_elevation_002bc5d0)
+}
+
+fn e_t_wpigd_base_get_sun_elevation_002bc5d0(c: &mut Cpu, _: &Args) -> Done {
+    set_ret(c, t_wpigd_base_get_sun_elevation_002bc5d0());
+    Ok(Out::VOID)
+}
+
+fn a_t_wpigd_base_get_sun_azimuth_002bc5d8(c: &mut Cpu) {
+    adapt(c, e_t_wpigd_base_get_sun_azimuth_002bc5d8)
+}
+
+fn e_t_wpigd_base_get_sun_azimuth_002bc5d8(c: &mut Cpu, _: &Args) -> Done {
+    set_ret(c, t_wpigd_base_get_sun_azimuth_002bc5d8());
+    Ok(Out::VOID)
+}
+
+fn a_t_wpigd_base_get_sun_red_002bc5e0(c: &mut Cpu) {
+    adapt(c, e_t_wpigd_base_get_sun_red_002bc5e0)
+}
+
+fn e_t_wpigd_base_get_sun_red_002bc5e0(c: &mut Cpu, _: &Args) -> Done {
+    set_ret(c, t_wpigd_base_get_sun_red_002bc5e0());
+    Ok(Out::VOID)
+}
+
+fn a_t_wpigd_base_get_sun_green_002bc5e8(c: &mut Cpu) {
+    adapt(c, e_t_wpigd_base_get_sun_green_002bc5e8)
+}
+
+fn e_t_wpigd_base_get_sun_green_002bc5e8(c: &mut Cpu, _: &Args) -> Done {
+    set_ret(c, t_wpigd_base_get_sun_green_002bc5e8());
+    Ok(Out::VOID)
+}
+
+fn a_t_wpigd_base_get_sun_blue_002bc5f0(c: &mut Cpu) {
+    adapt(c, e_t_wpigd_base_get_sun_blue_002bc5f0)
+}
+
+fn e_t_wpigd_base_get_sun_blue_002bc5f0(c: &mut Cpu, _: &Args) -> Done {
+    set_ret(c, t_wpigd_base_get_sun_blue_002bc5f0());
+    Ok(Out::VOID)
+}
+
+fn a_t_wpigd_base_get_sun_intensity_002bc5f8(c: &mut Cpu) {
+    adapt(c, e_t_wpigd_base_get_sun_intensity_002bc5f8)
+}
+
+fn e_t_wpigd_base_get_sun_intensity_002bc5f8(c: &mut Cpu, _: &Args) -> Done {
+    set_ret(c, t_wpigd_base_get_sun_intensity_002bc5f8());
+    Ok(Out::VOID)
+}
+
+fn a_t_wpigd_base_get_sun_texture_002bc600(c: &mut Cpu) {
+    adapt(c, e_t_wpigd_base_get_sun_texture_002bc600)
+}
+
+fn e_t_wpigd_base_get_sun_texture_002bc600(c: &mut Cpu, _: &Args) -> Done {
+    set_ret(c, t_wpigd_base_get_sun_texture_002bc600());
+    Ok(Out::VOID)
+}
+
+fn a_t_wpigd_base_get_sun_flare_intensity_002bc608(c: &mut Cpu) {
+    adapt(c, e_t_wpigd_base_get_sun_flare_intensity_002bc608)
+}
+
+fn e_t_wpigd_base_get_sun_flare_intensity_002bc608(c: &mut Cpu, _: &Args) -> Done {
+    set_ret(c, t_wpigd_base_get_sun_flare_intensity_002bc608());
+    Ok(Out::VOID)
+}
+
+fn a_t_wpigd_base_get_sun_size_002bc610(c: &mut Cpu) {
+    adapt(c, e_t_wpigd_base_get_sun_size_002bc610)
+}
+
+fn e_t_wpigd_base_get_sun_size_002bc610(c: &mut Cpu, _: &Args) -> Done {
+    set_ret(c, t_wpigd_base_get_sun_size_002bc610());
+    Ok(Out::VOID)
+}
+
+fn a_t_wpigd_base_get_surface08_002bc618(c: &mut Cpu) {
+    adapt(c, e_t_wpigd_base_get_surface08_002bc618)
+}
+
+fn e_t_wpigd_base_get_surface08_002bc618(c: &mut Cpu, _: &Args) -> Done {
+    set_ret(c, t_wpigd_base_get_surface08_002bc618());
+    Ok(Out::VOID)
+}
+
+fn a_t_wpigd_base_get_irradiance_name0_002bc620(c: &mut Cpu) {
+    adapt(c, e_t_wpigd_base_get_irradiance_name0_002bc620)
+}
+
+fn e_t_wpigd_base_get_irradiance_name0_002bc620(c: &mut Cpu, _: &Args) -> Done {
+    set_ret(c, t_wpigd_base_get_irradiance_name0_002bc620());
+    Ok(Out::VOID)
+}
+
+fn a_t_wpigd_base_get_irradiance_name1_002bc628(c: &mut Cpu) {
+    adapt(c, e_t_wpigd_base_get_irradiance_name1_002bc628)
+}
+
+fn e_t_wpigd_base_get_irradiance_name1_002bc628(c: &mut Cpu, _: &Args) -> Done {
+    set_ret(c, t_wpigd_base_get_irradiance_name1_002bc628());
+    Ok(Out::VOID)
+}
+
+fn a_t_wpigd_base_get_irradiance_name2_002bc630(c: &mut Cpu) {
+    adapt(c, e_t_wpigd_base_get_irradiance_name2_002bc630)
+}
+
+fn e_t_wpigd_base_get_irradiance_name2_002bc630(c: &mut Cpu, _: &Args) -> Done {
+    set_ret(c, t_wpigd_base_get_irradiance_name2_002bc630());
+    Ok(Out::VOID)
+}
+
+fn a_t_wpigd_base_get_irradiance_name3_002bc638(c: &mut Cpu) {
+    adapt(c, e_t_wpigd_base_get_irradiance_name3_002bc638)
+}
+
+fn e_t_wpigd_base_get_irradiance_name3_002bc638(c: &mut Cpu, _: &Args) -> Done {
+    set_ret(c, t_wpigd_base_get_irradiance_name3_002bc638());
+    Ok(Out::VOID)
+}
+
+fn a_t_wpigd_base_get_lighting48_002bc640(c: &mut Cpu) {
+    adapt(c, e_t_wpigd_base_get_lighting48_002bc640)
+}
+
+fn e_t_wpigd_base_get_lighting48_002bc640(c: &mut Cpu, _: &Args) -> Done {
+    set_ret(c, t_wpigd_base_get_lighting48_002bc640());
+    Ok(Out::VOID)
+}
+
+fn a_t_wpigd_base_get_lighting50_002bc648(c: &mut Cpu) {
+    adapt(c, e_t_wpigd_base_get_lighting50_002bc648)
+}
+
+fn e_t_wpigd_base_get_lighting50_002bc648(c: &mut Cpu, _: &Args) -> Done {
+    set_ret(c, t_wpigd_base_get_lighting50_002bc648());
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

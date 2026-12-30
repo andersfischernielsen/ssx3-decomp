@@ -16,10 +16,11 @@
 //! registers the callees do not read, leftover temporaries, event delivery inside the copy loops.
 //! Kernel services: none.
 
-use crate::abi::{arg, ret, set_ret};
+use crate::abi::ret;
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::*;
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::with_anim;
 use ssx3_game_base::icall::{Args, Done, Out, adapt};
@@ -178,34 +179,34 @@ pub fn rider_tuning_static_init_thunk(c: &mut Cpu) -> R<()> {
 
 // --- Register adapters. ------------------------------------------------------------------------
 
-/// Finish a function that made calls: put the result (if any) and the caller's return address
-/// back (nothing if a callee unwound).
-fn done(c: &mut Cpu, ra: u64, r: R<Option<u32>>) {
-    if let Ok(v) = r {
-        if let Some(v) = v {
-            set_ret(c, v);
-        }
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_reset(c: &mut Cpu) {
+    adapt(c, e_reset)
 }
 
-macro_rules! dtor_adapters {
-    ($($adapter:ident $typed:ident;)*) => {
-        $(
-            fn $adapter(c: &mut Cpu) {
-                let ra = c.g[RA][0];
-                let r = $typed(c, arg(c, 0), arg(c, 1));
-                done(c, ra, r.map(|_| None));
-            }
-        )*
-    };
+fn e_reset(c: &mut Cpu, a: &Args) -> Done {
+    Ok(rider_reset_sub_dtor(c, a.w(0), a.w(1))
+        .map(|_| None)?
+        .map_or(Out::VOID, Out::word))
 }
 
-dtor_adapters! {
-    a_reset rider_reset_sub_dtor;
-    a_derived rider_derived_dtor_458928;
-    a_handplant rider_handplant_sub_dtor;
+fn a_derived(c: &mut Cpu) {
+    adapt(c, e_derived)
+}
+
+fn e_derived(c: &mut Cpu, a: &Args) -> Done {
+    Ok(rider_derived_dtor_458928(c, a.w(0), a.w(1))
+        .map(|_| None)?
+        .map_or(Out::VOID, Out::word))
+}
+
+fn a_handplant(c: &mut Cpu) {
+    adapt(c, e_handplant)
+}
+
+fn e_handplant(c: &mut Cpu, a: &Args) -> Done {
+    Ok(rider_handplant_sub_dtor(c, a.w(0), a.w(1))
+        .map(|_| None)?
+        .map_or(Out::VOID, Out::word))
 }
 
 fn a_release_danger(c: &mut Cpu) {
@@ -218,15 +219,23 @@ fn e_release_danger(c: &mut Cpu, a: &Args) -> Done {
 }
 
 fn a_rider_anim_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_anim_ctor(c, arg(c, 0));
-    done(c, ra, r.map(Some));
+    adapt(c, e_rider_anim_ctor)
+}
+
+fn e_rider_anim_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(rider_anim_ctor(c, a.w(0))
+        .map(Some)?
+        .map_or(Out::VOID, Out::word))
 }
 
 fn a_static_init_thunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_tuning_static_init_thunk(c);
-    done(c, ra, r.map(|_| None));
+    adapt(c, e_static_init_thunk)
+}
+
+fn e_static_init_thunk(c: &mut Cpu, _: &Args) -> Done {
+    Ok(rider_tuning_static_init_thunk(c)
+        .map(|_| None)?
+        .map_or(Out::VOID, Out::word))
 }
 
 /// The replacements of this unit: (address, adapter, name).

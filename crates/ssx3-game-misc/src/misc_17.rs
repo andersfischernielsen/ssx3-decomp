@@ -30,7 +30,7 @@
 //! completion word in `scePadInit` (the old body busy-waits and re-sends forever). No function
 //! is held out of `TYPED`.
 
-use crate::abi::{arg, arg64, farg, ret, set_fret, set_ret};
+use crate::abi::{arg, farg, ret, set_fret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
@@ -1120,14 +1120,13 @@ fn e_matherr(c: &mut Cpu, a: &Args) -> Done {
 }
 
 fn a_scalbnf(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let x = farg(c, 0);
-    let n = arg64(c, 0);
-    if let Ok(v) = scalbnf(c, x, n) {
-        set_fret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_scalbnf)
+}
+
+fn e_scalbnf(c: &mut Cpu, a: &Args) -> Done {
+    let x = a.f(0);
+    let n = a.d(0);
+    Ok(Out::fpu(scalbnf(c, x, n)?))
 }
 
 fn a_add_fdes(c: &mut Cpu) {

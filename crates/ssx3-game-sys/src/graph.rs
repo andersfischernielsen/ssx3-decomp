@@ -954,10 +954,12 @@ fn sce_gs_reset_path_a_entry(c: &mut Cpu, _: &Args) -> Done {
     Ok(Out::VOID)
 }
 fn sce_gs_sync_path_a(c: &mut Cpu) {
-    let mode = arg(c, 0);
-    let ra = c.g[RA][0];
-    let r = sce_gs_sync_path(c, mode);
-    done(c, ra, r);
+    adapt(c, sce_gs_sync_path_a_entry)
+}
+
+fn sce_gs_sync_path_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let mode = a.w(0);
+    Ok(Out::word(sce_gs_sync_path(c, mode)?))
 }
 
 /// The replacements of this unit: (address, register adapter, name).

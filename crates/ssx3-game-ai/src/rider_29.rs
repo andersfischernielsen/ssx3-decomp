@@ -18,7 +18,7 @@
 //! (`sp+0x10..0x38`) no callee reads, VU0 register and accumulator leftovers, stale `a1..a3` for
 //! callees that read only `a0`. Kernel services: none.
 
-use crate::abi::{arg, set_fret};
+use crate::abi::set_fret;
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
@@ -244,12 +244,11 @@ pub fn rider_get_gate_charge_angle(c: &mut Cpu, r: u32) -> R<FpuF32> {
 }
 
 fn a_rider_get_gate_charge_angle(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(v) = rider_get_gate_charge_angle(c, arg(c, 0)) {
-        set_fret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_rider_get_gate_charge_angle)
+}
+
+fn e_rider_get_gate_charge_angle(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(rider_get_gate_charge_angle(c, a.w(0))?))
 }
 
 // --- Rumble. -----------------------------------------------------------------------------------

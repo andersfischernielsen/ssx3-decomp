@@ -20,7 +20,6 @@
 /// `Handle World_GetObjectScriptFunc(ScriptCache* cache, WorldObj* object, int class)`.
 #[cfg(test)]
 const GET_OBJECT_SCRIPT_FUNC: u32 = 0x003a_6b78;
-use crate::abi::arg;
 use crate::call::Unwound;
 use crate::object_script::run_obj_script;
 use ssx3_ee_rt::Cpu;
@@ -49,12 +48,13 @@ pub fn wscript_man_run_obj_script3(c: &mut Cpu, man: u32, object: u32) -> R<()> 
 }
 
 fn a_has_obj_script3(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(found) = wscript_man_has_obj_script3(c, arg(c, 0), arg(c, 1)) {
-        c.g[V0][0] = found as u64;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_has_obj_script3)
+}
+
+fn e_has_obj_script3(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(
+        wscript_man_has_obj_script3(c, a.w(0), a.w(1))? as u64
+    ))
 }
 
 fn a_run_obj_script3(c: &mut Cpu) {

@@ -32,7 +32,7 @@
 //! Uncertain: whether `Rider_AddBoost` reads its `a2`/`a3` (the old body leaves stale values
 //! there); the decompiler shows it taking the float, the rider and the constant 1.
 
-use crate::abi::{arg, farg, set_ret};
+use crate::abi::set_ret;
 use crate::ai::{RiderList, list_count, list_get};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
@@ -697,16 +697,17 @@ fn e_ai_update_race_time_limit(c: &mut Cpu, a: &Args) -> Done {
 }
 
 fn a_rider_spin_sub_update_trick(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg(c, 0);
-    let trick = arg(c, 1) as i32;
-    let held = ssx3_game_base::abi::arg64(c, 2) != 0;
-    let f12 = farg(c, 0);
-    if let Ok(v) = rider_spin_sub_update_trick(c, this, trick, held, f12) {
-        set_ret(c, v as u32);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_rider_spin_sub_update_trick)
+}
+
+fn e_rider_spin_sub_update_trick(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    let trick = a.w(1) as i32;
+    let held = a.d(2) != 0;
+    let f12 = a.f(0);
+    Ok(Out::word(
+        rider_spin_sub_update_trick(c, this, trick, held, f12)? as u32,
+    ))
 }
 
 /// The replacements of this unit: (address, adapter, name).

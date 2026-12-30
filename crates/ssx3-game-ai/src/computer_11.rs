@@ -31,7 +31,6 @@
 const ADD_BOOST: u32 = 0x0010_e098;
 /// `Rider_AwardBonusBoost(rider, int bonus)` (0x10e8b8).
 const AWARD_BONUS_BOOST: u32 = 0x0010_e8b8;
-use crate::abi::{arg, set_fret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, lanes};
 use ssx3_ee_rt::Cpu;
@@ -366,12 +365,15 @@ fn e_rider_dispatch_event_table(c: &mut Cpu, a: &Args) -> Done {
 }
 
 fn a_computer_actor_rider_score_path_branch(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(v) = computer_actor_rider_score_path_branch(c, arg(c, 0), arg(c, 1)) {
-        set_fret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_computer_actor_rider_score_path_branch)
+}
+
+fn e_computer_actor_rider_score_path_branch(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(computer_actor_rider_score_path_branch(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

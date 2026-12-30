@@ -453,12 +453,11 @@ pub fn rider_has_render_slot(c: &mut Cpu, this: u32) -> R<bool> {
 }
 
 fn a_rider_has_render_slot(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(v) = rider_has_render_slot(c, arg(c, 0)) {
-        set_ret(c, v as u32);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_rider_has_render_slot)
+}
+
+fn e_rider_has_render_slot(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_has_render_slot(c, a.w(0))? as u32))
 }
 
 // --- Rider_PlaceAtMarker. ----------------------------------------------------------------------

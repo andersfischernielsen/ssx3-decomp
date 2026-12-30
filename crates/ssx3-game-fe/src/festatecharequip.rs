@@ -11,7 +11,7 @@ use ssx3_ee_rt::cpu::reg::A0;
 use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::camera_base;
 
 const CAMERA_IDENTITY: u32 = 0x004f_f140;
@@ -211,13 +211,14 @@ pub fn fe_module_base_ctor(c: &mut Cpu, module: u64, globals: u32) -> Result<u64
 }
 
 fn camera_base_init_a(c: &mut Cpu) {
-    let camera = abi::arg64(c, 0);
-    let projection = [abi::farg(c, 0), abi::farg(c, 1), abi::farg(c, 2)];
-    let ra = c.g[RA][0];
-    if camera_base_init(c, camera, projection).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, camera_base_init_a_entry)
+}
+
+fn camera_base_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let camera = a.d(0);
+    let projection = [a.f(0), a.f(1), a.f(2)];
+    camera_base_init(c, camera, projection)?;
+    Ok(Out::VOID)
 }
 
 fn femodule_base_dtor_a(c: &mut Cpu) {
@@ -230,13 +231,12 @@ fn femodule_base_dtor_a(c: &mut Cpu) {
 }
 
 fn fe_locale_ctor_a(c: &mut Cpu) {
-    let locale = abi::arg64(c, 0);
-    let ra = c.g[RA][0];
-    if let Ok(result) = fe_locale_ctor(c, locale) {
-        c.g[V0][0] = result;
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, fe_locale_ctor_a_entry)
+}
+
+fn fe_locale_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let locale = a.d(0);
+    Ok(Out::raw(fe_locale_ctor(c, locale)?))
 }
 
 fn fe_locale_v01_a(c: &mut Cpu) {

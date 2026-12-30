@@ -28,7 +28,7 @@
 //! event back-edge delivery timing (native code charges no cycles), and stale argument lanes
 //! for callees that ignore them. Kernel services: none.
 
-use crate::abi::{arg, arg64, ret, set_ret};
+use crate::abi::arg64;
 use crate::call::Unwound;
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
@@ -777,27 +777,93 @@ fn e_ui_list_dtor(c: &mut Cpu, a: &Args) -> Done {
     Ok(Out::raw(ui_list_dtor(c, a.d(0), a.d(1))?))
 }
 
-macro_rules! flag_adapter {
-    ($adapter:ident, $core:ident) => {
-        fn $adapter(c: &mut Cpu) {
-            let v = $core(c, arg(c, 0), arg64(c, 1) != 0);
-            set_ret(c, v);
-            ret(c);
-        }
-    };
+fn a_ui_object_v04(c: &mut Cpu) {
+    adapt(c, e_ui_object_v04)
 }
 
-flag_adapter!(a_ui_object_v04, ui_object_v04);
-flag_adapter!(a_ui_object_v05, ui_object_v05);
-flag_adapter!(a_ui_object_set_focus, ui_object_set_focus);
-flag_adapter!(a_ui_list_box_v24, ui_list_box_v24);
-flag_adapter!(a_ui_text_v23, ui_text_v23);
-flag_adapter!(a_ui_text_v24, ui_text_v24);
-flag_adapter!(a_ui_text_v25, ui_text_v25);
-flag_adapter!(a_ui_text_v26, ui_text_v26);
-flag_adapter!(a_ui_text_v27, ui_text_v27);
-flag_adapter!(a_c_ui_text_scroll_v23, c_ui_text_scroll_v23);
-flag_adapter!(a_c_ui_text_scroll_v24, c_ui_text_scroll_v24);
+fn e_ui_object_v04(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ui_object_v04(c, a.w(0), a.d(1) != 0)))
+}
+
+fn a_ui_object_v05(c: &mut Cpu) {
+    adapt(c, e_ui_object_v05)
+}
+
+fn e_ui_object_v05(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ui_object_v05(c, a.w(0), a.d(1) != 0)))
+}
+
+fn a_ui_object_set_focus(c: &mut Cpu) {
+    adapt(c, e_ui_object_set_focus)
+}
+
+fn e_ui_object_set_focus(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ui_object_set_focus(c, a.w(0), a.d(1) != 0)))
+}
+
+fn a_ui_list_box_v24(c: &mut Cpu) {
+    adapt(c, e_ui_list_box_v24)
+}
+
+fn e_ui_list_box_v24(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ui_list_box_v24(c, a.w(0), a.d(1) != 0)))
+}
+
+fn a_ui_text_v23(c: &mut Cpu) {
+    adapt(c, e_ui_text_v23)
+}
+
+fn e_ui_text_v23(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ui_text_v23(c, a.w(0), a.d(1) != 0)))
+}
+
+fn a_ui_text_v24(c: &mut Cpu) {
+    adapt(c, e_ui_text_v24)
+}
+
+fn e_ui_text_v24(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ui_text_v24(c, a.w(0), a.d(1) != 0)))
+}
+
+fn a_ui_text_v25(c: &mut Cpu) {
+    adapt(c, e_ui_text_v25)
+}
+
+fn e_ui_text_v25(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ui_text_v25(c, a.w(0), a.d(1) != 0)))
+}
+
+fn a_ui_text_v26(c: &mut Cpu) {
+    adapt(c, e_ui_text_v26)
+}
+
+fn e_ui_text_v26(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ui_text_v26(c, a.w(0), a.d(1) != 0)))
+}
+
+fn a_ui_text_v27(c: &mut Cpu) {
+    adapt(c, e_ui_text_v27)
+}
+
+fn e_ui_text_v27(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ui_text_v27(c, a.w(0), a.d(1) != 0)))
+}
+
+fn a_c_ui_text_scroll_v23(c: &mut Cpu) {
+    adapt(c, e_c_ui_text_scroll_v23)
+}
+
+fn e_c_ui_text_scroll_v23(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(c_ui_text_scroll_v23(c, a.w(0), a.d(1) != 0)))
+}
+
+fn a_c_ui_text_scroll_v24(c: &mut Cpu) {
+    adapt(c, e_c_ui_text_scroll_v24)
+}
+
+fn e_c_ui_text_scroll_v24(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(c_ui_text_scroll_v24(c, a.w(0), a.d(1) != 0)))
+}
 
 fn a_ui_input_visitor_dtor(c: &mut Cpu) {
     adapt(c, e_ui_input_visitor_dtor)

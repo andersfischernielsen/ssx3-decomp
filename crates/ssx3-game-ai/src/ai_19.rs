@@ -24,13 +24,13 @@
 //! their frame, and the old bodies' 64-bit compare of the `which`/count argument (the
 //! typed side compares the 32-bit value; callers pass sign-extended words).
 
-use crate::abi::arg;
 use crate::ai::{RiderList, list_count, list_get, list_set};
 use crate::call::{Unwound, gvcall};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, with_player_fields};
 use ssx3_game_base::race::{Ai, GameModule, read_rider, with_rider};
 use ssx3_game_base::vbase::{set_vbase, vbase};
@@ -525,26 +525,50 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     }
 }
 
-macro_rules! void_adapter {
-    ($name:ident, $f:ident, $($i:expr),*) => {
-        fn $name(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let r = $f(c, $(arg(c, $i)),*);
-            done_void(c, ra, r);
-        }
-    };
+fn a_ai_create_mission_rider(c: &mut Cpu) {
+    adapt(c, e_ai_create_mission_rider)
 }
 
-void_adapter!(a_ai_create_mission_rider, ai_create_mission_rider, 0);
-void_adapter!(a_ai_create_actor_riders, ai_create_actor_riders, 0);
-void_adapter!(a_ai_load_track_paths, ai_load_track_paths, 0, 1);
-void_adapter!(
-    a_ai_place_riders_at_path_start,
-    ai_place_riders_at_path_start,
-    0,
-    1
-);
-void_adapter!(a_ai_place_riders_staggered, ai_place_riders_staggered, 0, 1);
+fn e_ai_create_mission_rider(c: &mut Cpu, a: &Args) -> Done {
+    ai_create_mission_rider(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_ai_create_actor_riders(c: &mut Cpu) {
+    adapt(c, e_ai_create_actor_riders)
+}
+
+fn e_ai_create_actor_riders(c: &mut Cpu, a: &Args) -> Done {
+    ai_create_actor_riders(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_ai_load_track_paths(c: &mut Cpu) {
+    adapt(c, e_ai_load_track_paths)
+}
+
+fn e_ai_load_track_paths(c: &mut Cpu, a: &Args) -> Done {
+    ai_load_track_paths(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_ai_place_riders_at_path_start(c: &mut Cpu) {
+    adapt(c, e_ai_place_riders_at_path_start)
+}
+
+fn e_ai_place_riders_at_path_start(c: &mut Cpu, a: &Args) -> Done {
+    ai_place_riders_at_path_start(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_ai_place_riders_staggered(c: &mut Cpu) {
+    adapt(c, e_ai_place_riders_staggered)
+}
+
+fn e_ai_place_riders_staggered(c: &mut Cpu, a: &Args) -> Done {
+    ai_place_riders_staggered(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
 
 /// The replacements of this unit: (address, adapter, name).
 /// AI_CreateActorRiders called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or

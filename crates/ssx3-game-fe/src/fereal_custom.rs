@@ -8,7 +8,7 @@ use ssx3_ee_rt::cpu::reg::A0;
 use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 mod custom {
     pub const OWNER: u32 = 0;
@@ -362,14 +362,13 @@ pub fn feui_custom_v05(
 }
 
 fn feui_custom_ctor_a(c: &mut Cpu) {
-    let this = abi::arg64(c, 0);
-    let owner = abi::arg64(c, 1);
-    let ra = c.g[RA][0];
-    if let Ok(result) = feui_custom_ctor(c, this, owner) {
-        c.g[V0][0] = result;
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, feui_custom_ctor_a_entry)
+}
+
+fn feui_custom_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let owner = a.d(1);
+    Ok(Out::raw(feui_custom_ctor(c, this, owner)?))
 }
 
 fn feui_custom_v05_a(c: &mut Cpu) {

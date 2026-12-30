@@ -23,7 +23,7 @@
 //! No tick-rate conversion applies to these bodies (the boost countdown is a count of calls, not
 //! of ticks).
 
-use crate::abi::{arg, set_ret};
+use crate::abi::set_ret;
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
@@ -626,12 +626,11 @@ fn e_ai_reset_rider_relations_2(c: &mut Cpu, a: &Args) -> Done {
 }
 
 fn a_ai_count_riders_on_path(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(v) = ai_count_riders_on_path(c, arg(c, 0), arg(c, 1)) {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_ai_count_riders_on_path)
+}
+
+fn e_ai_count_riders_on_path(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ai_count_riders_on_path(c, a.w(0), a.w(1))?))
 }
 
 fn a_rider_base_exit_main_state(c: &mut Cpu) {

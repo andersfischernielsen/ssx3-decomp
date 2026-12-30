@@ -35,9 +35,9 @@ use crate::all_in_one_fe::ov_state_static_init_record;
 use crate::call::Unwound;
 use crate::ui_boundaries::str_hash;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
+use ssx3_ee_rt::cpu::reg::GP;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -78,33 +78,6 @@ fn call(c: &mut Cpu, target: u32, args: &[u64]) -> R<u64> {
 
 // Adapters: read the registers, run the typed function, write `v0` and return.
 
-/// A typed body that calls guest code and returns `v0`.
-macro_rules! value_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if let Ok(value) = $native(c $(, $arg)*) {
-                c.g[V0][0] = value;
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
-/// A leaf (no calls) returning `v0`.
-macro_rules! leaf_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            $(let $arg = abi::arg64(c, $index);)*
-            let value = $native(c $(, $arg)*);
-            c.g[V0][0] = value;
-            abi::ret(c);
-        }
-    };
-}
-
 // ---------------------------------------------------------------------------------------------
 // Addresses and layouts.
 
@@ -141,14 +114,17 @@ const STATE_OVERLAY_ID: u32 = 0x98;
 pub fn ov_state_overlay_render(c: &mut Cpu, a0: u64, a1: u64, a2: u64, a3: u64) -> R<u64> {
     call(c, UI_STATE_RENDER, &[a0, a1, a2, a3])
 }
-value_adapter!(
-    ov_state_overlay_render_a,
-    ov_state_overlay_render,
-    a0 = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn ov_state_overlay_render_a(c: &mut Cpu) {
+    adapt(c, ov_state_overlay_render_a_entry)
+}
+
+fn ov_state_overlay_render_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(ov_state_overlay_render(c, a0, a1, a2, a3)?))
+}
 
 /// `cOVStateOverlay_Update` (0x20e900): pauses the game (`cGame_activatePauseMenu(SSXApp->Game,
 /// 1)`; the first call's `a2`/`a3` are the caller's own lanes), then `cUIState::onUpdate(this)`.
@@ -159,13 +135,16 @@ pub fn ov_state_overlay_update(c: &mut Cpu, this: u64, a2: u64, a3: u64) -> R<u6
     call(c, ACTIVATE_PAUSE_MENU, &[game, 1, a2, a3])?;
     call(c, UI_STATE_UPDATE, &[this])
 }
-value_adapter!(
-    ov_state_overlay_update_a,
-    ov_state_overlay_update,
-    this = 0,
-    a2 = 2,
-    a3 = 3
-);
+pub fn ov_state_overlay_update_a(c: &mut Cpu) {
+    adapt(c, ov_state_overlay_update_a_entry)
+}
+
+fn ov_state_overlay_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(ov_state_overlay_update(c, this, a2, a3)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // Constructors, destructor, allowPauseMenu.
@@ -178,13 +157,16 @@ pub fn ov_state_overlay_ctor(c: &mut Cpu, this: u64, a2: u64, a3: u64) -> R<u64>
     wr(c, this, STATE_VTABLE, OV_STATE_VTABLE as u64);
     Ok(this)
 }
-value_adapter!(
-    ov_state_overlay_ctor_a,
-    ov_state_overlay_ctor,
-    this = 0,
-    a2 = 2,
-    a3 = 3
-);
+pub fn ov_state_overlay_ctor_a(c: &mut Cpu) {
+    adapt(c, ov_state_overlay_ctor_a_entry)
+}
+
+fn ov_state_overlay_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(ov_state_overlay_ctor(c, this, a2, a3)?))
+}
 
 /// `cOVStateOverlay_ctor_2` (0x21c678): `cOVState(engine, id)`: the `cUIState` constructor with
 /// the caller's `engine`, `id` and `a3` lanes, then the overlay id, the cleared flags, the vtable
@@ -200,14 +182,17 @@ pub fn ov_state_overlay_ctor_2(c: &mut Cpu, this: u64, engine: u64, id: u64, a3:
     c.sh(at(this, STATE_CHAT_BUFFER), chat);
     Ok(this)
 }
-value_adapter!(
-    ov_state_overlay_ctor_2_a,
-    ov_state_overlay_ctor_2,
-    this = 0,
-    engine = 1,
-    id = 2,
-    a3 = 3
-);
+pub fn ov_state_overlay_ctor_2_a(c: &mut Cpu) {
+    adapt(c, ov_state_overlay_ctor_2_a_entry)
+}
+
+fn ov_state_overlay_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let engine = a.d(1);
+    let id = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(ov_state_overlay_ctor_2(c, this, engine, id, a3)?))
+}
 
 /// `cOVStateOverlay_dtor` (0x21c6d8): the `cOVState` vtable, then the `cUIState` destructor with
 /// the caller's own lanes (`a1` carries the delete flags). Returns the destructor's `v0`.
@@ -215,21 +200,31 @@ pub fn ov_state_overlay_dtor(c: &mut Cpu, this: u64, flags: u64, a2: u64, a3: u6
     wr(c, this, STATE_VTABLE, OV_STATE_VTABLE as u64);
     call(c, UI_STATE_DTOR, &[this, flags, a2, a3])
 }
-value_adapter!(
-    ov_state_overlay_dtor_a,
-    ov_state_overlay_dtor,
-    this = 0,
-    flags = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn ov_state_overlay_dtor_a(c: &mut Cpu) {
+    adapt(c, ov_state_overlay_dtor_a_entry)
+}
+
+fn ov_state_overlay_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(ov_state_overlay_dtor(c, this, flags, a2, a3)?))
+}
 
 /// `cOVStateOverlay_v25` (0x21c700): `cOVState::allowPauseMenu()`, the `mAllowPauseMenu` word
 /// (a `lw`: sign-extended into `v0`).
 pub fn ov_state_overlay_v25(c: &mut Cpu, this: u64) -> u64 {
     rd(c, this, STATE_ALLOW_PAUSE_MENU)
 }
-leaf_adapter!(ov_state_overlay_v25_a, ov_state_overlay_v25, this = 0);
+pub fn ov_state_overlay_v25_a(c: &mut Cpu) {
+    adapt(c, ov_state_overlay_v25_a_entry)
+}
+
+fn ov_state_overlay_v25_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(ov_state_overlay_v25(c, this)))
+}
 
 // ---------------------------------------------------------------------------------------------
 // cOVStateOverlay_GlobalCtors.
@@ -240,12 +235,15 @@ leaf_adapter!(ov_state_overlay_v25_a, ov_state_overlay_v25, this = 0);
 pub fn ov_state_overlay_global_ctors(c: &mut Cpu, a2: u64, a3: u64) -> R<u64> {
     call(c, STATIC_INIT_DESTROY, &[1, 0xffff, a2, a3])
 }
-value_adapter!(
-    ov_state_overlay_global_ctors_a,
-    ov_state_overlay_global_ctors,
-    a2 = 2,
-    a3 = 3
-);
+pub fn ov_state_overlay_global_ctors_a(c: &mut Cpu) {
+    adapt(c, ov_state_overlay_global_ctors_a_entry)
+}
+
+fn ov_state_overlay_global_ctors_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(ov_state_overlay_global_ctors(c, a2, a3)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // cOVStateOverlay_StaticInitDestroy: `__sti__all_in_one_fe_cpp(initialize, priority)`.

@@ -10,7 +10,6 @@
 //! Floats: none. Not reproduced on purpose: cycle charges, stack frames and saved registers, stale
 //! argument registers for callees that ignore them. Kernel services: none.
 
-use crate::abi::arg64;
 use crate::buddyapi::guest_text;
 use crate::buddyapi_4::tag;
 use crate::call::Unwound;
@@ -28,6 +27,7 @@ use crate::tagsunk_2::call_wide;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -931,12 +931,11 @@ pub(crate) fn read_record(c: &mut Cpu, at: u32, size: u32, head: u32) -> Vec<u8>
 // --- Adapter. ----------------------------------------------------------------------------------
 
 fn a_lobby_api_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(v) = lobby_api_update(c, arg64(c, 0)) {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_lobby_api_update)
+}
+
+fn e_lobby_api_update(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_api_update(c, a.d(0))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

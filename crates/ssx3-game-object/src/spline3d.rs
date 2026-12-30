@@ -28,7 +28,6 @@
 //! and the event back-edges of the two walks (native code charges no cycles). Kernel services:
 //! none.
 
-use crate::abi::arg;
 use crate::call::Unwound;
 use crate::deadfadenode::{GP_GRAPHICS, RENDER_FRAME, view_cull, write_boxes};
 use crate::ps2f::FpuF32;
@@ -206,12 +205,11 @@ fn e_spline_modifier_save_path(c: &mut Cpu, a: &Args) -> Done {
 }
 
 fn a_spline_modifier_is_node_visible(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(v) = spline_modifier_is_node_visible(c, arg(c, 0)) {
-        c.g[V0][0] = v as u64;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_spline_modifier_is_node_visible)
+}
+
+fn e_spline_modifier_is_node_visible(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(spline_modifier_is_node_visible(c, a.w(0))? as u64))
 }
 
 fn a_spline_modifier_get_path_length(c: &mut Cpu) {

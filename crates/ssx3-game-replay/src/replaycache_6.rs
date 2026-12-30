@@ -37,6 +37,7 @@ use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::inseq_state::{
     ARRAY_COOKIE, ChannelKind, IN_SEQ_HEAP, NODE_PLAYER, ObjectEntry, ScriptMainNode,
     ScriptPlayerEntity, adopt_in_seq, adopt_object_entry, adopt_script_main_node,
@@ -945,17 +946,6 @@ macro_rules! adapter {
     };
 }
 
-/// An adapter for a function that makes no calls.
-macro_rules! leaf {
-    ($name:ident, |$c:ident| $value:expr) => {
-        fn $name($c: &mut Cpu) {
-            let v: u32 = $value;
-            set_ret($c, v);
-            ret($c);
-        }
-    };
-}
-
 fn four(c: &Cpu) -> [u32; 4] {
     [arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3)]
 }
@@ -976,14 +966,32 @@ adapter!(a_heap_delete_array, |c| {
     let (a0, a1, a2, a3) = (arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
     in_seq_heap_delete_array(c, a0, a1, a2, a3)
 });
-leaf!(a_channel_get_header_field4, |c| {
-    let a = arg(c, 0);
-    in_seq_channel_get_header_field4(c, a)
-});
-leaf!(a_instance_set_user_data, |c| {
-    let (a, b) = (arg(c, 0), arg(c, 1));
-    in_seq_instance_set_user_data(c, a, b)
-});
+fn a_channel_get_header_field4(c: &mut Cpu) {
+    adapt(c, e_channel_get_header_field4)
+}
+
+fn e_channel_get_header_field4(c: &mut Cpu, args: &Args) -> Done {
+    let v: u32 = {
+        let a = args.w(0);
+        in_seq_channel_get_header_field4(c, a)
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
+fn a_instance_set_user_data(c: &mut Cpu) {
+    adapt(c, e_instance_set_user_data)
+}
+
+fn e_instance_set_user_data(c: &mut Cpu, a: &Args) -> Done {
+    let v: u32 = {
+        let (a, b) = (a.w(0), a.w(1));
+        in_seq_instance_set_user_data(c, a, b)
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
 adapter!(a_end_save, |c| {
     let a = four(c);
     replay_end_save(c, a).map(|_| 0)
@@ -995,14 +1003,32 @@ adapter!(a_reset_on_load, |c| {
 fn a_empty_load_hook(c: &mut Cpu) {
     ret(c);
 }
-leaf!(a_next_save_block, |c| {
-    let a = arg(c, 0);
-    replay_next_save_block(c, a)
-});
-leaf!(a_debug_printf_stub, |c| {
-    let a = arg(c, 0);
-    replay_debug_printf_stub(a)
-});
+fn a_next_save_block(c: &mut Cpu) {
+    adapt(c, e_next_save_block)
+}
+
+fn e_next_save_block(c: &mut Cpu, args: &Args) -> Done {
+    let v: u32 = {
+        let a = args.w(0);
+        replay_next_save_block(c, a)
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
+fn a_debug_printf_stub(c: &mut Cpu) {
+    adapt(c, e_debug_printf_stub)
+}
+
+fn e_debug_printf_stub(c: &mut Cpu, args: &Args) -> Done {
+    let v: u32 = {
+        let a = args.w(0);
+        replay_debug_printf_stub(a)
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
 adapter!(a_save_write_cache, |c| {
     let a = arg(c, 0);
     replay_save_write_cache(c, a).map(|_| 0)

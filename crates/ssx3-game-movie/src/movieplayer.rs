@@ -41,7 +41,7 @@ const FINISH_LOAD: u32 = 0x0024_1240;
 /// `MCManager_CardSetState1E(self)`.
 #[cfg(test)]
 const CARD_SET_STATE_1E: u32 = 0x0023_ca70;
-use crate::abi::{arg, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -883,32 +883,130 @@ fn e_read_save_by_slot(c: &mut Cpu, a: &Args) -> Done {
     Ok(Out::VOID)
 }
 
-/// Adapters of the handlers that take `this` only.
-macro_rules! this_only {
-    ($($adapter:ident => $f:ident),* $(,)?) => {$(
-        fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let r = $f(c, arg(c, 0));
-            done(c, ra, r);
-        }
-    )*};
+fn a_card_set_state_1e(c: &mut Cpu) {
+    adapt(c, e_card_set_state_1e)
 }
 
-this_only! {
-    a_card_set_state_1e => card_set_state_1e,
-    a_card_set_state18 => card_set_state18,
-    a_create_card => create_card,
-    a_destroy_card => destroy_card,
-    a_update => update,
-    a_state35 => state35,
-    a_state36 => state36,
-    a_state37 => state37,
-    a_state38 => state38,
-    a_state33 => state33,
-    a_state02 => state02,
-    a_state04_no_card => state04_no_card,
-    a_on_operation_done => on_operation_done,
-    a_set_state_no_card => set_state_no_card,
+fn e_card_set_state_1e(c: &mut Cpu, a: &Args) -> Done {
+    card_set_state_1e(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_card_set_state18(c: &mut Cpu) {
+    adapt(c, e_card_set_state18)
+}
+
+fn e_card_set_state18(c: &mut Cpu, a: &Args) -> Done {
+    card_set_state18(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_create_card(c: &mut Cpu) {
+    adapt(c, e_create_card)
+}
+
+fn e_create_card(c: &mut Cpu, a: &Args) -> Done {
+    create_card(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_destroy_card(c: &mut Cpu) {
+    adapt(c, e_destroy_card)
+}
+
+fn e_destroy_card(c: &mut Cpu, a: &Args) -> Done {
+    destroy_card(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_update(c: &mut Cpu) {
+    adapt(c, e_update)
+}
+
+fn e_update(c: &mut Cpu, a: &Args) -> Done {
+    update(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_state35(c: &mut Cpu) {
+    adapt(c, e_state35)
+}
+
+fn e_state35(c: &mut Cpu, a: &Args) -> Done {
+    state35(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_state36(c: &mut Cpu) {
+    adapt(c, e_state36)
+}
+
+fn e_state36(c: &mut Cpu, a: &Args) -> Done {
+    state36(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_state37(c: &mut Cpu) {
+    adapt(c, e_state37)
+}
+
+fn e_state37(c: &mut Cpu, a: &Args) -> Done {
+    state37(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_state38(c: &mut Cpu) {
+    adapt(c, e_state38)
+}
+
+fn e_state38(c: &mut Cpu, a: &Args) -> Done {
+    state38(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_state33(c: &mut Cpu) {
+    adapt(c, e_state33)
+}
+
+fn e_state33(c: &mut Cpu, a: &Args) -> Done {
+    state33(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_state02(c: &mut Cpu) {
+    adapt(c, e_state02)
+}
+
+fn e_state02(c: &mut Cpu, a: &Args) -> Done {
+    state02(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_state04_no_card(c: &mut Cpu) {
+    adapt(c, e_state04_no_card)
+}
+
+fn e_state04_no_card(c: &mut Cpu, a: &Args) -> Done {
+    state04_no_card(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_on_operation_done(c: &mut Cpu) {
+    adapt(c, e_on_operation_done)
+}
+
+fn e_on_operation_done(c: &mut Cpu, a: &Args) -> Done {
+    on_operation_done(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_set_state_no_card(c: &mut Cpu) {
+    adapt(c, e_set_state_no_card)
+}
+
+fn e_set_state_no_card(c: &mut Cpu, a: &Args) -> Done {
+    set_state_no_card(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_end_operation(c: &mut Cpu) {
@@ -920,25 +1018,166 @@ fn e_end_operation(c: &mut Cpu, a: &Args) -> Done {
     Ok(Out::VOID)
 }
 
-this_only! {
-    a_state05 => state05,
-    a_state0a_format => state0a_format,
-    a_state0b_format => state0b_format,
-    a_state0c => state0c,
-    a_state14 => state14,
-    a_state15 => state15,
-    a_state17 => state17,
-    a_state13 => state13,
-    a_state0e => state0e,
-    a_state0f_save => state0f_save,
-    a_state10_save => state10_save,
-    a_refresh_slot => refresh_slot,
-    a_reset => reset,
-    a_state12_save => state12_save,
-    a_state24 => state24,
-    a_state26 => state26,
-    a_state25 => state25,
-    a_state22_load => state22_load,
+fn a_state05(c: &mut Cpu) {
+    adapt(c, e_state05)
+}
+
+fn e_state05(c: &mut Cpu, a: &Args) -> Done {
+    state05(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_state0a_format(c: &mut Cpu) {
+    adapt(c, e_state0a_format)
+}
+
+fn e_state0a_format(c: &mut Cpu, a: &Args) -> Done {
+    state0a_format(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_state0b_format(c: &mut Cpu) {
+    adapt(c, e_state0b_format)
+}
+
+fn e_state0b_format(c: &mut Cpu, a: &Args) -> Done {
+    state0b_format(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_state0c(c: &mut Cpu) {
+    adapt(c, e_state0c)
+}
+
+fn e_state0c(c: &mut Cpu, a: &Args) -> Done {
+    state0c(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_state14(c: &mut Cpu) {
+    adapt(c, e_state14)
+}
+
+fn e_state14(c: &mut Cpu, a: &Args) -> Done {
+    state14(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_state15(c: &mut Cpu) {
+    adapt(c, e_state15)
+}
+
+fn e_state15(c: &mut Cpu, a: &Args) -> Done {
+    state15(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_state17(c: &mut Cpu) {
+    adapt(c, e_state17)
+}
+
+fn e_state17(c: &mut Cpu, a: &Args) -> Done {
+    state17(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_state13(c: &mut Cpu) {
+    adapt(c, e_state13)
+}
+
+fn e_state13(c: &mut Cpu, a: &Args) -> Done {
+    state13(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_state0e(c: &mut Cpu) {
+    adapt(c, e_state0e)
+}
+
+fn e_state0e(c: &mut Cpu, a: &Args) -> Done {
+    state0e(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_state0f_save(c: &mut Cpu) {
+    adapt(c, e_state0f_save)
+}
+
+fn e_state0f_save(c: &mut Cpu, a: &Args) -> Done {
+    state0f_save(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_state10_save(c: &mut Cpu) {
+    adapt(c, e_state10_save)
+}
+
+fn e_state10_save(c: &mut Cpu, a: &Args) -> Done {
+    state10_save(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_refresh_slot(c: &mut Cpu) {
+    adapt(c, e_refresh_slot)
+}
+
+fn e_refresh_slot(c: &mut Cpu, a: &Args) -> Done {
+    refresh_slot(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_reset(c: &mut Cpu) {
+    adapt(c, e_reset)
+}
+
+fn e_reset(c: &mut Cpu, a: &Args) -> Done {
+    reset(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_state12_save(c: &mut Cpu) {
+    adapt(c, e_state12_save)
+}
+
+fn e_state12_save(c: &mut Cpu, a: &Args) -> Done {
+    state12_save(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_state24(c: &mut Cpu) {
+    adapt(c, e_state24)
+}
+
+fn e_state24(c: &mut Cpu, a: &Args) -> Done {
+    state24(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_state26(c: &mut Cpu) {
+    adapt(c, e_state26)
+}
+
+fn e_state26(c: &mut Cpu, a: &Args) -> Done {
+    state26(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_state25(c: &mut Cpu) {
+    adapt(c, e_state25)
+}
+
+fn e_state25(c: &mut Cpu, a: &Args) -> Done {
+    state25(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_state22_load(c: &mut Cpu) {
+    adapt(c, e_state22_load)
+}
+
+fn e_state22_load(c: &mut Cpu, a: &Args) -> Done {
+    state22_load(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_request_card_info(c: &mut Cpu) {
@@ -1228,21 +1467,130 @@ pub fn finish_load(c: &mut Cpu, this: u32) -> R<()> {
     Ok(())
 }
 
-this_only! {
-    a_state1f_load => state1f_load,
-    a_state21_load => state21_load,
-    a_state18 => state18,
-    a_state19_delete => state19_delete,
-    a_state1c => state1c,
-    a_state1a_delete => state1a_delete,
-    a_state1b => state1b,
-    a_state27_format => state27_format,
-    a_state28_format => state28_format,
-    a_state29 => state29,
-    a_state2a => state2a,
-    a_state30 => state30,
-    a_close_card => close_card,
-    a_finish_load => finish_load,
+fn a_state1f_load(c: &mut Cpu) {
+    adapt(c, e_state1f_load)
+}
+
+fn e_state1f_load(c: &mut Cpu, a: &Args) -> Done {
+    state1f_load(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_state21_load(c: &mut Cpu) {
+    adapt(c, e_state21_load)
+}
+
+fn e_state21_load(c: &mut Cpu, a: &Args) -> Done {
+    state21_load(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_state18(c: &mut Cpu) {
+    adapt(c, e_state18)
+}
+
+fn e_state18(c: &mut Cpu, a: &Args) -> Done {
+    state18(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_state19_delete(c: &mut Cpu) {
+    adapt(c, e_state19_delete)
+}
+
+fn e_state19_delete(c: &mut Cpu, a: &Args) -> Done {
+    state19_delete(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_state1c(c: &mut Cpu) {
+    adapt(c, e_state1c)
+}
+
+fn e_state1c(c: &mut Cpu, a: &Args) -> Done {
+    state1c(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_state1a_delete(c: &mut Cpu) {
+    adapt(c, e_state1a_delete)
+}
+
+fn e_state1a_delete(c: &mut Cpu, a: &Args) -> Done {
+    state1a_delete(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_state1b(c: &mut Cpu) {
+    adapt(c, e_state1b)
+}
+
+fn e_state1b(c: &mut Cpu, a: &Args) -> Done {
+    state1b(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_state27_format(c: &mut Cpu) {
+    adapt(c, e_state27_format)
+}
+
+fn e_state27_format(c: &mut Cpu, a: &Args) -> Done {
+    state27_format(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_state28_format(c: &mut Cpu) {
+    adapt(c, e_state28_format)
+}
+
+fn e_state28_format(c: &mut Cpu, a: &Args) -> Done {
+    state28_format(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_state29(c: &mut Cpu) {
+    adapt(c, e_state29)
+}
+
+fn e_state29(c: &mut Cpu, a: &Args) -> Done {
+    state29(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_state2a(c: &mut Cpu) {
+    adapt(c, e_state2a)
+}
+
+fn e_state2a(c: &mut Cpu, a: &Args) -> Done {
+    state2a(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_state30(c: &mut Cpu) {
+    adapt(c, e_state30)
+}
+
+fn e_state30(c: &mut Cpu, a: &Args) -> Done {
+    state30(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_close_card(c: &mut Cpu) {
+    adapt(c, e_close_card)
+}
+
+fn e_close_card(c: &mut Cpu, a: &Args) -> Done {
+    close_card(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_finish_load(c: &mut Cpu) {
+    adapt(c, e_finish_load)
+}
+
+fn e_finish_load(c: &mut Cpu, a: &Args) -> Done {
+    finish_load(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_write_save_by_name_w(c: &mut Cpu) {
@@ -1293,6 +1641,8 @@ fn e_read_save_chunk(c: &mut Cpu, a: &Args) -> Done {
 
 use crate::ps2f::VuF32;
 use ssx3_ee_rt::cpu::sx;
+#[cfg(test)]
+use ssx3_game_base::abi::arg;
 use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch::lend;
 
@@ -1968,11 +2318,40 @@ fn e_mc_manager_dtor(c: &mut Cpu, a: &Args) -> Done {
     Ok(Out::VOID)
 }
 
-this_only! {
-    a_on_card_scanned => on_card_scanned,
-    a_return_to_slot_state => return_to_slot_state,
-    a_begin_slot_select => begin_slot_select,
-    a_begin_replay_write => begin_replay_write,
+fn a_on_card_scanned(c: &mut Cpu) {
+    adapt(c, e_on_card_scanned)
+}
+
+fn e_on_card_scanned(c: &mut Cpu, a: &Args) -> Done {
+    on_card_scanned(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_return_to_slot_state(c: &mut Cpu) {
+    adapt(c, e_return_to_slot_state)
+}
+
+fn e_return_to_slot_state(c: &mut Cpu, a: &Args) -> Done {
+    return_to_slot_state(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_begin_slot_select(c: &mut Cpu) {
+    adapt(c, e_begin_slot_select)
+}
+
+fn e_begin_slot_select(c: &mut Cpu, a: &Args) -> Done {
+    begin_slot_select(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_begin_replay_write(c: &mut Cpu) {
+    adapt(c, e_begin_replay_write)
+}
+
+fn e_begin_replay_write(c: &mut Cpu, a: &Args) -> Done {
+    begin_replay_write(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_get_instance(c: &mut Cpu) {
@@ -2905,17 +3284,94 @@ fn e_build_save_title(c: &mut Cpu, a: &Args) -> Done {
     Ok(Out::VOID)
 }
 
-this_only! {
-    a_update_mode1 => update_mode1,
-    a_update_states => update_states,
-    a_state31 => state31,
-    a_state0d => state0d,
-    a_state11_save => state11_save,
-    a_state16 => state16,
-    a_state1e => state1e,
-    a_state09 => state09,
-    a_state2b => state2b,
-    a_state2c_delete => state2c_delete,
+fn a_update_mode1(c: &mut Cpu) {
+    adapt(c, e_update_mode1)
+}
+
+fn e_update_mode1(c: &mut Cpu, a: &Args) -> Done {
+    update_mode1(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_update_states(c: &mut Cpu) {
+    adapt(c, e_update_states)
+}
+
+fn e_update_states(c: &mut Cpu, a: &Args) -> Done {
+    update_states(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_state31(c: &mut Cpu) {
+    adapt(c, e_state31)
+}
+
+fn e_state31(c: &mut Cpu, a: &Args) -> Done {
+    state31(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_state0d(c: &mut Cpu) {
+    adapt(c, e_state0d)
+}
+
+fn e_state0d(c: &mut Cpu, a: &Args) -> Done {
+    state0d(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_state11_save(c: &mut Cpu) {
+    adapt(c, e_state11_save)
+}
+
+fn e_state11_save(c: &mut Cpu, a: &Args) -> Done {
+    state11_save(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_state16(c: &mut Cpu) {
+    adapt(c, e_state16)
+}
+
+fn e_state16(c: &mut Cpu, a: &Args) -> Done {
+    state16(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_state1e(c: &mut Cpu) {
+    adapt(c, e_state1e)
+}
+
+fn e_state1e(c: &mut Cpu, a: &Args) -> Done {
+    state1e(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_state09(c: &mut Cpu) {
+    adapt(c, e_state09)
+}
+
+fn e_state09(c: &mut Cpu, a: &Args) -> Done {
+    state09(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_state2b(c: &mut Cpu) {
+    adapt(c, e_state2b)
+}
+
+fn e_state2b(c: &mut Cpu, a: &Args) -> Done {
+    state2b(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_state2c_delete(c: &mut Cpu) {
+    adapt(c, e_state2c_delete)
+}
+
+fn e_state2c_delete(c: &mut Cpu, a: &Args) -> Done {
+    state2c_delete(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_state32(c: &mut Cpu) {
@@ -3178,13 +3634,58 @@ pub fn read_current_dir_info(c: &mut Cpu, this: u32) -> R<()> {
 
 // --- Adapters, list 6. ---------------------------------------------------------------------------
 
-this_only! {
-    a_state2f => state2f,
-    a_prev_file => prev_file,
-    a_next_file => next_file,
-    a_next_slot => next_slot,
-    a_prev_slot => prev_slot,
-    a_read_current_dir_info => read_current_dir_info,
+fn a_state2f(c: &mut Cpu) {
+    adapt(c, e_state2f)
+}
+
+fn e_state2f(c: &mut Cpu, a: &Args) -> Done {
+    state2f(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_prev_file(c: &mut Cpu) {
+    adapt(c, e_prev_file)
+}
+
+fn e_prev_file(c: &mut Cpu, a: &Args) -> Done {
+    prev_file(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_next_file(c: &mut Cpu) {
+    adapt(c, e_next_file)
+}
+
+fn e_next_file(c: &mut Cpu, a: &Args) -> Done {
+    next_file(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_next_slot(c: &mut Cpu) {
+    adapt(c, e_next_slot)
+}
+
+fn e_next_slot(c: &mut Cpu, a: &Args) -> Done {
+    next_slot(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_prev_slot(c: &mut Cpu) {
+    adapt(c, e_prev_slot)
+}
+
+fn e_prev_slot(c: &mut Cpu, a: &Args) -> Done {
+    prev_slot(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_read_current_dir_info(c: &mut Cpu) {
+    adapt(c, e_read_current_dir_info)
+}
+
+fn e_read_current_dir_info(c: &mut Cpu, a: &Args) -> Done {
+    read_current_dir_info(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_write_save_by_name(c: &mut Cpu) {
@@ -3440,10 +3941,31 @@ pub fn state20_load(c: &mut Cpu, this: u32) -> R<()> {
 
 // --- Adapters, list 6 (checks). ------------------------------------------------------------------
 
-this_only! {
-    a_state03_check => state03_check,
-    a_state06_check => state06_check,
-    a_state20_load => state20_load,
+fn a_state03_check(c: &mut Cpu) {
+    adapt(c, e_state03_check)
+}
+
+fn e_state03_check(c: &mut Cpu, a: &Args) -> Done {
+    state03_check(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_state06_check(c: &mut Cpu) {
+    adapt(c, e_state06_check)
+}
+
+fn e_state06_check(c: &mut Cpu, a: &Args) -> Done {
+    state06_check(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_state20_load(c: &mut Cpu) {
+    adapt(c, e_state20_load)
+}
+
+fn e_state20_load(c: &mut Cpu, a: &Args) -> Done {
+    state20_load(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 // --- List 6: the status and error texts, the card status word. -----------------------------------

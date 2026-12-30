@@ -36,13 +36,13 @@
 //! Uncertain: the collect buffer holds at most 16 riders (the old frame's 8); a manager with
 //! more than 8 would have overrun the old body's own frame.
 
-use crate::abi::arg;
 use crate::ai::{RiderList, list_count, list_get};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::rider_handler::{
     WIPEOUT_MOTION, read_wipeout_control, read_wipeout_motion, with_wipeout_control,
 };
@@ -459,32 +459,23 @@ pub fn rider_wipeout_sub_update_phase2(c: &mut Cpu, this: u32) -> R<()> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-/// Finish a function that made calls: put the caller's return address back (nothing if a
-/// callee unwound).
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_ai_update(c: &mut Cpu) {
+    adapt(c, e_ai_update)
 }
 
-/// A function with calls and no result.
-macro_rules! void_adapter {
-    ($name:ident, $f:ident, $($i:expr),*) => {
-        fn $name(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let r = $f(c, $(arg(c, $i)),*);
-            done_void(c, ra, r);
-        }
-    };
+fn e_ai_update(c: &mut Cpu, a: &Args) -> Done {
+    ai_update(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
-void_adapter!(a_ai_update, ai_update, 0);
-void_adapter!(
-    a_rider_wipeout_sub_update_phase2,
-    rider_wipeout_sub_update_phase2,
-    0
-);
+fn a_rider_wipeout_sub_update_phase2(c: &mut Cpu) {
+    adapt(c, e_rider_wipeout_sub_update_phase2)
+}
+
+fn e_rider_wipeout_sub_update_phase2(c: &mut Cpu, a: &Args) -> Done {
+    rider_wipeout_sub_update_phase2(c, a.w(0))?;
+    Ok(Out::VOID)
+}
 
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[

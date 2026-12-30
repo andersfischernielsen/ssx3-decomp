@@ -13,12 +13,14 @@
 use crate::abi;
 use crate::call::{Flow, Unwound};
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::cpu::reg::GP;
 #[cfg(test)]
 use ssx3_ee_rt::cpu::reg::{A0, T0};
-use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::{RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_bx::bxstring::{
     bx_string_alloc_copy_value, bx_string_assign_cstr_value, bx_string_assign_value,
     bx_string_dtor_value, bx_string_temp_to_value,
@@ -2635,472 +2637,827 @@ pub fn setup_man_client_recv_msg2(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: 
 // Register adapters (the thin layer an override table would install) and the authored list.
 // ---------------------------------------------------------------------------------------------
 
-macro_rules! flow_adapter {
-    ($adapter:ident, $core:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if $core(c $(, $arg)*).is_ok() {
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
+pub fn text_scroll_trim_and_scroll_a(c: &mut Cpu) {
+    adapt(c, text_scroll_trim_and_scroll_a_entry)
 }
 
-macro_rules! lane_adapter {
-    ($adapter:ident, $core:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if let Ok(value) = $core(c $(, $arg)*) {
-                c.g[V0][0] = value;
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
+fn text_scroll_trim_and_scroll_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    let a4 = a.d(4);
+    let a5 = a.d(5);
+    let a6 = a.d(6);
+    let a7 = a.d(7);
+    text_scroll_trim_and_scroll(c, a0, a1, a2, a3, a4, a5, a6, a7)?;
+    Ok(Out::VOID)
 }
 
-macro_rules! word_adapter {
-    ($adapter:ident, $core:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if let Ok(value) = $core(c $(, $arg)*) {
-                abi::set_ret(c, value);
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
+pub fn fe_set_online_mode_a(c: &mut Cpu) {
+    adapt(c, fe_set_online_mode_a_entry)
 }
 
-macro_rules! array_adapter {
-    ($adapter:ident, $core:ident) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let lanes = [
-                abi::arg64(c, 0),
-                abi::arg64(c, 1),
-                abi::arg64(c, 2),
-                abi::arg64(c, 3),
-            ];
-            if let Ok(value) = $core(c, lanes) {
-                c.g[V0][0] = value;
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
+fn fe_set_online_mode_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    fe_set_online_mode(c, a0)?;
+    Ok(Out::VOID)
 }
 
-macro_rules! pure_adapter {
-    ($adapter:ident, $core:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            $(let $arg = abi::arg64(c, $index);)*
-            abi::set_ret(c, $core($($arg),*));
-            abi::ret(c);
-        }
-    };
+pub fn use_existing_account_ctor_a(c: &mut Cpu) {
+    adapt(c, use_existing_account_ctor_a_entry)
 }
 
-flow_adapter!(
-    text_scroll_trim_and_scroll_a,
-    text_scroll_trim_and_scroll,
-    a0 = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3,
-    a4 = 4,
-    a5 = 5,
-    a6 = 6,
-    a7 = 7
-);
-flow_adapter!(fe_set_online_mode_a, fe_set_online_mode, a0 = 0);
-lane_adapter!(
-    use_existing_account_ctor_a,
-    use_existing_account_ctor,
-    a0 = 0,
-    a1 = 1
-);
-flow_adapter!(
-    use_existing_account_dtor_a,
-    use_existing_account_dtor,
-    a0 = 0,
-    a1 = 1
-);
-flow_adapter!(
-    use_existing_account_init_a,
-    use_existing_account_init,
-    a0 = 0
-);
-array_adapter!(use_existing_account_update_a, use_existing_account_update);
-flow_adapter!(
-    use_existing_account_on_widget_created_a,
-    use_existing_account_on_widget_created,
-    a0 = 0,
-    a1 = 1
-);
-lane_adapter!(
-    use_existing_account_check_password_a,
-    use_existing_account_check_password,
-    a0 = 0
-);
-lane_adapter!(
-    use_existing_account_check_account_name_a,
-    use_existing_account_check_account_name,
-    a0 = 0
-);
-lane_adapter!(
-    use_existing_account_validate_fields_a,
-    use_existing_account_validate_fields,
-    a0 = 0
-);
-lane_adapter!(
-    use_existing_account_check_email_a,
-    use_existing_account_check_email,
-    a0 = 0
-);
-flow_adapter!(
-    use_existing_account_v25_a,
-    use_existing_account_v25,
-    a0 = 0,
-    a1 = 1
-);
-pure_adapter!(
-    use_existing_account_on_widget_notify_a,
-    use_existing_account_on_widget_notify,
-    a2 = 2
-);
-flow_adapter!(
-    use_existing_account_on_widget_action_a,
-    use_existing_account_on_widget_action,
-    a0 = 0,
-    a1 = 1,
-    a2 = 2
-);
-lane_adapter!(
-    use_existing_account_on_child_event_a,
-    use_existing_account_on_child_event,
-    a0 = 0,
-    a1 = 1,
-    a2 = 2
-);
-flow_adapter!(
-    use_existing_account_on_email_popup_event_a,
-    use_existing_account_on_email_popup_event,
-    a0 = 0,
-    a1 = 1,
-    a2 = 2
-);
-flow_adapter!(
-    use_existing_account_on_abort_popup_event_a,
-    use_existing_account_on_abort_popup_event,
-    a0 = 0,
-    a1 = 1,
-    a2 = 2
-);
-flow_adapter!(
-    use_existing_account_on_login_popup_event_a,
-    use_existing_account_on_login_popup_event,
-    a0 = 0,
-    a1 = 1,
-    a2 = 2
-);
-flow_adapter!(
-    use_existing_account_on_save_account_answer_a,
-    use_existing_account_on_save_account_answer,
-    a0 = 0,
-    a1 = 1,
-    a2 = 2
-);
-flow_adapter!(
-    use_existing_account_on_keyboard_done_a,
-    use_existing_account_on_keyboard_done,
-    a0 = 0
-);
-lane_adapter!(
-    use_existing_account_v31_a,
-    use_existing_account_v31,
-    a0 = 0,
-    a1 = 1,
-    a2 = 2
-);
-lane_adapter!(
-    net_config_auth_popup_ctor_a,
-    net_config_auth_popup_ctor,
-    a0 = 0,
-    a1 = 1,
-    a2 = 2
-);
-flow_adapter!(
-    net_config_auth_popup_dtor_a,
-    net_config_auth_popup_dtor,
-    a0 = 0,
-    a1 = 1
-);
-flow_adapter!(
-    net_config_auth_popup_init_a,
-    net_config_auth_popup_init,
-    a0 = 0
-);
-flow_adapter!(
-    net_config_auth_popup_on_widget_created_a,
-    net_config_auth_popup_on_widget_created,
-    a0 = 0,
-    a1 = 1
-);
-lane_adapter!(
-    net_config_auth_popup_handle_input_a,
-    net_config_auth_popup_handle_input,
-    a0 = 0,
-    a1 = 1
-);
-lane_adapter!(
-    net_config_auth_popup_v24_a,
-    net_config_auth_popup_v24,
-    a0 = 0,
-    a1 = 1,
-    a2 = 2
-);
-flow_adapter!(
-    net_config_auth_popup_on_widget_action_a,
-    net_config_auth_popup_on_widget_action,
-    a0 = 0,
-    a1 = 1,
-    a2 = 2
-);
-flow_adapter!(
-    net_config_auth_popup_update_a,
-    net_config_auth_popup_update,
-    a0 = 0
-);
-pure_adapter!(
-    net_config_auth_popup_on_widget_notify_a,
-    net_config_auth_popup_on_widget_notify,
-    a2 = 2
-);
-lane_adapter!(lobby_menu_ctor_a, lobby_menu_ctor, a0 = 0, a1 = 1);
-flow_adapter!(lobby_menu_init_a, lobby_menu_init, a0 = 0);
-flow_adapter!(lobby_menu_v32_a, lobby_menu_v32);
-lane_adapter!(
-    lobby_menu_transition_in_a,
-    lobby_menu_transition_in,
-    a0 = 0,
-    a1 = 1
-);
-array_adapter!(lobby_menu_update_a, lobby_menu_update);
-flow_adapter!(
-    lobby_menu_on_widget_created_a,
-    lobby_menu_on_widget_created,
-    a0 = 0,
-    a1 = 1
-);
-flow_adapter!(
-    lobby_menu_on_widget_action_a,
-    lobby_menu_on_widget_action,
-    a0 = 0,
-    a1 = 1,
-    a2 = 2
-);
-flow_adapter!(
-    lobby_menu_on_keyboard_done_a,
-    lobby_menu_on_keyboard_done,
-    a0 = 0
-);
-flow_adapter!(
-    lobby_menu_enter_room_a,
-    lobby_menu_enter_room,
-    a0 = 0,
-    a1 = 1,
-    a2 = 2
-);
-flow_adapter!(
-    lobby_menu_request_join_room_a,
-    lobby_menu_request_join_room,
-    a0 = 0,
-    a1 = 1,
-    a2 = 2
-);
-flow_adapter!(
-    lobby_menu_create_room_a,
-    lobby_menu_create_room,
-    a0 = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
-lane_adapter!(
-    lobby_menu_v31_a,
-    lobby_menu_v31,
-    a0 = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
-lane_adapter!(
-    lobby_menu_on_net_result_a,
-    lobby_menu_on_net_result,
-    a0 = 0,
-    a1 = 1,
-    a2 = 2
-);
-flow_adapter!(
-    lobby_menu_on_join_room_result_a,
-    lobby_menu_on_join_room_result,
-    a0 = 0,
-    a1 = 1
-);
-flow_adapter!(
-    lobby_menu_on_create_room_result_a,
-    lobby_menu_on_create_room_result,
-    a0 = 0,
-    a1 = 1
-);
-word_adapter!(
-    lobby_menu_on_widget_notify_a,
-    lobby_menu_on_widget_notify,
-    a0 = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
-pure_adapter!(lobby_menu_on_widget_pair_a, lobby_menu_on_widget_pair);
-flow_adapter!(
-    lobby_menu_on_create_room_popup_event_a,
-    lobby_menu_on_create_room_popup_event,
-    a0 = 0,
-    a1 = 1,
-    a2 = 2
-);
-flow_adapter!(
-    lobby_menu_prompt_room_password_a,
-    lobby_menu_prompt_room_password,
-    a0 = 0,
-    a1 = 1,
-    a2 = 2
-);
-lane_adapter!(
-    lobby_menu_on_child_event_a,
-    lobby_menu_on_child_event,
-    a0 = 0,
-    a1 = 1,
-    a2 = 2
-);
-flow_adapter!(lobby_menu_v25_a, lobby_menu_v25, a0 = 0, a1 = 1);
-flow_adapter!(
-    lobby_menu_show_room_tab_a,
-    lobby_menu_show_room_tab,
-    a0 = 0,
-    a1 = 1
-);
-flow_adapter!(
-    lobby_menu_hide_room_tabs_a,
-    lobby_menu_hide_room_tabs,
-    a0 = 0
-);
-flow_adapter!(
-    lobby_menu_clamp_room_selections_a,
-    lobby_menu_clamp_room_selections,
-    a0 = 0
-);
-flow_adapter!(
-    lobby_menu_refresh_player_list_a,
-    lobby_menu_refresh_player_list,
-    a0 = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
-flow_adapter!(
-    lobby_menu_update_player_scroll_arrows_a,
-    lobby_menu_update_player_scroll_arrows,
-    a0 = 0
-);
-flow_adapter!(
-    lobby_menu_update_players_in_room_a,
-    lobby_menu_update_players_in_room,
-    a0 = 0,
-    a1 = 1
-);
-flow_adapter!(
-    lobby_menu_fill_player_list_a,
-    lobby_menu_fill_player_list,
-    a0 = 0,
-    a1 = 1
-);
-flow_adapter!(
-    lobby_menu_refresh_room_lists_a,
-    lobby_menu_refresh_room_lists,
-    a0 = 0
-);
-flow_adapter!(
-    login_on_widget_created_a,
-    login_on_widget_created,
-    a0 = 0,
-    a1 = 1
-);
-lane_adapter!(login_ctor_a, login_ctor, a0 = 0, a1 = 1);
-flow_adapter!(login_dtor_a, login_dtor, a0 = 0, a1 = 1);
-flow_adapter!(login_init_a, login_init, a0 = 0);
-array_adapter!(login_update_a, login_update);
-lane_adapter!(login_v31_a, login_v31, a0 = 0, a1 = 1, a2 = 2);
-flow_adapter!(login_v33_a, login_v33, a0 = 0, a1 = 1, a2 = 2);
-flow_adapter!(
-    login_on_account_mem_popup_event_a,
-    login_on_account_mem_popup_event,
-    a0 = 0,
-    a1 = 1,
-    a2 = 2
-);
-flow_adapter!(
-    login_on_disconnect_popup_event_a,
-    login_on_disconnect_popup_event,
-    a0 = 0,
-    a1 = 1,
-    a2 = 2
-);
-flow_adapter!(
-    login_on_child_event_a,
-    login_on_child_event,
-    a0 = 0,
-    a1 = 1,
-    a2 = 2
-);
-flow_adapter!(
-    login_on_widget_action_a,
-    login_on_widget_action,
-    a0 = 0,
-    a1 = 1,
-    a2 = 2
-);
-flow_adapter!(login_v25_a, login_v25, a0 = 0, a1 = 1);
-pure_adapter!(
-    net_config_auth_popup_transition_a,
-    net_config_auth_popup_transition
-);
+fn use_existing_account_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    Ok(Out::raw(use_existing_account_ctor(c, a0, a1)?))
+}
+
+pub fn use_existing_account_dtor_a(c: &mut Cpu) {
+    adapt(c, use_existing_account_dtor_a_entry)
+}
+
+fn use_existing_account_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    use_existing_account_dtor(c, a0, a1)?;
+    Ok(Out::VOID)
+}
+
+pub fn use_existing_account_init_a(c: &mut Cpu) {
+    adapt(c, use_existing_account_init_a_entry)
+}
+
+fn use_existing_account_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    use_existing_account_init(c, a0)?;
+    Ok(Out::VOID)
+}
+
+pub fn use_existing_account_update_a(c: &mut Cpu) {
+    adapt(c, use_existing_account_update_a_entry)
+}
+
+fn use_existing_account_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let lanes = [a.d(0), a.d(1), a.d(2), a.d(3)];
+    Ok(Out::raw(use_existing_account_update(c, lanes)?))
+}
+
+pub fn use_existing_account_on_widget_created_a(c: &mut Cpu) {
+    adapt(c, use_existing_account_on_widget_created_a_entry)
+}
+
+fn use_existing_account_on_widget_created_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    use_existing_account_on_widget_created(c, a0, a1)?;
+    Ok(Out::VOID)
+}
+
+pub fn use_existing_account_check_password_a(c: &mut Cpu) {
+    adapt(c, use_existing_account_check_password_a_entry)
+}
+
+fn use_existing_account_check_password_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    Ok(Out::raw(use_existing_account_check_password(c, a0)?))
+}
+
+pub fn use_existing_account_check_account_name_a(c: &mut Cpu) {
+    adapt(c, use_existing_account_check_account_name_a_entry)
+}
+
+fn use_existing_account_check_account_name_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    Ok(Out::raw(use_existing_account_check_account_name(c, a0)?))
+}
+
+pub fn use_existing_account_validate_fields_a(c: &mut Cpu) {
+    adapt(c, use_existing_account_validate_fields_a_entry)
+}
+
+fn use_existing_account_validate_fields_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    Ok(Out::raw(use_existing_account_validate_fields(c, a0)?))
+}
+
+pub fn use_existing_account_check_email_a(c: &mut Cpu) {
+    adapt(c, use_existing_account_check_email_a_entry)
+}
+
+fn use_existing_account_check_email_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    Ok(Out::raw(use_existing_account_check_email(c, a0)?))
+}
+
+pub fn use_existing_account_v25_a(c: &mut Cpu) {
+    adapt(c, use_existing_account_v25_a_entry)
+}
+
+fn use_existing_account_v25_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    use_existing_account_v25(c, a0, a1)?;
+    Ok(Out::VOID)
+}
+
+pub fn use_existing_account_on_widget_notify_a(c: &mut Cpu) {
+    adapt(c, use_existing_account_on_widget_notify_a_entry)
+}
+
+fn use_existing_account_on_widget_notify_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a2 = a.d(2);
+    abi::set_ret(c, use_existing_account_on_widget_notify(a2));
+    Ok(Out::VOID)
+}
+
+pub fn use_existing_account_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, use_existing_account_on_widget_action_a_entry)
+}
+
+fn use_existing_account_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    use_existing_account_on_widget_action(c, a0, a1, a2)?;
+    Ok(Out::VOID)
+}
+
+pub fn use_existing_account_on_child_event_a(c: &mut Cpu) {
+    adapt(c, use_existing_account_on_child_event_a_entry)
+}
+
+fn use_existing_account_on_child_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    Ok(Out::raw(use_existing_account_on_child_event(
+        c, a0, a1, a2,
+    )?))
+}
+
+pub fn use_existing_account_on_email_popup_event_a(c: &mut Cpu) {
+    adapt(c, use_existing_account_on_email_popup_event_a_entry)
+}
+
+fn use_existing_account_on_email_popup_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    use_existing_account_on_email_popup_event(c, a0, a1, a2)?;
+    Ok(Out::VOID)
+}
+
+pub fn use_existing_account_on_abort_popup_event_a(c: &mut Cpu) {
+    adapt(c, use_existing_account_on_abort_popup_event_a_entry)
+}
+
+fn use_existing_account_on_abort_popup_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    use_existing_account_on_abort_popup_event(c, a0, a1, a2)?;
+    Ok(Out::VOID)
+}
+
+pub fn use_existing_account_on_login_popup_event_a(c: &mut Cpu) {
+    adapt(c, use_existing_account_on_login_popup_event_a_entry)
+}
+
+fn use_existing_account_on_login_popup_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    use_existing_account_on_login_popup_event(c, a0, a1, a2)?;
+    Ok(Out::VOID)
+}
+
+pub fn use_existing_account_on_save_account_answer_a(c: &mut Cpu) {
+    adapt(c, use_existing_account_on_save_account_answer_a_entry)
+}
+
+fn use_existing_account_on_save_account_answer_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    use_existing_account_on_save_account_answer(c, a0, a1, a2)?;
+    Ok(Out::VOID)
+}
+
+pub fn use_existing_account_on_keyboard_done_a(c: &mut Cpu) {
+    adapt(c, use_existing_account_on_keyboard_done_a_entry)
+}
+
+fn use_existing_account_on_keyboard_done_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    use_existing_account_on_keyboard_done(c, a0)?;
+    Ok(Out::VOID)
+}
+
+pub fn use_existing_account_v31_a(c: &mut Cpu) {
+    adapt(c, use_existing_account_v31_a_entry)
+}
+
+fn use_existing_account_v31_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    Ok(Out::raw(use_existing_account_v31(c, a0, a1, a2)?))
+}
+
+pub fn net_config_auth_popup_ctor_a(c: &mut Cpu) {
+    adapt(c, net_config_auth_popup_ctor_a_entry)
+}
+
+fn net_config_auth_popup_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    Ok(Out::raw(net_config_auth_popup_ctor(c, a0, a1, a2)?))
+}
+
+pub fn net_config_auth_popup_dtor_a(c: &mut Cpu) {
+    adapt(c, net_config_auth_popup_dtor_a_entry)
+}
+
+fn net_config_auth_popup_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    net_config_auth_popup_dtor(c, a0, a1)?;
+    Ok(Out::VOID)
+}
+
+pub fn net_config_auth_popup_init_a(c: &mut Cpu) {
+    adapt(c, net_config_auth_popup_init_a_entry)
+}
+
+fn net_config_auth_popup_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    net_config_auth_popup_init(c, a0)?;
+    Ok(Out::VOID)
+}
+
+pub fn net_config_auth_popup_on_widget_created_a(c: &mut Cpu) {
+    adapt(c, net_config_auth_popup_on_widget_created_a_entry)
+}
+
+fn net_config_auth_popup_on_widget_created_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    net_config_auth_popup_on_widget_created(c, a0, a1)?;
+    Ok(Out::VOID)
+}
+
+pub fn net_config_auth_popup_handle_input_a(c: &mut Cpu) {
+    adapt(c, net_config_auth_popup_handle_input_a_entry)
+}
+
+fn net_config_auth_popup_handle_input_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    Ok(Out::raw(net_config_auth_popup_handle_input(c, a0, a1)?))
+}
+
+pub fn net_config_auth_popup_v24_a(c: &mut Cpu) {
+    adapt(c, net_config_auth_popup_v24_a_entry)
+}
+
+fn net_config_auth_popup_v24_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    Ok(Out::raw(net_config_auth_popup_v24(c, a0, a1, a2)?))
+}
+
+pub fn net_config_auth_popup_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, net_config_auth_popup_on_widget_action_a_entry)
+}
+
+fn net_config_auth_popup_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    net_config_auth_popup_on_widget_action(c, a0, a1, a2)?;
+    Ok(Out::VOID)
+}
+
+pub fn net_config_auth_popup_update_a(c: &mut Cpu) {
+    adapt(c, net_config_auth_popup_update_a_entry)
+}
+
+fn net_config_auth_popup_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    net_config_auth_popup_update(c, a0)?;
+    Ok(Out::VOID)
+}
+
+pub fn net_config_auth_popup_on_widget_notify_a(c: &mut Cpu) {
+    adapt(c, net_config_auth_popup_on_widget_notify_a_entry)
+}
+
+fn net_config_auth_popup_on_widget_notify_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a2 = a.d(2);
+    abi::set_ret(c, net_config_auth_popup_on_widget_notify(a2));
+    Ok(Out::VOID)
+}
+
+pub fn lobby_menu_ctor_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_ctor_a_entry)
+}
+
+fn lobby_menu_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    Ok(Out::raw(lobby_menu_ctor(c, a0, a1)?))
+}
+
+pub fn lobby_menu_init_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_init_a_entry)
+}
+
+fn lobby_menu_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    lobby_menu_init(c, a0)?;
+    Ok(Out::VOID)
+}
+
+pub fn lobby_menu_v32_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_v32_a_entry)
+}
+
+fn lobby_menu_v32_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    lobby_menu_v32(c)?;
+    Ok(Out::VOID)
+}
+
+pub fn lobby_menu_transition_in_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_transition_in_a_entry)
+}
+
+fn lobby_menu_transition_in_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    Ok(Out::raw(lobby_menu_transition_in(c, a0, a1)?))
+}
+
+pub fn lobby_menu_update_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_update_a_entry)
+}
+
+fn lobby_menu_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let lanes = [a.d(0), a.d(1), a.d(2), a.d(3)];
+    Ok(Out::raw(lobby_menu_update(c, lanes)?))
+}
+
+pub fn lobby_menu_on_widget_created_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_on_widget_created_a_entry)
+}
+
+fn lobby_menu_on_widget_created_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    lobby_menu_on_widget_created(c, a0, a1)?;
+    Ok(Out::VOID)
+}
+
+pub fn lobby_menu_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_on_widget_action_a_entry)
+}
+
+fn lobby_menu_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    lobby_menu_on_widget_action(c, a0, a1, a2)?;
+    Ok(Out::VOID)
+}
+
+pub fn lobby_menu_on_keyboard_done_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_on_keyboard_done_a_entry)
+}
+
+fn lobby_menu_on_keyboard_done_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    lobby_menu_on_keyboard_done(c, a0)?;
+    Ok(Out::VOID)
+}
+
+pub fn lobby_menu_enter_room_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_enter_room_a_entry)
+}
+
+fn lobby_menu_enter_room_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    lobby_menu_enter_room(c, a0, a1, a2)?;
+    Ok(Out::VOID)
+}
+
+pub fn lobby_menu_request_join_room_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_request_join_room_a_entry)
+}
+
+fn lobby_menu_request_join_room_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    lobby_menu_request_join_room(c, a0, a1, a2)?;
+    Ok(Out::VOID)
+}
+
+pub fn lobby_menu_create_room_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_create_room_a_entry)
+}
+
+fn lobby_menu_create_room_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    lobby_menu_create_room(c, a0, a1, a2, a3)?;
+    Ok(Out::VOID)
+}
+
+pub fn lobby_menu_v31_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_v31_a_entry)
+}
+
+fn lobby_menu_v31_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(lobby_menu_v31(c, a0, a1, a2, a3)?))
+}
+
+pub fn lobby_menu_on_net_result_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_on_net_result_a_entry)
+}
+
+fn lobby_menu_on_net_result_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    Ok(Out::raw(lobby_menu_on_net_result(c, a0, a1, a2)?))
+}
+
+pub fn lobby_menu_on_join_room_result_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_on_join_room_result_a_entry)
+}
+
+fn lobby_menu_on_join_room_result_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    lobby_menu_on_join_room_result(c, a0, a1)?;
+    Ok(Out::VOID)
+}
+
+pub fn lobby_menu_on_create_room_result_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_on_create_room_result_a_entry)
+}
+
+fn lobby_menu_on_create_room_result_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    lobby_menu_on_create_room_result(c, a0, a1)?;
+    Ok(Out::VOID)
+}
+
+pub fn lobby_menu_on_widget_notify_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_on_widget_notify_a_entry)
+}
+
+fn lobby_menu_on_widget_notify_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::word(lobby_menu_on_widget_notify(c, a0, a1, a2, a3)?))
+}
+
+pub fn lobby_menu_on_widget_pair_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_on_widget_pair_a_entry)
+}
+
+fn lobby_menu_on_widget_pair_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    abi::set_ret(c, lobby_menu_on_widget_pair());
+    Ok(Out::VOID)
+}
+
+pub fn lobby_menu_on_create_room_popup_event_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_on_create_room_popup_event_a_entry)
+}
+
+fn lobby_menu_on_create_room_popup_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    lobby_menu_on_create_room_popup_event(c, a0, a1, a2)?;
+    Ok(Out::VOID)
+}
+
+pub fn lobby_menu_prompt_room_password_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_prompt_room_password_a_entry)
+}
+
+fn lobby_menu_prompt_room_password_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    lobby_menu_prompt_room_password(c, a0, a1, a2)?;
+    Ok(Out::VOID)
+}
+
+pub fn lobby_menu_on_child_event_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_on_child_event_a_entry)
+}
+
+fn lobby_menu_on_child_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    Ok(Out::raw(lobby_menu_on_child_event(c, a0, a1, a2)?))
+}
+
+pub fn lobby_menu_v25_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_v25_a_entry)
+}
+
+fn lobby_menu_v25_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    lobby_menu_v25(c, a0, a1)?;
+    Ok(Out::VOID)
+}
+
+pub fn lobby_menu_show_room_tab_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_show_room_tab_a_entry)
+}
+
+fn lobby_menu_show_room_tab_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    lobby_menu_show_room_tab(c, a0, a1)?;
+    Ok(Out::VOID)
+}
+
+pub fn lobby_menu_hide_room_tabs_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_hide_room_tabs_a_entry)
+}
+
+fn lobby_menu_hide_room_tabs_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    lobby_menu_hide_room_tabs(c, a0)?;
+    Ok(Out::VOID)
+}
+
+pub fn lobby_menu_clamp_room_selections_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_clamp_room_selections_a_entry)
+}
+
+fn lobby_menu_clamp_room_selections_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    lobby_menu_clamp_room_selections(c, a0)?;
+    Ok(Out::VOID)
+}
+
+pub fn lobby_menu_refresh_player_list_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_refresh_player_list_a_entry)
+}
+
+fn lobby_menu_refresh_player_list_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    lobby_menu_refresh_player_list(c, a0, a1, a2, a3)?;
+    Ok(Out::VOID)
+}
+
+pub fn lobby_menu_update_player_scroll_arrows_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_update_player_scroll_arrows_a_entry)
+}
+
+fn lobby_menu_update_player_scroll_arrows_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    lobby_menu_update_player_scroll_arrows(c, a0)?;
+    Ok(Out::VOID)
+}
+
+pub fn lobby_menu_update_players_in_room_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_update_players_in_room_a_entry)
+}
+
+fn lobby_menu_update_players_in_room_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    lobby_menu_update_players_in_room(c, a0, a1)?;
+    Ok(Out::VOID)
+}
+
+pub fn lobby_menu_fill_player_list_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_fill_player_list_a_entry)
+}
+
+fn lobby_menu_fill_player_list_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    lobby_menu_fill_player_list(c, a0, a1)?;
+    Ok(Out::VOID)
+}
+
+pub fn lobby_menu_refresh_room_lists_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_refresh_room_lists_a_entry)
+}
+
+fn lobby_menu_refresh_room_lists_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    lobby_menu_refresh_room_lists(c, a0)?;
+    Ok(Out::VOID)
+}
+
+pub fn login_on_widget_created_a(c: &mut Cpu) {
+    adapt(c, login_on_widget_created_a_entry)
+}
+
+fn login_on_widget_created_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    login_on_widget_created(c, a0, a1)?;
+    Ok(Out::VOID)
+}
+
+pub fn login_ctor_a(c: &mut Cpu) {
+    adapt(c, login_ctor_a_entry)
+}
+
+fn login_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    Ok(Out::raw(login_ctor(c, a0, a1)?))
+}
+
+pub fn login_dtor_a(c: &mut Cpu) {
+    adapt(c, login_dtor_a_entry)
+}
+
+fn login_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    login_dtor(c, a0, a1)?;
+    Ok(Out::VOID)
+}
+
+pub fn login_init_a(c: &mut Cpu) {
+    adapt(c, login_init_a_entry)
+}
+
+fn login_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    login_init(c, a0)?;
+    Ok(Out::VOID)
+}
+
+pub fn login_update_a(c: &mut Cpu) {
+    adapt(c, login_update_a_entry)
+}
+
+fn login_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let lanes = [a.d(0), a.d(1), a.d(2), a.d(3)];
+    Ok(Out::raw(login_update(c, lanes)?))
+}
+
+pub fn login_v31_a(c: &mut Cpu) {
+    adapt(c, login_v31_a_entry)
+}
+
+fn login_v31_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    Ok(Out::raw(login_v31(c, a0, a1, a2)?))
+}
+
+pub fn login_v33_a(c: &mut Cpu) {
+    adapt(c, login_v33_a_entry)
+}
+
+fn login_v33_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    login_v33(c, a0, a1, a2)?;
+    Ok(Out::VOID)
+}
+
+pub fn login_on_account_mem_popup_event_a(c: &mut Cpu) {
+    adapt(c, login_on_account_mem_popup_event_a_entry)
+}
+
+fn login_on_account_mem_popup_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    login_on_account_mem_popup_event(c, a0, a1, a2)?;
+    Ok(Out::VOID)
+}
+
+pub fn login_on_disconnect_popup_event_a(c: &mut Cpu) {
+    adapt(c, login_on_disconnect_popup_event_a_entry)
+}
+
+fn login_on_disconnect_popup_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    login_on_disconnect_popup_event(c, a0, a1, a2)?;
+    Ok(Out::VOID)
+}
+
+pub fn login_on_child_event_a(c: &mut Cpu) {
+    adapt(c, login_on_child_event_a_entry)
+}
+
+fn login_on_child_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    login_on_child_event(c, a0, a1, a2)?;
+    Ok(Out::VOID)
+}
+
+pub fn login_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, login_on_widget_action_a_entry)
+}
+
+fn login_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    login_on_widget_action(c, a0, a1, a2)?;
+    Ok(Out::VOID)
+}
+
+pub fn login_v25_a(c: &mut Cpu) {
+    adapt(c, login_v25_a_entry)
+}
+
+fn login_v25_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    login_v25(c, a0, a1)?;
+    Ok(Out::VOID)
+}
+
+pub fn net_config_auth_popup_transition_a(c: &mut Cpu) {
+    adapt(c, net_config_auth_popup_transition_a_entry)
+}
+
+fn net_config_auth_popup_transition_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    abi::set_ret(c, net_config_auth_popup_transition());
+    Ok(Out::VOID)
+}
+
 /// `NetConfigAuthPopup_v32` (0x1e0c20) does nothing (`jr ra; nop`).
 pub fn net_config_auth_popup_v32_a(c: &mut Cpu) {
     abi::ret(c);
 }
-pure_adapter!(net_config_auth_popup_v29_a, net_config_auth_popup_v29);
-flow_adapter!(
-    setup_man_client_recv_msg0_a,
-    setup_man_client_recv_msg0,
-    a0 = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
-flow_adapter!(
-    setup_man_client_recv_msg2_a,
-    setup_man_client_recv_msg2,
-    a0 = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn net_config_auth_popup_v29_a(c: &mut Cpu) {
+    adapt(c, net_config_auth_popup_v29_a_entry)
+}
+
+fn net_config_auth_popup_v29_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    abi::set_ret(c, net_config_auth_popup_v29());
+    Ok(Out::VOID)
+}
+
+pub fn setup_man_client_recv_msg0_a(c: &mut Cpu) {
+    adapt(c, setup_man_client_recv_msg0_a_entry)
+}
+
+fn setup_man_client_recv_msg0_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    setup_man_client_recv_msg0(c, a0, a1, a2, a3)?;
+    Ok(Out::VOID)
+}
+
+pub fn setup_man_client_recv_msg2_a(c: &mut Cpu) {
+    adapt(c, setup_man_client_recv_msg2_a_entry)
+}
+
+fn setup_man_client_recv_msg2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    setup_man_client_recv_msg2(c, a0, a1, a2, a3)?;
+    Ok(Out::VOID)
+}
 
 /// The authored adapters (address, adapter, name). Registration waits for the n15 qualification.
 #[cfg(test)]

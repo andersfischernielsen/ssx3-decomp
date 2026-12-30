@@ -26,7 +26,7 @@
 //! code charges no cycles; the 60 Hz boundary fixtures never make an event due). Kernel
 //! services: none.
 
-use crate::abi::{arg, arg64, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
@@ -444,14 +444,15 @@ pub fn be_aggression_int_reset_00155aa8() {}
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_be_aggression_int_get_rival_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let rider = arg64(c, 1);
-    let rival = arg64(c, 2);
-    if let Ok(v) = be_aggression_int_get_rival_state(c, rider, rival) {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_be_aggression_int_get_rival_state)
+}
+
+fn e_be_aggression_int_get_rival_state(c: &mut Cpu, a: &Args) -> Done {
+    let rider = a.d(1);
+    let rival = a.d(2);
+    Ok(Out::word(be_aggression_int_get_rival_state(
+        c, rider, rival,
+    )?))
 }
 
 fn a_be_aggression_int_destroy_instance(c: &mut Cpu) {
@@ -464,44 +465,42 @@ fn e_be_aggression_int_destroy_instance(c: &mut Cpu, _: &Args) -> Done {
 }
 
 fn a_be_aggression_int_add_aggression(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let rider = arg64(c, 1);
-    let rival = arg64(c, 2);
-    let event = arg64(c, 3);
-    if let Ok(off) = be_aggression_int_add_aggression(c, rider, rival, event) {
-        set_ret(c, off);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_be_aggression_int_add_aggression)
+}
+
+fn e_be_aggression_int_add_aggression(c: &mut Cpu, a: &Args) -> Done {
+    let rider = a.d(1);
+    let rival = a.d(2);
+    let event = a.d(3);
+    Ok(Out::word(be_aggression_int_add_aggression(
+        c, rider, rival, event,
+    )?))
 }
 
 fn a_be_aggression_int_save_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let stream = arg(c, 1);
-    if let Ok(v) = be_aggression_int_save_state(c, stream) {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_be_aggression_int_save_state)
+}
+
+fn e_be_aggression_int_save_state(c: &mut Cpu, a: &Args) -> Done {
+    let stream = a.w(1);
+    Ok(Out::word(be_aggression_int_save_state(c, stream)?))
 }
 
 fn a_be_aggression_int_load_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let stream = arg(c, 1);
-    if let Ok(v) = be_aggression_int_load_state(c, stream) {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_be_aggression_int_load_state)
+}
+
+fn e_be_aggression_int_load_state(c: &mut Cpu, a: &Args) -> Done {
+    let stream = a.w(1);
+    Ok(Out::word(be_aggression_int_load_state(c, stream)?))
 }
 
 fn a_be_aggression_int_decay_all(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(v) = be_aggression_int_decay_all(c) {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_be_aggression_int_decay_all)
+}
+
+fn e_be_aggression_int_decay_all(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(be_aggression_int_decay_all(c)?))
 }
 
 fn a_be_library_switch_phase(c: &mut Cpu) {

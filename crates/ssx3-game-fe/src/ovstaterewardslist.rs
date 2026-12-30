@@ -7,7 +7,9 @@ use crate::widget_support::ui_object_set_color_virtual;
 use ssx3_ee_rt::Cpu;
 #[cfg(test)]
 use ssx3_ee_rt::cpu::reg::A0;
-use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::V0;
+use ssx3_ee_rt::cpu::reg::{GP, RA};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
@@ -237,12 +239,15 @@ fn event_select_init_a(c: &mut Cpu) {
 }
 
 fn event_record_a(c: &mut Cpu) {
-    let dst = abi::arg64(c, 0);
-    let peak = abi::arg64(c, 1) as u32;
-    let goal = abi::arg64(c, 2) as u32;
-    let kind = abi::arg64(c, 3);
-    c.g[V0][0] = event_record(c, dst, peak, goal, kind);
-    abi::ret(c);
+    adapt(c, event_record_a_entry)
+}
+
+fn event_record_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let dst = a.d(0);
+    let peak = a.d(1) as u32;
+    let goal = a.d(2) as u32;
+    let kind = a.d(3);
+    Ok(Out::raw(event_record(c, dst, peak, goal, kind)))
 }
 
 fn popup_action_a(c: &mut Cpu) {
@@ -258,25 +263,23 @@ fn popup_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
 }
 
 fn popup_ctor_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = abi::arg64(c, 0);
-    if let Ok(value) = popup_ctor(c, this) {
-        c.g[V0][0] = value;
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, popup_ctor_a_entry)
+}
+
+fn popup_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(popup_ctor(c, this)?))
 }
 
 fn popup_ctor_with_engine_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = abi::arg64(c, 0);
-    let engine = abi::arg64(c, 1);
-    let overlay = abi::arg64(c, 2);
-    if let Ok(value) = popup_ctor_with_engine(c, this, engine, overlay) {
-        c.g[V0][0] = value;
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, popup_ctor_with_engine_a_entry)
+}
+
+fn popup_ctor_with_engine_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let engine = a.d(1);
+    let overlay = a.d(2);
+    Ok(Out::raw(popup_ctor_with_engine(c, this, engine, overlay)?))
 }
 
 fn popup_dtor_a(c: &mut Cpu) {

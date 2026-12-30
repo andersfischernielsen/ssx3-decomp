@@ -29,7 +29,7 @@
 //! `v0` leftovers of void functions. Kernel services: none (the sound-lock/SPU calls are guest
 //! calls).
 
-use crate::abi::{arg, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
@@ -798,16 +798,6 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     }
 }
 
-macro_rules! void_adapter {
-    ($name:ident, $f:ident, $($i:expr),*) => {
-        fn $name(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let r = $f(c, $(arg(c, $i)),*);
-            done_void(c, ra, r);
-        }
-    };
-}
-
 fn a_midi_banks_push_play_params(c: &mut Cpu) {
     adapt(c, e_midi_banks_push_play_params)
 }
@@ -834,7 +824,14 @@ fn e_ps2_sound_manager_dtor(c: &mut Cpu, a: &Args) -> Done {
     Ok(Out::VOID)
 }
 
-void_adapter!(a_ps2_sound_manager_shutdown, ps2_sound_manager_shutdown, 0);
+fn a_ps2_sound_manager_shutdown(c: &mut Cpu) {
+    adapt(c, e_ps2_sound_manager_shutdown)
+}
+
+fn e_ps2_sound_manager_shutdown(c: &mut Cpu, a: &Args) -> Done {
+    ps2_sound_manager_shutdown(c, a.w(0))?;
+    Ok(Out::VOID)
+}
 
 fn a_ps2_sound_manager_create(c: &mut Cpu) {
     adapt(c, e_ps2_sound_manager_create)
@@ -844,13 +841,23 @@ fn e_ps2_sound_manager_create(c: &mut Cpu, _: &Args) -> Done {
     Ok(Out::raw(ps2_sound_manager_create(c)?))
 }
 
-void_adapter!(
-    a_ps2_sound_manager_set_spu_mem_base,
-    ps2_sound_manager_set_spu_mem_base,
-    0,
-    1
-);
-void_adapter!(a_ps2_sound_manager_v07, ps2_sound_manager_v07, 0);
+fn a_ps2_sound_manager_set_spu_mem_base(c: &mut Cpu) {
+    adapt(c, e_ps2_sound_manager_set_spu_mem_base)
+}
+
+fn e_ps2_sound_manager_set_spu_mem_base(c: &mut Cpu, a: &Args) -> Done {
+    ps2_sound_manager_set_spu_mem_base(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_ps2_sound_manager_v07(c: &mut Cpu) {
+    adapt(c, e_ps2_sound_manager_v07)
+}
+
+fn e_ps2_sound_manager_v07(c: &mut Cpu, a: &Args) -> Done {
+    ps2_sound_manager_v07(c, a.w(0))?;
+    Ok(Out::VOID)
+}
 
 fn a_ps2_sound_manager_pop_free_spu_block(c: &mut Cpu) {
     adapt(c, e_ps2_sound_manager_pop_free_spu_block)
@@ -860,27 +867,41 @@ fn e_ps2_sound_manager_pop_free_spu_block(c: &mut Cpu, a: &Args) -> Done {
     Ok(Out::word(ps2_sound_manager_pop_free_spu_block(c, a.w(0))))
 }
 
-void_adapter!(
-    a_ps2_sound_manager_free_spu_block,
-    ps2_sound_manager_free_spu_block,
-    0,
-    1
-);
-void_adapter!(
-    a_ssx_audio_system_update_tracked_sounds,
-    ssx_audio_system_update_tracked_sounds,
-    0
-);
-void_adapter!(
-    a_ssx_audio_system_update_object_loops,
-    ssx_audio_system_update_object_loops,
-    0
-);
-void_adapter!(
-    a_ssx_audio_system_update_race_loop_sfx,
-    ssx_audio_system_update_race_loop_sfx,
-    0
-);
+fn a_ps2_sound_manager_free_spu_block(c: &mut Cpu) {
+    adapt(c, e_ps2_sound_manager_free_spu_block)
+}
+
+fn e_ps2_sound_manager_free_spu_block(c: &mut Cpu, a: &Args) -> Done {
+    ps2_sound_manager_free_spu_block(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_ssx_audio_system_update_tracked_sounds(c: &mut Cpu) {
+    adapt(c, e_ssx_audio_system_update_tracked_sounds)
+}
+
+fn e_ssx_audio_system_update_tracked_sounds(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_update_tracked_sounds(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_ssx_audio_system_update_object_loops(c: &mut Cpu) {
+    adapt(c, e_ssx_audio_system_update_object_loops)
+}
+
+fn e_ssx_audio_system_update_object_loops(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_update_object_loops(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_ssx_audio_system_update_race_loop_sfx(c: &mut Cpu) {
+    adapt(c, e_ssx_audio_system_update_race_loop_sfx)
+}
+
+fn e_ssx_audio_system_update_race_loop_sfx(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_update_race_loop_sfx(c, a.w(0))?;
+    Ok(Out::VOID)
+}
 
 /// The replacements of this unit: (address, adapter, name).
 /// MIDIBanks_PushPlayParams called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or

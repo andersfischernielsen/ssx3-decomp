@@ -20,7 +20,7 @@
 //! argument registers left behind for callees that do not read them, and the `v0`/FPU
 //! leftovers of void functions.
 
-use crate::abi::{arg, set_ret};
+use crate::abi::set_ret;
 use crate::call::{Unwound, gcall};
 use crate::guest_call;
 use crate::ps2f::FpuF32;
@@ -648,42 +648,14 @@ fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
     }
 }
 
-macro_rules! void_adapter {
-    ($name:ident, $f:ident, $($i:expr),*) => {
-        fn $name(c: &mut Cpu) {
-            let ra = c.g[ssx3_ee_rt::cpu::reg::RA][0];
-            let r = $f(c, $(arg(c, $i)),*);
-            done_void(c, ra, r);
-        }
-    };
+fn a_bank_monitor_instance_play(c: &mut Cpu) {
+    adapt(c, e_bank_monitor_instance_play)
 }
 
-macro_rules! i32_adapter {
-    ($name:ident, $f:ident, $($i:expr),*) => {
-        fn $name(c: &mut Cpu) {
-            let ra = c.g[ssx3_ee_rt::cpu::reg::RA][0];
-            let r = $f(c, $(arg(c, $i)),*);
-            done_i32(c, ra, r);
-        }
-    };
+fn e_bank_monitor_instance_play(c: &mut Cpu, a: &Args) -> Done {
+    bank_monitor_instance_play(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
-
-macro_rules! u32_adapter {
-    ($name:ident, $f:ident, $($i:expr),*) => {
-        fn $name(c: &mut Cpu) {
-            let ra = c.g[ssx3_ee_rt::cpu::reg::RA][0];
-            let r = $f(c, $(arg(c, $i)),*);
-            done_u32(c, ra, r);
-        }
-    };
-}
-
-void_adapter!(
-    a_bank_monitor_instance_play,
-    bank_monitor_instance_play,
-    0,
-    1
-);
 
 fn a_bank_monitor_instance_fade_volume(c: &mut Cpu) {
     adapt(c, e_bank_monitor_instance_fade_volume)
@@ -694,19 +666,43 @@ fn e_bank_monitor_instance_fade_volume(c: &mut Cpu, a: &Args) -> Done {
     Ok(Out::VOID)
 }
 
-void_adapter!(a_stream_buffer_set_pan, stream_buffer_set_pan, 0, 1, 2);
-i32_adapter!(
-    a_stream_buffer_get_current_request,
-    stream_buffer_get_current_request,
-    0
-);
-i32_adapter!(
-    a_stream_array_get_current_request,
-    stream_array_get_current_request,
-    0,
-    1
-);
-void_adapter!(a_stream_buffer_set_pitch, stream_buffer_set_pitch, 0, 1);
+fn a_stream_buffer_set_pan(c: &mut Cpu) {
+    adapt(c, e_stream_buffer_set_pan)
+}
+
+fn e_stream_buffer_set_pan(c: &mut Cpu, a: &Args) -> Done {
+    stream_buffer_set_pan(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
+}
+
+fn a_stream_buffer_get_current_request(c: &mut Cpu) {
+    adapt(c, e_stream_buffer_get_current_request)
+}
+
+fn e_stream_buffer_get_current_request(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        stream_buffer_get_current_request(c, a.w(0))? as u32
+    ))
+}
+
+fn a_stream_array_get_current_request(c: &mut Cpu) {
+    adapt(c, e_stream_array_get_current_request)
+}
+
+fn e_stream_array_get_current_request(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        stream_array_get_current_request(c, a.w(0), a.w(1))? as u32,
+    ))
+}
+
+fn a_stream_buffer_set_pitch(c: &mut Cpu) {
+    adapt(c, e_stream_buffer_set_pitch)
+}
+
+fn e_stream_buffer_set_pitch(c: &mut Cpu, a: &Args) -> Done {
+    stream_buffer_set_pitch(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
 
 fn a_stream_buffer_queue(c: &mut Cpu) {
     adapt(c, e_stream_buffer_queue)
@@ -732,14 +728,14 @@ fn e_stream_array_queue(c: &mut Cpu, a: &Args) -> Done {
     ))
 }
 
-void_adapter!(
-    a_sound_request_set_stream,
-    sound_request_set_stream,
-    0,
-    1,
-    2,
-    3
-);
+fn a_sound_request_set_stream(c: &mut Cpu) {
+    adapt(c, e_sound_request_set_stream)
+}
+
+fn e_sound_request_set_stream(c: &mut Cpu, a: &Args) -> Done {
+    sound_request_set_stream(c, a.w(0), a.w(1), a.w(2), a.w(3))?;
+    Ok(Out::VOID)
+}
 
 fn a_speech_system_clear_prebuffer_callback(c: &mut Cpu) {
     adapt(c, e_speech_system_clear_prebuffer_callback)
@@ -753,8 +749,28 @@ fn e_speech_system_clear_prebuffer_callback(c: &mut Cpu, a: &Args) -> Done {
     )?))
 }
 
-u32_adapter!(a_stream_buffer_ctor, stream_buffer_ctor, 0, 1, 2, 3);
-void_adapter!(a_stream_buffer_stop, stream_buffer_stop, 0);
+fn a_stream_buffer_ctor(c: &mut Cpu) {
+    adapt(c, e_stream_buffer_ctor)
+}
+
+fn e_stream_buffer_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(stream_buffer_ctor(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
+}
+
+fn a_stream_buffer_stop(c: &mut Cpu) {
+    adapt(c, e_stream_buffer_stop)
+}
+
+fn e_stream_buffer_stop(c: &mut Cpu, a: &Args) -> Done {
+    stream_buffer_stop(c, a.w(0))?;
+    Ok(Out::VOID)
+}
 
 /// The replacements of this unit: (address, adapter, name).
 /// StreamBuffer_GetCurrentRequest called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or

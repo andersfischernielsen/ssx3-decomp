@@ -11,10 +11,10 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 #[cfg(test)]
 use ssx3_ee_rt::cpu::reg::{A0, T0};
-use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
+use ssx3_ee_rt::cpu::reg::{GP, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 use ssx3_game_sys::wprintf::{OwnedFault, WArg, ustr_sprintf_ascii_checked};
@@ -2416,280 +2416,638 @@ pub fn stats_on_widget_action(c: &mut Cpu, this: u64, widget: u64, action: u64) 
 // ---------------------------------------------------------------------------------------------
 // Register adapters (installed through `TYPED`).
 
-macro_rules! flow_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if $native(c $(, $arg)*).is_ok() {
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
+pub fn select_persona_submit_a(c: &mut Cpu) {
+    adapt(c, select_persona_submit_a_entry)
 }
 
-macro_rules! value_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if let Ok(value) = $native(c $(, $arg)*) {
-                c.g[V0][0] = value;
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
+fn select_persona_submit_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let name = a.d(1);
+    select_persona_submit(c, this, name)?;
+    Ok(Out::VOID)
 }
 
-flow_adapter!(
-    select_persona_submit_a,
-    select_persona_submit,
-    this = 0,
-    name = 1
-);
-flow_adapter!(
-    select_persona_on_widget_created_a,
-    select_persona_on_widget_created,
-    this = 0,
-    widget = 1
-);
-flow_adapter!(
-    select_persona_fill_list_a,
-    select_persona_fill_list,
-    this = 0,
-    list = 1
-);
-flow_adapter!(select_persona_v25_a, select_persona_v25, menu = 1);
-flow_adapter!(
-    select_persona_on_widget_action_a,
-    select_persona_on_widget_action,
-    this = 0,
-    widget = 1,
-    action = 2
-);
-flow_adapter!(
-    select_persona_on_child_event_a,
-    select_persona_on_child_event,
-    this = 0,
-    event = 1,
-    action = 2
-);
-flow_adapter!(
-    select_persona_on_save_account_popup_event_a,
-    select_persona_on_save_account_popup_event,
-    this = 0,
-    event = 1,
-    action = 2
-);
-flow_adapter!(
-    select_persona_v33_a,
-    select_persona_v33,
-    this = 0,
-    event = 1,
-    action = 2
-);
-flow_adapter!(
-    select_persona_on_submit_result_a,
-    select_persona_on_submit_result,
-    this = 0,
-    message = 1
-);
-flow_adapter!(online_select_init_a, online_select_init, this = 0);
-flow_adapter!(
-    online_select_on_widget_created_a,
-    online_select_on_widget_created,
-    this = 0,
-    widget = 1
-);
-flow_adapter!(
-    online_select_on_widget_action_a,
-    online_select_on_widget_action,
-    this = 0,
-    widget = 1,
-    action = 2
-);
-flow_adapter!(online_select_v25_a, online_select_v25, menu = 1);
-flow_adapter!(
-    online_select_show_opponent_char_a,
-    online_select_show_opponent_char,
-    this = 0,
-    character = 1
-);
-flow_adapter!(
-    online_select_fill_player_info_a,
-    online_select_fill_player_info,
-    this = 0
-);
-flow_adapter!(
-    online_select_shift_frame_layer_a,
-    online_select_shift_frame_layer,
-    this = 0,
-    forward = 1,
-    local = 2
-);
-flow_adapter!(
-    online_select_show_character_a,
-    online_select_show_character,
-    this = 0,
-    selected = 1,
-    active = 2
-);
-flow_adapter!(
-    online_select_show_char_stats_a,
-    online_select_show_char_stats,
-    this = 0,
-    index = 1,
-    local = 2,
-    visible = 3
-);
-flow_adapter!(
-    online_select_on_child_event_a,
-    online_select_on_child_event,
-    this = 0,
-    event = 1,
-    action = 2
-);
-flow_adapter!(
-    online_select_on_quit_popup_event_a,
-    online_select_on_quit_popup_event,
-    this = 0,
-    event = 1,
-    action = 2
-);
-flow_adapter!(
-    room_popup_on_widget_created_a,
-    room_popup_on_widget_created,
-    this = 0,
-    widget = 1
-);
-flow_adapter!(
-    room_popup_on_widget_action_a,
-    room_popup_on_widget_action,
-    this = 0,
-    widget = 1,
-    action = 2
-);
-flow_adapter!(room_popup_v25_a, room_popup_v25, menu = 1);
-flow_adapter!(stats_init_a, stats_init, this = 0);
-flow_adapter!(
-    stats_on_widget_created_a,
-    stats_on_widget_created,
-    this = 0,
-    widget = 1
-);
-flow_adapter!(stats_refresh_results_a, stats_refresh_results, this = 0);
-flow_adapter!(stats_v25_a, stats_v25, menu = 1);
-flow_adapter!(
-    stats_on_widget_action_a,
-    stats_on_widget_action,
-    this = 0,
-    widget = 1,
-    action = 2
-);
-flow_adapter!(
-    stats_update_scroll_bar_a,
-    stats_update_scroll_bar,
-    this = 0,
-    position = 1,
-    count = 2
-);
-flow_adapter!(
-    stats_select_category_a,
-    stats_select_category,
-    this = 0,
-    category = 1
-);
-flow_adapter!(
-    stats_set_event_course_visible_a,
-    stats_set_event_course_visible,
-    this = 0,
-    on = 1
-);
-flow_adapter!(stats_fill_event_list_a, stats_fill_event_list, this = 0);
-flow_adapter!(stats_fill_course_list_a, stats_fill_course_list, this = 0);
-flow_adapter!(stats_post_input_a, stats_post_input, this = 0, pad = 1);
-flow_adapter!(stats_focus_next_column_a, stats_focus_next_column, this = 0);
-flow_adapter!(stats_focus_prev_column_a, stats_focus_prev_column, this = 0);
-flow_adapter!(
-    stats_format_time_a,
-    stats_format_time,
-    this = 0,
-    buffer = 1,
-    frames = 2
-);
-value_adapter!(select_persona_ctor_a, select_persona_ctor, this = 0, ui = 1);
-value_adapter!(select_persona_init_a, select_persona_init, this = 0);
-value_adapter!(select_persona_update_a, select_persona_update, this = 0);
-value_adapter!(
-    select_persona_v31_a,
-    select_persona_v31,
-    this = 0,
-    code = 1,
-    extra = 2
-);
-value_adapter!(online_select_ctor_a, online_select_ctor, this = 0, ui = 1);
-value_adapter!(online_select_update_a, online_select_update, this = 0);
-value_adapter!(
-    online_select_on_gain_transition_a,
-    online_select_on_gain_transition,
-    this = 0,
-    active = 1
-);
-value_adapter!(
-    online_select_handle_input_a,
-    online_select_handle_input,
-    this = 0,
-    widget = 1
-);
-value_adapter!(
-    online_select_v31_a,
-    online_select_v31,
-    this = 0,
-    code = 1,
-    extra = 2
-);
-value_adapter!(
-    room_popup_ctor_a,
-    room_popup_ctor,
-    this = 0,
-    ui = 1,
-    extra = 2
-);
-value_adapter!(room_popup_init_a, room_popup_init, this = 0);
-value_adapter!(room_popup_update_a, room_popup_update, this = 0);
-value_adapter!(
-    room_popup_validate_room_name_a,
-    room_popup_validate_room_name,
-    this = 0
-);
-value_adapter!(room_popup_v31_a, room_popup_v31, this = 0, a1 = 1, a2 = 2);
-value_adapter!(stats_ctor_a, stats_ctor, this = 0, ui = 1);
-value_adapter!(stats_ctor_2_a, stats_ctor_2, this = 0);
-value_adapter!(stats_v32_a, stats_v32);
-value_adapter!(stats_update_a, stats_update, this = 0);
-value_adapter!(
-    stats_transition_in_a,
-    stats_transition_in,
-    this = 0,
-    active = 1
-);
-value_adapter!(
-    stats_reset_results_page_a,
-    stats_reset_results_page,
-    this = 0,
-    key = 1
-);
-value_adapter!(
-    stats_on_widget_notify_a,
-    stats_on_widget_notify,
-    this = 0,
-    widget = 1,
-    notification = 2,
-    value = 3
-);
-value_adapter!(stats_v31_a, stats_v31, this = 0, code = 1, extra = 2);
+pub fn select_persona_on_widget_created_a(c: &mut Cpu) {
+    adapt(c, select_persona_on_widget_created_a_entry)
+}
+
+fn select_persona_on_widget_created_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    select_persona_on_widget_created(c, this, widget)?;
+    Ok(Out::VOID)
+}
+
+pub fn select_persona_fill_list_a(c: &mut Cpu) {
+    adapt(c, select_persona_fill_list_a_entry)
+}
+
+fn select_persona_fill_list_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let list = a.d(1);
+    select_persona_fill_list(c, this, list)?;
+    Ok(Out::VOID)
+}
+
+pub fn select_persona_v25_a(c: &mut Cpu) {
+    adapt(c, select_persona_v25_a_entry)
+}
+
+fn select_persona_v25_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let menu = a.d(1);
+    select_persona_v25(c, menu)?;
+    Ok(Out::VOID)
+}
+
+pub fn select_persona_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, select_persona_on_widget_action_a_entry)
+}
+
+fn select_persona_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    let action = a.d(2);
+    select_persona_on_widget_action(c, this, widget, action)?;
+    Ok(Out::VOID)
+}
+
+pub fn select_persona_on_child_event_a(c: &mut Cpu) {
+    adapt(c, select_persona_on_child_event_a_entry)
+}
+
+fn select_persona_on_child_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let event = a.d(1);
+    let action = a.d(2);
+    select_persona_on_child_event(c, this, event, action)?;
+    Ok(Out::VOID)
+}
+
+pub fn select_persona_on_save_account_popup_event_a(c: &mut Cpu) {
+    adapt(c, select_persona_on_save_account_popup_event_a_entry)
+}
+
+fn select_persona_on_save_account_popup_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let event = a.d(1);
+    let action = a.d(2);
+    select_persona_on_save_account_popup_event(c, this, event, action)?;
+    Ok(Out::VOID)
+}
+
+pub fn select_persona_v33_a(c: &mut Cpu) {
+    adapt(c, select_persona_v33_a_entry)
+}
+
+fn select_persona_v33_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let event = a.d(1);
+    let action = a.d(2);
+    select_persona_v33(c, this, event, action)?;
+    Ok(Out::VOID)
+}
+
+pub fn select_persona_on_submit_result_a(c: &mut Cpu) {
+    adapt(c, select_persona_on_submit_result_a_entry)
+}
+
+fn select_persona_on_submit_result_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let message = a.d(1);
+    select_persona_on_submit_result(c, this, message)?;
+    Ok(Out::VOID)
+}
+
+pub fn online_select_init_a(c: &mut Cpu) {
+    adapt(c, online_select_init_a_entry)
+}
+
+fn online_select_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    online_select_init(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn online_select_on_widget_created_a(c: &mut Cpu) {
+    adapt(c, online_select_on_widget_created_a_entry)
+}
+
+fn online_select_on_widget_created_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    online_select_on_widget_created(c, this, widget)?;
+    Ok(Out::VOID)
+}
+
+pub fn online_select_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, online_select_on_widget_action_a_entry)
+}
+
+fn online_select_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    let action = a.d(2);
+    online_select_on_widget_action(c, this, widget, action)?;
+    Ok(Out::VOID)
+}
+
+pub fn online_select_v25_a(c: &mut Cpu) {
+    adapt(c, online_select_v25_a_entry)
+}
+
+fn online_select_v25_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let menu = a.d(1);
+    online_select_v25(c, menu)?;
+    Ok(Out::VOID)
+}
+
+pub fn online_select_show_opponent_char_a(c: &mut Cpu) {
+    adapt(c, online_select_show_opponent_char_a_entry)
+}
+
+fn online_select_show_opponent_char_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let character = a.d(1);
+    online_select_show_opponent_char(c, this, character)?;
+    Ok(Out::VOID)
+}
+
+pub fn online_select_fill_player_info_a(c: &mut Cpu) {
+    adapt(c, online_select_fill_player_info_a_entry)
+}
+
+fn online_select_fill_player_info_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    online_select_fill_player_info(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn online_select_shift_frame_layer_a(c: &mut Cpu) {
+    adapt(c, online_select_shift_frame_layer_a_entry)
+}
+
+fn online_select_shift_frame_layer_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let forward = a.d(1);
+    let local = a.d(2);
+    online_select_shift_frame_layer(c, this, forward, local)?;
+    Ok(Out::VOID)
+}
+
+pub fn online_select_show_character_a(c: &mut Cpu) {
+    adapt(c, online_select_show_character_a_entry)
+}
+
+fn online_select_show_character_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let selected = a.d(1);
+    let active = a.d(2);
+    online_select_show_character(c, this, selected, active)?;
+    Ok(Out::VOID)
+}
+
+pub fn online_select_show_char_stats_a(c: &mut Cpu) {
+    adapt(c, online_select_show_char_stats_a_entry)
+}
+
+fn online_select_show_char_stats_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let index = a.d(1);
+    let local = a.d(2);
+    let visible = a.d(3);
+    online_select_show_char_stats(c, this, index, local, visible)?;
+    Ok(Out::VOID)
+}
+
+pub fn online_select_on_child_event_a(c: &mut Cpu) {
+    adapt(c, online_select_on_child_event_a_entry)
+}
+
+fn online_select_on_child_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let event = a.d(1);
+    let action = a.d(2);
+    online_select_on_child_event(c, this, event, action)?;
+    Ok(Out::VOID)
+}
+
+pub fn online_select_on_quit_popup_event_a(c: &mut Cpu) {
+    adapt(c, online_select_on_quit_popup_event_a_entry)
+}
+
+fn online_select_on_quit_popup_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let event = a.d(1);
+    let action = a.d(2);
+    online_select_on_quit_popup_event(c, this, event, action)?;
+    Ok(Out::VOID)
+}
+
+pub fn room_popup_on_widget_created_a(c: &mut Cpu) {
+    adapt(c, room_popup_on_widget_created_a_entry)
+}
+
+fn room_popup_on_widget_created_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    room_popup_on_widget_created(c, this, widget)?;
+    Ok(Out::VOID)
+}
+
+pub fn room_popup_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, room_popup_on_widget_action_a_entry)
+}
+
+fn room_popup_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    let action = a.d(2);
+    room_popup_on_widget_action(c, this, widget, action)?;
+    Ok(Out::VOID)
+}
+
+pub fn room_popup_v25_a(c: &mut Cpu) {
+    adapt(c, room_popup_v25_a_entry)
+}
+
+fn room_popup_v25_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let menu = a.d(1);
+    room_popup_v25(c, menu)?;
+    Ok(Out::VOID)
+}
+
+pub fn stats_init_a(c: &mut Cpu) {
+    adapt(c, stats_init_a_entry)
+}
+
+fn stats_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    stats_init(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn stats_on_widget_created_a(c: &mut Cpu) {
+    adapt(c, stats_on_widget_created_a_entry)
+}
+
+fn stats_on_widget_created_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    stats_on_widget_created(c, this, widget)?;
+    Ok(Out::VOID)
+}
+
+pub fn stats_refresh_results_a(c: &mut Cpu) {
+    adapt(c, stats_refresh_results_a_entry)
+}
+
+fn stats_refresh_results_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    stats_refresh_results(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn stats_v25_a(c: &mut Cpu) {
+    adapt(c, stats_v25_a_entry)
+}
+
+fn stats_v25_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let menu = a.d(1);
+    stats_v25(c, menu)?;
+    Ok(Out::VOID)
+}
+
+pub fn stats_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, stats_on_widget_action_a_entry)
+}
+
+fn stats_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    let action = a.d(2);
+    stats_on_widget_action(c, this, widget, action)?;
+    Ok(Out::VOID)
+}
+
+pub fn stats_update_scroll_bar_a(c: &mut Cpu) {
+    adapt(c, stats_update_scroll_bar_a_entry)
+}
+
+fn stats_update_scroll_bar_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let position = a.d(1);
+    let count = a.d(2);
+    stats_update_scroll_bar(c, this, position, count)?;
+    Ok(Out::VOID)
+}
+
+pub fn stats_select_category_a(c: &mut Cpu) {
+    adapt(c, stats_select_category_a_entry)
+}
+
+fn stats_select_category_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let category = a.d(1);
+    stats_select_category(c, this, category)?;
+    Ok(Out::VOID)
+}
+
+pub fn stats_set_event_course_visible_a(c: &mut Cpu) {
+    adapt(c, stats_set_event_course_visible_a_entry)
+}
+
+fn stats_set_event_course_visible_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let on = a.d(1);
+    stats_set_event_course_visible(c, this, on)?;
+    Ok(Out::VOID)
+}
+
+pub fn stats_fill_event_list_a(c: &mut Cpu) {
+    adapt(c, stats_fill_event_list_a_entry)
+}
+
+fn stats_fill_event_list_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    stats_fill_event_list(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn stats_fill_course_list_a(c: &mut Cpu) {
+    adapt(c, stats_fill_course_list_a_entry)
+}
+
+fn stats_fill_course_list_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    stats_fill_course_list(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn stats_post_input_a(c: &mut Cpu) {
+    adapt(c, stats_post_input_a_entry)
+}
+
+fn stats_post_input_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let pad = a.d(1);
+    stats_post_input(c, this, pad)?;
+    Ok(Out::VOID)
+}
+
+pub fn stats_focus_next_column_a(c: &mut Cpu) {
+    adapt(c, stats_focus_next_column_a_entry)
+}
+
+fn stats_focus_next_column_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    stats_focus_next_column(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn stats_focus_prev_column_a(c: &mut Cpu) {
+    adapt(c, stats_focus_prev_column_a_entry)
+}
+
+fn stats_focus_prev_column_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    stats_focus_prev_column(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn stats_format_time_a(c: &mut Cpu) {
+    adapt(c, stats_format_time_a_entry)
+}
+
+fn stats_format_time_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let buffer = a.d(1);
+    let frames = a.d(2);
+    stats_format_time(c, this, buffer, frames)?;
+    Ok(Out::VOID)
+}
+
+pub fn select_persona_ctor_a(c: &mut Cpu) {
+    adapt(c, select_persona_ctor_a_entry)
+}
+
+fn select_persona_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let ui = a.d(1);
+    Ok(Out::raw(select_persona_ctor(c, this, ui)?))
+}
+
+pub fn select_persona_init_a(c: &mut Cpu) {
+    adapt(c, select_persona_init_a_entry)
+}
+
+fn select_persona_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(select_persona_init(c, this)?))
+}
+
+pub fn select_persona_update_a(c: &mut Cpu) {
+    adapt(c, select_persona_update_a_entry)
+}
+
+fn select_persona_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(select_persona_update(c, this)?))
+}
+
+pub fn select_persona_v31_a(c: &mut Cpu) {
+    adapt(c, select_persona_v31_a_entry)
+}
+
+fn select_persona_v31_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let code = a.d(1);
+    let extra = a.d(2);
+    Ok(Out::raw(select_persona_v31(c, this, code, extra)?))
+}
+
+pub fn online_select_ctor_a(c: &mut Cpu) {
+    adapt(c, online_select_ctor_a_entry)
+}
+
+fn online_select_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let ui = a.d(1);
+    Ok(Out::raw(online_select_ctor(c, this, ui)?))
+}
+
+pub fn online_select_update_a(c: &mut Cpu) {
+    adapt(c, online_select_update_a_entry)
+}
+
+fn online_select_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(online_select_update(c, this)?))
+}
+
+pub fn online_select_on_gain_transition_a(c: &mut Cpu) {
+    adapt(c, online_select_on_gain_transition_a_entry)
+}
+
+fn online_select_on_gain_transition_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let active = a.d(1);
+    Ok(Out::raw(online_select_on_gain_transition(c, this, active)?))
+}
+
+pub fn online_select_handle_input_a(c: &mut Cpu) {
+    adapt(c, online_select_handle_input_a_entry)
+}
+
+fn online_select_handle_input_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    Ok(Out::raw(online_select_handle_input(c, this, widget)?))
+}
+
+pub fn online_select_v31_a(c: &mut Cpu) {
+    adapt(c, online_select_v31_a_entry)
+}
+
+fn online_select_v31_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let code = a.d(1);
+    let extra = a.d(2);
+    Ok(Out::raw(online_select_v31(c, this, code, extra)?))
+}
+
+pub fn room_popup_ctor_a(c: &mut Cpu) {
+    adapt(c, room_popup_ctor_a_entry)
+}
+
+fn room_popup_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let ui = a.d(1);
+    let extra = a.d(2);
+    Ok(Out::raw(room_popup_ctor(c, this, ui, extra)?))
+}
+
+pub fn room_popup_init_a(c: &mut Cpu) {
+    adapt(c, room_popup_init_a_entry)
+}
+
+fn room_popup_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(room_popup_init(c, this)?))
+}
+
+pub fn room_popup_update_a(c: &mut Cpu) {
+    adapt(c, room_popup_update_a_entry)
+}
+
+fn room_popup_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(room_popup_update(c, this)?))
+}
+
+pub fn room_popup_validate_room_name_a(c: &mut Cpu) {
+    adapt(c, room_popup_validate_room_name_a_entry)
+}
+
+fn room_popup_validate_room_name_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(room_popup_validate_room_name(c, this)?))
+}
+
+pub fn room_popup_v31_a(c: &mut Cpu) {
+    adapt(c, room_popup_v31_a_entry)
+}
+
+fn room_popup_v31_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    Ok(Out::raw(room_popup_v31(c, this, a1, a2)?))
+}
+
+pub fn stats_ctor_a(c: &mut Cpu) {
+    adapt(c, stats_ctor_a_entry)
+}
+
+fn stats_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let ui = a.d(1);
+    Ok(Out::raw(stats_ctor(c, this, ui)?))
+}
+
+pub fn stats_ctor_2_a(c: &mut Cpu) {
+    adapt(c, stats_ctor_2_a_entry)
+}
+
+fn stats_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(stats_ctor_2(c, this)?))
+}
+
+pub fn stats_v32_a(c: &mut Cpu) {
+    adapt(c, stats_v32_a_entry)
+}
+
+fn stats_v32_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(stats_v32(c)?))
+}
+
+pub fn stats_update_a(c: &mut Cpu) {
+    adapt(c, stats_update_a_entry)
+}
+
+fn stats_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(stats_update(c, this)?))
+}
+
+pub fn stats_transition_in_a(c: &mut Cpu) {
+    adapt(c, stats_transition_in_a_entry)
+}
+
+fn stats_transition_in_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let active = a.d(1);
+    Ok(Out::raw(stats_transition_in(c, this, active)?))
+}
+
+pub fn stats_reset_results_page_a(c: &mut Cpu) {
+    adapt(c, stats_reset_results_page_a_entry)
+}
+
+fn stats_reset_results_page_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let key = a.d(1);
+    Ok(Out::raw(stats_reset_results_page(c, this, key)?))
+}
+
+pub fn stats_on_widget_notify_a(c: &mut Cpu) {
+    adapt(c, stats_on_widget_notify_a_entry)
+}
+
+fn stats_on_widget_notify_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    let notification = a.d(2);
+    let value = a.d(3);
+    Ok(Out::raw(stats_on_widget_notify(
+        c,
+        this,
+        widget,
+        notification,
+        value,
+    )?))
+}
+
+pub fn stats_v31_a(c: &mut Cpu) {
+    adapt(c, stats_v31_a_entry)
+}
+
+fn stats_v31_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let code = a.d(1);
+    let extra = a.d(2);
+    Ok(Out::raw(stats_v31(c, this, code, extra)?))
+}
 
 pub fn online_select_empty_child_handler_a(c: &mut Cpu) {
     online_select_empty_child_handler();
@@ -2697,9 +3055,12 @@ pub fn online_select_empty_child_handler_a(c: &mut Cpu) {
 }
 
 pub fn online_select_char_to_list_index_a(c: &mut Cpu) {
-    let character = abi::arg64(c, 0);
-    c.g[V0][0] = online_select_char_to_list_index(c, character);
-    abi::ret(c);
+    adapt(c, online_select_char_to_list_index_a_entry)
+}
+
+fn online_select_char_to_list_index_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let character = a.d(0);
+    Ok(Out::raw(online_select_char_to_list_index(c, character)))
 }
 
 pub fn room_popup_v21_a(c: &mut Cpu) {

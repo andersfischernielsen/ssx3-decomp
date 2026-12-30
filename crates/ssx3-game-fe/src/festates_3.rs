@@ -15,16 +15,17 @@
 //! `TYPED` is empty on purpose: the orchestrator installs after qualification. Authored adapters
 //! are listed in the test-only `CANDIDATES`.
 
-use crate::abi;
 use crate::call::Unwound;
 use crate::feasyncfile_3::fe_async_manager_texture_id;
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::cpu::reg::GP;
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::V0;
 #[cfg(test)]
 use ssx3_ee_rt::cpu::reg::{A0, T0};
-use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::GameModule;
 use ssx3_game_base::scratch::lend;
 
@@ -111,33 +112,6 @@ fn copy_bytes(c: &mut Cpu, dst: u32, src: u32, bytes: u32) {
 }
 
 // Adapters: read the registers, run the typed function, write `v0` and return.
-
-/// A typed body that calls guest code and returns `v0`.
-macro_rules! value_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if let Ok(value) = $native(c $(, $arg)*) {
-                c.g[V0][0] = value;
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
-/// A leaf (no calls) returning `v0`.
-macro_rules! leaf_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            $(let $arg = abi::arg64(c, $index);)*
-            let value = $native(c $(, $arg)*);
-            c.g[V0][0] = value;
-            abi::ret(c);
-        }
-    };
-}
 
 // ---------------------------------------------------------------------------------------------
 // Addresses and layouts shared by the whole unit.
@@ -227,24 +201,6 @@ fn show(c: &mut Cpu, this: u64, name: u32) -> R<u64> {
 // The small functions of the family: create/destroy, focus and transition hooks, the event
 // predicates, the unlock flags, the per-frame update and input hooks, the map picture, the
 // transport popup and the two colour setters.
-
-/// `A0 + i` adapter for a typed body whose old counterpart leaves `v0` alone on one path: the
-/// typed body answers `None` there (the register stays as the caller left it).
-macro_rules! option_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if let Ok(value) = $native(c $(, $arg)*) {
-                if let Some(value) = value {
-                    c.g[V0][0] = value;
-                }
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
 
 pub mod small {
     use super::*;
@@ -962,49 +918,189 @@ pub mod small {
     }
 
     // Adapters.
-    value_adapter!(init_a, init, this = 0, screen = 1, owner = 2);
-    value_adapter!(on_widget_created_a, on_widget_created, this = 0, widget = 1);
-    value_adapter!(transition_in_a, transition_in, this = 0, on = 1);
-    value_adapter!(on_activate_a, on_activate, this = 0);
-    value_adapter!(shutdown_a, shutdown, this = 0);
-    value_adapter!(
-        is_event_completed_a,
-        is_event_completed,
-        this = 0,
-        ev = 1,
-        peak = 2
-    );
-    value_adapter!(
-        is_event_unlocked_a,
-        is_event_unlocked,
-        this = 0,
-        kind = 1,
-        peak = 2
-    );
-    leaf_adapter!(reset_flags_a, reset_flags, this = 0);
-    value_adapter!(init_peak_locks_a, init_peak_locks, this = 0);
-    value_adapter!(hide_map_pic_a, hide_map_pic, this = 0);
-    leaf_adapter!(on_widget_notify_a, on_widget_notify, event = 2);
-    leaf_adapter!(handle_input_a, handle_input);
-    value_adapter!(post_input_a, post_input, this = 0, input = 1);
-    value_adapter!(update_a, update, this = 0);
-    value_adapter!(load_map_image_a, load_map_image, this = 0);
-    value_adapter!(set_map_tab_mode_a, set_map_tab_mode, this = 0, show = 1);
-    value_adapter!(update_confirm_popup_a, update_confirm_popup, this = 0);
-    option_adapter!(
-        set_highlight_color_a,
-        set_highlight_color,
-        this = 0,
-        widget = 1,
-        on = 2
-    );
-    option_adapter!(
-        set_unlocked_color_a,
-        set_unlocked_color,
-        this = 0,
-        widget = 1,
-        on = 2
-    );
+    pub fn init_a(c: &mut Cpu) {
+        adapt(c, init_a_entry)
+    }
+
+    fn init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+        let this = a.d(0);
+        let screen = a.d(1);
+        let owner = a.d(2);
+        Ok(Out::raw(init(c, this, screen, owner)?))
+    }
+
+    pub fn on_widget_created_a(c: &mut Cpu) {
+        adapt(c, on_widget_created_a_entry)
+    }
+
+    fn on_widget_created_a_entry(c: &mut Cpu, a: &Args) -> Done {
+        let this = a.d(0);
+        let widget = a.d(1);
+        Ok(Out::raw(on_widget_created(c, this, widget)?))
+    }
+
+    pub fn transition_in_a(c: &mut Cpu) {
+        adapt(c, transition_in_a_entry)
+    }
+
+    fn transition_in_a_entry(c: &mut Cpu, a: &Args) -> Done {
+        let this = a.d(0);
+        let on = a.d(1);
+        Ok(Out::raw(transition_in(c, this, on)?))
+    }
+
+    pub fn on_activate_a(c: &mut Cpu) {
+        adapt(c, on_activate_a_entry)
+    }
+
+    fn on_activate_a_entry(c: &mut Cpu, a: &Args) -> Done {
+        let this = a.d(0);
+        Ok(Out::raw(on_activate(c, this)?))
+    }
+
+    pub fn shutdown_a(c: &mut Cpu) {
+        adapt(c, shutdown_a_entry)
+    }
+
+    fn shutdown_a_entry(c: &mut Cpu, a: &Args) -> Done {
+        let this = a.d(0);
+        Ok(Out::raw(shutdown(c, this)?))
+    }
+
+    pub fn is_event_completed_a(c: &mut Cpu) {
+        adapt(c, is_event_completed_a_entry)
+    }
+
+    fn is_event_completed_a_entry(c: &mut Cpu, a: &Args) -> Done {
+        let this = a.d(0);
+        let ev = a.d(1);
+        let peak = a.d(2);
+        Ok(Out::raw(is_event_completed(c, this, ev, peak)?))
+    }
+
+    pub fn is_event_unlocked_a(c: &mut Cpu) {
+        adapt(c, is_event_unlocked_a_entry)
+    }
+
+    fn is_event_unlocked_a_entry(c: &mut Cpu, a: &Args) -> Done {
+        let this = a.d(0);
+        let kind = a.d(1);
+        let peak = a.d(2);
+        Ok(Out::raw(is_event_unlocked(c, this, kind, peak)?))
+    }
+
+    pub fn reset_flags_a(c: &mut Cpu) {
+        adapt(c, reset_flags_a_entry)
+    }
+
+    fn reset_flags_a_entry(c: &mut Cpu, a: &Args) -> Done {
+        let this = a.d(0);
+        Ok(Out::raw(reset_flags(c, this)))
+    }
+
+    pub fn init_peak_locks_a(c: &mut Cpu) {
+        adapt(c, init_peak_locks_a_entry)
+    }
+
+    fn init_peak_locks_a_entry(c: &mut Cpu, a: &Args) -> Done {
+        let this = a.d(0);
+        Ok(Out::raw(init_peak_locks(c, this)?))
+    }
+
+    pub fn hide_map_pic_a(c: &mut Cpu) {
+        adapt(c, hide_map_pic_a_entry)
+    }
+
+    fn hide_map_pic_a_entry(c: &mut Cpu, a: &Args) -> Done {
+        let this = a.d(0);
+        Ok(Out::raw(hide_map_pic(c, this)?))
+    }
+
+    pub fn on_widget_notify_a(c: &mut Cpu) {
+        adapt(c, on_widget_notify_a_entry)
+    }
+
+    fn on_widget_notify_a_entry(c: &mut Cpu, a: &Args) -> Done {
+        let event = a.d(2);
+        Ok(Out::raw(on_widget_notify(c, event)))
+    }
+
+    pub fn handle_input_a(c: &mut Cpu) {
+        adapt(c, handle_input_a_entry)
+    }
+
+    fn handle_input_a_entry(c: &mut Cpu, _: &Args) -> Done {
+        Ok(Out::raw(handle_input(c)))
+    }
+
+    pub fn post_input_a(c: &mut Cpu) {
+        adapt(c, post_input_a_entry)
+    }
+
+    fn post_input_a_entry(c: &mut Cpu, a: &Args) -> Done {
+        let this = a.d(0);
+        let input = a.d(1);
+        Ok(Out::raw(post_input(c, this, input)?))
+    }
+
+    pub fn update_a(c: &mut Cpu) {
+        adapt(c, update_a_entry)
+    }
+
+    fn update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+        let this = a.d(0);
+        Ok(Out::raw(update(c, this)?))
+    }
+
+    pub fn load_map_image_a(c: &mut Cpu) {
+        adapt(c, load_map_image_a_entry)
+    }
+
+    fn load_map_image_a_entry(c: &mut Cpu, a: &Args) -> Done {
+        let this = a.d(0);
+        Ok(Out::raw(load_map_image(c, this)?))
+    }
+
+    pub fn set_map_tab_mode_a(c: &mut Cpu) {
+        adapt(c, set_map_tab_mode_a_entry)
+    }
+
+    fn set_map_tab_mode_a_entry(c: &mut Cpu, a: &Args) -> Done {
+        let this = a.d(0);
+        let show = a.d(1);
+        Ok(Out::raw(set_map_tab_mode(c, this, show)?))
+    }
+
+    pub fn update_confirm_popup_a(c: &mut Cpu) {
+        adapt(c, update_confirm_popup_a_entry)
+    }
+
+    fn update_confirm_popup_a_entry(c: &mut Cpu, a: &Args) -> Done {
+        let this = a.d(0);
+        Ok(Out::raw(update_confirm_popup(c, this)?))
+    }
+
+    pub fn set_highlight_color_a(c: &mut Cpu) {
+        adapt(c, set_highlight_color_a_entry)
+    }
+
+    fn set_highlight_color_a_entry(c: &mut Cpu, a: &Args) -> Done {
+        let this = a.d(0);
+        let widget = a.d(1);
+        let on = a.d(2);
+        Ok(set_highlight_color(c, this, widget, on)?.map_or(Out::VOID, Out::raw))
+    }
+
+    pub fn set_unlocked_color_a(c: &mut Cpu) {
+        adapt(c, set_unlocked_color_a_entry)
+    }
+
+    fn set_unlocked_color_a_entry(c: &mut Cpu, a: &Args) -> Done {
+        let this = a.d(0);
+        let widget = a.d(1);
+        let on = a.d(2);
+        Ok(set_unlocked_color(c, this, widget, on)?.map_or(Out::VOID, Out::raw))
+    }
 
     /// This part's entries (address, adapter, name).
     pub const ENTRIES: &[(u32, GuestFn, &str)] = &[
@@ -1159,7 +1255,14 @@ pub mod peaktexts {
             confirm_menu(c, this)
         })
     }
-    value_adapter!(setup_peak_texts_a, setup_peak_texts, this = 0);
+    pub fn setup_peak_texts_a(c: &mut Cpu) {
+        adapt(c, setup_peak_texts_a_entry)
+    }
+
+    fn setup_peak_texts_a_entry(c: &mut Cpu, a: &Args) -> Done {
+        let this = a.d(0);
+        Ok(Out::raw(setup_peak_texts(c, this)?))
+    }
 
     // -----------------------------------------------------------------------------------------
     // The four peak entries.
@@ -1596,13 +1699,16 @@ pub mod widgetaction {
             _ => Ok(0),
         }
     }
-    value_adapter!(
-        widget_action_a,
-        widget_action,
-        this = 0,
-        widget = 1,
-        action = 2
-    );
+    pub fn widget_action_a(c: &mut Cpu) {
+        adapt(c, widget_action_a_entry)
+    }
+
+    fn widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+        let this = a.d(0);
+        let widget = a.d(1);
+        let action = a.d(2);
+        Ok(Out::raw(widget_action(c, this, widget, action)?))
+    }
 
     // -----------------------------------------------------------------------------------------
     // Shared pieces.
@@ -2892,7 +2998,14 @@ pub mod peaklist {
         truncated
     }
 
-    value_adapter!(refresh_peak_list_a, refresh_peak_list, this = 0);
+    pub fn refresh_peak_list_a(c: &mut Cpu) {
+        adapt(c, refresh_peak_list_a_entry)
+    }
+
+    fn refresh_peak_list_a_entry(c: &mut Cpu, a: &Args) -> Done {
+        let this = a.d(0);
+        Ok(Out::raw(refresh_peak_list(c, this)?))
+    }
 
     pub const ENTRIES: &[(u32, GuestFn, &str)] = &[(
         0x0020_3d40,
@@ -3677,7 +3790,14 @@ pub mod peakgoals {
     // -----------------------------------------------------------------------------------------
     // Adapter and entry.
 
-    value_adapter!(refresh_peak_goals_a, refresh_peak_goals, this = 0);
+    pub fn refresh_peak_goals_a(c: &mut Cpu) {
+        adapt(c, refresh_peak_goals_a_entry)
+    }
+
+    fn refresh_peak_goals_a_entry(c: &mut Cpu, a: &Args) -> Done {
+        let this = a.d(0);
+        Ok(Out::raw(refresh_peak_goals(c, this)?))
+    }
 
     pub const ENTRIES: &[(u32, GuestFn, &str)] = &[(
         0x0020_5098,
@@ -3791,7 +3911,14 @@ pub mod eventpaths {
         let target = rd(c, table, LOCALE_GET_STRING_FN) as u32;
         call(c, target, &[receiver, hash])
     }
-    value_adapter!(get_medal_text_a, get_medal_text, medal = 1);
+    pub fn get_medal_text_a(c: &mut Cpu) {
+        adapt(c, get_medal_text_a_entry)
+    }
+
+    fn get_medal_text_a_entry(c: &mut Cpu, a: &Args) -> Done {
+        let medal = a.d(1);
+        Ok(Out::raw(get_medal_text(c, medal)?))
+    }
 
     // -----------------------------------------------------------------------------------------
     // ShowEventPaths.
@@ -4054,7 +4181,15 @@ pub mod eventpaths {
             Ok(result)
         })
     }
-    value_adapter!(show_event_paths_a, show_event_paths, this = 0, name = 1);
+    pub fn show_event_paths_a(c: &mut Cpu) {
+        adapt(c, show_event_paths_a_entry)
+    }
+
+    fn show_event_paths_a_entry(c: &mut Cpu, a: &Args) -> Done {
+        let this = a.d(0);
+        let name = a.d(1);
+        Ok(Out::raw(show_event_paths(c, this, name)?))
+    }
 
     /// (address, adapter, our name) of the functions of this module.
     pub const ENTRIES: &[(u32, GuestFn, &str)] = &[
@@ -4727,7 +4862,14 @@ pub mod eventlist {
             refresh_event_list_body(c, this, &Env::new(base))
         })
     }
-    value_adapter!(refresh_event_list_a, refresh_event_list, this = 0);
+    pub fn refresh_event_list_a(c: &mut Cpu) {
+        adapt(c, refresh_event_list_a_entry)
+    }
+
+    fn refresh_event_list_a_entry(c: &mut Cpu, a: &Args) -> Done {
+        let this = a.d(0);
+        Ok(Out::raw(refresh_event_list(c, this)?))
+    }
 
     pub const ENTRIES: &[(u32, GuestFn, &str)] = &[(
         0x0020_7430,
@@ -4977,7 +5119,15 @@ pub mod mode {
             _ => Ok(1),
         }
     }
-    value_adapter!(set_mode_a, set_mode, this = 0, focus = 1);
+    pub fn set_mode_a(c: &mut Cpu) {
+        adapt(c, set_mode_a_entry)
+    }
+
+    fn set_mode_a_entry(c: &mut Cpu, a: &Args) -> Done {
+        let this = a.d(0);
+        let focus = a.d(1);
+        Ok(Out::raw(set_mode(c, this, focus)?))
+    }
 
     // -----------------------------------------------------------------------------------------
     // EventSelect_UpdateModePanels (0x00202ad8) = cUITemplate_MAP::setupLayout().
@@ -5159,7 +5309,14 @@ pub mod mode {
             _ => Ok(1),
         }
     }
-    value_adapter!(update_mode_panels_a, update_mode_panels, this = 0);
+    pub fn update_mode_panels_a(c: &mut Cpu) {
+        adapt(c, update_mode_panels_a_entry)
+    }
+
+    fn update_mode_panels_a_entry(c: &mut Cpu, a: &Args) -> Done {
+        let this = a.d(0);
+        Ok(Out::raw(update_mode_panels(c, this)?))
+    }
 
     pub const ENTRIES: &[(u32, GuestFn, &str)] = &[
         (0x0020_30a0, set_mode_a, "EventSelect_SetMode"),

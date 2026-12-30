@@ -40,7 +40,7 @@
 //! scratch), the manager's mutex calls stay `gcall`s by address, and the ring walk reads the
 //! guest ring at its real layout. Its boundary test folds the old side's `StreamFile_Validate`.
 
-use crate::abi::{arg64, ret, set_ret};
+use crate::abi::ret;
 use crate::call::{Unwound, gcall, gvcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
@@ -585,12 +585,11 @@ fn e_lens_fx_draw_sun(c: &mut Cpu, a: &Args) -> Done {
 }
 
 fn a_path_update_tracks(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(v) = path_update_tracks(c) {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        ret(c);
-    }
+    adapt(c, e_path_update_tracks)
+}
+
+fn e_path_update_tracks(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(path_update_tracks(c)?))
 }
 
 fn a_d_intr(c: &mut Cpu) {
@@ -602,13 +601,12 @@ fn e_d_intr(c: &mut Cpu, _: &Args) -> Done {
 }
 
 fn a_stream_file_get_chunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let handle = arg64(c, 0);
-    if let Ok(chunk) = stream_file_get_chunk(c, handle) {
-        set_ret(c, chunk);
-        c.g[RA][0] = ra;
-        ret(c);
-    }
+    adapt(c, e_stream_file_get_chunk)
+}
+
+fn e_stream_file_get_chunk(c: &mut Cpu, a: &Args) -> Done {
+    let handle = a.d(0);
+    Ok(Out::word(stream_file_get_chunk(c, handle)?))
 }
 
 // --- HUD_DrawSpeedometer (0x002200c0). ---------------------------------------------------------

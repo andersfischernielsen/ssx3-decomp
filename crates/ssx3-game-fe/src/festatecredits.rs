@@ -93,12 +93,13 @@ pub fn credits_update(c: &mut Cpu, this: u64) -> Flow {
 }
 
 fn update_a(c: &mut Cpu) {
-    let this = abi::arg64(c, 0);
-    let ra = c.g[RA][0];
-    if credits_update(c, this).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, update_a_entry)
+}
+
+fn update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    credits_update(c, this)?;
+    Ok(Out::VOID)
 }
 
 pub fn credits_handle_input(c: &mut Cpu, this: u64, pad: u64) -> Result<u32, Unwound> {
@@ -233,13 +234,12 @@ pub fn credits_ctor(c: &mut Cpu, this: u64) -> Result<u64, Unwound> {
 }
 
 fn credits_ctor_a(c: &mut Cpu) {
-    let this = abi::arg64(c, 0);
-    let ra = c.g[RA][0];
-    if let Ok(result) = credits_ctor(c, this) {
-        c.g[V0][0] = result;
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, credits_ctor_a_entry)
+}
+
+fn credits_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(credits_ctor(c, this)?))
 }
 
 pub fn credits_init(c: &mut Cpu, this: u64) -> Flow {
@@ -274,12 +274,13 @@ pub fn credits_init(c: &mut Cpu, this: u64) -> Flow {
 }
 
 fn init_a(c: &mut Cpu) {
-    let this = abi::arg64(c, 0);
-    let ra = c.g[RA][0];
-    if credits_init(c, this).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, init_a_entry)
+}
+
+fn init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    credits_init(c, this)?;
+    Ok(Out::VOID)
 }
 
 #[cfg(test)]

@@ -10,7 +10,7 @@ use ssx3_ee_rt::cpu::reg::A0;
 use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 const STATE_ENGINE: u32 = 0x10;
 const STATE_SCREEN: u32 = 0x40;
@@ -639,47 +639,108 @@ pub fn hide_unused_rows(c: &mut Cpu, this: u64, screen: u64) -> Flow {
     Ok(())
 }
 
-macro_rules! void_adapter {
-    ($adapter:ident, $core:ident, $( $arg:ident : $kind:ident = $index:expr ),* $(,)?) => {
-        pub fn $adapter(c: &mut Cpu) {
-            $(let $arg = abi::$kind(c, $index);)*
-            let ra = c.g[RA][0];
-            if $core(c, $($arg),*).is_ok() {
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
+pub fn on_widget_action_a(c: &mut Cpu) {
+    adapt(c, on_widget_action_a_entry)
 }
 
-macro_rules! result_adapter {
-    ($adapter:ident, $core:ident, $( $arg:ident : $kind:ident = $index:expr ),* $(,)?) => {
-        pub fn $adapter(c: &mut Cpu) {
-            $(let $arg = abi::$kind(c, $index);)*
-            let ra = c.g[RA][0];
-            if let Ok(value) = $core(c, $($arg),*) {
-                c.g[V0][0] = value;
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
+fn on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    let action = a.d(2);
+    on_widget_action(c, this, widget, action)?;
+    Ok(Out::VOID)
 }
 
-void_adapter!(on_widget_action_a, on_widget_action, this:arg64=0, widget:arg64=1, action:arg64=2);
-result_adapter!(widget_response_a, widget_response, widget:arg=1);
-void_adapter!(set_rows_visible_a, set_rows_visible, this:arg=0, visible:arg64=1);
-result_adapter!(bragging_rights_ctor_a, bragging_rights_ctor, this:arg64=0, owner:arg64=1);
-void_adapter!(init_a, init, this:arg64=0);
-void_adapter!(update_row_visibility_a, update_row_visibility, this:arg64=0);
-result_adapter!(on_widget_notify_a, on_widget_notify, this:arg64=0, kind:arg64=2, row:arg=3);
-void_adapter!(apply_rule_dependencies_a, apply_rule_dependencies, this:arg64=0, widget:arg64=1);
-void_adapter!(hide_unused_rows_a, hide_unused_rows, this:arg64=0, screen:arg64=1);
+pub fn widget_response_a(c: &mut Cpu) {
+    adapt(c, widget_response_a_entry)
+}
+
+fn widget_response_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let widget = a.w(1);
+    Ok(Out::raw(widget_response(c, widget)?))
+}
+
+pub fn set_rows_visible_a(c: &mut Cpu) {
+    adapt(c, set_rows_visible_a_entry)
+}
+
+fn set_rows_visible_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    let visible = a.d(1);
+    set_rows_visible(c, this, visible)?;
+    Ok(Out::VOID)
+}
+
+pub fn bragging_rights_ctor_a(c: &mut Cpu) {
+    adapt(c, bragging_rights_ctor_a_entry)
+}
+
+fn bragging_rights_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let owner = a.d(1);
+    Ok(Out::raw(bragging_rights_ctor(c, this, owner)?))
+}
+
+pub fn init_a(c: &mut Cpu) {
+    adapt(c, init_a_entry)
+}
+
+fn init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    init(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn update_row_visibility_a(c: &mut Cpu) {
+    adapt(c, update_row_visibility_a_entry)
+}
+
+fn update_row_visibility_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    update_row_visibility(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn on_widget_notify_a(c: &mut Cpu) {
+    adapt(c, on_widget_notify_a_entry)
+}
+
+fn on_widget_notify_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let kind = a.d(2);
+    let row = a.w(3);
+    Ok(Out::raw(on_widget_notify(c, this, kind, row)?))
+}
+
+pub fn apply_rule_dependencies_a(c: &mut Cpu) {
+    adapt(c, apply_rule_dependencies_a_entry)
+}
+
+fn apply_rule_dependencies_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    apply_rule_dependencies(c, this, widget)?;
+    Ok(Out::VOID)
+}
+
+pub fn hide_unused_rows_a(c: &mut Cpu) {
+    adapt(c, hide_unused_rows_a_entry)
+}
+
+fn hide_unused_rows_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let screen = a.d(1);
+    hide_unused_rows(c, this, screen)?;
+    Ok(Out::VOID)
+}
 
 pub fn init_player_rows_a(c: &mut Cpu) {
-    let this = abi::arg64(c, 0);
-    c.g[V0][0] = init_player_rows(c, this);
-    abi::ret(c);
+    adapt(c, init_player_rows_a_entry)
+}
+
+fn init_player_rows_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(init_player_rows(c, this)))
 }
 
 pub fn is_row_enabled_a(c: &mut Cpu) {
@@ -689,9 +750,12 @@ pub fn is_row_enabled_a(c: &mut Cpu) {
 }
 
 pub fn get_rule_value_a(c: &mut Cpu) {
-    let rule = abi::arg(c, 1);
-    c.g[V0][0] = get_rule_value(c, rule);
-    abi::ret(c);
+    adapt(c, get_rule_value_a_entry)
+}
+
+fn get_rule_value_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let rule = a.w(1);
+    Ok(Out::raw(get_rule_value(c, rule)))
 }
 
 pub fn set_rule_value_a(c: &mut Cpu) {

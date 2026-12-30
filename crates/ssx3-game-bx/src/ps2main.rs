@@ -38,7 +38,6 @@
 //! calls), and volatile FPU/FCC leftovers. Kernel services: none (all old callees are guest
 //! functions, now native owners in this crate or `ssx3-game-sys`).
 
-use crate::abi::{arg, arg64, farg};
 use crate::call::{JOB_RA, Unwound, VSlot, call_ptr};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
@@ -639,13 +638,12 @@ fn e_mat4_adjoint(c: &mut Cpu, a: &Args) -> Done {
 }
 
 fn a_mat4_determinant(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let m = arg(c, 0);
-    if let Ok(v) = mat4_determinant(c, m) {
-        c.f[0] = v.0;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_mat4_determinant)
+}
+
+fn e_mat4_determinant(c: &mut Cpu, a: &Args) -> Done {
+    let m = a.w(0);
+    Ok(Out::fpu(mat4_determinant(c, m)?))
 }
 
 fn a_ssx_system_init(c: &mut Cpu) {
@@ -685,16 +683,15 @@ fn e_quat_rotate_towards(c: &mut Cpu, a: &Args) -> Done {
 }
 
 fn a_quat_slerp(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let dst = arg64(c, 0);
-    let a = arg(c, 1);
-    let b = arg(c, 2);
-    let t = farg(c, 0);
-    if let Ok(v) = quat_slerp(c, dst, a, b, t) {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_quat_slerp)
+}
+
+fn e_quat_slerp(c: &mut Cpu, args: &Args) -> Done {
+    let dst = args.d(0);
+    let a = args.w(1);
+    let b = args.w(2);
+    let t = args.f(0);
+    Ok(Out::raw(quat_slerp(c, dst, a, b, t)?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

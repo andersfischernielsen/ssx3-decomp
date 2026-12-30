@@ -835,9 +835,13 @@ fn e_spatial_key_classify_aabb(c: &mut Cpu, a: &Args) -> Done {
 }
 
 fn a_spatial_key_from_aabb(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = spatial_key_from_aabb(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r.map(|()| None));
+    adapt(c, e_spatial_key_from_aabb)
+}
+
+fn e_spatial_key_from_aabb(c: &mut Cpu, a: &Args) -> Done {
+    Ok(spatial_key_from_aabb(c, a.w(0), a.w(1))
+        .map(|()| None)?
+        .map_or(Out::VOID, Out::raw))
 }
 
 fn a_spatial_hash_update(c: &mut Cpu) {

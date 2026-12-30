@@ -23,11 +23,11 @@
 //! syscall (removed, halts) and the DMAC handler/interrupt-mask syscalls (hooks). No function
 //! is held out of `TYPED`.
 
-use crate::abi::{arg64, set_ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::*;
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
@@ -885,17 +885,18 @@ fn e_huff_pack(c: &mut Cpu, a: &Args) -> Done {
 }
 
 fn a_huff_encode_block(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let ctx = arg64(c, 0);
-    let input = arg64(c, 1);
-    let output = arg64(c, 2);
-    let len = arg64(c, 3);
-    let mode = arg64(c, 4);
-    if let Ok(v) = huff_encode_block(c, ctx, input, output, len, mode) {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_huff_encode_block)
+}
+
+fn e_huff_encode_block(c: &mut Cpu, a: &Args) -> Done {
+    let ctx = a.d(0);
+    let input = a.d(1);
+    let output = a.d(2);
+    let len = a.d(3);
+    let mode = a.d(4);
+    Ok(Out::word(huff_encode_block(
+        c, ctx, input, output, len, mode,
+    )?))
 }
 
 fn a_huff_encode(c: &mut Cpu) {

@@ -1,12 +1,12 @@
 //! Background and transition state lifecycle. Live UI objects retain their guest layout;
 //! engines, hashes and screen handles are ordinary Rust locals. No guest frames or cycles.
 
-use crate::abi;
 use crate::call::{Flow, Unwound};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{RA, V0};
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::V0;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 const STATE_VTABLE: u32 = 0x08;
 const STATE_ID: u32 = 0x0c;
@@ -161,44 +161,116 @@ pub fn transition_default_ctor(c: &mut Cpu, this: u64) -> Result<u64, Unwound> {
     Ok(this)
 }
 
-macro_rules! value_adapter {
-    ($adapter:ident, $core:ident, [$($arg:ident: $index:literal),*]) => {
-        fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if let Ok(value) = $core(c, $($arg),*) {
-                c.g[V0][0] = value;
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
+fn background_init_a(c: &mut Cpu) {
+    adapt(c, background_init_a_entry)
 }
 
-macro_rules! void_adapter {
-    ($adapter:ident, $core:ident, [$($arg:ident: $index:literal),*]) => {
-        fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if $core(c, $($arg),*).is_ok() {
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
+fn background_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    background_init(c, this)?;
+    Ok(Out::VOID)
 }
 
-void_adapter!(background_init_a, background_init, [this: 0]);
-void_adapter!(transition_init_a, transition_init, [this: 0]);
-value_adapter!(transition_event_a, transition_event, [this: 0, screen: 1, id: 2]);
-value_adapter!(transition_start_fade_a, transition_start_fade, [this: 0, which: 1]);
-value_adapter!(title_ctor_a, title_ctor, [this: 0, engine: 1]);
-void_adapter!(background_dtor_a, background_dtor, [this: 0, flags: 1]);
-void_adapter!(transition_dtor_a, transition_dtor, [this: 0, flags: 1]);
-value_adapter!(background_ctor_a, background_ctor, [this: 0, engine: 1]);
-value_adapter!(transition_ctor_a, transition_ctor, [this: 0, engine: 1]);
-value_adapter!(background_default_ctor_a, background_default_ctor, [this: 0]);
-value_adapter!(transition_default_ctor_a, transition_default_ctor, [this: 0]);
+fn transition_init_a(c: &mut Cpu) {
+    adapt(c, transition_init_a_entry)
+}
+
+fn transition_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    transition_init(c, this)?;
+    Ok(Out::VOID)
+}
+
+fn transition_event_a(c: &mut Cpu) {
+    adapt(c, transition_event_a_entry)
+}
+
+fn transition_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let screen = a.d(1);
+    let id = a.d(2);
+    Ok(Out::raw(transition_event(c, this, screen, id)?))
+}
+
+fn transition_start_fade_a(c: &mut Cpu) {
+    adapt(c, transition_start_fade_a_entry)
+}
+
+fn transition_start_fade_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let which = a.d(1);
+    Ok(Out::raw(transition_start_fade(c, this, which)?))
+}
+
+fn title_ctor_a(c: &mut Cpu) {
+    adapt(c, title_ctor_a_entry)
+}
+
+fn title_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let engine = a.d(1);
+    Ok(Out::raw(title_ctor(c, this, engine)?))
+}
+
+fn background_dtor_a(c: &mut Cpu) {
+    adapt(c, background_dtor_a_entry)
+}
+
+fn background_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    background_dtor(c, this, flags)?;
+    Ok(Out::VOID)
+}
+
+fn transition_dtor_a(c: &mut Cpu) {
+    adapt(c, transition_dtor_a_entry)
+}
+
+fn transition_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    transition_dtor(c, this, flags)?;
+    Ok(Out::VOID)
+}
+
+fn background_ctor_a(c: &mut Cpu) {
+    adapt(c, background_ctor_a_entry)
+}
+
+fn background_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let engine = a.d(1);
+    Ok(Out::raw(background_ctor(c, this, engine)?))
+}
+
+fn transition_ctor_a(c: &mut Cpu) {
+    adapt(c, transition_ctor_a_entry)
+}
+
+fn transition_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let engine = a.d(1);
+    Ok(Out::raw(transition_ctor(c, this, engine)?))
+}
+
+fn background_default_ctor_a(c: &mut Cpu) {
+    adapt(c, background_default_ctor_a_entry)
+}
+
+fn background_default_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(background_default_ctor(c, this)?))
+}
+
+fn transition_default_ctor_a(c: &mut Cpu) {
+    adapt(c, transition_default_ctor_a_entry)
+}
+
+fn transition_default_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(transition_default_ctor(c, this)?))
+}
 
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[

@@ -25,7 +25,6 @@
 //! `EnableDmac`/`DisableDmac` wrappers stay guest calls. The chunk wait lets time pass to the
 //! next event (`waits::wait_round`) and halts after about a second of scanlines.
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::seg_2fe810_5::{read_words, write_words};
@@ -739,14 +738,6 @@ pub fn libmpeg_flush_bits(c: &mut Cpu, dec_full: u64, n_full: u64) -> R<()> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_libmpeg_ipu_csc(c: &mut Cpu) {
     adapt(c, e_libmpeg_ipu_csc)
 }
@@ -808,29 +799,43 @@ fn e_libmpeg_load_iq_matrix(c: &mut Cpu, a: &Args) -> Done {
     Ok(Out::VOID)
 }
 
-macro_rules! stub_adapter {
-    ($name:ident, $core:ident) => {
-        fn $name(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let r = $core(c, arg64(c, 0));
-            done_u64(c, ra, r);
-        }
-    };
+fn a_libmpeg_sequence_scalable_extension(c: &mut Cpu) {
+    adapt(c, e_libmpeg_sequence_scalable_extension)
 }
 
-stub_adapter!(
-    a_libmpeg_sequence_scalable_extension,
-    libmpeg_sequence_scalable_extension
-);
-stub_adapter!(a_libmpeg_unknown_extension, libmpeg_unknown_extension);
-stub_adapter!(
-    a_libmpeg_picture_spatial_scalable_extension,
-    libmpeg_picture_spatial_scalable_extension
-);
-stub_adapter!(
-    a_libmpeg_picture_temporal_scalable_extension,
-    libmpeg_picture_temporal_scalable_extension
-);
+fn e_libmpeg_sequence_scalable_extension(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(libmpeg_sequence_scalable_extension(c, a.d(0))?))
+}
+
+fn a_libmpeg_unknown_extension(c: &mut Cpu) {
+    adapt(c, e_libmpeg_unknown_extension)
+}
+
+fn e_libmpeg_unknown_extension(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(libmpeg_unknown_extension(c, a.d(0))?))
+}
+
+fn a_libmpeg_picture_spatial_scalable_extension(c: &mut Cpu) {
+    adapt(c, e_libmpeg_picture_spatial_scalable_extension)
+}
+
+fn e_libmpeg_picture_spatial_scalable_extension(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(libmpeg_picture_spatial_scalable_extension(
+        c,
+        a.d(0),
+    )?))
+}
+
+fn a_libmpeg_picture_temporal_scalable_extension(c: &mut Cpu) {
+    adapt(c, e_libmpeg_picture_temporal_scalable_extension)
+}
+
+fn e_libmpeg_picture_temporal_scalable_extension(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(libmpeg_picture_temporal_scalable_extension(
+        c,
+        a.d(0),
+    )?))
+}
 
 fn a_libmpeg_stop_dma_callback(c: &mut Cpu) {
     adapt(c, e_libmpeg_stop_dma_callback)

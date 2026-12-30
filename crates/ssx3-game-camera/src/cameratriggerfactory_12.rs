@@ -18,7 +18,7 @@
 //! callee-saved register spills, and the leftover register / FPR values the old bodies leave.
 //! Kernel services: none.
 
-use crate::abi::{arg, set_reg};
+use crate::abi::set_reg;
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
@@ -418,31 +418,23 @@ pub fn direction_ne_chase_camera_algorithm_global_ctor(c: &mut Cpu) -> R<u64> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_default_4_chase_camera_algorithm_update(c: &mut Cpu) {
+    adapt(c, e_default_4_chase_camera_algorithm_update)
 }
 
-macro_rules! update_adapter {
-    ($name:ident, $f:ident) => {
-        fn $name(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let r = $f(c, arg(c, 0));
-            done_void(c, ra, r);
-        }
-    };
+fn e_default_4_chase_camera_algorithm_update(c: &mut Cpu, a: &Args) -> Done {
+    default_4_chase_camera_algorithm_update(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
-update_adapter!(
-    a_default_4_chase_camera_algorithm_update,
-    default_4_chase_camera_algorithm_update
-);
-update_adapter!(
-    a_direction_ne_chase_camera_algorithm_update,
-    direction_ne_chase_camera_algorithm_update
-);
+fn a_direction_ne_chase_camera_algorithm_update(c: &mut Cpu) {
+    adapt(c, e_direction_ne_chase_camera_algorithm_update)
+}
+
+fn e_direction_ne_chase_camera_algorithm_update(c: &mut Cpu, a: &Args) -> Done {
+    direction_ne_chase_camera_algorithm_update(c, a.w(0))?;
+    Ok(Out::VOID)
+}
 
 fn a_direction_ne_chase_camera_algorithm_dtor(c: &mut Cpu) {
     adapt(c, e_direction_ne_chase_camera_algorithm_dtor)

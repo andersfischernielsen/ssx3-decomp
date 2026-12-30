@@ -28,7 +28,6 @@
 //! registers for callees that ignore them. Kernel services: none called directly; the
 //! `InvalidDCache`/`SyncDCache` calls are forwarded by address to the installed kernel wrappers.
 
-use crate::abi::{arg64, set_ret};
 use crate::call::Unwound;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
@@ -856,12 +855,11 @@ fn e_uv_scroll_modifier_save(c: &mut Cpu, a: &Args) -> Done {
 }
 
 fn a_sync_process_id_equals(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(v) = sync_process_id_equals(c, arg64(c, 0), arg64(c, 1)) {
-        set_ret(c, v as u32);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_sync_process_id_equals)
+}
+
+fn e_sync_process_id_equals(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(sync_process_id_equals(c, a.d(0), a.d(1))? as u32))
 }
 
 fn a_modifier_block_free_uv_scroll(c: &mut Cpu) {

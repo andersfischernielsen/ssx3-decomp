@@ -208,23 +208,45 @@ pub fn fade_out_song(c: &mut Cpu, song: u64, seconds: FpuF32) -> Flow {
     Ok(())
 }
 
-macro_rules! adapter {
-    ($name:ident, $body:ident) => {
-        fn $name(c: &mut Cpu) {
-            let return_address = c.g[RA][0];
-            let object = abi::arg64(c, 0);
-            if $body(c, object).is_ok() {
-                c.g[RA][0] = return_address;
-                abi::ret(c);
-            }
-        }
-    };
+fn unload_bank_adapter(c: &mut Cpu) {
+    adapt(c, unload_bank_adapter_entry)
 }
 
-adapter!(unload_bank_adapter, unload_bank);
-adapter!(resume_instance_adapter, resume_instance);
-adapter!(pause_all_adapter, pause_all);
-adapter!(kill_all_timers_adapter, kill_all_timers);
+fn unload_bank_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let object = a.d(0);
+    unload_bank(c, object)?;
+    Ok(Out::VOID)
+}
+
+fn resume_instance_adapter(c: &mut Cpu) {
+    adapt(c, resume_instance_adapter_entry)
+}
+
+fn resume_instance_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let object = a.d(0);
+    resume_instance(c, object)?;
+    Ok(Out::VOID)
+}
+
+fn pause_all_adapter(c: &mut Cpu) {
+    adapt(c, pause_all_adapter_entry)
+}
+
+fn pause_all_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let object = a.d(0);
+    pause_all(c, object)?;
+    Ok(Out::VOID)
+}
+
+fn kill_all_timers_adapter(c: &mut Cpu) {
+    adapt(c, kill_all_timers_adapter_entry)
+}
+
+fn kill_all_timers_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let object = a.d(0);
+    kill_all_timers(c, object)?;
+    Ok(Out::VOID)
+}
 
 fn stop_stream_adapter(c: &mut Cpu) {
     adapt(c, stop_stream_adapter_entry)

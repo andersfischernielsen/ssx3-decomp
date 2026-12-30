@@ -32,7 +32,7 @@ use ssx3_ee_rt::cpu::reg::{A0, T0};
 use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::replay::read_replay;
 use ssx3_game_base::scratch::lend;
@@ -128,51 +128,6 @@ fn hash_name(name: &str) -> u64 {
 }
 
 // Adapters: read the registers, run the typed function, write `v0` and return.
-
-/// A typed body that calls guest code and returns `v0`.
-macro_rules! value_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if let Ok(value) = $native(c $(, $arg)*) {
-                c.g[V0][0] = value;
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
-/// A typed body that calls guest code and either returns `v0` or leaves it as the caller had it
-/// (`None`: no instruction of that path wrote `v0`).
-macro_rules! option_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if let Ok(value) = $native(c $(, $arg)*) {
-                if let Some(value) = value {
-                    c.g[V0][0] = value;
-                }
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
-/// A leaf (no calls) returning `v0`.
-macro_rules! leaf_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            $(let $arg = abi::arg64(c, $index);)*
-            let value = $native(c $(, $arg)*);
-            c.g[V0][0] = value;
-            abi::ret(c);
-        }
-    };
-}
 
 /// A leaf that leaves `v0` alone (`jr ra; nop`).
 macro_rules! nop_adapter {
@@ -272,13 +227,16 @@ pub fn online_main_menu_ctor(c: &mut Cpu, this: u64, a1: u64, a3: u64) -> R<u64>
     wr(c, this, VTABLE, ONLINE_MAIN_MENU_VTABLE as u64);
     Ok(this)
 }
-value_adapter!(
-    online_main_menu_ctor_a,
-    online_main_menu_ctor,
-    this = 0,
-    a1 = 1,
-    a3 = 3
-);
+pub fn online_main_menu_ctor_a(c: &mut Cpu) {
+    adapt(c, online_main_menu_ctor_a_entry)
+}
+
+fn online_main_menu_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a3 = a.d(3);
+    Ok(Out::raw(online_main_menu_ctor(c, this, a1, a3)?))
+}
 
 /// `cFEStateRelogin_ctor` (0x1d5038): the `cFEStateLogin` constructor with the caller's lanes,
 /// then the state's constant word (`0x34`) and its vtable. Returns `this`.
@@ -288,14 +246,17 @@ pub fn relogin_ctor(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64) -> R<u64>
     wr(c, this, VTABLE, RELOGIN_VTABLE as u64);
     Ok(this)
 }
-value_adapter!(
-    relogin_ctor_a,
-    relogin_ctor,
-    this = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn relogin_ctor_a(c: &mut Cpu) {
+    adapt(c, relogin_ctor_a_entry)
+}
+
+fn relogin_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(relogin_ctor(c, this, a1, a2, a3)?))
+}
 
 /// Creates the screen named by the hash of `name` on the state's engine (the engine word is read
 /// before the hash call), keeps it at `this + field` and starts it when there is one. Returns the
@@ -316,7 +277,14 @@ fn create_and_start_screen(c: &mut Cpu, this: u64, name: u32, field: u32) -> R<u
 pub fn relogin_init(c: &mut Cpu, this: u64) -> R<u64> {
     create_and_start_screen(c, this, STR_RELOGIN_SCREEN, SCREEN)
 }
-value_adapter!(relogin_init_a, relogin_init, this = 0);
+pub fn relogin_init_a(c: &mut Cpu) {
+    adapt(c, relogin_init_a_entry)
+}
+
+fn relogin_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(relogin_init(c, this)?))
+}
 
 /// `cFEStateRelogin_OnWidgetCreated` (0x1d50e0): the widget whose name hash (read before the
 /// hash call) is the Relogin button's gets its text id set. Returns the hash when the name
@@ -330,11 +298,14 @@ pub fn relogin_on_widget_created(c: &mut Cpu, widget: u64) -> R<u64> {
     let text = hash_of(c, STR_RELOGIN_TEXT)?;
     call(c, SET_TEXT_ID, &[widget, text])
 }
-value_adapter!(
-    relogin_on_widget_created_a,
-    relogin_on_widget_created,
-    widget = 1
-);
+pub fn relogin_on_widget_created_a(c: &mut Cpu) {
+    adapt(c, relogin_on_widget_created_a_entry)
+}
+
+fn relogin_on_widget_created_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let widget = a.d(1);
+    Ok(Out::raw(relogin_on_widget_created(c, widget)?))
+}
 
 /// `cFEStateRelogin_v31` (0x1d5138): the network event handler. `0xd4` selects the lobby's
 /// persona, `0xc9` logs in, `0x101` moves on to a new online main menu state, `0x111` sends the
@@ -397,16 +368,19 @@ pub fn relogin_v31(
     }
     call(c, LOGIN_V31, &[this, event, a2, a3, t0, t1])
 }
-value_adapter!(
-    relogin_v31_a,
-    relogin_v31,
-    this = 0,
-    event = 1,
-    a2 = 2,
-    a3 = 3,
-    t0 = 4,
-    t1 = 5
-);
+pub fn relogin_v31_a(c: &mut Cpu) {
+    adapt(c, relogin_v31_a_entry)
+}
+
+fn relogin_v31_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let event = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    let t0 = a.d(4);
+    let t1 = a.d(5);
+    Ok(Out::raw(relogin_v31(c, this, event, a2, a3, t0, t1)?))
+}
 
 /// `cFEStateRelogin_OnChildEvent` (0x1d5240): a child whose event id (`+0x18`) is `0x102` goes to
 /// `NetFEState_OnDisconnectedPopupEvent`, every other one to `cFEStateLogin_OnChildEvent`; both
@@ -423,14 +397,17 @@ pub fn relogin_on_child_event(c: &mut Cpu, this: u64, child: u64, event: u64, a3
         call(c, LOGIN_ON_CHILD_EVENT, &[this, child, event, a3])
     }
 }
-value_adapter!(
-    relogin_on_child_event_a,
-    relogin_on_child_event,
-    this = 0,
-    child = 1,
-    event = 2,
-    a3 = 3
-);
+pub fn relogin_on_child_event_a(c: &mut Cpu) {
+    adapt(c, relogin_on_child_event_a_entry)
+}
+
+fn relogin_on_child_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let child = a.d(1);
+    let event = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(relogin_on_child_event(c, this, child, event, a3)?))
+}
 
 /// `cFEStateRelogin_v33` (0x1d5280): the child-event handler. Every event goes to
 /// `NetFEState_OnChildEvent` first; events `0xf` and `0x14` then close the popups, mark the
@@ -466,14 +443,17 @@ pub fn relogin_v33(c: &mut Cpu, this: u64, child: u64, event: u64, a3: u64) -> R
     let state = call(c, NET_CONFIG_CTOR, &[object, engine, 0, 0])?;
     call(c, NET_GOTO_NEXT_STATE, &[this, state])
 }
-value_adapter!(
-    relogin_v33_a,
-    relogin_v33,
-    this = 0,
-    child = 1,
-    event = 2,
-    a3 = 3
-);
+pub fn relogin_v33_a(c: &mut Cpu) {
+    adapt(c, relogin_v33_a_entry)
+}
+
+fn relogin_v33_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let child = a.d(1);
+    let event = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(relogin_v33(c, this, child, event, a3)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // cFEStateUberTrick (festatestore.cpp) and OVScreenEnterLodge (ovstatelodge.cpp).
@@ -596,7 +576,14 @@ pub fn uber_trick_init(c: &mut Cpu, this: u64) -> R<u64> {
     call(c, UBER_TRICK_SHOW_COST, &[this, 0])?;
     call(c, UBER_TRICK_SHOW_BUY_BUTTONS, &[this, 0])
 }
-value_adapter!(uber_trick_init_a, uber_trick_init, this = 0);
+pub fn uber_trick_init_a(c: &mut Cpu) {
+    adapt(c, uber_trick_init_a_entry)
+}
+
+fn uber_trick_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(uber_trick_init(c, this)?))
+}
 
 /// `cFEStateUberTrick_Shutdown` (0x184b70): hides the player's preview (when the front-end
 /// module exists), then `UIState_Shutdown`. Returns the callee's `v0`. The base shutdown gets the
@@ -615,14 +602,17 @@ pub fn uber_trick_shutdown(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64) ->
     )?;
     call(c, UISTATE_SHUTDOWN, &[this, slot, 0])
 }
-value_adapter!(
-    uber_trick_shutdown_a,
-    uber_trick_shutdown,
-    this = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn uber_trick_shutdown_a(c: &mut Cpu) {
+    adapt(c, uber_trick_shutdown_a_entry)
+}
+
+fn uber_trick_shutdown_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(uber_trick_shutdown(c, this, a1, a2, a3)?))
+}
 
 /// `cFEStateUberTrick_OnActivate` (0x184be0): selects the left panel, shows the first widget
 /// (`+0x4c`) and hides the second (`+0x50`) when they exist, then `UIState_OnActivate`.
@@ -638,14 +628,17 @@ pub fn uber_trick_on_activate(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64)
     }
     call(c, UISTATE_ON_ACTIVATE, &[this, a1])
 }
-value_adapter!(
-    uber_trick_on_activate_a,
-    uber_trick_on_activate,
-    this = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn uber_trick_on_activate_a(c: &mut Cpu) {
+    adapt(c, uber_trick_on_activate_a_entry)
+}
+
+fn uber_trick_on_activate_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(uber_trick_on_activate(c, this, a1, a2, a3)?))
+}
 
 /// `OVScreenEnterLodge_OnActivate` (0x1f7210): the two named widgets of the screen get their
 /// flag word (`+0x18`) set to 0 and 1, then `UIState_OnActivate`. Returns the callee's `v0`.
@@ -660,12 +653,15 @@ pub fn enter_lodge_on_activate(c: &mut Cpu, this: u64, a1: u64) -> R<u64> {
     }
     call(c, UISTATE_ON_ACTIVATE, &[this, a1])
 }
-value_adapter!(
-    enter_lodge_on_activate_a,
-    enter_lodge_on_activate,
-    this = 0,
-    a1 = 1
-);
+pub fn enter_lodge_on_activate_a(c: &mut Cpu) {
+    adapt(c, enter_lodge_on_activate_a_entry)
+}
+
+fn enter_lodge_on_activate_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    Ok(Out::raw(enter_lodge_on_activate(c, this, a1)?))
+}
 
 /// The two widget names `OVScreenEnterLodge_OnActivate` looks up.
 const STR_LODGE_WIDGET_A: u32 = la(0x004a_0000, 0x23e0);
@@ -677,7 +673,14 @@ pub fn enter_lodge_shutdown(c: &mut Cpu, this: u64) -> R<u64> {
     wr(c, this, 0x50, 0);
     call(c, OVERLAY_SHUTDOWN, &[this])
 }
-value_adapter!(enter_lodge_shutdown_a, enter_lodge_shutdown, this = 0);
+pub fn enter_lodge_shutdown_a(c: &mut Cpu) {
+    adapt(c, enter_lodge_shutdown_a_entry)
+}
+
+fn enter_lodge_shutdown_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(enter_lodge_shutdown(c, this)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // OVScreenSession (ovstatemap.cpp), the small members, and OVList_Clear.
@@ -767,7 +770,14 @@ pub fn session_init(c: &mut Cpu, this: u64) -> R<u64> {
     call(c, SESSION_CREATE_PLAYER_INDICATOR, &[this])?;
     call(c, SESSION_CREATE_MAP_INDICATORS, &[this])
 }
-value_adapter!(session_init_a, session_init, this = 0);
+pub fn session_init_a(c: &mut Cpu) {
+    adapt(c, session_init_a_entry)
+}
+
+fn session_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(session_init(c, this)?))
+}
 
 nop_adapter!(session_on_widget_created_a);
 nop_adapter!(session_v13_a);
@@ -786,14 +796,17 @@ pub fn session_on_activate(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64) ->
     wcall(c, widget, WIDGET_SET_FLAG, &[0])?;
     wcall(c, widget, WIDGET_SET_VISIBLE, &[0])
 }
-value_adapter!(
-    session_on_activate_a,
-    session_on_activate,
-    this = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn session_on_activate_a(c: &mut Cpu) {
+    adapt(c, session_on_activate_a_entry)
+}
+
+fn session_on_activate_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(session_on_activate(c, this, a1, a2, a3)?))
+}
 
 /// `OVScreenSession_Shutdown` (0x208b78): cancels the async request of the session's slot,
 /// destroys the indicators and shuts the overlay down. Returns the last call's `v0`.
@@ -805,13 +818,16 @@ pub fn session_shutdown(c: &mut Cpu, this: u64, a2: u64, a3: u64) -> R<u64> {
     call(c, SESSION_DESTROY_INDICATORS, &[this])?;
     call(c, OVERLAY_SHUTDOWN, &[this])
 }
-value_adapter!(
-    session_shutdown_a,
-    session_shutdown,
-    this = 0,
-    a2 = 2,
-    a3 = 3
-);
+pub fn session_shutdown_a(c: &mut Cpu) {
+    adapt(c, session_shutdown_a_entry)
+}
+
+fn session_shutdown_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(session_shutdown(c, this, a2, a3)?))
+}
 
 /// `OVScreenSession_HideMapPic` (0x208bb8): marks the picture hidden (`+0xdc = 1`), clears the
 /// request word and hides the picture widget (`+0xd0`) and the player indicator (`+0xe0`) when
@@ -830,18 +846,28 @@ pub fn session_hide_map_pic(c: &mut Cpu, this: u64) -> R<u64> {
     }
     Ok(result)
 }
-value_adapter!(session_hide_map_pic_a, session_hide_map_pic, this = 0);
+pub fn session_hide_map_pic_a(c: &mut Cpu) {
+    adapt(c, session_hide_map_pic_a_entry)
+}
+
+fn session_hide_map_pic_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(session_hide_map_pic(c, this)?))
+}
 
 /// `OVScreenSession_OnWidgetNotify` (0x208ef8): answers `0` for the notifications 8 and 9 and
 /// `0x101` for every other one (the `a2` lane, compared as the sign-extended low word).
 pub fn session_on_widget_notify(_c: &mut Cpu, notification: u64) -> u64 {
     if sub32(notification, 8) < 2 { 0 } else { 0x101 }
 }
-leaf_adapter!(
-    session_on_widget_notify_a,
-    session_on_widget_notify,
-    notification = 2
-);
+pub fn session_on_widget_notify_a(c: &mut Cpu) {
+    adapt(c, session_on_widget_notify_a_entry)
+}
+
+fn session_on_widget_notify_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let notification = a.d(2);
+    Ok(Out::raw(session_on_widget_notify(c, notification)))
+}
 
 /// `OVScreenSession_LoadMapImage` (0x208f10): cancels the slot's pending request, asks the race
 /// interface for the track info and requests the session texture of its first word. Clears the
@@ -860,7 +886,14 @@ pub fn session_load_map_image(c: &mut Cpu, this: u64) -> R<u64> {
     wr(c, this, SS_REQUEST, 0);
     Ok(result)
 }
-value_adapter!(session_load_map_image_a, session_load_map_image, this = 0);
+pub fn session_load_map_image_a(c: &mut Cpu) {
+    adapt(c, session_load_map_image_a_entry)
+}
+
+fn session_load_map_image_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(session_load_map_image(c, this)?))
+}
 
 /// `OVScreenSession_PostInput` (0x209300): when the input object (`a1`) answers its slot-`0x88`
 /// or slot-`0x90` query with a nonzero value, the indicators are updated. Returns the
@@ -875,14 +908,17 @@ pub fn session_post_input(c: &mut Cpu, this: u64, input: u64, a2: u64, a3: u64) 
     }
     call(c, SESSION_UPDATE_INDICATORS, &[this])
 }
-value_adapter!(
-    session_post_input_a,
-    session_post_input,
-    this = 0,
-    input = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn session_post_input_a(c: &mut Cpu) {
+    adapt(c, session_post_input_a_entry)
+}
+
+fn session_post_input_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let input = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(session_post_input(c, this, input, a2, a3)?))
+}
 
 /// The color setter shared by `SetHighlightColor` and `SetUnlockedColor` (widget slot `0x58`):
 /// the widget gets the address of one of two constant colors, the flag and itself in `a2`/`a3`.
@@ -901,12 +937,15 @@ pub fn session_set_highlight_color(c: &mut Cpu, widget: u64, flag: u64) -> R<u64
         la(0x004d_0000, -0x74d8),
     )
 }
-value_adapter!(
-    session_set_highlight_color_a,
-    session_set_highlight_color,
-    widget = 1,
-    flag = 2
-);
+pub fn session_set_highlight_color_a(c: &mut Cpu) {
+    adapt(c, session_set_highlight_color_a_entry)
+}
+
+fn session_set_highlight_color_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let widget = a.d(1);
+    let flag = a.d(2);
+    Ok(Out::raw(session_set_highlight_color(c, widget, flag)?))
+}
 
 /// `OVScreenSession_SetUnlockedColor` (0x209648): the unlocked color for `a2` nonzero / zero.
 pub fn session_set_unlocked_color(c: &mut Cpu, widget: u64, flag: u64) -> R<u64> {
@@ -918,12 +957,15 @@ pub fn session_set_unlocked_color(c: &mut Cpu, widget: u64, flag: u64) -> R<u64>
         la(0x004d_0000, -0x74b8),
     )
 }
-value_adapter!(
-    session_set_unlocked_color_a,
-    session_set_unlocked_color,
-    widget = 1,
-    flag = 2
-);
+pub fn session_set_unlocked_color_a(c: &mut Cpu) {
+    adapt(c, session_set_unlocked_color_a_entry)
+}
+
+fn session_set_unlocked_color_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let widget = a.d(1);
+    let flag = a.d(2);
+    Ok(Out::raw(session_set_unlocked_color(c, widget, flag)?))
+}
 
 /// `OVScreenSession_HideIndicators` (0x209fd0): hides the player indicator and the first `count`
 /// (`+0xc0`, re-read after every round) map indicators and their labels. Returns the count when
@@ -952,7 +994,14 @@ pub fn session_hide_indicators(c: &mut Cpu, this: u64) -> R<u64> {
         }
     }
 }
-value_adapter!(session_hide_indicators_a, session_hide_indicators, this = 0);
+pub fn session_hide_indicators_a(c: &mut Cpu) {
+    adapt(c, session_hide_indicators_a_entry)
+}
+
+fn session_hide_indicators_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(session_hide_indicators(c, this)?))
+}
 
 /// Hides, deletes (destructor slot with flags `3`) and clears the widget pointer at `address`.
 fn destroy_widget_slot(c: &mut Cpu, address: u32) -> R<()> {
@@ -979,11 +1028,14 @@ pub fn session_destroy_indicators(c: &mut Cpu, this: u64) -> R<u64> {
     }
     Ok(0)
 }
-value_adapter!(
-    session_destroy_indicators_a,
-    session_destroy_indicators,
-    this = 0
-);
+pub fn session_destroy_indicators_a(c: &mut Cpu) {
+    adapt(c, session_destroy_indicators_a_entry)
+}
+
+fn session_destroy_indicators_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(session_destroy_indicators(c, this)?))
+}
 
 /// The `cUIState` fields the three screens' constructors set: the first word is cleared, the
 /// base vtable is stored and then the screen's own, the half-word at `+0x58` is copied from the
@@ -1006,7 +1058,14 @@ pub fn session_ctor(c: &mut Cpu, this: u64) -> R<u64> {
     overlay_state_fields(c, this, 0, SESSION_VTABLE);
     Ok(this)
 }
-value_adapter!(session_ctor_a, session_ctor, this = 0);
+pub fn session_ctor_a(c: &mut Cpu) {
+    adapt(c, session_ctor_a_entry)
+}
+
+fn session_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(session_ctor(c, this)?))
+}
 
 /// `OVScreenSession_ctor_2` (0x221350): like `ctor`, but `a1` goes on to the base constructor
 /// and `a2` is kept at `+0x98`. Returns `this`.
@@ -1015,7 +1074,16 @@ pub fn session_ctor_2(c: &mut Cpu, this: u64, a1: u64, a2: u64) -> R<u64> {
     overlay_state_fields(c, this, a2, SESSION_VTABLE);
     Ok(this)
 }
-value_adapter!(session_ctor_2_a, session_ctor_2, this = 0, a1 = 1, a2 = 2);
+pub fn session_ctor_2_a(c: &mut Cpu) {
+    adapt(c, session_ctor_2_a_entry)
+}
+
+fn session_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    Ok(Out::raw(session_ctor_2(c, this, a1, a2)?))
+}
 
 /// `OVScreenReadPrivateMessage_ctor` (0x221408): as `OVScreenSession_ctor` with the message
 /// screen's vtable. Returns `this`.
@@ -1024,7 +1092,14 @@ pub fn read_message_ctor(c: &mut Cpu, this: u64) -> R<u64> {
     overlay_state_fields(c, this, 0, READ_MESSAGE_VTABLE);
     Ok(this)
 }
-value_adapter!(read_message_ctor_a, read_message_ctor, this = 0);
+pub fn read_message_ctor_a(c: &mut Cpu) {
+    adapt(c, read_message_ctor_a_entry)
+}
+
+fn read_message_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(read_message_ctor(c, this)?))
+}
 
 /// `OVScreenReadPrivateMessage_ctor_2` (0x221468): as `OVScreenSession_ctor_2` with the message
 /// screen's vtable. Returns `this`.
@@ -1033,13 +1108,16 @@ pub fn read_message_ctor_2(c: &mut Cpu, this: u64, a1: u64, a2: u64) -> R<u64> {
     overlay_state_fields(c, this, a2, READ_MESSAGE_VTABLE);
     Ok(this)
 }
-value_adapter!(
-    read_message_ctor_2_a,
-    read_message_ctor_2,
-    this = 0,
-    a1 = 1,
-    a2 = 2
-);
+pub fn read_message_ctor_2_a(c: &mut Cpu) {
+    adapt(c, read_message_ctor_2_a_entry)
+}
+
+fn read_message_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    Ok(Out::raw(read_message_ctor_2(c, this, a1, a2)?))
+}
 
 /// The destructors of both screens (0x2213d8, 0x2214d0): the base vtable is stored back and the
 /// `cUIState` destructor runs with the incoming lanes. Returns its `v0`.
@@ -1047,22 +1125,29 @@ pub fn overlay_state_dtor(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64) -> 
     wr(c, this, VTABLE, UISTATE_BASE_VTABLE as u64);
     call(c, UISTATE_DTOR, &[this, a1, a2, a3])
 }
-value_adapter!(
-    session_dtor_a,
-    overlay_state_dtor,
-    this = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
-value_adapter!(
-    read_message_dtor_a,
-    overlay_state_dtor,
-    this = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn session_dtor_a(c: &mut Cpu) {
+    adapt(c, session_dtor_a_entry)
+}
+
+fn session_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(overlay_state_dtor(c, this, a1, a2, a3)?))
+}
+
+pub fn read_message_dtor_a(c: &mut Cpu) {
+    adapt(c, read_message_dtor_a_entry)
+}
+
+fn read_message_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(overlay_state_dtor(c, this, a1, a2, a3)?))
+}
 
 /// `OVList_Clear` (0x212788): frees every node of the circular list whose head is the word at
 /// `list + 4` (the next node is read before the free; the head is re-read after every free) and
@@ -1087,14 +1172,17 @@ pub fn ov_list_clear(c: &mut Cpu, list: u64, a1: u64, a2: u64, a3: u64) -> R<u64
     c.sw((tail as u32).wrapping_add(4), tail);
     Ok(head)
 }
-value_adapter!(
-    ov_list_clear_a,
-    ov_list_clear,
-    list = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn ov_list_clear_a(c: &mut Cpu) {
+    adapt(c, ov_list_clear_a_entry)
+}
+
+fn ov_list_clear_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let list = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(ov_list_clear(c, list, a1, a2, a3)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // OVScreenSession (ovstatemap.cpp): the indicator update and the widget action handler;
@@ -1175,11 +1263,14 @@ pub fn session_update_indicators(c: &mut Cpu, this: u64) -> R<u64> {
         }
     }
 }
-value_adapter!(
-    session_update_indicators_a,
-    session_update_indicators,
-    this = 0
-);
+pub fn session_update_indicators_a(c: &mut Cpu) {
+    adapt(c, session_update_indicators_a_entry)
+}
+
+fn session_update_indicators_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(session_update_indicators(c, this)?))
+}
 
 /// `OVScreenSession_OnWidgetAction` (0x208c28): the widget action handler (`a1` the widget,
 /// `a2` the event, 1..7 through the jump table). `None` when there is no widget (`v0` stays as
@@ -1331,14 +1422,17 @@ pub fn session_on_widget_action(
         _ => unreachable!("index is below 7"),
     }
 }
-option_adapter!(
-    session_on_widget_action_a,
-    session_on_widget_action,
-    this = 0,
-    a1 = 1,
-    event = 2,
-    a3 = 3
-);
+pub fn session_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, session_on_widget_action_a_entry)
+}
+
+fn session_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let event = a.d(2);
+    let a3 = a.d(3);
+    Ok(session_on_widget_action(c, this, a1, event, a3)?.map_or(Out::VOID, Out::raw))
+}
 
 // ---------------------------------------------------------------------------------------------
 // OVScreenSession (ovstatemap.cpp): the map screen's transition-in and confirm popup. The wide
@@ -1502,12 +1596,15 @@ pub fn session_transition_in(c: &mut Cpu, this: u64, on: u64) -> R<u64> {
     }
     Ok(0)
 }
-value_adapter!(
-    session_transition_in_a,
-    session_transition_in,
-    this = 0,
-    on = 1
-);
+pub fn session_transition_in_a(c: &mut Cpu) {
+    adapt(c, session_transition_in_a_entry)
+}
+
+fn session_transition_in_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let on = a.d(1);
+    Ok(Out::raw(session_transition_in(c, this, on)?))
+}
 
 /// `OVScreenSession_UpdateConfirmPopup` (0x208f88, `cOVState_MAP_setupPopup`): with the confirm
 /// flag (`+0xbc`) set it shows the popup, selects the first menu entry, fills the title
@@ -1610,11 +1707,14 @@ pub fn session_update_confirm_popup(c: &mut Cpu, this: u64) -> R<u64> {
     }
     call(c, UISTATE_SHOW_OBJECT, &[this, STR_CONFIRM_NO as u64])
 }
-value_adapter!(
-    session_update_confirm_popup_a,
-    session_update_confirm_popup,
-    this = 0
-);
+pub fn session_update_confirm_popup_a(c: &mut Cpu) {
+    adapt(c, session_update_confirm_popup_a_entry)
+}
+
+fn session_update_confirm_popup_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(session_update_confirm_popup(c, this)?))
+}
 
 /// The widget names `OVScreenReplayMenu_Init` hides and shows.
 const STR_REPLAY_SCREEN: u32 = la(0x0047_0000, 0x1a40);
@@ -1703,7 +1803,14 @@ pub fn replay_menu_init(c: &mut Cpu, this: u64) -> R<u64> {
     wcall(c, option, WIDGET_SET_VISIBLE, &[0])?;
     wcall(c, option, WIDGET_SET_FLAG_40, &[0])
 }
-value_adapter!(replay_menu_init_a, replay_menu_init, this = 0);
+pub fn replay_menu_init_a(c: &mut Cpu) {
+    adapt(c, replay_menu_init_a_entry)
+}
+
+fn replay_menu_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(replay_menu_init(c, this)?))
+}
 
 /// Widget slot `0x40` of the replay menu's save option (the one beside `SetVisible`).
 const WIDGET_SET_FLAG_40: u32 = 0x40;
@@ -1834,7 +1941,14 @@ pub fn read_message_init(c: &mut Cpu, this: u64) -> R<u64> {
     }
     call(c, OVERLAY_INIT, &[this])
 }
-value_adapter!(read_message_init_a, read_message_init, this = 0);
+pub fn read_message_init_a(c: &mut Cpu) {
+    adapt(c, read_message_init_a_entry)
+}
+
+fn read_message_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(read_message_init(c, this)?))
+}
 
 /// `OVScreenReadPrivateMessage_TransitionIn` (0x210b58): when entering, a pending game packet
 /// goes to `SetMessageText`, else the keyboard is opened with the default texts. Always answers
@@ -1858,12 +1972,15 @@ pub fn read_message_transition_in(c: &mut Cpu, this: u64, entering: u64) -> R<u6
     }
     Ok(1)
 }
-value_adapter!(
-    read_message_transition_in_a,
-    read_message_transition_in,
-    this = 0,
-    entering = 1
-);
+pub fn read_message_transition_in_a(c: &mut Cpu) {
+    adapt(c, read_message_transition_in_a_entry)
+}
+
+fn read_message_transition_in_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let entering = a.d(1);
+    Ok(Out::raw(read_message_transition_in(c, this, entering)?))
+}
 
 /// `OVScreenReadPrivateMessage_Update` (0x210d20): `cOVStateOverlay_Update`; when the game-comm
 /// object has no word at `+0x68` or none at `+0x64` the popups are closed and the state flags are
@@ -1911,7 +2028,14 @@ pub fn read_message_update(c: &mut Cpu, this: u64) -> R<u64> {
     }
     call(c, READ_MESSAGE_SET_TEXT, &[this, buffer, 0])
 }
-value_adapter!(read_message_update_a, read_message_update, this = 0);
+pub fn read_message_update_a(c: &mut Cpu) {
+    adapt(c, read_message_update_a_entry)
+}
+
+fn read_message_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(read_message_update(c, this)?))
+}
 
 /// `OVScreenReadPrivateMessage_OnChildEvent` (0x210dd0): the keyboard popup's closing event
 /// (`0x16`) for the popup this screen holds clears the held pointer. Returns `0x16` for every
@@ -1926,13 +2050,16 @@ pub fn read_message_on_child_event(c: &mut Cpu, this: u64, child: u64, event: u6
     }
     keyboard
 }
-leaf_adapter!(
-    read_message_on_child_event_a,
-    read_message_on_child_event,
-    this = 0,
-    child = 1,
-    event = 2
-);
+pub fn read_message_on_child_event_a(c: &mut Cpu) {
+    adapt(c, read_message_on_child_event_a_entry)
+}
+
+fn read_message_on_child_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let child = a.d(1);
+    let event = a.d(2);
+    Ok(Out::raw(read_message_on_child_event(c, this, child, event)))
+}
 
 /// `OVScreenReadPrivateMessage_OnWidgetAction` (0x210df0): with a screen, event 6 closes the top
 /// states and sets the state flags (when no keyboard is open), event 5 opens the keyboard (when
@@ -2008,14 +2135,19 @@ pub fn read_message_on_widget_action(
         _ => call(c, OVERLAY_ON_WIDGET_ACTION, &[this, a1, event, a3]),
     }
 }
-value_adapter!(
-    read_message_on_widget_action_a,
-    read_message_on_widget_action,
-    this = 0,
-    a1 = 1,
-    event = 2,
-    a3 = 3
-);
+pub fn read_message_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, read_message_on_widget_action_a_entry)
+}
+
+fn read_message_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let event = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(read_message_on_widget_action(
+        c, this, a1, event, a3,
+    )?))
+}
 
 /// `OVScreenReadPrivateMessage_OpenKeyboard` (0x210f40): creates the keyboard popup (the caller's
 /// lanes shifted: `a1`, then `t0`, `t1` and `t2` as `a2`, `a3`, `t0`), sets its static text from
@@ -2037,17 +2169,22 @@ pub fn read_message_open_keyboard(
     let popup = rd(c, this, RM_KEYBOARD);
     call(c, KEYBOARD_SET_TEXT, &[popup, a3, t0, t1])
 }
-value_adapter!(
-    read_message_open_keyboard_a,
-    read_message_open_keyboard,
-    this = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3,
-    t0 = 4,
-    t1 = 5,
-    t2 = 6
-);
+pub fn read_message_open_keyboard_a(c: &mut Cpu) {
+    adapt(c, read_message_open_keyboard_a_entry)
+}
+
+fn read_message_open_keyboard_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    let t0 = a.d(4);
+    let t1 = a.d(5);
+    let t2 = a.d(6);
+    Ok(Out::raw(read_message_open_keyboard(
+        c, this, a1, a2, a3, t0, t1, t2,
+    )?))
+}
 
 /// `OVScreenReadPrivateMessage_CreateKeyboardPopup` (0x210fa0): allocates and constructs a
 /// `cKeyboardPopup` (the caller's `a2` as its fourth lane, `0xf` as `t0`), keeps it at `+0xe0`
@@ -2093,15 +2230,20 @@ pub fn read_message_create_keyboard(
     wr(c, this, RM_MODE, a1);
     Ok(1)
 }
-value_adapter!(
-    read_message_create_keyboard_a,
-    read_message_create_keyboard,
-    this = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3,
-    t0 = 4
-);
+pub fn read_message_create_keyboard_a(c: &mut Cpu) {
+    adapt(c, read_message_create_keyboard_a_entry)
+}
+
+fn read_message_create_keyboard_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    let t0 = a.d(4);
+    Ok(Out::raw(read_message_create_keyboard(
+        c, this, a1, a2, a3, t0,
+    )?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // cFEStateProfileLoad (festateprofile.cpp), the slot widgets and the titles.
@@ -2160,11 +2302,14 @@ pub fn profile_load_refresh_slots(c: &mut Cpu, this: u64) -> R<u64> {
     }
     Ok(0)
 }
-value_adapter!(
-    profile_load_refresh_slots_a,
-    profile_load_refresh_slots,
-    this = 0
-);
+pub fn profile_load_refresh_slots_a(c: &mut Cpu) {
+    adapt(c, profile_load_refresh_slots_a_entry)
+}
+
+fn profile_load_refresh_slots_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(profile_load_refresh_slots(c, this)?))
+}
 
 /// Lends `text` (NUL terminated) below `sp` for one `UIText_SetString` call on `widget`.
 fn set_text(c: &mut Cpu, widget: u64, text: &str) -> R<u64> {
@@ -2208,11 +2353,14 @@ pub fn profile_load_setup_titles(c: &mut Cpu, this: u64) -> R<u64> {
     }
     Ok(result)
 }
-value_adapter!(
-    profile_load_setup_titles_a,
-    profile_load_setup_titles,
-    this = 0
-);
+pub fn profile_load_setup_titles_a(c: &mut Cpu) {
+    adapt(c, profile_load_setup_titles_a_entry)
+}
+
+fn profile_load_setup_titles_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(profile_load_setup_titles(c, this)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // n47: the five entries held on a register-level callee's out-value: `cFEStateUberTrick_
@@ -2343,15 +2491,16 @@ pub fn uber_trick_set_button_icon(c: &mut Cpu, this: u64, element: u64, scale: F
 
 /// The adapter: `a0` the widget, `a1` the texture element, `f12` the scale.
 pub fn uber_trick_set_button_icon_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = abi::arg64(c, 0);
-    let element = abi::arg64(c, 1);
-    let scale = abi::farg(c, 0);
-    if let Ok(value) = uber_trick_set_button_icon(c, this, element, scale) {
-        c.g[V0][0] = value;
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, uber_trick_set_button_icon_a_entry)
+}
+
+fn uber_trick_set_button_icon_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let element = a.d(1);
+    let scale = a.f(0);
+    Ok(Out::raw(uber_trick_set_button_icon(
+        c, this, element, scale,
+    )?))
 }
 
 /// `(float)(unsigned int)v` as the PS2 code makes it: values with the top bit set are halved
@@ -2559,7 +2708,14 @@ pub fn session_update(c: &mut Cpu, this: u64) -> R<u64> {
     }
     Ok(result)
 }
-value_adapter!(session_update_a, session_update, this = 0);
+pub fn session_update_a(c: &mut Cpu) {
+    adapt(c, session_update_a_entry)
+}
+
+fn session_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(session_update(c, this)?))
+}
 
 /// The two interface objects the indicator builders look up: the map interface (`10`) and the
 /// game interface (`0`).
@@ -2609,11 +2765,14 @@ pub fn session_create_player_indicator(c: &mut Cpu, this: u64) -> R<u64> {
     );
     finish_icon(c, this, slot, F_17_BITS, STR_PLAYER_TEXTURE, 0xd00)
 }
-value_adapter!(
-    session_create_player_indicator_a,
-    session_create_player_indicator,
-    this = 0
-);
+pub fn session_create_player_indicator_a(c: &mut Cpu) {
+    adapt(c, session_create_player_indicator_a_entry)
+}
+
+fn session_create_player_indicator_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(session_create_player_indicator(c, this)?))
+}
 
 /// `OVScreenSession_CreateMapIndicators` (0x209970): counts the track's path markers
 /// (`+0xc0`), and for each marker the path data has builds two icons at the marker's
@@ -2668,11 +2827,14 @@ pub fn session_create_map_indicators(c: &mut Cpu, this: u64) -> R<u64> {
         }
     }
 }
-value_adapter!(
-    session_create_map_indicators_a,
-    session_create_map_indicators,
-    this = 0
-);
+pub fn session_create_map_indicators_a(c: &mut Cpu) {
+    adapt(c, session_create_map_indicators_a_entry)
+}
+
+fn session_create_map_indicators_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(session_create_map_indicators(c, this)?))
+}
 
 /// `OVScreenReadPrivateMessage_SetMessageText` (0x210bd8): finds the scroll widget by name on the
 /// screen; without it returns the app word. Otherwise (after the app's interface 7 lookup, whose
@@ -2713,13 +2875,16 @@ pub fn read_message_set_text(c: &mut Cpu, this: u64, name: u64, flag: u64) -> R<
         &[widget, 0x1e, 8, area, column, row, 0, 1],
     )
 }
-value_adapter!(
-    read_message_set_text_a,
-    read_message_set_text,
-    this = 0,
-    name = 1,
-    flag = 2
-);
+pub fn read_message_set_text_a(c: &mut Cpu) {
+    adapt(c, read_message_set_text_a_entry)
+}
+
+fn read_message_set_text_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let name = a.d(1);
+    let flag = a.d(2);
+    Ok(Out::raw(read_message_set_text(c, this, name, flag)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // Candidates.

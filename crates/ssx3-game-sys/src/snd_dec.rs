@@ -1901,14 +1901,11 @@ fn e_dec_free_thunk(c: &mut Cpu, a: &Args) -> Done {
 }
 
 fn a_dec_utk_free(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(v) = dec_utk_free(c, arg(c, 0)) {
-        if let Some(v) = v {
-            set_ret(c, v);
-        }
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_dec_utk_free)
+}
+
+fn e_dec_utk_free(c: &mut Cpu, a: &Args) -> Done {
+    Ok(dec_utk_free(c, a.w(0))?.map_or(Out::VOID, Out::word))
 }
 
 fn a_utk_alloc(c: &mut Cpu) {
@@ -1925,18 +1922,6 @@ fn a_utk_free(c: &mut Cpu) {
 
 fn e_utk_free(c: &mut Cpu, a: &Args) -> Done {
     Ok(Out::word(utk_free(c, a.w(0), a.w(1), a.w(2), a.w(3))?))
-}
-
-/// As [`done`] for a function whose result is a callee's, when it made a call (`v0` is left
-/// alone otherwise).
-fn done_opt(c: &mut Cpu, ra: u64, r: R<Option<u32>>) {
-    if let Ok(v) = r {
-        if let Some(v) = v {
-            set_ret(c, v);
-        }
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
 }
 
 fn a_utk_reset(c: &mut Cpu) {
@@ -1956,27 +1941,35 @@ fn e_utk_get_state(c: &mut Cpu, a: &Args) -> Done {
 }
 
 fn a_dec_utk_free_loop(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dec_utk_free_loop(c, arg(c, 0));
-    done_opt(c, ra, r);
+    adapt(c, e_dec_utk_free_loop)
+}
+
+fn e_dec_utk_free_loop(c: &mut Cpu, a: &Args) -> Done {
+    Ok(dec_utk_free_loop(c, a.w(0))?.map_or(Out::VOID, Out::word))
 }
 
 fn a_dec_utk_free_stream(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dec_utk_free_stream(c, arg(c, 0));
-    done_opt(c, ra, r);
+    adapt(c, e_dec_utk_free_stream)
+}
+
+fn e_dec_utk_free_stream(c: &mut Cpu, a: &Args) -> Done {
+    Ok(dec_utk_free_stream(c, a.w(0))?.map_or(Out::VOID, Out::word))
 }
 
 fn a_dec_eaxa_free_stream(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dec_eaxa_free_stream(c, arg(c, 0));
-    done_opt(c, ra, r);
+    adapt(c, e_dec_eaxa_free_stream)
+}
+
+fn e_dec_eaxa_free_stream(c: &mut Cpu, a: &Args) -> Done {
+    Ok(dec_eaxa_free_stream(c, a.w(0))?.map_or(Out::VOID, Out::word))
 }
 
 fn a_dec_eaxa_free_loop(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dec_eaxa_free_loop(c, arg(c, 0));
-    done_opt(c, ra, r);
+    adapt(c, e_dec_eaxa_free_loop)
+}
+
+fn e_dec_eaxa_free_loop(c: &mut Cpu, a: &Args) -> Done {
+    Ok(dec_eaxa_free_loop(c, a.w(0))?.map_or(Out::VOID, Out::word))
 }
 
 fn a_eaxa_alloc(c: &mut Cpu) {
@@ -2626,9 +2619,11 @@ fn e_dec_eaxa_decode_mem(c: &mut Cpu, a: &Args) -> Done {
 }
 
 fn a_dec_eaxa_free_mem(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dec_eaxa_free_mem(c, arg(c, 0));
-    done_opt(c, ra, r);
+    adapt(c, e_dec_eaxa_free_mem)
+}
+
+fn e_dec_eaxa_free_mem(c: &mut Cpu, a: &Args) -> Done {
+    Ok(dec_eaxa_free_mem(c, a.w(0))?.map_or(Out::VOID, Out::word))
 }
 
 fn a_dec_eaxa_init_mem(c: &mut Cpu) {

@@ -32,7 +32,6 @@
 //! script call, the stale `a3` the run forwarded to the lookup, which overwrites it), the frame
 //! word the run stored for a lookup that answered "no script", and the `v0` of the void run.
 
-use crate::abi::arg;
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -118,12 +117,16 @@ pub(crate) fn run_obj_script(c: &mut Cpu, man: u32, obj: u32, class: u32) -> R<(
 // --- Adapters. -------------------------------------------------------------------------------
 
 fn a_world_get_object_script_func(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(v) = world_get_object_script_func(c, arg(c, 0), arg(c, 1), arg(c, 2)) {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_world_get_object_script_func)
+}
+
+fn e_world_get_object_script_func(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_get_object_script_func(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 
 fn a_wscript_man_run_obj_script5(c: &mut Cpu) {

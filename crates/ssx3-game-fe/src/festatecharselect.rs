@@ -8,12 +8,28 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 #[cfg(test)]
 use ssx3_ee_rt::cpu::reg::A0;
-use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
+use ssx3_ee_rt::cpu::reg::GP;
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::{RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_util::math_sincos::{quarter_turns, sin_cos};
+
+#[cfg(test)]
+macro_rules! void_adapter {
+    ($adapter:ident, $body:ident, [$($index:literal),*]) => {
+        fn $adapter(c: &mut Cpu) {
+            let arguments = [$(abi::arg64(c, $index)),*];
+            let ra = c.g[RA][0];
+            if $body(c, $(arguments[$index]),*).is_ok() {
+                c.g[RA][0] = ra;
+                abi::ret(c);
+            }
+        }
+    };
+}
 
 mod state {
     pub const VTABLE: u32 = 8;
@@ -863,92 +879,131 @@ pub fn cheat_on_widget_action(c: &mut Cpu, this: u64, item: u64, message: u64) -
     Ok(())
 }
 
-macro_rules! void_adapter {
-    ($adapter:ident, $body:ident, [$($index:literal),*]) => {
-        fn $adapter(c: &mut Cpu) {
-            let arguments = [$(abi::arg64(c, $index)),*];
-            let ra = c.g[RA][0];
-            if $body(c, $(arguments[$index]),*).is_ok() {
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
 #[cfg(test)]
 void_adapter!(init_a, init, [0]);
 #[cfg(test)]
 void_adapter!(shutdown_a, shutdown, [0]);
 #[cfg(test)]
 void_adapter!(update_a, update, [0]);
-void_adapter!(cheat_init_a, cheat_init, [0]);
-void_adapter!(cheat_apply_outfit_a, cheat_apply_outfit, [0]);
-void_adapter!(dtor_a, dtor, [0, 1]);
-void_adapter!(render_a, render, [0]);
+fn cheat_init_a(c: &mut Cpu) {
+    adapt(c, cheat_init_a_entry)
+}
+
+fn cheat_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let arguments = [a.d(0)];
+    cheat_init(c, arguments[0])?;
+    Ok(Out::VOID)
+}
+
+fn cheat_apply_outfit_a(c: &mut Cpu) {
+    adapt(c, cheat_apply_outfit_a_entry)
+}
+
+fn cheat_apply_outfit_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let arguments = [a.d(0)];
+    cheat_apply_outfit(c, arguments[0])?;
+    Ok(Out::VOID)
+}
+
+fn dtor_a(c: &mut Cpu) {
+    adapt(c, dtor_a_entry)
+}
+
+fn dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let arguments = [a.d(0), a.d(1)];
+    dtor(c, arguments[0], arguments[1])?;
+    Ok(Out::VOID)
+}
+
+fn render_a(c: &mut Cpu) {
+    adapt(c, render_a_entry)
+}
+
+fn render_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let arguments = [a.d(0)];
+    render(c, arguments[0])?;
+    Ok(Out::VOID)
+}
+
 #[cfg(test)]
 void_adapter!(widget_created_a, on_widget_created, [0, 1]);
 #[cfg(test)]
 void_adapter!(preview_a, update_rider_preview, [0]);
 #[cfg(test)]
 void_adapter!(activate_a, on_activate, [0, 1]);
-void_adapter!(cheat_created_a, cheat_on_widget_created, [0, 1]);
-void_adapter!(cheat_action_a, cheat_on_widget_action, [0, 1, 2]);
+fn cheat_created_a(c: &mut Cpu) {
+    adapt(c, cheat_created_a_entry)
+}
+
+fn cheat_created_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let arguments = [a.d(0), a.d(1)];
+    cheat_on_widget_created(c, arguments[0], arguments[1])?;
+    Ok(Out::VOID)
+}
+
+fn cheat_action_a(c: &mut Cpu) {
+    adapt(c, cheat_action_a_entry)
+}
+
+fn cheat_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let arguments = [a.d(0), a.d(1), a.d(2)];
+    cheat_on_widget_action(c, arguments[0], arguments[1], arguments[2])?;
+    Ok(Out::VOID)
+}
 
 fn widget_action_a(c: &mut Cpu) {
-    let this = abi::arg64(c, 0);
-    let item = abi::arg64(c, 1);
-    let event = abi::arg(c, 2);
-    let ra = c.g[RA][0];
-    if on_widget_action(c, this, item, event).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, widget_action_a_entry)
+}
+
+fn widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let item = a.d(1);
+    let event = a.w(2);
+    on_widget_action(c, this, item, event)?;
+    Ok(Out::VOID)
 }
 
 fn cheat_notify_a(c: &mut Cpu) {
-    let this = abi::arg64(c, 0);
-    let message = abi::arg64(c, 2);
-    let value = abi::arg64(c, 3);
-    let ra = c.g[RA][0];
-    if let Ok(result) = cheat_on_widget_notify(c, this, message, value) {
-        c.g[V0][0] = result;
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, cheat_notify_a_entry)
+}
+
+fn cheat_notify_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let message = a.d(2);
+    let value = a.d(3);
+    Ok(Out::raw(cheat_on_widget_notify(c, this, message, value)?))
 }
 
 fn transition_in_a(c: &mut Cpu) {
-    let this = abi::arg64(c, 0);
-    let active = abi::arg64(c, 1);
-    let ra = c.g[RA][0];
-    if let Ok(result) = transition_in(c, this, active) {
-        c.g[V0][0] = result;
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, transition_in_a_entry)
+}
+
+fn transition_in_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let active = a.d(1);
+    Ok(Out::raw(transition_in(c, this, active)?))
 }
 
 fn handle_input_a(c: &mut Cpu) {
-    let this = abi::arg64(c, 0);
-    let pad = abi::arg64(c, 1);
-    let ra = c.g[RA][0];
-    if let Ok(result) = handle_input(c, this, pad) {
-        c.g[V0][0] = result;
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, handle_input_a_entry)
+}
+
+fn handle_input_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let pad = a.d(1);
+    Ok(Out::raw(handle_input(c, this, pad)?))
 }
 
 fn attributes_a(c: &mut Cpu) {
-    let this = abi::arg64(c, 0);
-    let player = abi::arg64(c, 1) as i8;
-    let character = abi::arg64(c, 2) as i8;
-    let ra = c.g[RA][0];
-    if update_attribute_bars(c, this, player, character).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, attributes_a_entry)
+}
+
+fn attributes_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let player = a.d(1) as i8;
+    let character = a.d(2) as i8;
+    update_attribute_bars(c, this, player, character)?;
+    Ok(Out::VOID)
 }
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[

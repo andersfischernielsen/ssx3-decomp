@@ -19,12 +19,11 @@
 //! than the live `v0` (the void destructors and wrappers leave the last callee's `v0` intact).
 //! Kernel services: none. No function is held out of `TYPED`.
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -702,114 +701,203 @@ pub fn screen_tint_menu_on_activate(c: &mut Cpu, self_full: u64, menu_sys: u64) 
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-/// Finish a void function that made calls: restore the caller's return address and return
-/// (nothing if a callee unwound), leaving the callee's whole `v0` in place.
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_screen_tint_menu_dtor(c: &mut Cpu) {
+    adapt(c, e_screen_tint_menu_dtor)
 }
 
-macro_rules! dtor_adapters {
-    ($(($adapter:ident, $native:ident)),* $(,)?) => {
-        $(
-            fn $adapter(c: &mut Cpu) {
-                let ra = c.g[RA][0];
-                let r = $native(c, arg64(c, 0), arg64(c, 1));
-                done_void(c, ra, r);
-            }
-        )*
-    };
+fn e_screen_tint_menu_dtor(c: &mut Cpu, a: &Args) -> Done {
+    screen_tint_menu_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
-dtor_adapters!(
-    (a_screen_tint_menu_dtor, screen_tint_menu_dtor),
-    (a_board_trail_menu_dtor, board_trail_menu_dtor),
-    (
-        a_power_up_fx_toggles_menu_dtor,
-        power_up_fx_toggles_menu_dtor
-    ),
-    (a_camera_splash_menu_dtor, camera_splash_menu_dtor),
-    (a_path_arrow_menu_dtor, path_arrow_menu_dtor),
-);
-
-macro_rules! activate_adapters {
-    ($(($adapter:ident, $native:ident)),* $(,)?) => {
-        $(
-            fn $adapter(c: &mut Cpu) {
-                let ra = c.g[RA][0];
-                let r = $native(c, arg64(c, 0), arg64(c, 1));
-                done_void(c, ra, r);
-            }
-        )*
-    };
+fn a_board_trail_menu_dtor(c: &mut Cpu) {
+    adapt(c, e_board_trail_menu_dtor)
 }
 
-activate_adapters!(
-    (
-        a_render_toggles_menu_on_activate,
-        render_toggles_menu_on_activate
-    ),
-    (
-        a_visual_effects_test_menu_on_activate,
-        visual_effects_test_menu_on_activate
-    ),
-    (a_plants_menu_on_activate, plants_menu_on_activate),
-    (a_light_glow_menu_on_activate, light_glow_menu_on_activate),
-    (a_depth_fog_menu_on_activate, depth_fog_menu_on_activate),
-    (a_height_fog_menu_on_activate, height_fog_menu_on_activate),
-    (
-        a_detail_system_menu_on_activate,
-        detail_system_menu_on_activate
-    ),
-    (
-        a_shell_renderer_menu_on_activate,
-        shell_renderer_menu_on_activate
-    ),
-    (a_screen_tint_menu_on_activate, screen_tint_menu_on_activate),
-);
-
-macro_rules! deactivate_adapters {
-    ($(($adapter:ident, $native:ident)),* $(,)?) => {
-        $(
-            fn $adapter(c: &mut Cpu) {
-                let ra = c.g[RA][0];
-                let r = $native(c, arg64(c, 0));
-                done_void(c, ra, r);
-            }
-        )*
-    };
+fn e_board_trail_menu_dtor(c: &mut Cpu, a: &Args) -> Done {
+    board_trail_menu_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
-deactivate_adapters!(
-    (
-        a_render_toggles_menu_on_deactivate,
-        render_toggles_menu_on_deactivate
-    ),
-    (
-        a_visual_effects_test_menu_on_deactivate,
-        visual_effects_test_menu_on_deactivate
-    ),
-    (a_plants_menu_on_deactivate, plants_menu_on_deactivate),
-    (
-        a_light_glow_menu_on_deactivate,
-        light_glow_menu_on_deactivate
-    ),
-    (a_depth_fog_menu_on_deactivate, depth_fog_menu_on_deactivate),
-    (
-        a_height_fog_menu_on_deactivate,
-        height_fog_menu_on_deactivate
-    ),
-    (
-        a_detail_system_menu_on_deactivate,
-        detail_system_menu_on_deactivate
-    ),
-    (
-        a_shell_renderer_menu_on_deactivate,
-        shell_renderer_menu_on_deactivate
-    ),
-);
+fn a_power_up_fx_toggles_menu_dtor(c: &mut Cpu) {
+    adapt(c, e_power_up_fx_toggles_menu_dtor)
+}
+
+fn e_power_up_fx_toggles_menu_dtor(c: &mut Cpu, a: &Args) -> Done {
+    power_up_fx_toggles_menu_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_camera_splash_menu_dtor(c: &mut Cpu) {
+    adapt(c, e_camera_splash_menu_dtor)
+}
+
+fn e_camera_splash_menu_dtor(c: &mut Cpu, a: &Args) -> Done {
+    camera_splash_menu_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_path_arrow_menu_dtor(c: &mut Cpu) {
+    adapt(c, e_path_arrow_menu_dtor)
+}
+
+fn e_path_arrow_menu_dtor(c: &mut Cpu, a: &Args) -> Done {
+    path_arrow_menu_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_render_toggles_menu_on_activate(c: &mut Cpu) {
+    adapt(c, e_render_toggles_menu_on_activate)
+}
+
+fn e_render_toggles_menu_on_activate(c: &mut Cpu, a: &Args) -> Done {
+    render_toggles_menu_on_activate(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_visual_effects_test_menu_on_activate(c: &mut Cpu) {
+    adapt(c, e_visual_effects_test_menu_on_activate)
+}
+
+fn e_visual_effects_test_menu_on_activate(c: &mut Cpu, a: &Args) -> Done {
+    visual_effects_test_menu_on_activate(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_plants_menu_on_activate(c: &mut Cpu) {
+    adapt(c, e_plants_menu_on_activate)
+}
+
+fn e_plants_menu_on_activate(c: &mut Cpu, a: &Args) -> Done {
+    plants_menu_on_activate(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_light_glow_menu_on_activate(c: &mut Cpu) {
+    adapt(c, e_light_glow_menu_on_activate)
+}
+
+fn e_light_glow_menu_on_activate(c: &mut Cpu, a: &Args) -> Done {
+    light_glow_menu_on_activate(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_depth_fog_menu_on_activate(c: &mut Cpu) {
+    adapt(c, e_depth_fog_menu_on_activate)
+}
+
+fn e_depth_fog_menu_on_activate(c: &mut Cpu, a: &Args) -> Done {
+    depth_fog_menu_on_activate(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_height_fog_menu_on_activate(c: &mut Cpu) {
+    adapt(c, e_height_fog_menu_on_activate)
+}
+
+fn e_height_fog_menu_on_activate(c: &mut Cpu, a: &Args) -> Done {
+    height_fog_menu_on_activate(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_detail_system_menu_on_activate(c: &mut Cpu) {
+    adapt(c, e_detail_system_menu_on_activate)
+}
+
+fn e_detail_system_menu_on_activate(c: &mut Cpu, a: &Args) -> Done {
+    detail_system_menu_on_activate(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_shell_renderer_menu_on_activate(c: &mut Cpu) {
+    adapt(c, e_shell_renderer_menu_on_activate)
+}
+
+fn e_shell_renderer_menu_on_activate(c: &mut Cpu, a: &Args) -> Done {
+    shell_renderer_menu_on_activate(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_screen_tint_menu_on_activate(c: &mut Cpu) {
+    adapt(c, e_screen_tint_menu_on_activate)
+}
+
+fn e_screen_tint_menu_on_activate(c: &mut Cpu, a: &Args) -> Done {
+    screen_tint_menu_on_activate(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_render_toggles_menu_on_deactivate(c: &mut Cpu) {
+    adapt(c, e_render_toggles_menu_on_deactivate)
+}
+
+fn e_render_toggles_menu_on_deactivate(c: &mut Cpu, a: &Args) -> Done {
+    render_toggles_menu_on_deactivate(c, a.d(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_visual_effects_test_menu_on_deactivate(c: &mut Cpu) {
+    adapt(c, e_visual_effects_test_menu_on_deactivate)
+}
+
+fn e_visual_effects_test_menu_on_deactivate(c: &mut Cpu, a: &Args) -> Done {
+    visual_effects_test_menu_on_deactivate(c, a.d(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_plants_menu_on_deactivate(c: &mut Cpu) {
+    adapt(c, e_plants_menu_on_deactivate)
+}
+
+fn e_plants_menu_on_deactivate(c: &mut Cpu, a: &Args) -> Done {
+    plants_menu_on_deactivate(c, a.d(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_light_glow_menu_on_deactivate(c: &mut Cpu) {
+    adapt(c, e_light_glow_menu_on_deactivate)
+}
+
+fn e_light_glow_menu_on_deactivate(c: &mut Cpu, a: &Args) -> Done {
+    light_glow_menu_on_deactivate(c, a.d(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_depth_fog_menu_on_deactivate(c: &mut Cpu) {
+    adapt(c, e_depth_fog_menu_on_deactivate)
+}
+
+fn e_depth_fog_menu_on_deactivate(c: &mut Cpu, a: &Args) -> Done {
+    depth_fog_menu_on_deactivate(c, a.d(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_height_fog_menu_on_deactivate(c: &mut Cpu) {
+    adapt(c, e_height_fog_menu_on_deactivate)
+}
+
+fn e_height_fog_menu_on_deactivate(c: &mut Cpu, a: &Args) -> Done {
+    height_fog_menu_on_deactivate(c, a.d(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_detail_system_menu_on_deactivate(c: &mut Cpu) {
+    adapt(c, e_detail_system_menu_on_deactivate)
+}
+
+fn e_detail_system_menu_on_deactivate(c: &mut Cpu, a: &Args) -> Done {
+    detail_system_menu_on_deactivate(c, a.d(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_shell_renderer_menu_on_deactivate(c: &mut Cpu) {
+    adapt(c, e_shell_renderer_menu_on_deactivate)
+}
+
+fn e_shell_renderer_menu_on_deactivate(c: &mut Cpu, a: &Args) -> Done {
+    shell_renderer_menu_on_deactivate(c, a.d(0))?;
+    Ok(Out::VOID)
+}
 
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[

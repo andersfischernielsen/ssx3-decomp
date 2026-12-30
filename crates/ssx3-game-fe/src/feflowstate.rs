@@ -57,13 +57,14 @@ pub fn fe_flow_state_free(c: &mut Cpu, this: u32) -> Flow {
 }
 
 fn fe_flow_state_init_a(c: &mut Cpu) {
-    let this = abi::arg(c, 0);
-    let count = abi::arg(c, 1) as u8 as i8;
-    let ra = c.g[RA][0];
-    if fe_flow_state_init(c, this, count).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, fe_flow_state_init_a_entry)
+}
+
+fn fe_flow_state_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    let count = a.w(1) as u8 as i8;
+    fe_flow_state_init(c, this, count)?;
+    Ok(Out::VOID)
 }
 
 fn feflowstate_get_menu_selection_a(c: &mut Cpu) {
@@ -91,12 +92,13 @@ fn feflowstate_set_menu_selection_a_entry(c: &mut Cpu, a: &Args) -> Done {
 }
 
 fn fe_flow_state_free_a(c: &mut Cpu) {
-    let this = abi::arg(c, 0);
-    let ra = c.g[RA][0];
-    if fe_flow_state_free(c, this).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, fe_flow_state_free_a_entry)
+}
+
+fn fe_flow_state_free_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    fe_flow_state_free(c, this)?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

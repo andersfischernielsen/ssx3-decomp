@@ -436,10 +436,13 @@ fn icons_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
 }
 
 fn texture_adapter(c: &mut Cpu) {
-    let this = abi::arg64(c, 0);
-    let hash = abi::arg64(c, 1);
-    c.g[V0][0] = texture_set_find(c, this, hash);
-    abi::ret(c);
+    adapt(c, texture_adapter_entry)
+}
+
+fn texture_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let hash = a.d(1);
+    Ok(Out::raw(texture_set_find(c, this, hash)))
 }
 
 fn scroll_adapter(c: &mut Cpu) {
@@ -453,23 +456,38 @@ fn scroll_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
     Ok(Out::VOID)
 }
 
-macro_rules! adapter {
-    ($name:ident, $body:ident) => {
-        fn $name(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let this = abi::arg64(c, 0);
-            let argument = abi::arg64(c, 1);
-            if $body(c, this, argument).is_ok() {
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
+fn mode_adapter(c: &mut Cpu) {
+    adapt(c, mode_adapter_entry)
 }
 
-adapter!(mode_adapter, set_music_mode);
-adapter!(channel_adapter, set_music_channel_enabled);
-adapter!(playlist_adapter, set_playlist_mask);
+fn mode_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let argument = a.d(1);
+    set_music_mode(c, this, argument)?;
+    Ok(Out::VOID)
+}
+
+fn channel_adapter(c: &mut Cpu) {
+    adapt(c, channel_adapter_entry)
+}
+
+fn channel_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let argument = a.d(1);
+    set_music_channel_enabled(c, this, argument)?;
+    Ok(Out::VOID)
+}
+
+fn playlist_adapter(c: &mut Cpu) {
+    adapt(c, playlist_adapter_entry)
+}
+
+fn playlist_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let argument = a.d(1);
+    set_playlist_mask(c, this, argument)?;
+    Ok(Out::VOID)
+}
 
 fn buttons_adapter(c: &mut Cpu) {
     let ra = c.g[RA][0];

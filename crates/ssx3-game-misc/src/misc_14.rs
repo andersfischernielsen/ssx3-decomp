@@ -17,7 +17,7 @@
 //! boundary fixtures never make an event due), and stale argument registers for callees that
 //! ignore them. Kernel services: none. No function is held out of `TYPED`.
 
-use crate::abi::{arg, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -442,25 +442,23 @@ pub fn huff_get_big_endian(c: &mut Cpu, p: u32, n: u32) -> u32 {
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_libc_qsort(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let base = arg(c, 0);
-    let n = arg(c, 1);
-    let es = arg(c, 2);
-    let cmp = arg(c, 3);
-    if let Ok(v) = libc_qsort(c, base, n, es, cmp) {
-        c.g[V0][0] = sx(v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_libc_qsort)
+}
+
+fn e_libc_qsort(c: &mut Cpu, a: &Args) -> Done {
+    let base = a.w(0);
+    let n = a.w(1);
+    let es = a.w(2);
+    let cmp = a.w(3);
+    Ok(Out::word(libc_qsort(c, base, n, es, cmp)?))
 }
 
 fn a_huff_about(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(v) = huff_about(c) {
-        c.g[V0][0] = sx(v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_huff_about)
+}
+
+fn e_huff_about(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(huff_about(c)?))
 }
 
 fn a_huff_get_big_endian(c: &mut Cpu) {

@@ -34,7 +34,7 @@
 //! ones passed here (the old bodies leave stale values there); `a3` of the replay call is
 //! passed (the rider), as the old body leaves it.
 
-use crate::abi::{arg, farg, set_ret};
+use crate::abi::{arg, farg};
 use crate::call::{Unwound, VSlot, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use crate::wipeoutmotion::{enable_root_pose_override_value, rdq};
@@ -43,6 +43,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::skel_bone;
 use ssx3_game_base::anim::with_sequence;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::rider_handler::{
     WIPEOUT_MOTION, read_spin_control, read_wipeout_control, with_natural_air_control,
     with_spin_control, with_wipeout_control,
@@ -646,110 +647,173 @@ pub fn rider_wipeout_sub_exit(c: &mut Cpu, this: u32) -> R<()> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-/// Finish a function that made calls and has no result: put the caller's return address back
-/// (nothing if a callee unwound).
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_rider_finish_line_sub_save_state(c: &mut Cpu) {
+    adapt(c, e_rider_finish_line_sub_save_state)
 }
 
-/// The same with a result in `v0`.
-fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn e_rider_finish_line_sub_save_state(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_finish_line_sub_save_state(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
-macro_rules! void_adapter {
-    ($name:ident, $f:ident, $($i:expr),*) => {
-        fn $name(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let r = $f(c, $(arg(c, $i)),*);
-            done_void(c, ra, r);
-        }
-    };
+fn a_rider_wipeout_sub_save_state(c: &mut Cpu) {
+    adapt(c, e_rider_wipeout_sub_save_state)
 }
 
-macro_rules! value_adapter {
-    ($name:ident, $f:ident, $($i:expr),*) => {
-        fn $name(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let r = $f(c, $(arg(c, $i)),*);
-            done(c, ra, r);
-        }
-    };
+fn e_rider_wipeout_sub_save_state(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_wipeout_sub_save_state(c, a.w(0), a.w(1))?))
 }
 
-value_adapter!(
-    a_rider_finish_line_sub_save_state,
-    rider_finish_line_sub_save_state,
-    0,
-    1
-);
-value_adapter!(
-    a_rider_wipeout_sub_save_state,
-    rider_wipeout_sub_save_state,
-    0,
-    1
-);
-value_adapter!(
-    a_rider_reset_sub_save_state,
-    rider_reset_sub_save_state,
-    0,
-    1
-);
-value_adapter!(
-    a_rider_natural_air_sub_save_state,
-    rider_natural_air_sub_save_state,
-    0,
-    1
-);
-value_adapter!(
-    a_rider_board_press_sub_save_state,
-    rider_board_press_sub_save_state,
-    0,
-    1
-);
-value_adapter!(
-    a_rider_railslide_sub_save_state,
-    rider_railslide_sub_save_state,
-    0,
-    1
-);
-value_adapter!(
-    a_rider_handplant_sub_save_state,
-    rider_handplant_sub_save_state,
-    0,
-    1
-);
-value_adapter!(a_rider_spin_sub_save_state, rider_spin_sub_save_state, 0, 1);
-value_adapter!(
-    a_rider_uber_grind_sub_save_state,
-    rider_uber_grind_sub_save_state,
-    0,
-    1
-);
-void_adapter!(a_rider_cruise_sub_exit, rider_cruise_sub_exit, 0, 1);
-void_adapter!(
-    a_rider_natural_air_sub_exit,
-    rider_natural_air_sub_exit,
-    0,
-    1
-);
-void_adapter!(
-    a_rider_natural_air_sub_enter,
-    rider_natural_air_sub_enter,
-    0
-);
-void_adapter!(a_rider_prewind_sub_enter, rider_prewind_sub_enter, 0);
-void_adapter!(a_rider_spin_sub_enter, rider_spin_sub_enter, 0);
-void_adapter!(a_rider_spin_sub_exit, rider_spin_sub_exit, 0);
-void_adapter!(a_rider_wipeout_sub_enter, rider_wipeout_sub_enter, 0);
-void_adapter!(a_rider_wipeout_sub_exit, rider_wipeout_sub_exit, 0);
+fn a_rider_reset_sub_save_state(c: &mut Cpu) {
+    adapt(c, e_rider_reset_sub_save_state)
+}
+
+fn e_rider_reset_sub_save_state(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_reset_sub_save_state(c, a.w(0), a.w(1))?))
+}
+
+fn a_rider_natural_air_sub_save_state(c: &mut Cpu) {
+    adapt(c, e_rider_natural_air_sub_save_state)
+}
+
+fn e_rider_natural_air_sub_save_state(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_natural_air_sub_save_state(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
+}
+
+fn a_rider_board_press_sub_save_state(c: &mut Cpu) {
+    adapt(c, e_rider_board_press_sub_save_state)
+}
+
+fn e_rider_board_press_sub_save_state(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_board_press_sub_save_state(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
+}
+
+fn a_rider_railslide_sub_save_state(c: &mut Cpu) {
+    adapt(c, e_rider_railslide_sub_save_state)
+}
+
+fn e_rider_railslide_sub_save_state(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_railslide_sub_save_state(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
+}
+
+fn a_rider_handplant_sub_save_state(c: &mut Cpu) {
+    adapt(c, e_rider_handplant_sub_save_state)
+}
+
+fn e_rider_handplant_sub_save_state(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_handplant_sub_save_state(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
+}
+
+fn a_rider_spin_sub_save_state(c: &mut Cpu) {
+    adapt(c, e_rider_spin_sub_save_state)
+}
+
+fn e_rider_spin_sub_save_state(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_spin_sub_save_state(c, a.w(0), a.w(1))?))
+}
+
+fn a_rider_uber_grind_sub_save_state(c: &mut Cpu) {
+    adapt(c, e_rider_uber_grind_sub_save_state)
+}
+
+fn e_rider_uber_grind_sub_save_state(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_uber_grind_sub_save_state(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
+}
+
+fn a_rider_cruise_sub_exit(c: &mut Cpu) {
+    adapt(c, e_rider_cruise_sub_exit)
+}
+
+fn e_rider_cruise_sub_exit(c: &mut Cpu, a: &Args) -> Done {
+    rider_cruise_sub_exit(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_rider_natural_air_sub_exit(c: &mut Cpu) {
+    adapt(c, e_rider_natural_air_sub_exit)
+}
+
+fn e_rider_natural_air_sub_exit(c: &mut Cpu, a: &Args) -> Done {
+    rider_natural_air_sub_exit(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_rider_natural_air_sub_enter(c: &mut Cpu) {
+    adapt(c, e_rider_natural_air_sub_enter)
+}
+
+fn e_rider_natural_air_sub_enter(c: &mut Cpu, a: &Args) -> Done {
+    rider_natural_air_sub_enter(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_rider_prewind_sub_enter(c: &mut Cpu) {
+    adapt(c, e_rider_prewind_sub_enter)
+}
+
+fn e_rider_prewind_sub_enter(c: &mut Cpu, a: &Args) -> Done {
+    rider_prewind_sub_enter(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_rider_spin_sub_enter(c: &mut Cpu) {
+    adapt(c, e_rider_spin_sub_enter)
+}
+
+fn e_rider_spin_sub_enter(c: &mut Cpu, a: &Args) -> Done {
+    rider_spin_sub_enter(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_rider_spin_sub_exit(c: &mut Cpu) {
+    adapt(c, e_rider_spin_sub_exit)
+}
+
+fn e_rider_spin_sub_exit(c: &mut Cpu, a: &Args) -> Done {
+    rider_spin_sub_exit(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_rider_wipeout_sub_enter(c: &mut Cpu) {
+    adapt(c, e_rider_wipeout_sub_enter)
+}
+
+fn e_rider_wipeout_sub_enter(c: &mut Cpu, a: &Args) -> Done {
+    rider_wipeout_sub_enter(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_rider_wipeout_sub_exit(c: &mut Cpu) {
+    adapt(c, e_rider_wipeout_sub_exit)
+}
+
+fn e_rider_wipeout_sub_exit(c: &mut Cpu, a: &Args) -> Done {
+    rider_wipeout_sub_exit(c, a.w(0))?;
+    Ok(Out::VOID)
+}
 
 /// `SetSpinDirection` calls nothing: the axes come in `f12`/`f13`.
 fn a_rider_spin_sub_set_spin_direction(c: &mut Cpu) {

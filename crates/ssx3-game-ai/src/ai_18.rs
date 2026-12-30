@@ -32,13 +32,14 @@
 //!
 //! Uncertain: nothing known.
 
-use crate::abi::{arg, farg, set_ret};
+use crate::abi::{arg, farg};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::with_anim;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::rider_handler::{
     read_board_press_control, read_handplant_control, read_uber_grind_control,
     with_board_press_control, with_handplant_control, with_uber_grind_control,
@@ -764,55 +765,53 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     }
 }
 
-/// The same with a result in `v0`.
-fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_rider_board_press_sub_check_spin(c: &mut Cpu) {
+    adapt(c, e_rider_board_press_sub_check_spin)
 }
 
-macro_rules! void_adapter {
-    ($name:ident, $f:ident, $($i:expr),*) => {
-        fn $name(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let r = $f(c, $(arg(c, $i)),*);
-            done_void(c, ra, r);
-        }
-    };
+fn e_rider_board_press_sub_check_spin(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_board_press_sub_check_spin(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
-macro_rules! value_adapter {
-    ($name:ident, $f:ident, $($i:expr),*) => {
-        fn $name(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let r = $f(c, $(arg(c, $i)),*);
-            done(c, ra, r);
-        }
-    };
+fn a_rider_board_press_sub_finish_press(c: &mut Cpu) {
+    adapt(c, e_rider_board_press_sub_finish_press)
 }
 
-value_adapter!(
-    a_rider_board_press_sub_check_spin,
-    rider_board_press_sub_check_spin,
-    0,
-    1
-);
-void_adapter!(
-    a_rider_board_press_sub_finish_press,
-    rider_board_press_sub_finish_press,
-    0
-);
-void_adapter!(a_rider_handplant_sub_enter, rider_handplant_sub_enter, 0);
-void_adapter!(
-    a_rider_handplant_sub_play_anim,
-    rider_handplant_sub_play_anim,
-    0,
-    1,
-    2
-);
-void_adapter!(a_rider_uber_grind_sub_enter, rider_uber_grind_sub_enter, 0);
+fn e_rider_board_press_sub_finish_press(c: &mut Cpu, a: &Args) -> Done {
+    rider_board_press_sub_finish_press(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_rider_handplant_sub_enter(c: &mut Cpu) {
+    adapt(c, e_rider_handplant_sub_enter)
+}
+
+fn e_rider_handplant_sub_enter(c: &mut Cpu, a: &Args) -> Done {
+    rider_handplant_sub_enter(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_rider_handplant_sub_play_anim(c: &mut Cpu) {
+    adapt(c, e_rider_handplant_sub_play_anim)
+}
+
+fn e_rider_handplant_sub_play_anim(c: &mut Cpu, a: &Args) -> Done {
+    rider_handplant_sub_play_anim(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
+}
+
+fn a_rider_uber_grind_sub_enter(c: &mut Cpu) {
+    adapt(c, e_rider_uber_grind_sub_enter)
+}
+
+fn e_rider_uber_grind_sub_enter(c: &mut Cpu, a: &Args) -> Done {
+    rider_uber_grind_sub_enter(c, a.w(0))?;
+    Ok(Out::VOID)
+}
 
 /// `Init` is a leaf with the entry time in `f12`.
 fn a_rider_handplant_control_init(c: &mut Cpu) {

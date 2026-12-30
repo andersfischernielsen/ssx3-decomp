@@ -26,7 +26,6 @@
 //! the scroll-length conversion at other tick rates (all no-ops at 60 Hz), and keeps the
 //! original store order of the ribbon points and the ring-copy reads/writes.
 
-use crate::abi::{arg, ret};
 use crate::call::Unwound;
 use crate::fx_buffers::{AIR_STREAMER_SEGS, with_air_streamer_segs};
 use crate::ps2f::{FpuF32, VuF32, add4, mul4, sub4};
@@ -522,18 +521,27 @@ fn e_world_painter_get_lighting28(c: &mut Cpu, a: &Args) -> Done {
 }
 
 fn a_world_painter_get_irradiance_name0(c: &mut Cpu) {
-    c.g[V0][0] = world_painter_get_irradiance_name0(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_world_painter_get_irradiance_name0)
+}
+
+fn e_world_painter_get_irradiance_name0(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_painter_get_irradiance_name0(c, a.w(0))))
 }
 
 fn a_world_painter_get_irradiance_name1(c: &mut Cpu) {
-    c.g[V0][0] = world_painter_get_irradiance_name1(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_world_painter_get_irradiance_name1)
+}
+
+fn e_world_painter_get_irradiance_name1(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_painter_get_irradiance_name1(c, a.w(0))))
 }
 
 fn a_world_painter_get_irradiance_name2(c: &mut Cpu) {
-    c.g[V0][0] = world_painter_get_irradiance_name2(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_world_painter_get_irradiance_name2)
+}
+
+fn e_world_painter_get_irradiance_name2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_painter_get_irradiance_name2(c, a.w(0))))
 }
 
 fn a_world_painter_set_script_surface_mode(c: &mut Cpu) {

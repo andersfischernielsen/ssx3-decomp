@@ -14,7 +14,9 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 #[cfg(test)]
 use ssx3_ee_rt::cpu::reg::A0;
-use ssx3_ee_rt::cpu::reg::{A2, GP, RA, V0};
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::V0;
+use ssx3_ee_rt::cpu::reg::{A2, GP, RA};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
@@ -233,19 +235,6 @@ pub fn fade_out(c: &mut Cpu, player: u64, duration: FpuF32) -> Flow {
     Ok(())
 }
 
-macro_rules! adapter {
-    ($name:ident, $body:ident) => {
-        fn $name(c: &mut Cpu) {
-            let return_address = c.g[RA][0];
-            let object = abi::arg64(c, 0);
-            if $body(c, object).is_ok() {
-                c.g[RA][0] = return_address;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
 fn unload_bank_adapter(c: &mut Cpu) {
     adapt(c, unload_bank_adapter_entry)
 }
@@ -257,8 +246,25 @@ fn unload_bank_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
     Ok(Out::VOID)
 }
 
-adapter!(pause_sfx_adapter, pause_sfx);
-adapter!(resume_all_adapter, resume_all);
+fn pause_sfx_adapter(c: &mut Cpu) {
+    adapt(c, pause_sfx_adapter_entry)
+}
+
+fn pause_sfx_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let object = a.d(0);
+    pause_sfx(c, object)?;
+    Ok(Out::VOID)
+}
+
+fn resume_all_adapter(c: &mut Cpu) {
+    adapt(c, resume_all_adapter_entry)
+}
+
+fn resume_all_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let object = a.d(0);
+    resume_all(c, object)?;
+    Ok(Out::VOID)
+}
 
 fn reset_distances_adapter(c: &mut Cpu) {
     adapt(c, reset_distances_adapter_entry)
@@ -271,14 +277,13 @@ fn reset_distances_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
 }
 
 fn sound_manager_ref_adapter(c: &mut Cpu) {
-    let return_address = c.g[RA][0];
-    let reference = abi::arg64(c, 0);
-    let mode = abi::arg64(c, 1);
-    if let Ok(result) = sound_manager_ref_stop_all(c, reference, mode) {
-        c.g[V0][0] = result;
-        c.g[RA][0] = return_address;
-        abi::ret(c);
-    }
+    adapt(c, sound_manager_ref_adapter_entry)
+}
+
+fn sound_manager_ref_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let reference = a.d(0);
+    let mode = a.d(1);
+    Ok(Out::raw(sound_manager_ref_stop_all(c, reference, mode)?))
 }
 
 fn stop_stream_adapter(c: &mut Cpu) {
@@ -291,9 +296,35 @@ fn stop_stream_adapter(c: &mut Cpu) {
     }
 }
 
-adapter!(pause_song_adapter, pause_song);
-adapter!(resume_song_adapter, resume_song);
-adapter!(stop_song_adapter, stop_song);
+fn pause_song_adapter(c: &mut Cpu) {
+    adapt(c, pause_song_adapter_entry)
+}
+
+fn pause_song_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let object = a.d(0);
+    pause_song(c, object)?;
+    Ok(Out::VOID)
+}
+
+fn resume_song_adapter(c: &mut Cpu) {
+    adapt(c, resume_song_adapter_entry)
+}
+
+fn resume_song_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let object = a.d(0);
+    resume_song(c, object)?;
+    Ok(Out::VOID)
+}
+
+fn stop_song_adapter(c: &mut Cpu) {
+    adapt(c, stop_song_adapter_entry)
+}
+
+fn stop_song_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let object = a.d(0);
+    stop_song(c, object)?;
+    Ok(Out::VOID)
+}
 
 fn fade_out_adapter(c: &mut Cpu) {
     adapt(c, fade_out_adapter_entry)

@@ -1053,19 +1053,6 @@ pub fn game_state_idle_load_state(c: &mut Cpu, this: u64, stream: u64) -> Flow {
 
 pub fn game_state_quit_exit() {}
 
-macro_rules! flow_adapter {
-    ($adapter:ident, $core:ident $(, $index:tt)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let return_address = c.g[RA][0];
-            let _arguments = ($(abi::arg64(c, $index),)*);
-            if $core(c $(, _arguments.$index)*).is_ok() {
-                c.g[RA][0] = return_address;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
 pub fn ai_set_rider_order_mode_adapter(c: &mut Cpu) {
     let (this, mode) = (abi::arg64(c, 0), abi::arg64(c, 1));
     ai_set_rider_order_mode(c, this, mode);
@@ -1073,15 +1060,21 @@ pub fn ai_set_rider_order_mode_adapter(c: &mut Cpu) {
 }
 
 pub fn game_state_finish_ctor_adapter(c: &mut Cpu) {
-    let this = abi::arg64(c, 0);
-    c.g[V0][0] = game_state_finish_ctor(c, this);
-    abi::ret(c);
+    adapt(c, game_state_finish_ctor_adapter_entry)
+}
+
+fn game_state_finish_ctor_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(game_state_finish_ctor(c, this)))
 }
 
 pub fn game_state_pre_race_load_ctor_adapter(c: &mut Cpu) {
-    let this = abi::arg64(c, 0);
-    c.g[V0][0] = game_state_pre_race_load_ctor(c, this);
-    abi::ret(c);
+    adapt(c, game_state_pre_race_load_ctor_adapter_entry)
+}
+
+fn game_state_pre_race_load_ctor_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(game_state_pre_race_load_ctor(c, this)))
 }
 
 pub fn c_fe_load_screen_render_adapter(c: &mut Cpu) {
@@ -1094,89 +1087,215 @@ pub fn c_fe_load_screen_render_adapter(c: &mut Cpu) {
     }
 }
 
-flow_adapter!(c_fe_load_screen_enter_adapter, c_fe_load_screen_enter);
-flow_adapter!(c_fe_load_screen_update_adapter, c_fe_load_screen_update, 0);
-flow_adapter!(game_state_goto_next_adapter, game_state_goto_next, 0);
-flow_adapter!(
-    c_fe_load_screen_load_pictures_adapter,
-    c_fe_load_screen_load_pictures,
-    0,
-    1
-);
-flow_adapter!(game_state_quit_enter_adapter, game_state_quit_enter);
-flow_adapter!(game_state_finish_enter_adapter, game_state_finish_enter, 0);
-flow_adapter!(
-    game_state_finish_update_adapter,
-    game_state_finish_update,
-    0
-);
-flow_adapter!(game_state_finish_exit_adapter, game_state_finish_exit, 0);
-flow_adapter!(
-    game_state_finish_load_state_adapter,
-    game_state_finish_load_state,
-    0,
-    1
-);
-flow_adapter!(
-    game_state_pre_race_load_load_state_adapter,
-    game_state_pre_race_load_load_state,
-    0,
-    1
-);
-flow_adapter!(game_state_save_state_adapter, game_state_save_state, 0, 1);
-flow_adapter!(
-    game_state_pre_race_load_save_state_adapter,
-    game_state_pre_race_load_save_state,
-    0,
-    1
-);
-flow_adapter!(
-    game_state_finish_save_state_adapter,
-    game_state_finish_save_state,
-    0,
-    1
-);
-flow_adapter!(
-    game_state_pre_race_load_check_intro_script_adapter,
-    game_state_pre_race_load_check_intro_script,
-    0
-);
-flow_adapter!(
-    game_state_quit_save_state_adapter,
-    game_state_quit_save_state,
-    0,
-    1
-);
-flow_adapter!(
-    game_state_idle_save_state_adapter,
-    game_state_idle_save_state,
-    0,
-    1
-);
-flow_adapter!(
-    game_state_pre_race_load_enter_adapter,
-    game_state_pre_race_load_enter,
-    0,
-    1
-);
-flow_adapter!(
-    game_state_pre_race_load_exit_adapter,
-    game_state_pre_race_load_exit,
-    0
-);
-flow_adapter!(game_state_load_state_adapter, game_state_load_state, 0, 1);
-flow_adapter!(
-    game_state_quit_load_state_adapter,
-    game_state_quit_load_state,
-    0,
-    1
-);
-flow_adapter!(
-    game_state_idle_load_state_adapter,
-    game_state_idle_load_state,
-    0,
-    1
-);
+pub fn c_fe_load_screen_enter_adapter(c: &mut Cpu) {
+    adapt(c, c_fe_load_screen_enter_adapter_entry)
+}
+
+fn c_fe_load_screen_enter_adapter_entry(c: &mut Cpu, _: &Args) -> Done {
+    let _arguments = ();
+    c_fe_load_screen_enter(c)?;
+    Ok(Out::VOID)
+}
+
+pub fn c_fe_load_screen_update_adapter(c: &mut Cpu) {
+    adapt(c, c_fe_load_screen_update_adapter_entry)
+}
+
+fn c_fe_load_screen_update_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let _arguments = (a.d(0),);
+    c_fe_load_screen_update(c, _arguments.0)?;
+    Ok(Out::VOID)
+}
+
+pub fn game_state_goto_next_adapter(c: &mut Cpu) {
+    adapt(c, game_state_goto_next_adapter_entry)
+}
+
+fn game_state_goto_next_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let _arguments = (a.d(0),);
+    game_state_goto_next(c, _arguments.0)?;
+    Ok(Out::VOID)
+}
+
+pub fn c_fe_load_screen_load_pictures_adapter(c: &mut Cpu) {
+    adapt(c, c_fe_load_screen_load_pictures_adapter_entry)
+}
+
+fn c_fe_load_screen_load_pictures_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let _arguments = (a.d(0), a.d(1));
+    c_fe_load_screen_load_pictures(c, _arguments.0, _arguments.1)?;
+    Ok(Out::VOID)
+}
+
+pub fn game_state_quit_enter_adapter(c: &mut Cpu) {
+    adapt(c, game_state_quit_enter_adapter_entry)
+}
+
+fn game_state_quit_enter_adapter_entry(c: &mut Cpu, _: &Args) -> Done {
+    let _arguments = ();
+    game_state_quit_enter(c)?;
+    Ok(Out::VOID)
+}
+
+pub fn game_state_finish_enter_adapter(c: &mut Cpu) {
+    adapt(c, game_state_finish_enter_adapter_entry)
+}
+
+fn game_state_finish_enter_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let _arguments = (a.d(0),);
+    game_state_finish_enter(c, _arguments.0)?;
+    Ok(Out::VOID)
+}
+
+pub fn game_state_finish_update_adapter(c: &mut Cpu) {
+    adapt(c, game_state_finish_update_adapter_entry)
+}
+
+fn game_state_finish_update_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let _arguments = (a.d(0),);
+    game_state_finish_update(c, _arguments.0)?;
+    Ok(Out::VOID)
+}
+
+pub fn game_state_finish_exit_adapter(c: &mut Cpu) {
+    adapt(c, game_state_finish_exit_adapter_entry)
+}
+
+fn game_state_finish_exit_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let _arguments = (a.d(0),);
+    game_state_finish_exit(c, _arguments.0)?;
+    Ok(Out::VOID)
+}
+
+pub fn game_state_finish_load_state_adapter(c: &mut Cpu) {
+    adapt(c, game_state_finish_load_state_adapter_entry)
+}
+
+fn game_state_finish_load_state_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let _arguments = (a.d(0), a.d(1));
+    game_state_finish_load_state(c, _arguments.0, _arguments.1)?;
+    Ok(Out::VOID)
+}
+
+pub fn game_state_pre_race_load_load_state_adapter(c: &mut Cpu) {
+    adapt(c, game_state_pre_race_load_load_state_adapter_entry)
+}
+
+fn game_state_pre_race_load_load_state_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let _arguments = (a.d(0), a.d(1));
+    game_state_pre_race_load_load_state(c, _arguments.0, _arguments.1)?;
+    Ok(Out::VOID)
+}
+
+pub fn game_state_save_state_adapter(c: &mut Cpu) {
+    adapt(c, game_state_save_state_adapter_entry)
+}
+
+fn game_state_save_state_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let _arguments = (a.d(0), a.d(1));
+    game_state_save_state(c, _arguments.0, _arguments.1)?;
+    Ok(Out::VOID)
+}
+
+pub fn game_state_pre_race_load_save_state_adapter(c: &mut Cpu) {
+    adapt(c, game_state_pre_race_load_save_state_adapter_entry)
+}
+
+fn game_state_pre_race_load_save_state_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let _arguments = (a.d(0), a.d(1));
+    game_state_pre_race_load_save_state(c, _arguments.0, _arguments.1)?;
+    Ok(Out::VOID)
+}
+
+pub fn game_state_finish_save_state_adapter(c: &mut Cpu) {
+    adapt(c, game_state_finish_save_state_adapter_entry)
+}
+
+fn game_state_finish_save_state_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let _arguments = (a.d(0), a.d(1));
+    game_state_finish_save_state(c, _arguments.0, _arguments.1)?;
+    Ok(Out::VOID)
+}
+
+pub fn game_state_pre_race_load_check_intro_script_adapter(c: &mut Cpu) {
+    adapt(c, game_state_pre_race_load_check_intro_script_adapter_entry)
+}
+
+fn game_state_pre_race_load_check_intro_script_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let _arguments = (a.d(0),);
+    game_state_pre_race_load_check_intro_script(c, _arguments.0)?;
+    Ok(Out::VOID)
+}
+
+pub fn game_state_quit_save_state_adapter(c: &mut Cpu) {
+    adapt(c, game_state_quit_save_state_adapter_entry)
+}
+
+fn game_state_quit_save_state_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let _arguments = (a.d(0), a.d(1));
+    game_state_quit_save_state(c, _arguments.0, _arguments.1)?;
+    Ok(Out::VOID)
+}
+
+pub fn game_state_idle_save_state_adapter(c: &mut Cpu) {
+    adapt(c, game_state_idle_save_state_adapter_entry)
+}
+
+fn game_state_idle_save_state_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let _arguments = (a.d(0), a.d(1));
+    game_state_idle_save_state(c, _arguments.0, _arguments.1)?;
+    Ok(Out::VOID)
+}
+
+pub fn game_state_pre_race_load_enter_adapter(c: &mut Cpu) {
+    adapt(c, game_state_pre_race_load_enter_adapter_entry)
+}
+
+fn game_state_pre_race_load_enter_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let _arguments = (a.d(0), a.d(1));
+    game_state_pre_race_load_enter(c, _arguments.0, _arguments.1)?;
+    Ok(Out::VOID)
+}
+
+pub fn game_state_pre_race_load_exit_adapter(c: &mut Cpu) {
+    adapt(c, game_state_pre_race_load_exit_adapter_entry)
+}
+
+fn game_state_pre_race_load_exit_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let _arguments = (a.d(0),);
+    game_state_pre_race_load_exit(c, _arguments.0)?;
+    Ok(Out::VOID)
+}
+
+pub fn game_state_load_state_adapter(c: &mut Cpu) {
+    adapt(c, game_state_load_state_adapter_entry)
+}
+
+fn game_state_load_state_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let _arguments = (a.d(0), a.d(1));
+    game_state_load_state(c, _arguments.0, _arguments.1)?;
+    Ok(Out::VOID)
+}
+
+pub fn game_state_quit_load_state_adapter(c: &mut Cpu) {
+    adapt(c, game_state_quit_load_state_adapter_entry)
+}
+
+fn game_state_quit_load_state_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let _arguments = (a.d(0), a.d(1));
+    game_state_quit_load_state(c, _arguments.0, _arguments.1)?;
+    Ok(Out::VOID)
+}
+
+pub fn game_state_idle_load_state_adapter(c: &mut Cpu) {
+    adapt(c, game_state_idle_load_state_adapter_entry)
+}
+
+fn game_state_idle_load_state_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let _arguments = (a.d(0), a.d(1));
+    game_state_idle_load_state(c, _arguments.0, _arguments.1)?;
+    Ok(Out::VOID)
+}
 
 pub fn game_state_quit_exit_adapter(c: &mut Cpu) {
     game_state_quit_exit();

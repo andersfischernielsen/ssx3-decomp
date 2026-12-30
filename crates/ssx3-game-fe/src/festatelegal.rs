@@ -5,6 +5,7 @@ use crate::call::{Flow, Unwound};
 use ssx3_ee_rt::Cpu;
 #[cfg(test)]
 use ssx3_ee_rt::cpu::reg::A0;
+#[cfg(test)]
 use ssx3_ee_rt::cpu::reg::{RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -89,41 +90,43 @@ pub fn autosave_popup_transition_in() -> bool {
 }
 
 fn update_a(c: &mut Cpu) {
-    let this = abi::arg64(c, 0);
-    let ra = c.g[RA][0];
-    if autosave_popup_update(c, this).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, update_a_entry)
+}
+
+fn update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    autosave_popup_update(c, this)?;
+    Ok(Out::VOID)
 }
 
 fn ctor_a(c: &mut Cpu) {
-    let this = abi::arg64(c, 0);
-    let ra = c.g[RA][0];
-    if let Ok(result) = autosave_popup_ctor(c, this) {
-        c.g[V0][0] = result;
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, ctor_a_entry)
+}
+
+fn ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(autosave_popup_ctor(c, this)?))
 }
 
 fn dtor_a(c: &mut Cpu) {
-    let this = abi::arg64(c, 0);
-    let flags = abi::arg64(c, 1);
-    let ra = c.g[RA][0];
-    if autosave_popup_dtor(c, this, flags).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, dtor_a_entry)
+}
+
+fn dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    autosave_popup_dtor(c, this, flags)?;
+    Ok(Out::VOID)
 }
 
 fn init_a(c: &mut Cpu) {
-    let this = abi::arg64(c, 0);
-    let ra = c.g[RA][0];
-    if autosave_popup_init(c, this).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, init_a_entry)
+}
+
+fn init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    autosave_popup_init(c, this)?;
+    Ok(Out::VOID)
 }
 
 fn transition_in_a(c: &mut Cpu) {

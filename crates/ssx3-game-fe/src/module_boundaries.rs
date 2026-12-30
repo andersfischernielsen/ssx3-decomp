@@ -7,7 +7,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 const PREVIEW_BYTES: u32 = 0xce0;
 const PREVIEW_COUNT: u32 = 2;
@@ -333,13 +333,12 @@ pub fn shps_find_entry_by_name(c: &mut Cpu, sheet: u64, name: u64) -> Result<u64
 }
 
 fn fe_module_init_rider_previews_a(c: &mut Cpu) {
-    let this = abi::arg64(c, 0);
-    let ra = c.g[RA][0];
-    if let Ok(result) = fe_module_init_rider_previews(c, this) {
-        c.g[V0][0] = result;
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, fe_module_init_rider_previews_a_entry)
+}
+
+fn fe_module_init_rider_previews_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(fe_module_init_rider_previews(c, this)?))
 }
 
 fn fe_module_destroy_rider_previews_a(c: &mut Cpu) {
@@ -371,13 +370,12 @@ fn fx_loader_dtor_a(c: &mut Cpu) {
 }
 
 fn graphics_man_free_all_textures_a(c: &mut Cpu) {
-    let this = abi::arg(c, 0);
-    let ra = c.g[RA][0];
-    if let Ok(result) = graphics_man_free_all_textures(c, this) {
-        c.g[V0][0] = result;
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, graphics_man_free_all_textures_a_entry)
+}
+
+fn graphics_man_free_all_textures_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    Ok(Out::raw(graphics_man_free_all_textures(c, this)?))
 }
 
 fn ui_engine_dtor_a(c: &mut Cpu) {

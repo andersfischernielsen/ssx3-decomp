@@ -30,7 +30,7 @@
 //!
 //! Uncertain: nothing known.
 
-use crate::abi::{arg, set_ret};
+use crate::abi::set_ret;
 use crate::ai::{RiderList, list_count, list_get};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
@@ -38,6 +38,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::{with_anim, with_sequence};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::rider_handler::{
     read_railslide_control, read_reset_control, with_railslide_control, with_reset_control,
 };
@@ -484,57 +485,58 @@ fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
     }
 }
 
-macro_rules! void_adapter {
-    ($name:ident, $f:ident, $($i:expr),*) => {
-        fn $name(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let r = $f(c, $(arg(c, $i)),*);
-            done_void(c, ra, r);
-        }
-    };
+fn a_rider_reset_sub_handle_input(c: &mut Cpu) {
+    adapt(c, e_rider_reset_sub_handle_input)
 }
 
-macro_rules! value_adapter {
-    ($name:ident, $f:ident, $($i:expr),*) => {
-        fn $name(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let r = $f(c, $(arg(c, $i)),*);
-            done(c, ra, r);
-        }
-    };
+fn e_rider_reset_sub_handle_input(c: &mut Cpu, a: &Args) -> Done {
+    rider_reset_sub_handle_input(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
-void_adapter!(
-    a_rider_reset_sub_handle_input,
-    rider_reset_sub_handle_input,
-    0
-);
-value_adapter!(
-    a_rider_railslide_sub_check_airborne,
-    rider_railslide_sub_check_airborne,
-    0,
-    1
-);
-value_adapter!(
-    a_ai_set_track_paths_buffer,
-    ai_set_track_paths_buffer,
-    0,
-    1,
-    2,
-    3
-);
-void_adapter!(
-    a_rider_railslide_sub_rotate_stance,
-    rider_railslide_sub_rotate_stance,
-    0,
-    1
-);
-void_adapter!(
-    a_rider_railslide_sub_play_enter_anim,
-    rider_railslide_sub_play_enter_anim,
-    0,
-    1
-);
+fn a_rider_railslide_sub_check_airborne(c: &mut Cpu) {
+    adapt(c, e_rider_railslide_sub_check_airborne)
+}
+
+fn e_rider_railslide_sub_check_airborne(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_railslide_sub_check_airborne(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
+}
+
+fn a_ai_set_track_paths_buffer(c: &mut Cpu) {
+    adapt(c, e_ai_set_track_paths_buffer)
+}
+
+fn e_ai_set_track_paths_buffer(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ai_set_track_paths_buffer(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
+}
+
+fn a_rider_railslide_sub_rotate_stance(c: &mut Cpu) {
+    adapt(c, e_rider_railslide_sub_rotate_stance)
+}
+
+fn e_rider_railslide_sub_rotate_stance(c: &mut Cpu, a: &Args) -> Done {
+    rider_railslide_sub_rotate_stance(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_rider_railslide_sub_play_enter_anim(c: &mut Cpu) {
+    adapt(c, e_rider_railslide_sub_play_enter_anim)
+}
+
+fn e_rider_railslide_sub_play_enter_anim(c: &mut Cpu, a: &Args) -> Done {
+    rider_railslide_sub_play_enter_anim(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
 
 /// The replacements of this unit: (address, adapter, name).
 /// RiderRailslideSub_CheckAirborne called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or

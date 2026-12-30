@@ -21,7 +21,7 @@
 //! adapters leave the last callee result untouched, except where a function returns a value),
 //! and event delivery inside loops (none here). Kernel services: none.
 
-use crate::abi::{arg64, ret};
+use crate::abi::ret;
 use crate::call::Unwound;
 use crate::ssxappdtor::set_hint_text;
 use ssx3_ee_rt::Cpu;
@@ -818,16 +818,6 @@ pub fn game_module_update_pause_and_ui(c: &mut Cpu, this_full: u64) -> R<u64> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_opt_u64(c: &mut Cpu, ra: u64, r: R<Option<u64>>) {
-    if let Ok(v) = r {
-        if let Some(v) = v {
-            c.g[V0][0] = v;
-        }
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_c_game_load_state_on_widget_created(c: &mut Cpu) {
     adapt(c, e_c_game_load_state_on_widget_created)
 }
@@ -1014,9 +1004,14 @@ fn e_game_module_update_sections(c: &mut Cpu, a: &Args) -> Done {
 }
 
 fn a_fe_state_progressive_on_widget_action(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = fe_state_progressive_on_widget_action(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_opt_u64(c, ra, r);
+    adapt(c, e_fe_state_progressive_on_widget_action)
+}
+
+fn e_fe_state_progressive_on_widget_action(c: &mut Cpu, a: &Args) -> Done {
+    Ok(
+        fe_state_progressive_on_widget_action(c, a.d(0), a.d(1), a.d(2))?
+            .map_or(Out::VOID, Out::raw),
+    )
 }
 
 fn a_game_module_update_pause_and_ui(c: &mut Cpu) {

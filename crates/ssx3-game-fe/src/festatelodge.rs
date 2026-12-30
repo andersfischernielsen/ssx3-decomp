@@ -8,7 +8,21 @@ use ssx3_ee_rt::cpu::reg::A0;
 use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
+
+#[cfg(test)]
+macro_rules! state_adapter {
+    ($adapter:ident, $body:ident) => {
+        fn $adapter(c: &mut Cpu) {
+            let this = abi::arg64(c, 0);
+            let ra = c.g[RA][0];
+            if $body(c, this).is_ok() {
+                c.g[RA][0] = ra;
+                abi::ret(c);
+            }
+        }
+    };
+}
 
 mod state {
     pub const VTABLE: u32 = 8;
@@ -615,23 +629,27 @@ pub fn rider_detail_ctor_2(c: &mut Cpu, this: u64) -> Result<u64, Unwound> {
     Ok(this)
 }
 
-macro_rules! state_adapter {
-    ($adapter:ident, $body:ident) => {
-        fn $adapter(c: &mut Cpu) {
-            let this = abi::arg64(c, 0);
-            let ra = c.g[RA][0];
-            if $body(c, this).is_ok() {
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
 #[cfg(test)]
 state_adapter!(lodge_init_a, lodge_init);
-state_adapter!(detail_init_a, rider_detail_init);
-state_adapter!(detail_render_a, rider_detail_on_render);
+fn detail_init_a(c: &mut Cpu) {
+    adapt(c, detail_init_a_entry)
+}
+
+fn detail_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    rider_detail_init(c, this)?;
+    Ok(Out::VOID)
+}
+
+fn detail_render_a(c: &mut Cpu) {
+    adapt(c, detail_render_a_entry)
+}
+
+fn detail_render_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    rider_detail_on_render(c, this)?;
+    Ok(Out::VOID)
+}
 
 fn lodge_notify_a(c: &mut Cpu) {
     c.g[V0][0] = lodge_on_widget_notify(abi::arg64(c, 2));
@@ -654,12 +672,13 @@ fn detail_ctor_a(c: &mut Cpu) {
 }
 
 fn lodge_created_a(c: &mut Cpu) {
-    let object = abi::arg64(c, 1);
-    let ra = c.g[RA][0];
-    if lodge_on_widget_created(c, object).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, lodge_created_a_entry)
+}
+
+fn lodge_created_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let object = a.d(1);
+    lodge_on_widget_created(c, object)?;
+    Ok(Out::VOID)
 }
 
 fn lodge_action_a(c: &mut Cpu) {
@@ -734,22 +753,23 @@ macro_rules! dtor_adapter {
 dtor_adapter!(lodge_dtor_a, lodge_dtor);
 dtor_adapter!(detail_dtor_a, rider_detail_dtor);
 
-macro_rules! ctor_adapter {
-    ($adapter:ident, $body:ident) => {
-        fn $adapter(c: &mut Cpu) {
-            let this = abi::arg64(c, 0);
-            let ra = c.g[RA][0];
-            if let Ok(result) = $body(c, this) {
-                c.g[V0][0] = result;
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
+fn lodge_ctor_2_a(c: &mut Cpu) {
+    adapt(c, lodge_ctor_2_a_entry)
 }
 
-ctor_adapter!(lodge_ctor_2_a, lodge_ctor_2);
-ctor_adapter!(detail_ctor_2_a, rider_detail_ctor_2);
+fn lodge_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(lodge_ctor_2(c, this)?))
+}
+
+fn detail_ctor_2_a(c: &mut Cpu) {
+    adapt(c, detail_ctor_2_a_entry)
+}
+
+fn detail_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(rider_detail_ctor_2(c, this)?))
+}
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (

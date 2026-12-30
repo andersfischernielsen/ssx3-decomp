@@ -159,51 +159,6 @@ fn feedback(c: &mut Cpu, engine: u64, code: u64) -> R<Option<u64>> {
 
 // Adapters: read the registers, run the typed function, write `v0` and return.
 
-/// A typed body that calls guest code and returns `v0`.
-macro_rules! value_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if let Ok(value) = $native(c $(, $arg)*) {
-                c.g[V0][0] = value;
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
-/// A typed body that calls guest code and either returns `v0` or leaves it as the caller had it
-/// (`None`: no instruction of that path wrote `v0`).
-macro_rules! option_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if let Ok(value) = $native(c $(, $arg)*) {
-                if let Some(value) = value {
-                    c.g[V0][0] = value;
-                }
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
-/// A leaf (no calls) returning `v0`.
-macro_rules! leaf_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            $(let $arg = abi::arg64(c, $index);)*
-            let value = $native(c $(, $arg)*);
-            c.g[V0][0] = value;
-            abi::ret(c);
-        }
-    };
-}
-
 // ---------------------------------------------------------------------------------------------
 // Addresses and layouts.
 
@@ -257,14 +212,17 @@ pub fn yn_dialog_dtor(c: &mut Cpu, this: u64, flags: u64, a2: u64, a3: u64) -> R
     wr(c, this, VTABLE, OV_SCREEN_VTABLE as u64);
     call(c, UISTATE_DTOR, &[this, flags, a2, a3])
 }
-value_adapter!(
-    yn_dialog_dtor_a,
-    yn_dialog_dtor,
-    this = 0,
-    flags = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn yn_dialog_dtor_a(c: &mut Cpu) {
+    adapt(c, yn_dialog_dtor_a_entry)
+}
+
+fn yn_dialog_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(yn_dialog_dtor(c, this, flags, a2, a3)?))
+}
 
 /// `OVScreenYNDialog_ctor` (0x21c7c0): the `cUIState` constructor with the caller's lanes, then the
 /// owner (`a2`) at `+0x98`, the zeroed words `+0x48`/`+0x4c`/`+0x54`, the vtable (the base one is
@@ -281,28 +239,34 @@ pub fn yn_dialog_ctor(c: &mut Cpu, this: u64, a1: u64, owner: u64, a3: u64) -> R
     c.sh(at(this, 0x58), half);
     Ok(this)
 }
-value_adapter!(
-    yn_dialog_ctor_a,
-    yn_dialog_ctor,
-    this = 0,
-    a1 = 1,
-    owner = 2,
-    a3 = 3
-);
+pub fn yn_dialog_ctor_a(c: &mut Cpu) {
+    adapt(c, yn_dialog_ctor_a_entry)
+}
+
+fn yn_dialog_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let owner = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(yn_dialog_ctor(c, this, a1, owner, a3)?))
+}
 
 /// `OVScreenYNDialog_Update` (0x21c828): `cOVStateOverlay_Update` with every lane as it came in.
 /// Returns the callee's `v0`.
 pub fn yn_dialog_update(c: &mut Cpu, a0: u64, a1: u64, a2: u64, a3: u64) -> R<u64> {
     call(c, OV_SCREEN_UPDATE, &[a0, a1, a2, a3])
 }
-value_adapter!(
-    yn_dialog_update_a,
-    yn_dialog_update,
-    a0 = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn yn_dialog_update_a(c: &mut Cpu) {
+    adapt(c, yn_dialog_update_a_entry)
+}
+
+fn yn_dialog_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(yn_dialog_update(c, a0, a1, a2, a3)?))
+}
 
 /// `cFEStateBuyAttrib_ctor_2` (0x220df8): the `cUIState` constructor with a null engine (the
 /// caller's `a2`/`a3` go through), then the vtable. Returns `this`.
@@ -311,13 +275,16 @@ pub fn buy_attrib_ctor_2(c: &mut Cpu, this: u64, a2: u64, a3: u64) -> R<u64> {
     wr(c, this, VTABLE, BUY_ATTRIB_VTABLE as u64);
     Ok(this)
 }
-value_adapter!(
-    buy_attrib_ctor_2_a,
-    buy_attrib_ctor_2,
-    this = 0,
-    a2 = 2,
-    a3 = 3
-);
+pub fn buy_attrib_ctor_2_a(c: &mut Cpu) {
+    adapt(c, buy_attrib_ctor_2_a_entry)
+}
+
+fn buy_attrib_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(buy_attrib_ctor_2(c, this, a2, a3)?))
+}
 
 /// `cFEStateBuyAttrib_dtor` (0x220e30): the base vtable, then the `cUIState` destructor with the
 /// caller's own lanes (`a1` carries the delete flags). Returns the destructor's `v0`.
@@ -325,14 +292,17 @@ pub fn buy_attrib_dtor(c: &mut Cpu, this: u64, flags: u64, a2: u64, a3: u64) -> 
     wr(c, this, VTABLE, UISTATE_VTABLE as u64);
     call(c, UISTATE_DTOR, &[this, flags, a2, a3])
 }
-value_adapter!(
-    buy_attrib_dtor_a,
-    buy_attrib_dtor,
-    this = 0,
-    flags = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn buy_attrib_dtor_a(c: &mut Cpu) {
+    adapt(c, buy_attrib_dtor_a_entry)
+}
+
+fn buy_attrib_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(buy_attrib_dtor(c, this, flags, a2, a3)?))
+}
 
 /// `OVScreenTrophy_ctor` (0x2222f8): the `cUIState` constructor with a null engine (the caller's
 /// `a2`/`a3` go through), then the owner word cleared, the zeroed words, the vtables and the
@@ -349,7 +319,16 @@ pub fn trophy_ctor(c: &mut Cpu, this: u64, a2: u64, a3: u64) -> R<u64> {
     c.sh(at(this, 0x58), half);
     Ok(this)
 }
-value_adapter!(trophy_ctor_a, trophy_ctor, this = 0, a2 = 2, a3 = 3);
+pub fn trophy_ctor_a(c: &mut Cpu) {
+    adapt(c, trophy_ctor_a_entry)
+}
+
+fn trophy_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(trophy_ctor(c, this, a2, a3)?))
+}
 
 /// `OVScreenTrophy_ctor_2` (0x222358): as the yes/no dialog's constructor, with the trophy vtable.
 /// Returns `this`.
@@ -365,14 +344,17 @@ pub fn trophy_ctor_2(c: &mut Cpu, this: u64, a1: u64, owner: u64, a3: u64) -> R<
     c.sh(at(this, 0x58), half);
     Ok(this)
 }
-value_adapter!(
-    trophy_ctor_2_a,
-    trophy_ctor_2,
-    this = 0,
-    a1 = 1,
-    owner = 2,
-    a3 = 3
-);
+pub fn trophy_ctor_2_a(c: &mut Cpu) {
+    adapt(c, trophy_ctor_2_a_entry)
+}
+
+fn trophy_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let owner = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(trophy_ctor_2(c, this, a1, owner, a3)?))
+}
 
 /// `OVScreenTrophy_dtor` (0x2223c0): the base screen vtable, then the `cUIState` destructor with
 /// the caller's own lanes. Returns the destructor's `v0`.
@@ -380,26 +362,41 @@ pub fn trophy_dtor(c: &mut Cpu, this: u64, flags: u64, a2: u64, a3: u64) -> R<u6
     wr(c, this, VTABLE, OV_SCREEN_VTABLE as u64);
     call(c, UISTATE_DTOR, &[this, flags, a2, a3])
 }
-value_adapter!(
-    trophy_dtor_a,
-    trophy_dtor,
-    this = 0,
-    flags = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn trophy_dtor_a(c: &mut Cpu) {
+    adapt(c, trophy_dtor_a_entry)
+}
+
+fn trophy_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(trophy_dtor(c, this, flags, a2, a3)?))
+}
 
 /// `SSXApp_GlobalCtors` (0x247e20): `SSXApp_StaticInitDestruct(1, 0xffff)`. Returns its `v0`.
 pub fn ssxapp_global_ctors(c: &mut Cpu) -> R<u64> {
     call(c, STATIC_INIT_DESTRUCT, &[1, 0xffff])
 }
-value_adapter!(ssxapp_global_ctors_a, ssxapp_global_ctors);
+pub fn ssxapp_global_ctors_a(c: &mut Cpu) {
+    adapt(c, ssxapp_global_ctors_a_entry)
+}
+
+fn ssxapp_global_ctors_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(ssxapp_global_ctors(c)?))
+}
 
 /// `SSXApp_GlobalDtors` (0x247e40): `SSXApp_StaticInitDestruct(0, 0xffff)`. Returns its `v0`.
 pub fn ssxapp_global_dtors(c: &mut Cpu) -> R<u64> {
     call(c, STATIC_INIT_DESTRUCT, &[0, 0xffff])
 }
-value_adapter!(ssxapp_global_dtors_a, ssxapp_global_dtors);
+pub fn ssxapp_global_dtors_a(c: &mut Cpu) {
+    adapt(c, ssxapp_global_dtors_a_entry)
+}
+
+fn ssxapp_global_dtors_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(ssxapp_global_dtors(c)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // cFEStateMainMenu (ovstates.cpp) and NetFEState (festatebigradio.cpp).
@@ -476,7 +473,14 @@ pub fn main_menu_init(c: &mut Cpu, this: u64) -> R<u64> {
     }
     Ok(result)
 }
-value_adapter!(main_menu_init_a, main_menu_init, this = 0);
+pub fn main_menu_init_a(c: &mut Cpu) {
+    adapt(c, main_menu_init_a_entry)
+}
+
+fn main_menu_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(main_menu_init(c, this)?))
+}
 
 /// `cFEStateMainMenu_OnChildEvent` (0x195328): event 0x15 answers 0x15 and every event but 0x16
 /// answers 0x16. Event 0x16 asks the child (slot `0xb8`, argument 0); a nonzero answer copies the
@@ -511,13 +515,16 @@ pub fn main_menu_on_child_event(c: &mut Cpu, this: u64, child: u64, event: u64) 
     }
     Ok(result)
 }
-value_adapter!(
-    main_menu_on_child_event_a,
-    main_menu_on_child_event,
-    this = 0,
-    child = 1,
-    event = 2
-);
+pub fn main_menu_on_child_event_a(c: &mut Cpu) {
+    adapt(c, main_menu_on_child_event_a_entry)
+}
+
+fn main_menu_on_child_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let child = a.d(1);
+    let event = a.d(2);
+    Ok(Out::raw(main_menu_on_child_event(c, this, child, event)?))
+}
 
 /// `NetFEState_OnWidgetAction` (0x1a8918): action 7 builds the network help popup (a 0x140-byte
 /// `cFEStateNetHelpPopup`, marked open at `+0x50`), lets the state know through its slot `0xc8` and
@@ -547,13 +554,16 @@ pub fn net_fe_state_on_widget_action(
     let engine = rd(c, this, ENGINE);
     Ok(Some(call(c, PUSH_POPUP, &[addi(engine, 0x18), popup])?))
 }
-option_adapter!(
-    net_fe_state_on_widget_action_a,
-    net_fe_state_on_widget_action,
-    this = 0,
-    widget = 1,
-    action = 2
-);
+pub fn net_fe_state_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, net_fe_state_on_widget_action_a_entry)
+}
+
+fn net_fe_state_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    let action = a.d(2);
+    Ok(net_fe_state_on_widget_action(c, this, widget, action)?.map_or(Out::VOID, Out::raw))
+}
 
 const STR_NET_HELP_POPUP: u32 = la(0x0046_0000, 0x1a70);
 const NET_HELP_POPUP_CTOR: u32 = 0x001d_9d48;
@@ -584,12 +594,15 @@ pub fn net_fe_state_show_popup(c: &mut Cpu, this: u64, popup: u64) -> R<u64> {
     let engine = rd(c, owner, ENGINE);
     call(c, PUSH_POPUP, &[addi(engine, 0x18), popup])
 }
-value_adapter!(
-    net_fe_state_show_popup_a,
-    net_fe_state_show_popup,
-    this = 0,
-    popup = 1
-);
+pub fn net_fe_state_show_popup_a(c: &mut Cpu) {
+    adapt(c, net_fe_state_show_popup_a_entry)
+}
+
+fn net_fe_state_show_popup_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let popup = a.d(1);
+    Ok(Out::raw(net_fe_state_show_popup(c, this, popup)?))
+}
 
 const FE_SET_ONLINE_MODE: u32 = 0x001a_86e8;
 const BE_SET_GAME_MODE: u32 = 0x0014_5108;
@@ -738,13 +751,16 @@ pub fn main_menu_on_widget_action(
         _ => Ok(Some(if action < 7 { 5 } else { 8 })),
     }
 }
-option_adapter!(
-    main_menu_on_widget_action_a,
-    main_menu_on_widget_action,
-    this = 0,
-    widget = 1,
-    action = 2
-);
+pub fn main_menu_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, main_menu_on_widget_action_a_entry)
+}
+
+fn main_menu_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    let action = a.d(2);
+    Ok(main_menu_on_widget_action(c, this, widget, action)?.map_or(Out::VOID, Out::raw))
+}
 
 // ---------------------------------------------------------------------------------------------
 // cFEStateBuyAttrib (festatebuyattrib.cpp).
@@ -828,7 +844,14 @@ pub fn buy_attrib_init(c: &mut Cpu, this: u64) -> R<u64> {
     let audio = call(c, AUDIO_GET_INSTANCE, &[])?;
     call(c, AUDIO_SET_FE_MUSIC_SCREEN, &[audio, 3])
 }
-value_adapter!(buy_attrib_init_a, buy_attrib_init, this = 0);
+pub fn buy_attrib_init_a(c: &mut Cpu) {
+    adapt(c, buy_attrib_init_a_entry)
+}
+
+fn buy_attrib_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(buy_attrib_init(c, this)?))
+}
 
 /// `cFEStateBuyAttrib_OnWidgetCreated` (0x1f4910): the prompt text widget gets its string id, the
 /// menu widget is remembered at `+0xac`, and the two answer widgets get their action value (0 for
@@ -860,12 +883,15 @@ pub fn buy_attrib_on_widget_created(c: &mut Cpu, this: u64, widget: u64) -> R<u6
     wr(c, widget, WIDGET_ACTION_VALUE, 1);
     Ok(1)
 }
-value_adapter!(
-    buy_attrib_on_widget_created_a,
-    buy_attrib_on_widget_created,
-    this = 0,
-    widget = 1
-);
+pub fn buy_attrib_on_widget_created_a(c: &mut Cpu) {
+    adapt(c, buy_attrib_on_widget_created_a_entry)
+}
+
+fn buy_attrib_on_widget_created_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    Ok(Out::raw(buy_attrib_on_widget_created(c, this, widget)?))
+}
 
 /// `cFEStateBuyAttrib_TransitionIn` (0x1f49d0): refreshes the bars when `active` is nonzero (the
 /// call gets every lane as it came in). Answers `0`.
@@ -875,14 +901,17 @@ pub fn buy_attrib_transition_in(c: &mut Cpu, this: u64, active: u64, a2: u64, a3
     }
     Ok(0)
 }
-value_adapter!(
-    buy_attrib_transition_in_a,
-    buy_attrib_transition_in,
-    this = 0,
-    active = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn buy_attrib_transition_in_a(c: &mut Cpu) {
+    adapt(c, buy_attrib_transition_in_a_entry)
+}
+
+fn buy_attrib_transition_in_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let active = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(buy_attrib_transition_in(c, this, active, a2, a3)?))
+}
 
 /// `cFEStateBuyAttrib_OnActivate` (0x1f49f8): `cFEState_OnActivate` with every lane as it came in,
 /// then the popup widget (`+0xac`) is told (slot `0x38`, argument 1; the widget itself stays live
@@ -892,14 +921,17 @@ pub fn buy_attrib_on_activate(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64)
     let widget = rd(c, this, ba::PROMPT_WIDGET);
     wcall(c, widget, WIDGET_SET_FLAG, &[1, widget])
 }
-value_adapter!(
-    buy_attrib_on_activate_a,
-    buy_attrib_on_activate,
-    this = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn buy_attrib_on_activate_a(c: &mut Cpu) {
+    adapt(c, buy_attrib_on_activate_a_entry)
+}
+
+fn buy_attrib_on_activate_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(buy_attrib_on_activate(c, this, a1, a2, a3)?))
+}
 
 /// `cFEStateBuyAttrib_OnWidgetNotify` (0x1f4a38): `0x101` for notifications below 8 and from 10 on,
 /// `0x100` for 8 and 9 (unsigned whole-register compares).
@@ -910,11 +942,14 @@ pub fn buy_attrib_on_widget_notify(_c: &mut Cpu, notification: u64) -> u64 {
         0x101
     }
 }
-leaf_adapter!(
-    buy_attrib_on_widget_notify_a,
-    buy_attrib_on_widget_notify,
-    notification = 2
-);
+pub fn buy_attrib_on_widget_notify_a(c: &mut Cpu) {
+    adapt(c, buy_attrib_on_widget_notify_a_entry)
+}
+
+fn buy_attrib_on_widget_notify_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let notification = a.d(2);
+    Ok(Out::raw(buy_attrib_on_widget_notify(c, notification)))
+}
 
 /// `cFEStateBuyAttrib_OnChildEvent` (0x1f4a60): event 0x16 from a child whose word at `+0x6c` is
 /// nonzero commits the purchase (every lane as it came in). Answers 0x16 for every other event,
@@ -935,14 +970,19 @@ pub fn buy_attrib_on_child_event(
     }
     call(c, BUY_ATTRIB_COMMIT_PURCHASE, &[this, child, event, a3])
 }
-value_adapter!(
-    buy_attrib_on_child_event_a,
-    buy_attrib_on_child_event,
-    this = 0,
-    child = 1,
-    event = 2,
-    a3 = 3
-);
+pub fn buy_attrib_on_child_event_a(c: &mut Cpu) {
+    adapt(c, buy_attrib_on_child_event_a_entry)
+}
+
+fn buy_attrib_on_child_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let child = a.d(1);
+    let event = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(buy_attrib_on_child_event(
+        c, this, child, event, a3,
+    )?))
+}
 
 /// `cFEStateBuyAttrib_OnWidgetAction` (0x1f4a90): action 5 (accept) opens the buy popup when
 /// something is in the cart and affordable, else sounds the error cue (4); action 6 (back) closes
@@ -1006,13 +1046,16 @@ pub fn buy_attrib_on_widget_action(
     let engine = rd(c, this, ENGINE);
     Ok(Some(call(c, SWITCH_STATE, &[addi(engine, 0x18), state])?))
 }
-option_adapter!(
-    buy_attrib_on_widget_action_a,
-    buy_attrib_on_widget_action,
-    this = 0,
-    widget = 1,
-    action = 2
-);
+pub fn buy_attrib_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, buy_attrib_on_widget_action_a_entry)
+}
+
+fn buy_attrib_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    let action = a.d(2);
+    Ok(buy_attrib_on_widget_action(c, this, widget, action)?.map_or(Out::VOID, Out::raw))
+}
 
 /// The cue block of `PostInput`: starts the named `"hl left"`/`"hl right"` highlight thread if the
 /// screen has it, then sounds the confirm cue (1).
@@ -1103,14 +1146,17 @@ pub fn buy_attrib_post_input(c: &mut Cpu, this: u64, input: u64, a2: u64, a3: u6
     }
     call(c, BUY_ATTRIB_UPDATE_BARS, &[this])
 }
-value_adapter!(
-    buy_attrib_post_input_a,
-    buy_attrib_post_input,
-    this = 0,
-    input = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn buy_attrib_post_input_a(c: &mut Cpu) {
+    adapt(c, buy_attrib_post_input_a_entry)
+}
+
+fn buy_attrib_post_input_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let input = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(buy_attrib_post_input(c, this, input, a2, a3)?))
+}
 
 /// The text widget named `name` on the state's screen, if it has one.
 fn buy_attrib_find(c: &mut Cpu, this: u64, name: u64) -> R<u64> {
@@ -1136,17 +1182,27 @@ fn buy_attrib_update_number(c: &mut Cpu, this: u64, name: u32, field: u32) -> R<
 pub fn buy_attrib_update_total_cost(c: &mut Cpu, this: u64) -> R<u64> {
     buy_attrib_update_number(c, this, STR_ATTRIBUTE_COST, ba::TOTAL_COST)
 }
-value_adapter!(
-    buy_attrib_update_total_cost_a,
-    buy_attrib_update_total_cost,
-    this = 0
-);
+pub fn buy_attrib_update_total_cost_a(c: &mut Cpu) {
+    adapt(c, buy_attrib_update_total_cost_a_entry)
+}
+
+fn buy_attrib_update_total_cost_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(buy_attrib_update_total_cost(c, this)?))
+}
 
 /// `cFEStateBuyAttrib_UpdateMoney` (0x1f52a0): the `"CurrentMoney"` text shows the player's money.
 pub fn buy_attrib_update_money(c: &mut Cpu, this: u64) -> R<u64> {
     buy_attrib_update_number(c, this, STR_CURRENT_MONEY, ba::MONEY)
 }
-value_adapter!(buy_attrib_update_money_a, buy_attrib_update_money, this = 0);
+pub fn buy_attrib_update_money_a(c: &mut Cpu) {
+    adapt(c, buy_attrib_update_money_a_entry)
+}
+
+fn buy_attrib_update_money_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(buy_attrib_update_money(c, this)?))
+}
 
 /// Lends `text` (NUL-terminated) below `sp` for one `SetString(widget, text)` call.
 fn set_string_text(c: &mut Cpu, widget: u64, text: &str) -> R<u64> {
@@ -1187,11 +1243,14 @@ pub fn buy_attrib_update_level_text(c: &mut Cpu, this: u64) -> R<u64> {
     }
     Ok(0)
 }
-value_adapter!(
-    buy_attrib_update_level_text_a,
-    buy_attrib_update_level_text,
-    this = 0
-);
+pub fn buy_attrib_update_level_text_a(c: &mut Cpu) {
+    adapt(c, buy_attrib_update_level_text_a_entry)
+}
+
+fn buy_attrib_update_level_text_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(buy_attrib_update_level_text(c, this)?))
+}
 
 /// `cFEStateBuyAttrib_UpdateCostText` (0x1f4fc0): for each of the seven rows the `"cost<row>"`
 /// widget shows the cost of the row's current level (the economy interface's attribute cost of
@@ -1216,11 +1275,14 @@ pub fn buy_attrib_update_cost_text(c: &mut Cpu, this: u64) -> R<u64> {
     }
     Ok(0)
 }
-value_adapter!(
-    buy_attrib_update_cost_text_a,
-    buy_attrib_update_cost_text,
-    this = 0
-);
+pub fn buy_attrib_update_cost_text_a(c: &mut Cpu) {
+    adapt(c, buy_attrib_update_cost_text_a_entry)
+}
+
+fn buy_attrib_update_cost_text_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(buy_attrib_update_cost_text(c, this)?))
+}
 
 /// Sets one bar widget: the vector `(x, 12.0, 0.0)` is lent below `sp` for the setter call (slot
 /// `0xa8`), then the widget is shown.
@@ -1260,7 +1322,14 @@ pub fn buy_attrib_update_bars(c: &mut Cpu, this: u64) -> R<u64> {
     }
     Ok(0)
 }
-value_adapter!(buy_attrib_update_bars_a, buy_attrib_update_bars, this = 0);
+pub fn buy_attrib_update_bars_a(c: &mut Cpu) {
+    adapt(c, buy_attrib_update_bars_a_entry)
+}
+
+fn buy_attrib_update_bars_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(buy_attrib_update_bars(c, this)?))
+}
 
 /// `cFEStateBuyAttrib_CommitPurchase` (0x1f5300): spends the cart (money -= cost, cost = 0), closes
 /// the popup, tells the economy interface to buy every bonus point of every row, folds the bonus
@@ -1311,11 +1380,14 @@ pub fn buy_attrib_commit_purchase(c: &mut Cpu, this: u64) -> R<u64> {
     call(c, BUY_ATTRIB_UPDATE_BARS, &[this])?;
     call(c, BUY_ATTRIB_UPDATE_MONEY, &[this])
 }
-value_adapter!(
-    buy_attrib_commit_purchase_a,
-    buy_attrib_commit_purchase,
-    this = 0
-);
+pub fn buy_attrib_commit_purchase_a(c: &mut Cpu) {
+    adapt(c, buy_attrib_commit_purchase_a_entry)
+}
+
+fn buy_attrib_commit_purchase_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(buy_attrib_commit_purchase(c, this)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // OVScreenYNDialog (ovtemplatedialog.cpp) and OVScreenTrophy (ovstatetrophy.cpp).
@@ -1384,7 +1456,14 @@ pub fn yn_dialog_init(c: &mut Cpu, this: u64) -> R<u64> {
     }
     Ok(result)
 }
-value_adapter!(yn_dialog_init_a, yn_dialog_init, this = 0);
+pub fn yn_dialog_init_a(c: &mut Cpu) {
+    adapt(c, yn_dialog_init_a_entry)
+}
+
+fn yn_dialog_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(yn_dialog_init(c, this)?))
+}
 
 /// `OVScreenYNDialog_OnWidgetCreated` (0x20d4f0): the `"Menu0000"` widget starts selected unless the
 /// dialog is the save-before-quit one (mode 6). Returns the call's `v0` (the hash for any other
@@ -1398,12 +1477,15 @@ pub fn yn_dialog_on_widget_created(c: &mut Cpu, this: u64, widget: u64) -> R<u64
     let mode = rd(c, this, YN_MODE);
     call(c, SET_SELECTION, &[widget, (mode != 6) as u64])
 }
-value_adapter!(
-    yn_dialog_on_widget_created_a,
-    yn_dialog_on_widget_created,
-    this = 0,
-    widget = 1
-);
+pub fn yn_dialog_on_widget_created_a(c: &mut Cpu) {
+    adapt(c, yn_dialog_on_widget_created_a_entry)
+}
+
+fn yn_dialog_on_widget_created_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    Ok(Out::raw(yn_dialog_on_widget_created(c, this, widget)?))
+}
 
 /// `OVScreenYNDialog_OnWidgetNotify` (0x20d568): `0x100` for notifications 8 and 9, `0x101` for
 /// everything else (unsigned whole-register compares).
@@ -1414,11 +1496,14 @@ pub fn yn_dialog_on_widget_notify(_c: &mut Cpu, notification: u64) -> u64 {
         0x101
     }
 }
-leaf_adapter!(
-    yn_dialog_on_widget_notify_a,
-    yn_dialog_on_widget_notify,
-    notification = 2
-);
+pub fn yn_dialog_on_widget_notify_a(c: &mut Cpu) {
+    adapt(c, yn_dialog_on_widget_notify_a_entry)
+}
+
+fn yn_dialog_on_widget_notify_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let notification = a.d(2);
+    Ok(Out::raw(yn_dialog_on_widget_notify(c, notification)))
+}
 
 /// `OVScreenTrophy_Init` (0x20e938): creates and starts the `"34trophy"` screen (the engine word is
 /// read before the hash call). Returns the start call's `v0` (`0` without a screen).
@@ -1432,7 +1517,14 @@ pub fn trophy_init(c: &mut Cpu, this: u64) -> R<u64> {
     }
     call(c, START_SCREEN, &[screen, 0, 0])
 }
-value_adapter!(trophy_init_a, trophy_init, this = 0);
+pub fn trophy_init_a(c: &mut Cpu) {
+    adapt(c, trophy_init_a_entry)
+}
+
+fn trophy_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(trophy_init(c, this)?))
+}
 
 /// `OVScreenTrophy_OnWidgetAction` (0x20e9a0): action 5 scales the pressed widget by `(1, 1, 0, 0)`
 /// (the vector is lent below `sp` for the widget's slot `0x58` call) and switches to the state the
@@ -1474,13 +1566,16 @@ pub fn trophy_on_widget_action(c: &mut Cpu, this: u64, widget: u64, action: u64)
     let engine = rd(c, this, ENGINE);
     Ok(Some(call(c, SWITCH_STATE, &[addi(engine, 0x18), state])?))
 }
-option_adapter!(
-    trophy_on_widget_action_a,
-    trophy_on_widget_action,
-    this = 0,
-    widget = 1,
-    action = 2
-);
+pub fn trophy_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, trophy_on_widget_action_a_entry)
+}
+
+fn trophy_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    let action = a.d(2);
+    Ok(trophy_on_widget_action(c, this, widget, action)?.map_or(Out::VOID, Out::raw))
+}
 
 // ---------------------------------------------------------------------------------------------
 // OVScreenFinalStandings (ovstatemap.cpp): the chat line.
@@ -1565,11 +1660,14 @@ pub fn final_standings_recv_chat_message(c: &mut Cpu, this: u64) -> R<u64> {
     })?;
     Ok(1)
 }
-value_adapter!(
-    final_standings_recv_chat_message_a,
-    final_standings_recv_chat_message,
-    this = 0
-);
+pub fn final_standings_recv_chat_message_a(c: &mut Cpu) {
+    adapt(c, final_standings_recv_chat_message_a_entry)
+}
+
+fn final_standings_recv_chat_message_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(final_standings_recv_chat_message(c, this)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // OVScreenYNDialog_OnWidgetAction (ovtemplatedialog.cpp).
@@ -2009,24 +2107,20 @@ fn gp_f(c: &mut Cpu, offset: i32) -> FpuF32 {
     rd_f(c, address)
 }
 
-/// A leaf that leaves `v0` alone (`jr ra` only).
-macro_rules! void_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            $(let $arg = abi::arg64(c, $index);)*
-            $native(c $(, $arg)*);
-            abi::ret(c);
-        }
-    };
-}
-
 /// `cSplashManager_InitField0` (0x2f2588): the drop's constructor. Adopts the drop (the first
 /// word, `active`, is cleared). Returns `this`.
 pub fn splash_init_field0(c: &mut Cpu, this: u64) -> u64 {
     c.object::<SplashDrop>(this as u32).d.active = 0;
     this
 }
-leaf_adapter!(splash_init_field0_a, splash_init_field0, this = 0);
+pub fn splash_init_field0_a(c: &mut Cpu) {
+    adapt(c, splash_init_field0_a_entry)
+}
+
+fn splash_init_field0_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(splash_init_field0(c, this)))
+}
 
 /// `cSplashManager_InitField4` (0x2f2d60): the crystal's constructor. Adopts the crystal (the
 /// second word, `active`, is cleared). Returns `this`.
@@ -2034,7 +2128,14 @@ pub fn splash_init_field4(c: &mut Cpu, this: u64) -> u64 {
     c.object::<SplashCrystal>(this as u32).c.active = 0;
     this
 }
-leaf_adapter!(splash_init_field4_a, splash_init_field4, this = 0);
+pub fn splash_init_field4_a(c: &mut Cpu) {
+    adapt(c, splash_init_field4_a_entry)
+}
+
+fn splash_init_field4_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(splash_init_field4(c, this)))
+}
 
 /// `cSplashManager_Reset` (0x2f39c8): clears the emit remainder, the snow state and both counts.
 pub fn splash_reset(c: &mut Cpu, this: u64) {
@@ -2046,7 +2147,15 @@ pub fn splash_reset(c: &mut Cpu, this: u64) {
         m.crystal_count = 0;
     });
 }
-void_adapter!(splash_reset_a, splash_reset, this = 0);
+pub fn splash_reset_a(c: &mut Cpu) {
+    adapt(c, splash_reset_a_entry)
+}
+
+fn splash_reset_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    splash_reset(c, this);
+    Ok(Out::VOID)
+}
 
 /// `cSplashManager_ctor` (0x2f3550): adopts the manager's head, then the base constructor with
 /// the caller's lanes, the view (`a2`), the zeroed counts, the vtable, every drop and crystal
@@ -2085,14 +2194,17 @@ pub fn splash_ctor(c: &mut Cpu, this: u64, a1: u64, owner: u64, a3: u64) -> R<u6
     call(c, SPLASH_RESET, &[this])?;
     Ok(this)
 }
-value_adapter!(
-    splash_ctor_a,
-    splash_ctor,
-    this = 0,
-    a1 = 1,
-    owner = 2,
-    a3 = 3
-);
+pub fn splash_ctor_a(c: &mut Cpu) {
+    adapt(c, splash_ctor_a_entry)
+}
+
+fn splash_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let owner = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(splash_ctor(c, this, a1, owner, a3)?))
+}
 
 /// `cSplashManager_dtor` (0x2f3618): the vtable word, then the base destructor with the caller's
 /// own lanes. Returns the destructor's `v0`.
@@ -2100,14 +2212,17 @@ pub fn splash_dtor(c: &mut Cpu, this: u64, flags: u64, a2: u64, a3: u64) -> R<u6
     wr(c, this, sp::VTABLE, SPLASH_VTABLE as u64);
     call(c, SPLASH_BASE_DTOR, &[this, flags, a2, a3])
 }
-value_adapter!(
-    splash_dtor_a,
-    splash_dtor,
-    this = 0,
-    flags = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn splash_dtor_a(c: &mut Cpu) {
+    adapt(c, splash_dtor_a_entry)
+}
+
+fn splash_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(splash_dtor(c, this, flags, a2, a3)?))
+}
 
 /// `cSplashManager_AddDrop` (0x2f37a8): while fewer than the global limit (`gp + 0x1164`) of drops
 /// are live, the position (eight bytes at `position`, read through a peek: a crystal's position
@@ -2136,13 +2251,16 @@ pub fn splash_add_drop(c: &mut Cpu, this: u64, position: u64, a2: u64) -> R<u64>
     });
     Ok(sx(count as u32))
 }
-value_adapter!(
-    splash_add_drop_a,
-    splash_add_drop,
-    this = 0,
-    position = 1,
-    a2 = 2
-);
+pub fn splash_add_drop_a(c: &mut Cpu) {
+    adapt(c, splash_add_drop_a_entry)
+}
+
+fn splash_add_drop_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let position = a.d(1);
+    let a2 = a.d(2);
+    Ok(Out::raw(splash_add_drop(c, this, position, a2)?))
+}
 
 /// `cSplashManager_SetSnowAmount` (0x2f4330): stores the amount; above the threshold
 /// (`gp + 0x1190`) it also raises the emit remainder by `amount * (camera speed + 10) * (gp +
@@ -2224,7 +2342,14 @@ pub fn splash_reset_for_camera(c: &mut Cpu, this: u64) -> R<u64> {
         }
     }
 }
-value_adapter!(splash_reset_for_camera_a, splash_reset_for_camera, this = 0);
+pub fn splash_reset_for_camera_a(c: &mut Cpu) {
+    adapt(c, splash_reset_for_camera_a_entry)
+}
+
+fn splash_reset_for_camera_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(splash_reset_for_camera(c, this)?))
+}
 
 /// `cSplashManager_AddSplashAllViews` (0x2f4118): adds the splash of `amount` at the point to every
 /// view's splash manager (`AddSplashFromPoint(view, point)` with `amount` in `f12`). Returns the
@@ -2253,14 +2378,13 @@ pub fn splash_add_all_views(c: &mut Cpu, point: u64, amount: FpuF32) -> R<u64> {
     }
 }
 pub fn splash_add_all_views_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let point = abi::arg64(c, 0);
-    let amount = abi::farg(c, 0);
-    if let Ok(value) = splash_add_all_views(c, point, amount) {
-        c.g[V0][0] = value;
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, splash_add_all_views_a_entry)
+}
+
+fn splash_add_all_views_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let point = a.d(0);
+    let amount = a.f(0);
+    Ok(Out::raw(splash_add_all_views(c, point, amount)?))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2358,13 +2482,16 @@ pub fn splash_init_drop(c: &mut Cpu, drop: u64, position: u64, range: u64) -> u6
     });
     s5 as u64
 }
-leaf_adapter!(
-    splash_init_drop_a,
-    splash_init_drop,
-    drop = 0,
-    position = 1,
-    range = 2
-);
+pub fn splash_init_drop_a(c: &mut Cpu) {
+    adapt(c, splash_init_drop_a_entry)
+}
+
+fn splash_init_drop_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let drop = a.d(0);
+    let position = a.d(1);
+    let range = a.d(2);
+    Ok(Out::raw(splash_init_drop(c, drop, position, range)))
+}
 
 /// `cSplashManager_InitCrystal` (0x2f2d70): sets up one crystal at `crystal` from a position (eight
 /// bytes at `position`) and an iteration count (`index`: the velocity is scaled by `gp - 0x3910`
@@ -2429,13 +2556,16 @@ pub fn splash_init_crystal(c: &mut Cpu, crystal: u64, position: u64, index: u64)
     });
     s6 as u64
 }
-leaf_adapter!(
-    splash_init_crystal_a,
-    splash_init_crystal,
-    crystal = 0,
-    position = 1,
-    index = 2
-);
+pub fn splash_init_crystal_a(c: &mut Cpu) {
+    adapt(c, splash_init_crystal_a_entry)
+}
+
+fn splash_init_crystal_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let crystal = a.d(0);
+    let position = a.d(1);
+    let index = a.d(2);
+    Ok(Out::raw(splash_init_crystal(c, crystal, position, index)))
+}
 
 /// `cSplashManager_SpawnCrystals` (0x2f3640): `count` times, while fewer than the global limit
 /// (`gp + 0x1168`) of crystals are live, initialises the next crystal at the position (two floats
@@ -2483,13 +2613,16 @@ pub fn splash_spawn_crystals(c: &mut Cpu, this: u64, position: u64, count: u64) 
         }
     }
 }
-option_adapter!(
-    splash_spawn_crystals_a,
-    splash_spawn_crystals,
-    this = 0,
-    position = 1,
-    count = 2
-);
+pub fn splash_spawn_crystals_a(c: &mut Cpu) {
+    adapt(c, splash_spawn_crystals_a_entry)
+}
+
+fn splash_spawn_crystals_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let position = a.d(1);
+    let count = a.d(2);
+    Ok(splash_spawn_crystals(c, this, position, count)?.map_or(Out::VOID, Out::raw))
+}
 
 /// `cSplashManager_EmitPending` (0x2f3810): the emit remainder's whole part is the number of
 /// particles to emit (its fraction stays); for each, the generator picks a screen position
@@ -2547,7 +2680,14 @@ pub fn splash_emit_pending(c: &mut Cpu, this: u64) -> R<Option<u64>> {
         }
     }
 }
-option_adapter!(splash_emit_pending_a, splash_emit_pending, this = 0);
+pub fn splash_emit_pending_a(c: &mut Cpu) {
+    adapt(c, splash_emit_pending_a_entry)
+}
+
+fn splash_emit_pending_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(splash_emit_pending(c, this)?.map_or(Out::VOID, Out::raw))
+}
 
 // ---------------------------------------------------------------------------------------------
 // Splash rendering and the point splash.
@@ -2660,12 +2800,15 @@ pub fn splash_render_drop(c: &mut Cpu, drop: u64, camera: u64) -> R<u64> {
     let y = fl(d.position[1]) + camera_y;
     render_draw(c, drop, 0x2400, 0xc, 0x1058, colour, x, y, size)
 }
-value_adapter!(
-    splash_render_drop_a,
-    splash_render_drop,
-    drop = 0,
-    camera = 1
-);
+pub fn splash_render_drop_a(c: &mut Cpu) {
+    adapt(c, splash_render_drop_a_entry)
+}
+
+fn splash_render_drop_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let drop = a.d(0);
+    let camera = a.d(1);
+    Ok(Out::raw(splash_render_drop(c, drop, camera)?))
+}
 
 /// `cSplashManager_RenderCrystal` (0x2f3418): draws one crystal like a drop: the colour fades with
 /// `1 - (age / life)^2`, the size is `(crystal.rotation + age / life * crystal.rotation_change) *
@@ -2690,12 +2833,15 @@ pub fn splash_render_crystal(c: &mut Cpu, crystal: u64, camera: u64) -> R<u64> {
     let size = (base_size + phase * growth) * scale;
     render_draw(c, crystal, 0x2420, 0x10, 0x105c, colour, x, y, size)
 }
-value_adapter!(
-    splash_render_crystal_a,
-    splash_render_crystal,
-    crystal = 0,
-    camera = 1
-);
+pub fn splash_render_crystal_a(c: &mut Cpu) {
+    adapt(c, splash_render_crystal_a_entry)
+}
+
+fn splash_render_crystal_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let crystal = a.d(0);
+    let camera = a.d(1);
+    Ok(Out::raw(splash_render_crystal(c, crystal, camera)?))
+}
 
 /// `cSplashManager_AddSplashFromPoint` (0x2f4260): the distance from the manager's camera
 /// position to the point (a four-lane difference, its squares summed, `SQRT`) over the radius

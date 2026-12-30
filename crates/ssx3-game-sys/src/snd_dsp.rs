@@ -16,7 +16,7 @@
 //! callee-saved spills, the scratch registers (`f1`..`f19`, VU0 `vf` registers, `at`, `v1`, ...)
 //! the old bodies left behind, and the `FCC` bit the compares left.
 
-use crate::abi::{div, farg, mult, ret, set_fret, set_ret};
+use crate::abi::{div, mult, ret, set_fret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, madd4, mul4, sub4};
 use crate::snd_state::max_banks;
@@ -1083,12 +1083,11 @@ fn e_dsp_resonator_run(c: &mut Cpu, a: &Args) -> Done {
 }
 
 fn a_sinf(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(v) = sinf(c, farg(c, 0)) {
-        set_fret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_sinf)
+}
+
+fn e_sinf(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(sinf(c, a.f(0))?))
 }
 
 // --- List 2: cosine, SPU allocation, the DSP node list, the low-pass and FIR stages, the time
@@ -1852,12 +1851,11 @@ pub fn stretch_set_ratio(c: &mut Cpu, this: u32, time_mult: u32) -> R<()> {
 // --- Register adapters (list 2). ----------------------------------------------------------------
 
 fn a_cosf(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(v) = cosf(c, farg(c, 0)) {
-        set_fret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_cosf)
+}
+
+fn e_cosf(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(cosf(c, a.f(0))?))
 }
 
 fn a_spu_mem_alloc(c: &mut Cpu) {

@@ -30,7 +30,7 @@
 //! them. A callee's `v0` is taken as its low 32 bits (the old bodies compared the whole register;
 //! every callee here answers a sign-extended `int`/`bool`).
 
-use crate::abi::{arg, set_fret, set_ret};
+use crate::abi::set_fret;
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, Vec4, VuF32, lanes};
 use ssx3_ee_rt::Cpu;
@@ -783,12 +783,11 @@ fn e_computer_actor_rider_think_spin(c: &mut Cpu, a: &Args) -> Done {
 }
 
 fn a_computer_actor_rider_init_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(v) = computer_actor_rider_init_2(c, arg(c, 0)) {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_computer_actor_rider_init_2)
+}
+
+fn e_computer_actor_rider_init_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(computer_actor_rider_init_2(c, a.w(0))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -22,7 +22,6 @@
 //! `self+0x118` material-state pointer passed to `EA_MemSet` and the draw slots is a live guest
 //! object field, not a private stack buffer. Kernel services: none.
 
-use crate::abi::arg;
 use crate::call::Unwound;
 use crate::deadfadenode::{GP_GRAPHICS, RENDER_FRAME, view_cull, write_boxes};
 use crate::debouncenode::{
@@ -724,12 +723,11 @@ fn e_crowd_man3d_group_render(c: &mut Cpu, a: &Args) -> Done {
 }
 
 fn a_spline_modifier_is_path_visible(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(v) = spline_modifier_is_path_visible(c, arg(c, 0)) {
-        c.g[V0][0] = v as u64;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_spline_modifier_is_path_visible)
+}
+
+fn e_spline_modifier_is_path_visible(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(spline_modifier_is_path_visible(c, a.w(0))? as u64))
 }
 
 fn a_conveyor_ctor_2(c: &mut Cpu) {

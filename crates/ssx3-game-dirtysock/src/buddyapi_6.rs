@@ -16,7 +16,7 @@
 //! loop checks remain). Kernel services: none (the USB/SIF driver calls remain guest calls by
 //! address).
 
-use crate::abi::{arg64, set_ret};
+use crate::abi::set_ret;
 use crate::buddyapi::guest_text;
 use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
@@ -864,16 +864,6 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     }
 }
 
-fn done_opt_u64(c: &mut Cpu, ra: u64, r: R<Option<u64>>) {
-    if let Ok(v) = r {
-        if let Some(x) = v {
-            c.g[V0][0] = x;
-        }
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_usb_kb_load_modules(c: &mut Cpu) {
     adapt(c, e_usb_kb_load_modules)
 }
@@ -962,9 +952,11 @@ fn e_usb_kb_get_max_keyboards(c: &mut Cpu, _: &Args) -> Done {
 }
 
 fn a_usb_kb_default_connect_cb(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = usb_kb_default_connect_cb(c, arg64(c, 0), arg64(c, 1));
-    done_opt_u64(c, ra, r);
+    adapt(c, e_usb_kb_default_connect_cb)
+}
+
+fn e_usb_kb_default_connect_cb(c: &mut Cpu, a: &Args) -> Done {
+    Ok(usb_kb_default_connect_cb(c, a.d(0), a.d(1))?.map_or(Out::VOID, Out::raw))
 }
 
 fn a_usb_kb_update(c: &mut Cpu) {

@@ -21,7 +21,7 @@
 //! callees that do not read them (`a1`/`a2` of `RiderBoardPressSub_FinishPress`, `a1` of the hook
 //! of `AI_Init`), the FPU condition bit and the FPU leftovers (`f0`..`f2`, `f20`).
 
-use crate::abi::{arg, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use crate::ai::{RiderList, list_count, list_get};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::FpuF32;
@@ -449,61 +449,79 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     }
 }
 
-/// The same for a function with a result in `v0`.
-fn done_value(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_ai_init(c: &mut Cpu) {
+    adapt(c, e_ai_init)
 }
 
-macro_rules! void_adapter {
-    ($name:ident, $f:ident $(, $i:expr)*) => {
-        fn $name(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let r = $f(c $(, arg(c, $i))*);
-            done_void(c, ra, r);
-        }
-    };
+fn e_ai_init(c: &mut Cpu, a: &Args) -> Done {
+    ai_init(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
-macro_rules! value_adapter {
-    ($name:ident, $f:ident $(, $i:expr)*) => {
-        fn $name(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let r = $f(c $(, arg(c, $i))*);
-            done_value(c, ra, r);
-        }
-    };
+fn a_ai_setup_mission_rider(c: &mut Cpu) {
+    adapt(c, e_ai_setup_mission_rider)
 }
 
-void_adapter!(a_ai_init, ai_init, 0);
-void_adapter!(a_ai_setup_mission_rider, ai_setup_mission_rider, 0);
-void_adapter!(a_ai_path_data_update_wrapper, ai_path_data_update_wrapper);
-void_adapter!(a_ai_init_all_track_paths, ai_init_all_track_paths, 0);
-void_adapter!(
-    a_ai_reset_listed_rider_render_slots,
-    ai_reset_listed_rider_render_slots,
-    0
-);
-void_adapter!(
-    a_rider_board_press_sub_update_end,
-    rider_board_press_sub_update_end,
-    0,
-    1
-);
-value_adapter!(
-    a_rider_board_press_sub_check_switch,
-    rider_board_press_sub_check_switch,
-    0
-);
-value_adapter!(
-    a_rider_board_press_sub_check_jump,
-    rider_board_press_sub_check_jump,
-    0,
-    1
-);
+fn e_ai_setup_mission_rider(c: &mut Cpu, a: &Args) -> Done {
+    ai_setup_mission_rider(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_ai_path_data_update_wrapper(c: &mut Cpu) {
+    adapt(c, e_ai_path_data_update_wrapper)
+}
+
+fn e_ai_path_data_update_wrapper(c: &mut Cpu, _: &Args) -> Done {
+    ai_path_data_update_wrapper(c)?;
+    Ok(Out::VOID)
+}
+
+fn a_ai_init_all_track_paths(c: &mut Cpu) {
+    adapt(c, e_ai_init_all_track_paths)
+}
+
+fn e_ai_init_all_track_paths(c: &mut Cpu, a: &Args) -> Done {
+    ai_init_all_track_paths(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_ai_reset_listed_rider_render_slots(c: &mut Cpu) {
+    adapt(c, e_ai_reset_listed_rider_render_slots)
+}
+
+fn e_ai_reset_listed_rider_render_slots(c: &mut Cpu, a: &Args) -> Done {
+    ai_reset_listed_rider_render_slots(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_rider_board_press_sub_update_end(c: &mut Cpu) {
+    adapt(c, e_rider_board_press_sub_update_end)
+}
+
+fn e_rider_board_press_sub_update_end(c: &mut Cpu, a: &Args) -> Done {
+    rider_board_press_sub_update_end(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_rider_board_press_sub_check_switch(c: &mut Cpu) {
+    adapt(c, e_rider_board_press_sub_check_switch)
+}
+
+fn e_rider_board_press_sub_check_switch(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_board_press_sub_check_switch(c, a.w(0))?))
+}
+
+fn a_rider_board_press_sub_check_jump(c: &mut Cpu) {
+    adapt(c, e_rider_board_press_sub_check_jump)
+}
+
+fn e_rider_board_press_sub_check_jump(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_board_press_sub_check_jump(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
+}
 
 /// A leaf with a result: `v0`, then back to the caller.
 fn a_ai_is_rider_in_special_list(c: &mut Cpu) {

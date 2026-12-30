@@ -14,7 +14,6 @@
 //!
 //! Kernel services: none in either old body.
 
-use crate::abi::{arg, arg64};
 use crate::buddyapi::guest_text;
 use crate::call::Unwound;
 use crate::tags::write_text;
@@ -517,12 +516,11 @@ pub fn lobby_man_on_message(c: &mut Cpu, this: u64, msg: u32) -> R<()> {
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_lobby_man_on_game_start(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(v) = lobby_man_on_game_start(c, arg64(c, 0), arg(c, 1)) {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_lobby_man_on_game_start)
+}
+
+fn e_lobby_man_on_game_start(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_on_game_start(c, a.d(0), a.w(1))?))
 }
 
 fn a_lobby_man_on_message(c: &mut Cpu) {

@@ -37,7 +37,6 @@
 //! generated twin's exact FPU order: `((s * 15 + 15) - 15) * rand + 15`. Kernel services:
 //! none.
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use crate::ps2f::{FpuF32, VuF32};
 use crate::worldlightman::world_light_man_evict_oldest_instance;
@@ -804,12 +803,16 @@ fn e_rider_base_save_cheat_code(c: &mut Cpu, a: &Args) -> Done {
 }
 
 fn a_world_light_man_get_instance_lighting(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(v) = world_light_man_get_instance_lighting(c, arg64(c, 0), arg64(c, 1), arg64(c, 2)) {
-        c.g[V0][0] = sx(v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_world_light_man_get_instance_lighting)
+}
+
+fn e_world_light_man_get_instance_lighting(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(world_light_man_get_instance_lighting(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_world_light_man_get_overlap_region(c: &mut Cpu) {

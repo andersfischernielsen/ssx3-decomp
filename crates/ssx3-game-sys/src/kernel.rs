@@ -1062,20 +1062,41 @@ pub fn disable_dmac_raw(c: &mut Cpu, channel: u32) -> u32 {
     (c.hooks.irq_enable)(c, true, channel, false) as u32
 }
 
-macro_rules! raw_adapter {
-    ($name:ident, $f:ident) => {
-        fn $name(c: &mut Cpu) {
-            let n = abi::arg(c, 0);
-            let r = $f(c, n);
-            abi::set_ret(c, r);
-            abi::ret(c);
-        }
-    };
+fn enable_intc_raw_a(c: &mut Cpu) {
+    adapt(c, enable_intc_raw_a_entry)
 }
-raw_adapter!(enable_intc_raw_a, enable_intc_raw);
-raw_adapter!(disable_intc_raw_a, disable_intc_raw);
-raw_adapter!(enable_dmac_raw_a, enable_dmac_raw);
-raw_adapter!(disable_dmac_raw_a, disable_dmac_raw);
+
+fn enable_intc_raw_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let n = a.w(0);
+    Ok(Out::word(enable_intc_raw(c, n)))
+}
+
+fn disable_intc_raw_a(c: &mut Cpu) {
+    adapt(c, disable_intc_raw_a_entry)
+}
+
+fn disable_intc_raw_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let n = a.w(0);
+    Ok(Out::word(disable_intc_raw(c, n)))
+}
+
+fn enable_dmac_raw_a(c: &mut Cpu) {
+    adapt(c, enable_dmac_raw_a_entry)
+}
+
+fn enable_dmac_raw_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let n = a.w(0);
+    Ok(Out::word(enable_dmac_raw(c, n)))
+}
+
+fn disable_dmac_raw_a(c: &mut Cpu) {
+    adapt(c, disable_dmac_raw_a_entry)
+}
+
+fn disable_dmac_raw_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let n = a.w(0);
+    Ok(Out::word(disable_dmac_raw(c, n)))
+}
 
 /// `_StartThread(id, arg)` (0x423bc0): no thread exists to start (a thread is a job started
 /// where it was created): halts with a message, answers -1.
@@ -2635,12 +2656,11 @@ pub fn libkernl_wait_vblank_or_flag(c: &mut Cpu) -> R<u64> {
 }
 
 fn libkernl_wait_vblank_or_flag_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(v) = libkernl_wait_vblank_or_flag(c) {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, libkernl_wait_vblank_or_flag_a_entry)
+}
+
+fn libkernl_wait_vblank_or_flag_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(libkernl_wait_vblank_or_flag(c)?))
 }
 
 /// `libkernl_TLBExceptionHandler` (0x42cfc0) and `libkernl_ExceptionReturnHandler` (0x42d100):

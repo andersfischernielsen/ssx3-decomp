@@ -18,7 +18,7 @@
 //! the seven arms below; the old body jumps to the table entry, the typed one stores what that
 //! arm stores).
 
-use crate::abi::{arg, ret, set_ret};
+use crate::abi::{arg, ret};
 use crate::call::{Unwound, gcall, gvcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -674,41 +674,11 @@ pub fn ai_dtor(c: &mut Cpu, ai: u32, flags: u32) -> R<()> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-/// Finish a function that made calls: put the result and the caller's return address back
-/// (nothing if a callee unwound).
-fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     if r.is_ok() {
         c.g[RA][0] = ra;
         c.pc = ra as u32;
     }
-}
-
-macro_rules! void_adapter {
-    ($name:ident, $f:ident, $($i:expr),*) => {
-        fn $name(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let r = $f(c, $(arg(c, $i)),*);
-            done_void(c, ra, r);
-        }
-    };
-}
-
-macro_rules! value_adapter {
-    ($name:ident, $f:ident, $($i:expr),*) => {
-        fn $name(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let r = $f(c, $(arg(c, $i)),*);
-            done(c, ra, r);
-        }
-    };
 }
 
 fn a_ai_select_race_state(c: &mut Cpu) {
@@ -717,43 +687,192 @@ fn a_ai_select_race_state(c: &mut Cpu) {
     ret(c);
 }
 
-void_adapter!(a_rider_metrix_reset_stats, rider_metrix_reset_stats, 0);
-void_adapter!(a_ai_dtor, ai_dtor, 0, 1);
-void_adapter!(a_ai_setup_computer_riders, ai_setup_computer_riders, 0);
-void_adapter!(a_ai_setup_actor_riders, ai_setup_actor_riders, 0, 1);
-void_adapter!(a_ai_reset_riders_and_order, ai_reset_riders_and_order, 0);
-void_adapter!(a_ai_update_rider_poses, ai_update_rider_poses, 0);
-void_adapter!(a_ai_load_next_rider, ai_load_next_rider, 0);
-void_adapter!(a_ai_restart, ai_restart, 0, 1);
-void_adapter!(a_ai_reset_riders, ai_reset_riders, 0, 1);
-void_adapter!(
-    a_ai_reset_computer_render_slots,
-    ai_reset_computer_render_slots,
-    0
-);
-void_adapter!(
-    a_ai_reset_actor_render_slots,
-    ai_reset_actor_render_slots,
-    0
-);
-value_adapter!(
-    a_ai_computer_riders_have_render_slots,
-    ai_computer_riders_have_render_slots,
-    0
-);
-value_adapter!(
-    a_ai_actor_riders_have_render_slots,
-    ai_actor_riders_have_render_slots,
-    0
-);
-void_adapter!(a_ai_destroy_computer_riders, ai_destroy_computer_riders, 0);
-void_adapter!(a_ai_destroy_actor_riders, ai_destroy_actor_riders, 0);
-void_adapter!(a_ai_destroy_mission_riders, ai_destroy_mission_riders, 0);
-void_adapter!(a_ai_remove_actor_riders, ai_remove_actor_riders, 0);
-void_adapter!(a_ai_remove_computer_riders, ai_remove_computer_riders, 0);
-void_adapter!(a_ai_remove_mission_riders, ai_remove_mission_riders, 0);
-void_adapter!(a_ai_destroy_all_riders, ai_destroy_all_riders, 0);
-void_adapter!(a_ai_reset_rider_stats, ai_reset_rider_stats, 0);
+fn a_rider_metrix_reset_stats(c: &mut Cpu) {
+    adapt(c, e_rider_metrix_reset_stats)
+}
+
+fn e_rider_metrix_reset_stats(c: &mut Cpu, a: &Args) -> Done {
+    rider_metrix_reset_stats(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_ai_dtor(c: &mut Cpu) {
+    adapt(c, e_ai_dtor)
+}
+
+fn e_ai_dtor(c: &mut Cpu, a: &Args) -> Done {
+    ai_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_ai_setup_computer_riders(c: &mut Cpu) {
+    adapt(c, e_ai_setup_computer_riders)
+}
+
+fn e_ai_setup_computer_riders(c: &mut Cpu, a: &Args) -> Done {
+    ai_setup_computer_riders(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_ai_setup_actor_riders(c: &mut Cpu) {
+    adapt(c, e_ai_setup_actor_riders)
+}
+
+fn e_ai_setup_actor_riders(c: &mut Cpu, a: &Args) -> Done {
+    ai_setup_actor_riders(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_ai_reset_riders_and_order(c: &mut Cpu) {
+    adapt(c, e_ai_reset_riders_and_order)
+}
+
+fn e_ai_reset_riders_and_order(c: &mut Cpu, a: &Args) -> Done {
+    ai_reset_riders_and_order(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_ai_update_rider_poses(c: &mut Cpu) {
+    adapt(c, e_ai_update_rider_poses)
+}
+
+fn e_ai_update_rider_poses(c: &mut Cpu, a: &Args) -> Done {
+    ai_update_rider_poses(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_ai_load_next_rider(c: &mut Cpu) {
+    adapt(c, e_ai_load_next_rider)
+}
+
+fn e_ai_load_next_rider(c: &mut Cpu, a: &Args) -> Done {
+    ai_load_next_rider(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_ai_restart(c: &mut Cpu) {
+    adapt(c, e_ai_restart)
+}
+
+fn e_ai_restart(c: &mut Cpu, a: &Args) -> Done {
+    ai_restart(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_ai_reset_riders(c: &mut Cpu) {
+    adapt(c, e_ai_reset_riders)
+}
+
+fn e_ai_reset_riders(c: &mut Cpu, a: &Args) -> Done {
+    ai_reset_riders(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_ai_reset_computer_render_slots(c: &mut Cpu) {
+    adapt(c, e_ai_reset_computer_render_slots)
+}
+
+fn e_ai_reset_computer_render_slots(c: &mut Cpu, a: &Args) -> Done {
+    ai_reset_computer_render_slots(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_ai_reset_actor_render_slots(c: &mut Cpu) {
+    adapt(c, e_ai_reset_actor_render_slots)
+}
+
+fn e_ai_reset_actor_render_slots(c: &mut Cpu, a: &Args) -> Done {
+    ai_reset_actor_render_slots(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_ai_computer_riders_have_render_slots(c: &mut Cpu) {
+    adapt(c, e_ai_computer_riders_have_render_slots)
+}
+
+fn e_ai_computer_riders_have_render_slots(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ai_computer_riders_have_render_slots(c, a.w(0))?))
+}
+
+fn a_ai_actor_riders_have_render_slots(c: &mut Cpu) {
+    adapt(c, e_ai_actor_riders_have_render_slots)
+}
+
+fn e_ai_actor_riders_have_render_slots(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ai_actor_riders_have_render_slots(c, a.w(0))?))
+}
+
+fn a_ai_destroy_computer_riders(c: &mut Cpu) {
+    adapt(c, e_ai_destroy_computer_riders)
+}
+
+fn e_ai_destroy_computer_riders(c: &mut Cpu, a: &Args) -> Done {
+    ai_destroy_computer_riders(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_ai_destroy_actor_riders(c: &mut Cpu) {
+    adapt(c, e_ai_destroy_actor_riders)
+}
+
+fn e_ai_destroy_actor_riders(c: &mut Cpu, a: &Args) -> Done {
+    ai_destroy_actor_riders(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_ai_destroy_mission_riders(c: &mut Cpu) {
+    adapt(c, e_ai_destroy_mission_riders)
+}
+
+fn e_ai_destroy_mission_riders(c: &mut Cpu, a: &Args) -> Done {
+    ai_destroy_mission_riders(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_ai_remove_actor_riders(c: &mut Cpu) {
+    adapt(c, e_ai_remove_actor_riders)
+}
+
+fn e_ai_remove_actor_riders(c: &mut Cpu, a: &Args) -> Done {
+    ai_remove_actor_riders(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_ai_remove_computer_riders(c: &mut Cpu) {
+    adapt(c, e_ai_remove_computer_riders)
+}
+
+fn e_ai_remove_computer_riders(c: &mut Cpu, a: &Args) -> Done {
+    ai_remove_computer_riders(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_ai_remove_mission_riders(c: &mut Cpu) {
+    adapt(c, e_ai_remove_mission_riders)
+}
+
+fn e_ai_remove_mission_riders(c: &mut Cpu, a: &Args) -> Done {
+    ai_remove_mission_riders(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_ai_destroy_all_riders(c: &mut Cpu) {
+    adapt(c, e_ai_destroy_all_riders)
+}
+
+fn e_ai_destroy_all_riders(c: &mut Cpu, a: &Args) -> Done {
+    ai_destroy_all_riders(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_ai_reset_rider_stats(c: &mut Cpu) {
+    adapt(c, e_ai_reset_rider_stats)
+}
+
+fn e_ai_reset_rider_stats(c: &mut Cpu, a: &Args) -> Done {
+    ai_reset_rider_stats(c, a.w(0))?;
+    Ok(Out::VOID)
+}
 
 fn a_ai_path_data_init_if_early_section(c: &mut Cpu) {
     adapt(c, e_ai_path_data_init_if_early_section)

@@ -25,7 +25,7 @@
 //! only `this`, `Rider_BuildWorldMatrix` only the rider). The debug stub's stores of its argument
 //! registers land below `sp` and are dead. Kernel services: none.
 
-use crate::abi::{arg, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
@@ -737,27 +737,43 @@ fn e_update_velocity(c: &mut Cpu, a: &Args) -> Done {
 }
 
 fn a_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_handplant_state_update(c, arg(c, 0));
-    done(c, ra, r.map(|_| None));
+    adapt(c, e_update)
+}
+
+fn e_update(c: &mut Cpu, a: &Args) -> Done {
+    Ok(rider_handplant_state_update(c, a.w(0))
+        .map(|_| None)?
+        .map_or(Out::VOID, Out::word))
 }
 
 fn a_danger_level(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = danger_man_get_rider_danger_level(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r.map(Some));
+    adapt(c, e_danger_level)
+}
+
+fn e_danger_level(c: &mut Cpu, a: &Args) -> Done {
+    Ok(danger_man_get_rider_danger_level(c, a.w(0), a.w(1))
+        .map(Some)?
+        .map_or(Out::VOID, Out::word))
 }
 
 fn a_mission_rider_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mission_rider_dtor(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r.map(|_| None));
+    adapt(c, e_mission_rider_dtor)
+}
+
+fn e_mission_rider_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(mission_rider_dtor(c, a.w(0), a.w(1))
+        .map(|_| None)?
+        .map_or(Out::VOID, Out::word))
 }
 
 fn a_race_enter(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = race_state_race_enter(c);
-    done(c, ra, r.map(|_| None));
+    adapt(c, e_race_enter)
+}
+
+fn e_race_enter(c: &mut Cpu, _: &Args) -> Done {
+    Ok(race_state_race_enter(c)
+        .map(|_| None)?
+        .map_or(Out::VOID, Out::word))
 }
 
 fn a_debug_printf(c: &mut Cpu) {
@@ -765,25 +781,67 @@ fn a_debug_printf(c: &mut Cpu) {
     ret(c);
 }
 
-macro_rules! leaf_adapters {
-    ($($adapter:ident $typed:ident;)*) => {
-        $(
-            fn $adapter(c: &mut Cpu) {
-                set_ret(c, $typed());
-                ret(c);
-            }
-        )*
-    };
+fn a_get_velocity(c: &mut Cpu) {
+    adapt(c, e_get_velocity)
 }
 
-leaf_adapters! {
-    a_get_velocity rider_iface_get_velocity_001406b0;
-    a_has_visited rider_iface_has_visited_001406c0;
-    a_get_position rider_iface_get_position_001406d0;
-    a_get_default_vector rider_get_default_vector_001406e0;
-    a_get_index rider_iface_get_index_001406f0;
-    a_is_human rider_iface_is_human_001406f8;
-    a_is_computer rider_iface_is_computer_00140700;
+fn e_get_velocity(c: &mut Cpu, _: &Args) -> Done {
+    set_ret(c, rider_iface_get_velocity_001406b0());
+    Ok(Out::VOID)
+}
+
+fn a_has_visited(c: &mut Cpu) {
+    adapt(c, e_has_visited)
+}
+
+fn e_has_visited(c: &mut Cpu, _: &Args) -> Done {
+    set_ret(c, rider_iface_has_visited_001406c0());
+    Ok(Out::VOID)
+}
+
+fn a_get_position(c: &mut Cpu) {
+    adapt(c, e_get_position)
+}
+
+fn e_get_position(c: &mut Cpu, _: &Args) -> Done {
+    set_ret(c, rider_iface_get_position_001406d0());
+    Ok(Out::VOID)
+}
+
+fn a_get_default_vector(c: &mut Cpu) {
+    adapt(c, e_get_default_vector)
+}
+
+fn e_get_default_vector(c: &mut Cpu, _: &Args) -> Done {
+    set_ret(c, rider_get_default_vector_001406e0());
+    Ok(Out::VOID)
+}
+
+fn a_get_index(c: &mut Cpu) {
+    adapt(c, e_get_index)
+}
+
+fn e_get_index(c: &mut Cpu, _: &Args) -> Done {
+    set_ret(c, rider_iface_get_index_001406f0());
+    Ok(Out::VOID)
+}
+
+fn a_is_human(c: &mut Cpu) {
+    adapt(c, e_is_human)
+}
+
+fn e_is_human(c: &mut Cpu, _: &Args) -> Done {
+    set_ret(c, rider_iface_is_human_001406f8());
+    Ok(Out::VOID)
+}
+
+fn a_is_computer(c: &mut Cpu) {
+    adapt(c, e_is_computer)
+}
+
+fn e_is_computer(c: &mut Cpu, _: &Args) -> Done {
+    set_ret(c, rider_iface_is_computer_00140700());
+    Ok(Out::VOID)
 }
 
 fn a_add_velocity(c: &mut Cpu) {

@@ -1518,39 +1518,63 @@ fn e_lock_part(c: &mut Cpu, a: &Args) -> Done {
 }
 
 fn a_load_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_model_load_state(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r.map(|_| None));
+    adapt(c, e_load_state)
+}
+
+fn e_load_state(c: &mut Cpu, a: &Args) -> Done {
+    Ok(rider_model_load_state(c, a.w(0), a.w(1))
+        .map(|_| None)?
+        .map_or(Out::VOID, Out::word))
 }
 
 fn a_save_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_model_save_state(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r.map(|_| None));
+    adapt(c, e_save_state)
+}
+
+fn e_save_state(c: &mut Cpu, a: &Args) -> Done {
+    Ok(rider_model_save_state(c, a.w(0), a.w(1))
+        .map(|_| None)?
+        .map_or(Out::VOID, Out::word))
 }
 
 fn a_render(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_model_render(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r.map(|_| None));
+    adapt(c, e_render)
+}
+
+fn e_render(c: &mut Cpu, a: &Args) -> Done {
+    Ok(rider_model_render(c, a.w(0), a.w(1), a.w(2), a.w(3))
+        .map(|_| None)?
+        .map_or(Out::VOID, Out::word))
 }
 
 fn a_render_shadow(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_model_render_shadow(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r.map(|_| None));
+    adapt(c, e_render_shadow)
+}
+
+fn e_render_shadow(c: &mut Cpu, a: &Args) -> Done {
+    Ok(rider_model_render_shadow(c, a.w(0), a.w(1), a.w(2), a.w(3))
+        .map(|_| None)?
+        .map_or(Out::VOID, Out::word))
 }
 
 fn a_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = anim_data_base_ctor(c, arg(c, 0));
-    done(c, ra, r.map(Some));
+    adapt(c, e_ctor)
+}
+
+fn e_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(anim_data_base_ctor(c, a.w(0))
+        .map(Some)?
+        .map_or(Out::VOID, Out::word))
 }
 
 fn a_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = anim_data_base_dtor(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r.map(|_| None));
+    adapt(c, e_dtor)
+}
+
+fn e_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(anim_data_base_dtor(c, a.w(0), a.w(1))
+        .map(|_| None)?
+        .map_or(Out::VOID, Out::word))
 }
 
 fn a_reset_chan_cache_table(c: &mut Cpu) {
@@ -1572,29 +1596,37 @@ fn e_adf_set_data(c: &mut Cpu, a: &Args) -> Done {
 }
 
 fn a_adf_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = adf_data_source_dtor(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r.map(|_| None));
+    adapt(c, e_adf_dtor)
+}
+
+fn e_adf_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(adf_data_source_dtor(c, a.w(0), a.w(1))
+        .map(|_| None)?
+        .map_or(Out::VOID, Out::word))
 }
 
 fn a_sample_channel(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = anim_data_base_sample_channel(
-        c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-        arg(c, 5),
-    );
-    done(c, ra, r.map(|_| None));
+    adapt(c, e_sample_channel)
+}
+
+fn e_sample_channel(c: &mut Cpu, a: &Args) -> Done {
+    Ok(
+        anim_data_base_sample_channel(c, a.w(0), a.w(1), a.w(2), a.w(3), a.w(4), a.w(5))
+            .map(|_| None)?
+            .map_or(Out::VOID, Out::word),
+    )
 }
 
 fn a_sample_part_transform(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_model_sample_part_transform(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r.map(Some));
+    adapt(c, e_sample_part_transform)
+}
+
+fn e_sample_part_transform(c: &mut Cpu, a: &Args) -> Done {
+    Ok(
+        rider_model_sample_part_transform(c, a.w(0), a.w(1), a.w(2), a.w(3))
+            .map(Some)?
+            .map_or(Out::VOID, Out::word),
+    )
 }
 
 // --- List 2: model loading helpers, the bone lookups, the channel caches and the ADF constructors. -
@@ -1998,48 +2030,76 @@ fn e_add_model_ref(c: &mut Cpu, a: &Args) -> Done {
 }
 
 fn a_load_variant(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_model_load_variant(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r.map(|_| None));
+    adapt(c, e_load_variant)
+}
+
+fn e_load_variant(c: &mut Cpu, a: &Args) -> Done {
+    Ok(rider_model_load_variant(c, a.w(0), a.w(1), a.w(2), a.w(3))
+        .map(|_| None)?
+        .map_or(Out::VOID, Out::word))
 }
 
 fn a_find_bone(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_model_find_bone(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r.map(Some));
+    adapt(c, e_find_bone)
+}
+
+fn e_find_bone(c: &mut Cpu, a: &Args) -> Done {
+    Ok(rider_model_find_bone(c, a.w(0), a.w(1), a.w(2))
+        .map(Some)?
+        .map_or(Out::VOID, Out::word))
 }
 
 fn a_get_bone_mask(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(mask) = rider_model_get_bone_mask(c, arg(c, 0), arg(c, 1), arg(c, 2)) {
-        c.g[V0][0] = mask;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_get_bone_mask)
+}
+
+fn e_get_bone_mask(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(rider_model_get_bone_mask(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 
 fn a_alloc_chan_cache(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = anim_data_base_alloc_chan_cache(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r.map(Some));
+    adapt(c, e_alloc_chan_cache)
+}
+
+fn e_alloc_chan_cache(c: &mut Cpu, a: &Args) -> Done {
+    Ok(anim_data_base_alloc_chan_cache(c, a.w(0), a.w(1))
+        .map(Some)?
+        .map_or(Out::VOID, Out::word))
 }
 
 fn a_free_chan_caches(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = anim_data_base_free_chan_caches(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r.map(|_| None));
+    adapt(c, e_free_chan_caches)
+}
+
+fn e_free_chan_caches(c: &mut Cpu, a: &Args) -> Done {
+    Ok(anim_data_base_free_chan_caches(c, a.w(0), a.w(1))
+        .map(|_| None)?
+        .map_or(Out::VOID, Out::word))
 }
 
 fn a_cadf_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = oc436_cadf_data_source_ctor(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r.map(Some));
+    adapt(c, e_cadf_ctor)
+}
+
+fn e_cadf_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(oc436_cadf_data_source_ctor(c, a.w(0), a.w(1))
+        .map(Some)?
+        .map_or(Out::VOID, Out::word))
 }
 
 fn a_adf_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = adf_data_source_ctor_3(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r.map(Some));
+    adapt(c, e_adf_ctor)
+}
+
+fn e_adf_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(adf_data_source_ctor_3(c, a.w(0), a.w(1))
+        .map(Some)?
+        .map_or(Out::VOID, Out::word))
 }
 
 fn a_get_part_point_world(c: &mut Cpu) {

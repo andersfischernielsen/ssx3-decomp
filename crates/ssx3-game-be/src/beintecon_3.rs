@@ -12,15 +12,15 @@
 //! stale argument registers for callees that ignore them, and the event back edges (native code
 //! charges no cycles). Kernel services: none.
 
-use crate::abi::{arg64, set_ret};
 use crate::belibrary_5::bolts_collect_children_value;
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::*;
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::A1;
 #[cfg(test)]
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::profile_bolts::bolt_slot;
 
 type R<T> = Result<T, Unwound>;
@@ -122,12 +122,11 @@ pub fn be_ensure_default_bolts_equipped(c: &mut Cpu, this: u64) -> R<u32> {
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_be_ensure_default_bolts_equipped(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(v) = be_ensure_default_bolts_equipped(c, arg64(c, 0)) {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_be_ensure_default_bolts_equipped)
+}
+
+fn e_be_ensure_default_bolts_equipped(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_ensure_default_bolts_equipped(c, a.d(0))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

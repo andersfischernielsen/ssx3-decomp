@@ -38,7 +38,7 @@
 //! Uncertain: whether the rider vtable slot 0x88 (called with `f12` = impact length) reads its
 //! `a1` (the old body leaves the rider there; it is passed on).
 
-use crate::abi::{arg, set_ret};
+use crate::abi::set_ret;
 use crate::ai::{RiderList, list_count, list_get};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
@@ -48,6 +48,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{BoneRecord, skel_bone};
 use ssx3_game_base::anim::{read_anim, read_sequence, with_sequence};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::rider_handler::{
     GROUND_MOTION, RAILSLIDE_CONTROL, RIDER_HANDLER_STATE, WIPEOUT_MOTION, read_spin_control,
     read_wipeout_control, read_wipeout_motion, with_spin_control, with_wipeout_control,
@@ -709,15 +710,6 @@ pub fn rider_gate_sub_save_state(c: &mut Cpu, this: u32, stream: u32) -> R<u32> 
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-/// Finish a function that made calls and has no result: put the caller's return address back
-/// (nothing if a callee unwound).
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 /// The same with a result in `v0`.
 fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
     if let Ok(v) = r {
@@ -727,55 +719,66 @@ fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
     }
 }
 
-macro_rules! void_adapter {
-    ($name:ident, $f:ident, $($i:expr),*) => {
-        fn $name(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let r = $f(c, $(arg(c, $i)),*);
-            done_void(c, ra, r);
-        }
-    };
+fn a_rider_wipeout_sub_update_phase0(c: &mut Cpu) {
+    adapt(c, e_rider_wipeout_sub_update_phase0)
 }
 
-macro_rules! value_adapter {
-    ($name:ident, $f:ident, $($i:expr),*) => {
-        fn $name(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let r = $f(c, $(arg(c, $i)),*);
-            done(c, ra, r);
-        }
-    };
+fn e_rider_wipeout_sub_update_phase0(c: &mut Cpu, a: &Args) -> Done {
+    rider_wipeout_sub_update_phase0(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
-void_adapter!(
-    a_rider_wipeout_sub_update_phase0,
-    rider_wipeout_sub_update_phase0,
-    0
-);
-void_adapter!(
-    a_rider_wipeout_sub_update_recover,
-    rider_wipeout_sub_update_recover,
-    0
-);
-void_adapter!(
-    a_rider_bump_sub_handle_input,
-    rider_bump_sub_handle_input,
-    0,
-    1
-);
-value_adapter!(a_rider_spin_sub_try_reverse, rider_spin_sub_try_reverse, 0);
-void_adapter!(a_ai_save_state, ai_save_state, 0, 1);
-value_adapter!(a_rider_gate_sub_save_state, rider_gate_sub_save_state, 0, 1);
+fn a_rider_wipeout_sub_update_recover(c: &mut Cpu) {
+    adapt(c, e_rider_wipeout_sub_update_recover)
+}
+
+fn e_rider_wipeout_sub_update_recover(c: &mut Cpu, a: &Args) -> Done {
+    rider_wipeout_sub_update_recover(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_rider_bump_sub_handle_input(c: &mut Cpu) {
+    adapt(c, e_rider_bump_sub_handle_input)
+}
+
+fn e_rider_bump_sub_handle_input(c: &mut Cpu, a: &Args) -> Done {
+    rider_bump_sub_handle_input(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_rider_spin_sub_try_reverse(c: &mut Cpu) {
+    adapt(c, e_rider_spin_sub_try_reverse)
+}
+
+fn e_rider_spin_sub_try_reverse(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_spin_sub_try_reverse(c, a.w(0))?))
+}
+
+fn a_ai_save_state(c: &mut Cpu) {
+    adapt(c, e_ai_save_state)
+}
+
+fn e_ai_save_state(c: &mut Cpu, a: &Args) -> Done {
+    ai_save_state(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_rider_gate_sub_save_state(c: &mut Cpu) {
+    adapt(c, e_rider_gate_sub_save_state)
+}
+
+fn e_rider_gate_sub_save_state(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_gate_sub_save_state(c, a.w(0), a.w(1))?))
+}
 
 /// `UpdateAnimSpeed` answers a float: `f0`.
 fn a_rider_wipeout_sub_update_anim_speed(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg(c, 0);
-    if let Ok(v) = rider_wipeout_sub_update_anim_speed(c, this) {
-        c.f[0] = v.0;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_rider_wipeout_sub_update_anim_speed)
+}
+
+fn e_rider_wipeout_sub_update_anim_speed(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    Ok(Out::fpu(rider_wipeout_sub_update_anim_speed(c, this)?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

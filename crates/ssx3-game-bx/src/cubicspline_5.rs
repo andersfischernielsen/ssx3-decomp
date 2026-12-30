@@ -18,7 +18,6 @@
 //! Kernel services: none.
 #![allow(unused_assignments)]
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -692,14 +691,6 @@ pub fn mem_get_heap_info(c: &mut Cpu) -> R<u64> {
 
 // --- Adapters. ----------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_mem_get_heap_info(c: &mut Cpu) {
     adapt(c, e_mem_get_heap_info)
 }
@@ -913,24 +904,68 @@ fn e_mem_heap_memalign_offset(c: &mut Cpu, a: &Args) -> Done {
     )?))
 }
 
-macro_rules! pool_adapter {
-    ($name:ident, $body:ident) => {
-        fn $name(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let arena = arg64(c, 0);
-            let v = $body(c, arena);
-            done_u64(c, ra, Ok(v));
-        }
-    };
+fn a_mem_init_pool8(c: &mut Cpu) {
+    adapt(c, e_mem_init_pool8)
 }
 
-pool_adapter!(a_mem_init_pool8, mem_init_pool8);
-pool_adapter!(a_mem_init_pool16, mem_init_pool16);
-pool_adapter!(a_mem_init_pool32, mem_init_pool32);
-pool_adapter!(a_mem_init_pool64, mem_init_pool64);
-pool_adapter!(a_mem_init_pool128, mem_init_pool128);
-pool_adapter!(a_mem_init_pool256, mem_init_pool256);
-pool_adapter!(a_mem_init_pool512, mem_init_pool512);
+fn e_mem_init_pool8(c: &mut Cpu, a: &Args) -> Done {
+    let arena = a.d(0);
+    Ok(Out::raw(mem_init_pool8(c, arena)))
+}
+
+fn a_mem_init_pool16(c: &mut Cpu) {
+    adapt(c, e_mem_init_pool16)
+}
+
+fn e_mem_init_pool16(c: &mut Cpu, a: &Args) -> Done {
+    let arena = a.d(0);
+    Ok(Out::raw(mem_init_pool16(c, arena)))
+}
+
+fn a_mem_init_pool32(c: &mut Cpu) {
+    adapt(c, e_mem_init_pool32)
+}
+
+fn e_mem_init_pool32(c: &mut Cpu, a: &Args) -> Done {
+    let arena = a.d(0);
+    Ok(Out::raw(mem_init_pool32(c, arena)))
+}
+
+fn a_mem_init_pool64(c: &mut Cpu) {
+    adapt(c, e_mem_init_pool64)
+}
+
+fn e_mem_init_pool64(c: &mut Cpu, a: &Args) -> Done {
+    let arena = a.d(0);
+    Ok(Out::raw(mem_init_pool64(c, arena)))
+}
+
+fn a_mem_init_pool128(c: &mut Cpu) {
+    adapt(c, e_mem_init_pool128)
+}
+
+fn e_mem_init_pool128(c: &mut Cpu, a: &Args) -> Done {
+    let arena = a.d(0);
+    Ok(Out::raw(mem_init_pool128(c, arena)))
+}
+
+fn a_mem_init_pool256(c: &mut Cpu) {
+    adapt(c, e_mem_init_pool256)
+}
+
+fn e_mem_init_pool256(c: &mut Cpu, a: &Args) -> Done {
+    let arena = a.d(0);
+    Ok(Out::raw(mem_init_pool256(c, arena)))
+}
+
+fn a_mem_init_pool512(c: &mut Cpu) {
+    adapt(c, e_mem_init_pool512)
+}
+
+fn e_mem_init_pool512(c: &mut Cpu, a: &Args) -> Done {
+    let arena = a.d(0);
+    Ok(Out::raw(mem_init_pool512(c, arena)))
+}
 
 fn a_mem_pool8_alloc(c: &mut Cpu) {
     adapt(c, e_mem_pool8_alloc)

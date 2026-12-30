@@ -544,20 +544,38 @@ pub fn ui_state_on_net_event() -> i32 {
     0
 }
 
-macro_rules! flag_adapter {
-    ($name:ident, $core:ident) => {
-        fn $name(c: &mut Cpu) {
-            let object = abi::arg(c, 0);
-            let enabled = abi::arg64(c, 1) != 0;
-            $core(c, object, enabled);
-            abi::ret(c);
-        }
-    };
+fn ui_object_v06_a(c: &mut Cpu) {
+    adapt(c, ui_object_v06_a_entry)
 }
 
-flag_adapter!(ui_object_v06_a, ui_object_v06);
-flag_adapter!(ui_object_v08_a, ui_object_v08);
-flag_adapter!(ui_object_set_visible_a, ui_object_set_visible);
+fn ui_object_v06_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let object = a.w(0);
+    let enabled = a.d(1) != 0;
+    ui_object_v06(c, object, enabled);
+    Ok(Out::VOID)
+}
+
+fn ui_object_v08_a(c: &mut Cpu) {
+    adapt(c, ui_object_v08_a_entry)
+}
+
+fn ui_object_v08_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let object = a.w(0);
+    let enabled = a.d(1) != 0;
+    ui_object_v08(c, object, enabled);
+    Ok(Out::VOID)
+}
+
+fn ui_object_set_visible_a(c: &mut Cpu) {
+    adapt(c, ui_object_set_visible_a_entry)
+}
+
+fn ui_object_set_visible_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let object = a.w(0);
+    let enabled = a.d(1) != 0;
+    ui_object_set_visible(c, object, enabled);
+    Ok(Out::VOID)
+}
 
 macro_rules! pointer_adapter {
     ($name:ident, $core:ident) => {
@@ -574,43 +592,79 @@ pointer_adapter!(ui_vector_set_color_a, ui_vector_set_color_ptr);
 pointer_adapter!(ui_object_get_vec3_at60_a, ui_object_get_vec3_at60_ptr);
 pointer_adapter!(ui_object_set_vec3_at60_a, ui_object_set_vec3_at60_ptr);
 
-macro_rules! constructor_adapter {
-    ($name:ident, $core:ident) => {
-        fn $name(c: &mut Cpu) {
-            let arguments = [abi::arg64(c, 0), abi::arg64(c, 1), abi::arg64(c, 2)];
-            let ra = c.g[RA][0];
-            if let Ok(result) = $core(c, arguments[0], arguments[1], arguments[2]) {
-                c.g[V0][0] = result;
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
+fn ui_vector_ctor_a(c: &mut Cpu) {
+    adapt(c, ui_vector_ctor_a_entry)
 }
 
-constructor_adapter!(ui_vector_ctor_a, ui_vector_ctor);
-constructor_adapter!(ui_state_ctor_2_a, ui_state_ctor_2);
-constructor_adapter!(c_ui_text_scroll_ctor_a, c_ui_text_scroll_ctor);
+fn ui_vector_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let arguments = [a.d(0), a.d(1), a.d(2)];
+    Ok(Out::raw(ui_vector_ctor(
+        c,
+        arguments[0],
+        arguments[1],
+        arguments[2],
+    )?))
+}
+
+fn ui_state_ctor_2_a(c: &mut Cpu) {
+    adapt(c, ui_state_ctor_2_a_entry)
+}
+
+fn ui_state_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let arguments = [a.d(0), a.d(1), a.d(2)];
+    Ok(Out::raw(ui_state_ctor_2(
+        c,
+        arguments[0],
+        arguments[1],
+        arguments[2],
+    )?))
+}
+
+fn c_ui_text_scroll_ctor_a(c: &mut Cpu) {
+    adapt(c, c_ui_text_scroll_ctor_a_entry)
+}
+
+fn c_ui_text_scroll_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let arguments = [a.d(0), a.d(1), a.d(2)];
+    Ok(Out::raw(c_ui_text_scroll_ctor(
+        c,
+        arguments[0],
+        arguments[1],
+        arguments[2],
+    )?))
+}
 
 fn ui_object_ctor_a(c: &mut Cpu) {
-    let arguments = [abi::arg64(c, 0), abi::arg64(c, 1), abi::arg64(c, 2)];
-    c.g[V0][0] = ui_object_ctor(c, arguments[0], arguments[1], arguments[2]);
-    abi::ret(c);
+    adapt(c, ui_object_ctor_a_entry)
+}
+
+fn ui_object_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let arguments = [a.d(0), a.d(1), a.d(2)];
+    Ok(Out::raw(ui_object_ctor(
+        c,
+        arguments[0],
+        arguments[1],
+        arguments[2],
+    )))
 }
 
 fn ui_list_first_a(c: &mut Cpu) {
-    let list = abi::arg(c, 0);
-    c.g[V0][0] = ui_list_first(c, list);
-    abi::ret(c);
+    adapt(c, ui_list_first_a_entry)
+}
+
+fn ui_list_first_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let list = a.w(0);
+    Ok(Out::raw(ui_list_first(c, list)))
 }
 
 fn ui_state_update_a(c: &mut Cpu) {
-    let state = abi::arg64(c, 0);
-    let ra = c.g[RA][0];
-    if ui_state_update(c, state).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, ui_state_update_a_entry)
+}
+
+fn ui_state_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let state = a.d(0);
+    ui_state_update(c, state)?;
+    Ok(Out::VOID)
 }
 
 fn cov_state_overlay_init_a(c: &mut Cpu) {
@@ -630,12 +684,13 @@ fn ui_screen_find_object_a(c: &mut Cpu) {
 }
 
 pub fn ui_state_render_a(c: &mut Cpu) {
-    let state = abi::arg64(c, 0);
-    let ra = c.g[RA][0];
-    if ui_state_render(c, state).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, ui_state_render_a_entry)
+}
+
+fn ui_state_render_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let state = a.d(0);
+    ui_state_render(c, state)?;
+    Ok(Out::VOID)
 }
 
 fn ui_state_on_net_event_a(c: &mut Cpu) {

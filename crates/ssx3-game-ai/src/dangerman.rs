@@ -26,7 +26,7 @@
 //! the scratch registers (including the FCC bit) the old bodies left behind, and the empty loop
 //! over the riders at the end of `Update`.
 
-use crate::abi::{arg, farg, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
@@ -488,9 +488,13 @@ fn e_danger_man_get_rider_danger(c: &mut Cpu, a: &Args) -> Done {
 }
 
 fn a_danger_man_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = danger_man_ctor(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r.map(Some));
+    adapt(c, e_danger_man_ctor)
+}
+
+fn e_danger_man_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(danger_man_ctor(c, a.w(0), a.w(1))
+        .map(Some)?
+        .map_or(Out::VOID, Out::word))
 }
 
 fn a_danger_man_reset(c: &mut Cpu) {
@@ -503,15 +507,23 @@ fn e_danger_man_reset(c: &mut Cpu, a: &Args) -> Done {
 }
 
 fn a_danger_man_add_danger(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = danger_man_add_danger(c, arg(c, 0), arg(c, 1), farg(c, 0), farg(c, 1));
-    done(c, ra, r.map(|_| None));
+    adapt(c, e_danger_man_add_danger)
+}
+
+fn e_danger_man_add_danger(c: &mut Cpu, a: &Args) -> Done {
+    Ok(danger_man_add_danger(c, a.w(0), a.w(1), a.f(0), a.f(1))
+        .map(|_| None)?
+        .map_or(Out::VOID, Out::word))
 }
 
 fn a_danger_man_remove_danger(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = danger_man_remove_danger(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r.map(|_| None));
+    adapt(c, e_danger_man_remove_danger)
+}
+
+fn e_danger_man_remove_danger(c: &mut Cpu, a: &Args) -> Done {
+    Ok(danger_man_remove_danger(c, a.w(0), a.w(1))
+        .map(|_| None)?
+        .map_or(Out::VOID, Out::word))
 }
 
 fn a_danger_man_acquire_zone(c: &mut Cpu) {
@@ -533,9 +545,13 @@ fn e_danger_man_release_zone(c: &mut Cpu, a: &Args) -> Done {
 }
 
 fn a_danger_man_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = danger_man_update(c, arg(c, 0));
-    done(c, ra, r.map(|_| None));
+    adapt(c, e_danger_man_update)
+}
+
+fn e_danger_man_update(c: &mut Cpu, a: &Args) -> Done {
+    Ok(danger_man_update(c, a.w(0))
+        .map(|_| None)?
+        .map_or(Out::VOID, Out::word))
 }
 
 /// The replacements of this unit: (address, adapter, name).

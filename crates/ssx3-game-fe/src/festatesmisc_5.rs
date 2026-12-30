@@ -36,12 +36,12 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 #[cfg(test)]
 use ssx3_ee_rt::cpu::reg::A0;
-use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
+use ssx3_ee_rt::cpu::reg::{GP, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::with_font;
 use ssx3_game_base::hud::{Hud1P, HudRadar, read_hud, with_hud};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::ui::read_texture_element;
@@ -123,60 +123,6 @@ fn wcall(c: &mut Cpu, widget: u64, slot: u32, args: &[u64]) -> R<u64> {
 }
 
 // Adapters: read the registers, run the typed function, write `v0` and return.
-
-/// A typed body that calls guest code and returns `v0`.
-macro_rules! value_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if let Ok(value) = $native(c $(, $arg)*) {
-                c.g[V0][0] = value;
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
-/// As `value_adapter`, for a body that leaves `v0` alone on some path (`None`).
-macro_rules! option_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if let Ok(value) = $native(c $(, $arg)*) {
-                if let Some(value) = value {
-                    c.g[V0][0] = value;
-                }
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
-/// A leaf (no calls) returning `v0`.
-macro_rules! leaf_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            $(let $arg = abi::arg64(c, $index);)*
-            let value = $native(c $(, $arg)*);
-            c.g[V0][0] = value;
-            abi::ret(c);
-        }
-    };
-}
-
-/// A leaf (no calls) that leaves `v0` alone.
-macro_rules! void_leaf_adapter {
-    ($adapter:ident, $native:ident) => {
-        pub fn $adapter(c: &mut Cpu) {
-            $native(c);
-            abi::ret(c);
-        }
-    };
-}
 
 // ---------------------------------------------------------------------------------------------
 // Addresses and layouts.
@@ -316,7 +262,14 @@ pub fn charselect_init(c: &mut Cpu, this: u64) -> R<u64> {
     wr(c, this, 0x58, 0);
     Ok(1)
 }
-value_adapter!(charselect_init_a, charselect_init, this = 0);
+pub fn charselect_init_a(c: &mut Cpu) {
+    adapt(c, charselect_init_a_entry)
+}
+
+fn charselect_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(charselect_init(c, this)?))
+}
 
 /// `cFEStateCharSelect_Shutdown(this)` (0x181238): hides the player's rider preview when a front
 /// end exists and the game path byte is set, then the base state shutdown.
@@ -336,7 +289,14 @@ pub fn charselect_shutdown(c: &mut Cpu, this: u64) -> R<u64> {
     }
     call(c, BASE_SHUTDOWN, &[this])
 }
-value_adapter!(charselect_shutdown_a, charselect_shutdown, this = 0);
+pub fn charselect_shutdown_a(c: &mut Cpu) {
+    adapt(c, charselect_shutdown_a_entry)
+}
+
+fn charselect_shutdown_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(charselect_shutdown(c, this)?))
+}
 
 /// `cFEStateCharSelect_OnActivate(this, activation)` (0x181308): selects the menu entry of the
 /// player's current character, requests the preview character, clears the preview's animation
@@ -380,19 +340,29 @@ pub fn charselect_on_activate(c: &mut Cpu, this: u64, activation: u64) -> R<u64>
     call(c, UPDATE_PREVIEW, &[this])?;
     call(c, BASE_ACTIVATE, &[this, activation])
 }
-value_adapter!(
-    charselect_on_activate_a,
-    charselect_on_activate,
-    this = 0,
-    activation = 1
-);
+pub fn charselect_on_activate_a(c: &mut Cpu) {
+    adapt(c, charselect_on_activate_a_entry)
+}
+
+fn charselect_on_activate_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let activation = a.d(1);
+    Ok(Out::raw(charselect_on_activate(c, this, activation)?))
+}
 
 /// `cFEStateCharSelect_Update(this)` (0x181420): the preview update, then the base update.
 pub fn charselect_update(c: &mut Cpu, this: u64) -> R<u64> {
     call(c, UPDATE_PREVIEW, &[this])?;
     call(c, BASE_UPDATE, &[this])
 }
-value_adapter!(charselect_update_a, charselect_update, this = 0);
+pub fn charselect_update_a(c: &mut Cpu) {
+    adapt(c, charselect_update_a_entry)
+}
+
+fn charselect_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(charselect_update(c, this)?))
+}
 
 /// A virtual `set visible` call on `widget` with `flag` (slot `0x48`).
 fn set_visible(c: &mut Cpu, widget: u64, flag: u64) -> R<u64> {
@@ -457,12 +427,15 @@ pub fn charselect_on_widget_created(c: &mut Cpu, this: u64, widget: u64) -> R<u6
     }
     Ok(0x3a)
 }
-value_adapter!(
-    charselect_on_widget_created_a,
-    charselect_on_widget_created,
-    this = 0,
-    widget = 1
-);
+pub fn charselect_on_widget_created_a(c: &mut Cpu) {
+    adapt(c, charselect_on_widget_created_a_entry)
+}
+
+fn charselect_on_widget_created_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    Ok(Out::raw(charselect_on_widget_created(c, this, widget)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // FEScreenSelectProfile and cFEStateLodgeRiderDetail.
@@ -532,14 +505,17 @@ pub fn select_profile_on_widget_action(
         _ => Ok(Some(6)),
     }
 }
-option_adapter!(
-    select_profile_on_widget_action_a,
-    select_profile_on_widget_action,
-    this = 0,
-    widget = 1,
-    event = 2,
-    a3 = 3
-);
+pub fn select_profile_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, select_profile_on_widget_action_a_entry)
+}
+
+fn select_profile_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    let event = a.d(2);
+    let a3 = a.d(3);
+    Ok(select_profile_on_widget_action(c, this, widget, event, a3)?.map_or(Out::VOID, Out::raw))
+}
 
 /// `cFEStateLodgeRiderDetail_OnWidgetCreated(this, widget)` (0x1f4218): seven name hashes set the
 /// widget id 9..15; the eighth names the human rider's character.
@@ -575,11 +551,14 @@ pub fn lodge_rider_detail_on_widget_created(c: &mut Cpu, widget: u64) -> R<u64> 
     let text = call(c, GET_CHAR_NAME, &[names, character, 0])?;
     call(c, SET_STRING, &[widget, text])
 }
-value_adapter!(
-    lodge_rider_detail_on_widget_created_a,
-    lodge_rider_detail_on_widget_created,
-    widget = 1
-);
+pub fn lodge_rider_detail_on_widget_created_a(c: &mut Cpu) {
+    adapt(c, lodge_rider_detail_on_widget_created_a_entry)
+}
+
+fn lodge_rider_detail_on_widget_created_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let widget = a.d(1);
+    Ok(Out::raw(lodge_rider_detail_on_widget_created(c, widget)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // cOVStateHUD1P and RaceProgress.
@@ -609,13 +588,16 @@ pub fn hud1p_load_meter_assets(c: &mut Cpu, a0: u64, a1: u64, a2: u64) -> R<u64>
     }
     call(c, HUD_SET_RECT, &[a0, a1, a2])
 }
-value_adapter!(
-    hud1p_load_meter_assets_a,
-    hud1p_load_meter_assets,
-    a0 = 0,
-    a1 = 1,
-    a2 = 2
-);
+pub fn hud1p_load_meter_assets_a(c: &mut Cpu) {
+    adapt(c, hud1p_load_meter_assets_a_entry)
+}
+
+fn hud1p_load_meter_assets_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    Ok(Out::raw(hud1p_load_meter_assets(c, a0, a1, a2)?))
+}
 
 /// The game module's AI word (typed `GameModule` read).
 fn module_ai(c: &mut Cpu, module: u64) -> u64 {
@@ -676,7 +658,13 @@ pub fn hud1p_update_race_progress(c: &mut Cpu) -> R<u64> {
     c.sw(address, 0);
     Ok(result)
 }
-value_adapter!(hud1p_update_race_progress_a, hud1p_update_race_progress);
+pub fn hud1p_update_race_progress_a(c: &mut Cpu) {
+    adapt(c, hud1p_update_race_progress_a_entry)
+}
+
+fn hud1p_update_race_progress_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(hud1p_update_race_progress(c)?))
+}
 
 /// `RaceProgress_ResetRider(index)` (0x2105b0): marks the rider's record for a fresh start.
 /// Leaves the table base in `v0`.
@@ -684,11 +672,14 @@ pub fn race_progress_reset_rider(c: &mut Cpu, index: u64) -> u64 {
     c.sw(record_address(index), 1);
     sx(RACE_RECORDS)
 }
-leaf_adapter!(
-    race_progress_reset_rider_a,
-    race_progress_reset_rider,
-    index = 0
-);
+pub fn race_progress_reset_rider_a(c: &mut Cpu) {
+    adapt(c, race_progress_reset_rider_a_entry)
+}
+
+fn race_progress_reset_rider_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let index = a.d(0);
+    Ok(Out::raw(race_progress_reset_rider(c, index)))
+}
 
 /// `RaceProgress_SetPathData(path)` (0x2105d0): remembers the path, its segment array
 /// (`path + path[1]`) and its end (`path + path[3]`), then resets every record.
@@ -705,11 +696,14 @@ pub fn race_progress_set_path_data(c: &mut Cpu, path: u64) -> R<u64> {
     c.sw(address, end);
     call(c, RESET_ALL, &[end])
 }
-value_adapter!(
-    race_progress_set_path_data_a,
-    race_progress_set_path_data,
-    path = 0
-);
+pub fn race_progress_set_path_data_a(c: &mut Cpu) {
+    adapt(c, race_progress_set_path_data_a_entry)
+}
+
+fn race_progress_set_path_data_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let path = a.d(0);
+    Ok(Out::raw(race_progress_set_path_data(c, path)?))
+}
 
 /// `RaceProgress_ClearPathData()` (0x210608): forgets the path words. Leaves `v0` alone.
 pub fn race_progress_clear_path_data(c: &mut Cpu) {
@@ -718,10 +712,14 @@ pub fn race_progress_clear_path_data(c: &mut Cpu) {
         c.sw(address, 0);
     }
 }
-void_leaf_adapter!(
-    race_progress_clear_path_data_a,
-    race_progress_clear_path_data
-);
+pub fn race_progress_clear_path_data_a(c: &mut Cpu) {
+    adapt(c, race_progress_clear_path_data_a_entry)
+}
+
+fn race_progress_clear_path_data_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    race_progress_clear_path_data(c);
+    Ok(Out::VOID)
+}
 
 /// `RaceProgress_ResetAll()` (0x2108f8): every record `{1, 0, 0, 0, 0, 0}`, the reset word set.
 /// Leaves `1` in `v0`.
@@ -737,7 +735,13 @@ pub fn race_progress_reset_all(c: &mut Cpu) -> u64 {
     c.sw(address, 1);
     1
 }
-leaf_adapter!(race_progress_reset_all_a, race_progress_reset_all);
+pub fn race_progress_reset_all_a(c: &mut Cpu) {
+    adapt(c, race_progress_reset_all_a_entry)
+}
+
+fn race_progress_reset_all_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(race_progress_reset_all(c)))
+}
 
 /// The progress-threshold word of segment `index` (`+0x10` of the `0x14`-byte segment).
 fn segment_limit(c: &mut Cpu, segments: u64, index: u64) -> FpuF32 {
@@ -825,11 +829,14 @@ pub fn race_progress_update_rider(c: &mut Cpu, index: u64) -> R<Option<u64>> {
     c.sw(record + 0xc, word);
     Ok(Some(projected))
 }
-option_adapter!(
-    race_progress_update_rider_a,
-    race_progress_update_rider,
-    index = 0
-);
+pub fn race_progress_update_rider_a(c: &mut Cpu) {
+    adapt(c, race_progress_update_rider_a_entry)
+}
+
+fn race_progress_update_rider_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let index = a.d(0);
+    Ok(race_progress_update_rider(c, index)?.map_or(Out::VOID, Out::raw))
+}
 
 /// `cRider::mPosition`: where the position getter's answer points for a rider.
 const RIDER_POSITION: u32 = 0x110;
@@ -882,13 +889,16 @@ pub fn race_progress_project_rider(c: &mut Cpu, index: u64, a2: u64, a3: u64) ->
     c.sw(record + 0x14, 0);
     Ok(sx(record))
 }
-value_adapter!(
-    race_progress_project_rider_a,
-    race_progress_project_rider,
-    index = 0,
-    a2 = 2,
-    a3 = 3
-);
+pub fn race_progress_project_rider_a(c: &mut Cpu) {
+    adapt(c, race_progress_project_rider_a_entry)
+}
+
+fn race_progress_project_rider_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let index = a.d(0);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(race_progress_project_rider(c, index, a2, a3)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // OVScreenAutosave.
@@ -906,7 +916,16 @@ pub fn autosave_ctor(c: &mut Cpu, this: u64, a1: u64, mode: u64) -> R<u64> {
     wr(c, this, 0x230, 0);
     Ok(this)
 }
-value_adapter!(autosave_ctor_a, autosave_ctor, this = 0, a1 = 1, mode = 2);
+pub fn autosave_ctor_a(c: &mut Cpu) {
+    adapt(c, autosave_ctor_a_entry)
+}
+
+fn autosave_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let mode = a.d(2);
+    Ok(Out::raw(autosave_ctor(c, this, a1, mode)?))
+}
 
 /// `OVScreenAutosave_Init(this)` (0x212198): creates and starts the screen, then the overlay
 /// base initialisation.
@@ -920,7 +939,14 @@ pub fn autosave_init(c: &mut Cpu, this: u64) -> R<u64> {
     }
     call(c, OVERLAY_INIT, &[this])
 }
-value_adapter!(autosave_init_a, autosave_init, this = 0);
+pub fn autosave_init_a(c: &mut Cpu) {
+    adapt(c, autosave_init_a_entry)
+}
+
+fn autosave_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(autosave_init(c, this)?))
+}
 
 /// `OVScreenAutosave_Update(this)` (0x212208): the save state machine (`+0x1c0`): state 1 with no
 /// operation starts the card operation (state 3); in state 3 the card manager's current slot
@@ -953,7 +979,14 @@ pub fn autosave_update(c: &mut Cpu, this: u64) -> R<u64> {
     }
     call(c, AUTOSAVE_FINISH, &[this])
 }
-value_adapter!(autosave_update_a, autosave_update, this = 0);
+pub fn autosave_update_a(c: &mut Cpu) {
+    adapt(c, autosave_update_a_entry)
+}
+
+fn autosave_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(autosave_update(c, this)?))
+}
 
 /// `OVScreenAutosave_HandleInput` (0x2122e0): not handled, `v0 = 0`.
 pub fn autosave_handle_input() -> u64 {
@@ -984,7 +1017,14 @@ pub fn autosave_v26(c: &mut Cpu, this: u64) -> R<u64> {
     }
     hide_icon(c, this)
 }
-value_adapter!(autosave_v26_a, autosave_v26, this = 0);
+pub fn autosave_v26_a(c: &mut Cpu) {
+    adapt(c, autosave_v26_a_entry)
+}
+
+fn autosave_v26_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(autosave_v26(c, this)?))
+}
 
 /// `OVScreenAutosave_UpdateIcon(this)` (0x212360): when the operation word (`+0x1a8`) changed,
 /// plays the icon's animation and text while saving, or clears it and hides the icon when idle,
@@ -1029,7 +1069,14 @@ pub fn autosave_update_icon(c: &mut Cpu, this: u64) -> R<u64> {
     let hash = call(c, STR_HASH, &[la(0x0047_0000, 0x1e58) as u64])?;
     call(c, SET_TEXT_ID, &[icon, hash])
 }
-value_adapter!(autosave_update_icon_a, autosave_update_icon, this = 0);
+pub fn autosave_update_icon_a(c: &mut Cpu) {
+    adapt(c, autosave_update_icon_a_entry)
+}
+
+fn autosave_update_icon_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(autosave_update_icon(c, this)?))
+}
 
 /// `OVScreenAutosave_v33(this)` (0x2124c8): the first time, pops the screen (`engine + 0x18`);
 /// sets the done flag (`+0x1ac`). Leaves `1` in `v0`.
@@ -1041,7 +1088,14 @@ pub fn autosave_v33(c: &mut Cpu, this: u64) -> R<u64> {
     wr(c, this, 0x1ac, 1);
     Ok(1)
 }
-value_adapter!(autosave_v33_a, autosave_v33, this = 0);
+pub fn autosave_v33_a(c: &mut Cpu) {
+    adapt(c, autosave_v33_a_entry)
+}
+
+fn autosave_v33_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(autosave_v33(c, this)?))
+}
 
 /// `OVScreenAutosave_Shutdown(this, a1, a2, a3)` (0x212508): the memory-card state shutdown (the
 /// incoming lanes forwarded), then by the end state (`+0x22c`): 1 quits to the load screen, 6
@@ -1089,14 +1143,17 @@ pub fn autosave_shutdown(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64) -> R
     let app = gpw(c, APP_GLOBAL);
     call(c, SET_NEXT_STATE, &[app, screen])
 }
-value_adapter!(
-    autosave_shutdown_a,
-    autosave_shutdown,
-    this = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn autosave_shutdown_a(c: &mut Cpu) {
+    adapt(c, autosave_shutdown_a_entry)
+}
+
+fn autosave_shutdown_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(autosave_shutdown(c, this, a1, a2, a3)?))
+}
 
 /// `OVScreenAutosave_dtor(this, flags, a2, a3)` (0x222280): the vtable, then the `cFEState`
 /// base destructor with the incoming lanes (the deletion flags in `a1`).
@@ -1104,14 +1161,17 @@ pub fn autosave_dtor(c: &mut Cpu, this: u64, flags: u64, a2: u64, a3: u64) -> R<
     wr(c, this, 0x8, la(0x0047_0000, 0x1f80) as u64);
     call(c, FE_STATE_DTOR, &[this, flags, a2, a3])
 }
-value_adapter!(
-    autosave_dtor_a,
-    autosave_dtor,
-    this = 0,
-    flags = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn autosave_dtor_a(c: &mut Cpu) {
+    adapt(c, autosave_dtor_a_entry)
+}
+
+fn autosave_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(autosave_dtor(c, this, flags, a2, a3)?))
+}
 
 /// `OVScreenAutosave_OnWidgetAction` and `_v37` (0x2222a8, 0x2222b0): `jr ra`, `v0` untouched.
 pub fn autosave_nop_a(c: &mut Cpu) {
@@ -1125,7 +1185,14 @@ pub fn autosave_ctor_2(c: &mut Cpu, this: u64) -> R<u64> {
     wr(c, this, 0x8, la(0x0047_0000, 0x1f80) as u64);
     Ok(this)
 }
-value_adapter!(autosave_ctor_2_a, autosave_ctor_2, this = 0);
+pub fn autosave_ctor_2_a(c: &mut Cpu) {
+    adapt(c, autosave_ctor_2_a_entry)
+}
+
+fn autosave_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(autosave_ctor_2(c, this)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // cOVStateHUD1P_DrawProgressMeter (0x0020eda0).
@@ -1914,12 +1981,15 @@ pub fn hud1p_draw_progress_meter(c: &mut Cpu, this: u64, rider: u64) -> R<u64> {
     set_meter_last_rider(c, this, me);
     Ok(result)
 }
-value_adapter!(
-    hud1p_draw_progress_meter_a,
-    hud1p_draw_progress_meter,
-    this = 0,
-    rider = 1
-);
+pub fn hud1p_draw_progress_meter_a(c: &mut Cpu) {
+    adapt(c, hud1p_draw_progress_meter_a_entry)
+}
+
+fn hud1p_draw_progress_meter_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let rider = a.d(1);
+    Ok(Out::raw(hud1p_draw_progress_meter(c, this, rider)?))
+}
 
 /// Nothing is installed yet: the orchestrator registers the proven entries of `CANDIDATES` after
 /// qualification.

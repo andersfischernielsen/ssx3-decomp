@@ -100,7 +100,7 @@ const MAN_RUN_MISSION_SETUP: u32 = 0x0030_8db8;
 const MAN_DEACTIVATE_MISSION: u32 = 0x0030_9b00;
 #[cfg(test)]
 const RIDER_RESET_MISSION_METRIX: u32 = 0x0010_f2b8;
-use crate::abi::{arg, ret, set_fcc, set_fret, set_ret};
+use crate::abi::{arg, ret, set_fcc, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
@@ -3639,12 +3639,11 @@ fn a_wscript_man_deactivate_mission(c: &mut Cpu) {
 }
 
 fn a_wscript_man_get_hud_target_height(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(v) = wscript_man_get_hud_target_height(c, arg(c, 0)) {
-        set_fret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_wscript_man_get_hud_target_height)
+}
+
+fn e_wscript_man_get_hud_target_height(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(wscript_man_get_hud_target_height(c, a.w(0))?))
 }
 
 fn a_wscript_man_table_has_function(c: &mut Cpu) {

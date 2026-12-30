@@ -34,7 +34,6 @@
 //! Uncertain: that the metrix calls `RiderMetrix_SetPressSpin`, `_FinishBoardPress` and
 //! `_StartBoardPress` really answer in `f0`; the typed bodies copy `f0` after them either way.
 
-use crate::abi::{arg, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
@@ -42,6 +41,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::local_pose_entry;
 use ssx3_game_base::anim_model::read_model;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::rider_handler::{read_board_press_control, with_board_press_control};
 use ssx3_game_base::race::{read_rider, with_rider};
 use ssx3_game_base::vbase::vbase;
@@ -682,49 +682,50 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     }
 }
 
-macro_rules! void_adapter {
-    ($name:ident, $f:ident, $($i:expr),*) => {
-        fn $name(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let r = $f(c, $(arg(c, $i)),*);
-            done_void(c, ra, r);
-        }
-    };
+fn a_rider_wipeout_sub_start_get_up(c: &mut Cpu) {
+    adapt(c, e_rider_wipeout_sub_start_get_up)
 }
 
-void_adapter!(
-    a_rider_wipeout_sub_start_get_up,
-    rider_wipeout_sub_start_get_up,
-    0
-);
-void_adapter!(
-    a_rider_board_press_sub_handle_input,
-    rider_board_press_sub_handle_input,
-    0,
-    1
-);
-void_adapter!(
-    a_rider_board_press_sub_update_start,
-    rider_board_press_sub_update_start,
-    0,
-    1
-);
-void_adapter!(
-    a_rider_board_press_sub_update_press,
-    rider_board_press_sub_update_press,
-    0,
-    1
-);
+fn e_rider_wipeout_sub_start_get_up(c: &mut Cpu, a: &Args) -> Done {
+    rider_wipeout_sub_start_get_up(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_rider_board_press_sub_handle_input(c: &mut Cpu) {
+    adapt(c, e_rider_board_press_sub_handle_input)
+}
+
+fn e_rider_board_press_sub_handle_input(c: &mut Cpu, a: &Args) -> Done {
+    rider_board_press_sub_handle_input(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_rider_board_press_sub_update_start(c: &mut Cpu) {
+    adapt(c, e_rider_board_press_sub_update_start)
+}
+
+fn e_rider_board_press_sub_update_start(c: &mut Cpu, a: &Args) -> Done {
+    rider_board_press_sub_update_start(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_rider_board_press_sub_update_press(c: &mut Cpu) {
+    adapt(c, e_rider_board_press_sub_update_press)
+}
+
+fn e_rider_board_press_sub_update_press(c: &mut Cpu, a: &Args) -> Done {
+    rider_board_press_sub_update_press(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
 
 /// `HandleAirborne` answers 1 or 0 in `v0`.
 fn a_rider_board_press_sub_handle_airborne(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg(c, 0);
-    if let Ok(v) = rider_board_press_sub_handle_airborne(c, this) {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_rider_board_press_sub_handle_airborne)
+}
+
+fn e_rider_board_press_sub_handle_airborne(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    Ok(Out::word(rider_board_press_sub_handle_airborne(c, this)?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

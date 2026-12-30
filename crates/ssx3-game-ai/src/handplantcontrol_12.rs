@@ -19,11 +19,12 @@
 //! argument registers the callees do not read (`a2`/`a3` of the two calls), the leftover
 //! temporaries, and event delivery inside the vtable copy loops. Kernel services: none.
 
-use crate::abi::arg;
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::*;
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -193,36 +194,76 @@ pub fn rider_finish_line_sub_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
 
 // --- Register adapters. ------------------------------------------------------------------------
 
-/// Finish a function that made calls: put the caller's return address back (nothing if a callee
-/// unwound).
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_bump(c: &mut Cpu) {
+    adapt(c, e_bump)
 }
 
-macro_rules! adapters {
-    ($($adapter:ident $typed:ident;)*) => {
-        $(
-            fn $adapter(c: &mut Cpu) {
-                let ra = c.g[RA][0];
-                let r = $typed(c, arg(c, 0), arg(c, 1));
-                done_void(c, ra, r);
-            }
-        )*
-    };
+fn e_bump(c: &mut Cpu, a: &Args) -> Done {
+    rider_bump_sub_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
-adapters! {
-    a_bump rider_bump_sub_dtor;
-    a_natural_air rider_natural_air_sub_dtor;
-    a_spin rider_spin_sub_dtor;
-    a_gate rider_gate_sub_dtor;
-    a_railslide rider_railslide_sub_dtor;
-    a_uber_grind rider_uber_grind_sub_dtor;
-    a_wipeout rider_wipeout_sub_dtor;
-    a_finish_line rider_finish_line_sub_dtor;
+fn a_natural_air(c: &mut Cpu) {
+    adapt(c, e_natural_air)
+}
+
+fn e_natural_air(c: &mut Cpu, a: &Args) -> Done {
+    rider_natural_air_sub_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_spin(c: &mut Cpu) {
+    adapt(c, e_spin)
+}
+
+fn e_spin(c: &mut Cpu, a: &Args) -> Done {
+    rider_spin_sub_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_gate(c: &mut Cpu) {
+    adapt(c, e_gate)
+}
+
+fn e_gate(c: &mut Cpu, a: &Args) -> Done {
+    rider_gate_sub_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_railslide(c: &mut Cpu) {
+    adapt(c, e_railslide)
+}
+
+fn e_railslide(c: &mut Cpu, a: &Args) -> Done {
+    rider_railslide_sub_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_uber_grind(c: &mut Cpu) {
+    adapt(c, e_uber_grind)
+}
+
+fn e_uber_grind(c: &mut Cpu, a: &Args) -> Done {
+    rider_uber_grind_sub_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_wipeout(c: &mut Cpu) {
+    adapt(c, e_wipeout)
+}
+
+fn e_wipeout(c: &mut Cpu, a: &Args) -> Done {
+    rider_wipeout_sub_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_finish_line(c: &mut Cpu) {
+    adapt(c, e_finish_line)
+}
+
+fn e_finish_line(c: &mut Cpu, a: &Args) -> Done {
+    rider_finish_line_sub_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

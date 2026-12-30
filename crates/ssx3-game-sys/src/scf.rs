@@ -446,22 +446,53 @@ fn a_is_t10k(c: &mut Cpu) {
     done(c, ra, r);
 }
 
-macro_rules! getter_adapter {
-    ($name:ident, $f:ident) => {
-        fn $name(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let r = $f(c);
-            done(c, ra, r);
-        }
-    };
+fn a_get_language(c: &mut Cpu) {
+    adapt(c, e_get_language)
 }
 
-getter_adapter!(a_get_language, get_language);
-getter_adapter!(a_get_aspect, get_aspect);
-getter_adapter!(a_get_spdif, get_spdif);
-getter_adapter!(a_get_date_format, get_date_format);
-getter_adapter!(a_get_summer_time, get_summer_time);
-getter_adapter!(a_get_time_notation, get_time_notation);
+fn e_get_language(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(get_language(c)?))
+}
+
+fn a_get_aspect(c: &mut Cpu) {
+    adapt(c, e_get_aspect)
+}
+
+fn e_get_aspect(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(get_aspect(c)?))
+}
+
+fn a_get_spdif(c: &mut Cpu) {
+    adapt(c, e_get_spdif)
+}
+
+fn e_get_spdif(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(get_spdif(c)?))
+}
+
+fn a_get_date_format(c: &mut Cpu) {
+    adapt(c, e_get_date_format)
+}
+
+fn e_get_date_format(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(get_date_format(c)?))
+}
+
+fn a_get_summer_time(c: &mut Cpu) {
+    adapt(c, e_get_summer_time)
+}
+
+fn e_get_summer_time(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(get_summer_time(c)?))
+}
+
+fn a_get_time_notation(c: &mut Cpu) {
+    adapt(c, e_get_time_notation)
+}
+
+fn e_get_time_notation(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(get_time_notation(c)?))
+}
 
 fn a_get_time_zone(c: &mut Cpu) {
     let ra = c.g[RA][0];

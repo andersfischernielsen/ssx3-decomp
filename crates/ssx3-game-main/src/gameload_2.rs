@@ -19,7 +19,7 @@
 //! out-of-range table word (halted with a diagnostic instead of resuming at an arbitrary pc),
 //! and stale argument lanes for callees that do not read them. Kernel services: none.
 
-use crate::abi::{arg64, ret};
+use crate::abi::ret;
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
@@ -839,12 +839,11 @@ fn e_game_module_update(c: &mut Cpu, a: &Args) -> Done {
 }
 
 fn a_app_module_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(v) = app_module_update(c, arg64(c, 0)) {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        ret(c);
-    }
+    adapt(c, e_app_module_update)
+}
+
+fn e_app_module_update(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(app_module_update(c, a.d(0))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

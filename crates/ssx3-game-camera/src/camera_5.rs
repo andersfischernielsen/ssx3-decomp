@@ -917,83 +917,167 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     }
 }
 
-macro_rules! void_adapter {
-    ($name:ident, $f:ident) => {
-        fn $name(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let r = $f(c, arg(c, 0));
-            done_void(c, ra, r);
-        }
-    };
-    ($name:ident, $f:ident, 2) => {
-        fn $name(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let r = $f(c, arg(c, 0), arg(c, 1));
-            done_void(c, ra, r);
-        }
-    };
+fn a_matrix_chase_camera_algorithm_dtor(c: &mut Cpu) {
+    adapt(c, e_matrix_chase_camera_algorithm_dtor)
 }
 
-void_adapter!(
-    a_matrix_chase_camera_algorithm_dtor,
-    matrix_chase_camera_algorithm_dtor,
-    2
-);
-void_adapter!(
-    a_relative_chase_camera_algorithm_dtor,
-    relative_chase_camera_algorithm_dtor,
-    2
-);
-void_adapter!(
-    a_idle_chase_camera_algorithm_dtor,
-    idle_chase_camera_algorithm_dtor,
-    2
-);
-void_adapter!(
-    a_lazy_chase_camera_algorithm_dtor,
-    lazy_chase_camera_algorithm_dtor,
-    2
-);
-void_adapter!(
-    a_look_back_chase_camera_algorithm_dtor,
-    look_back_chase_camera_algorithm_dtor,
-    2
-);
-void_adapter!(
-    a_mid_right_chase_camera_algorithm_dtor,
-    mid_right_chase_camera_algorithm_dtor,
-    2
-);
-void_adapter!(
-    a_mid_left_chase_camera_algorithm_dtor,
-    mid_left_chase_camera_algorithm_dtor,
-    2
-);
-void_adapter!(a_camera_algorithm_dtor, camera_algorithm_dtor, 2);
-void_adapter!(a_manual_cam_algo_base_dtor, manual_cam_algo_base_dtor, 2);
-void_adapter!(a_manual_cam_algo_dtor, manual_cam_algo_dtor, 2);
-void_adapter!(a_editor_cam_algo_dtor, editor_cam_algo_dtor, 2);
-void_adapter!(
-    a_rider_camera_algorithm_dtor,
-    rider_camera_algorithm_dtor,
-    2
-);
-void_adapter!(a_camera_base_dtor, camera_base_dtor, 2);
-void_adapter!(
-    a_chase_cam_controller_restore_default_algorithm,
-    chase_cam_controller_restore_default_algorithm
-);
-void_adapter!(
-    a_chase_cam_controller_end_script_camera,
-    chase_cam_controller_end_script_camera
-);
-void_adapter!(
-    a_chase_camera_algorithm_static_init,
-    chase_camera_algorithm_static_init,
-    2
-);
-void_adapter!(a_matrix_chase_camera_update, matrix_chase_camera_update);
-void_adapter!(a_spline_camera_update, spline_camera_update);
+fn e_matrix_chase_camera_algorithm_dtor(c: &mut Cpu, a: &Args) -> Done {
+    matrix_chase_camera_algorithm_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_relative_chase_camera_algorithm_dtor(c: &mut Cpu) {
+    adapt(c, e_relative_chase_camera_algorithm_dtor)
+}
+
+fn e_relative_chase_camera_algorithm_dtor(c: &mut Cpu, a: &Args) -> Done {
+    relative_chase_camera_algorithm_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_idle_chase_camera_algorithm_dtor(c: &mut Cpu) {
+    adapt(c, e_idle_chase_camera_algorithm_dtor)
+}
+
+fn e_idle_chase_camera_algorithm_dtor(c: &mut Cpu, a: &Args) -> Done {
+    idle_chase_camera_algorithm_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_lazy_chase_camera_algorithm_dtor(c: &mut Cpu) {
+    adapt(c, e_lazy_chase_camera_algorithm_dtor)
+}
+
+fn e_lazy_chase_camera_algorithm_dtor(c: &mut Cpu, a: &Args) -> Done {
+    lazy_chase_camera_algorithm_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_look_back_chase_camera_algorithm_dtor(c: &mut Cpu) {
+    adapt(c, e_look_back_chase_camera_algorithm_dtor)
+}
+
+fn e_look_back_chase_camera_algorithm_dtor(c: &mut Cpu, a: &Args) -> Done {
+    look_back_chase_camera_algorithm_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_mid_right_chase_camera_algorithm_dtor(c: &mut Cpu) {
+    adapt(c, e_mid_right_chase_camera_algorithm_dtor)
+}
+
+fn e_mid_right_chase_camera_algorithm_dtor(c: &mut Cpu, a: &Args) -> Done {
+    mid_right_chase_camera_algorithm_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_mid_left_chase_camera_algorithm_dtor(c: &mut Cpu) {
+    adapt(c, e_mid_left_chase_camera_algorithm_dtor)
+}
+
+fn e_mid_left_chase_camera_algorithm_dtor(c: &mut Cpu, a: &Args) -> Done {
+    mid_left_chase_camera_algorithm_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_camera_algorithm_dtor(c: &mut Cpu) {
+    adapt(c, e_camera_algorithm_dtor)
+}
+
+fn e_camera_algorithm_dtor(c: &mut Cpu, a: &Args) -> Done {
+    camera_algorithm_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_manual_cam_algo_base_dtor(c: &mut Cpu) {
+    adapt(c, e_manual_cam_algo_base_dtor)
+}
+
+fn e_manual_cam_algo_base_dtor(c: &mut Cpu, a: &Args) -> Done {
+    manual_cam_algo_base_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_manual_cam_algo_dtor(c: &mut Cpu) {
+    adapt(c, e_manual_cam_algo_dtor)
+}
+
+fn e_manual_cam_algo_dtor(c: &mut Cpu, a: &Args) -> Done {
+    manual_cam_algo_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_editor_cam_algo_dtor(c: &mut Cpu) {
+    adapt(c, e_editor_cam_algo_dtor)
+}
+
+fn e_editor_cam_algo_dtor(c: &mut Cpu, a: &Args) -> Done {
+    editor_cam_algo_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_rider_camera_algorithm_dtor(c: &mut Cpu) {
+    adapt(c, e_rider_camera_algorithm_dtor)
+}
+
+fn e_rider_camera_algorithm_dtor(c: &mut Cpu, a: &Args) -> Done {
+    rider_camera_algorithm_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_camera_base_dtor(c: &mut Cpu) {
+    adapt(c, e_camera_base_dtor)
+}
+
+fn e_camera_base_dtor(c: &mut Cpu, a: &Args) -> Done {
+    camera_base_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_chase_cam_controller_restore_default_algorithm(c: &mut Cpu) {
+    adapt(c, e_chase_cam_controller_restore_default_algorithm)
+}
+
+fn e_chase_cam_controller_restore_default_algorithm(c: &mut Cpu, a: &Args) -> Done {
+    chase_cam_controller_restore_default_algorithm(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_chase_cam_controller_end_script_camera(c: &mut Cpu) {
+    adapt(c, e_chase_cam_controller_end_script_camera)
+}
+
+fn e_chase_cam_controller_end_script_camera(c: &mut Cpu, a: &Args) -> Done {
+    chase_cam_controller_end_script_camera(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_chase_camera_algorithm_static_init(c: &mut Cpu) {
+    adapt(c, e_chase_camera_algorithm_static_init)
+}
+
+fn e_chase_camera_algorithm_static_init(c: &mut Cpu, a: &Args) -> Done {
+    chase_camera_algorithm_static_init(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_matrix_chase_camera_update(c: &mut Cpu) {
+    adapt(c, e_matrix_chase_camera_update)
+}
+
+fn e_matrix_chase_camera_update(c: &mut Cpu, a: &Args) -> Done {
+    matrix_chase_camera_update(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_spline_camera_update(c: &mut Cpu) {
+    adapt(c, e_spline_camera_update)
+}
+
+fn e_spline_camera_update(c: &mut Cpu, a: &Args) -> Done {
+    spline_camera_update(c, a.w(0))?;
+    Ok(Out::VOID)
+}
 
 fn a_chase_camera_algorithm_global_ctors(c: &mut Cpu) {
     adapt(c, e_chase_camera_algorithm_global_ctors)

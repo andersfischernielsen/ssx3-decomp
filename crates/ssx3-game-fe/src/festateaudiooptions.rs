@@ -5,10 +5,12 @@ use crate::call::{Flow, Unwound};
 use ssx3_ee_rt::Cpu;
 #[cfg(test)]
 use ssx3_ee_rt::cpu::reg::A0;
-use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::V0;
+use ssx3_ee_rt::cpu::reg::{GP, RA};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 const STATE_VTABLE: u32 = 0x08;
 const STATE_KIND: u32 = 0x0c;
@@ -513,23 +515,45 @@ pub fn transition_in(c: &mut Cpu, this: u64, first_time: u64) -> Result<u32, Unw
     Ok(0)
 }
 
-macro_rules! void_adapter {
-    ($name:ident, $body:ident, [$($arg:literal),*]) => {
-        fn $name(c: &mut Cpu) {
-            let args = [$(abi::arg64(c, $arg)),*];
-            let ra = c.g[RA][0];
-            if $body(c, $(args[$arg]),*).is_ok() {
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
+fn scroll_a(c: &mut Cpu) {
+    adapt(c, scroll_a_entry)
 }
 
-void_adapter!(scroll_a, update_scroll_arrows, [0]);
-void_adapter!(refresh_a, refresh_list, [0]);
-void_adapter!(activate_a, on_activate, [0, 1]);
-void_adapter!(created_a, on_widget_created, [0, 1]);
+fn scroll_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let args = [a.d(0)];
+    update_scroll_arrows(c, args[0])?;
+    Ok(Out::VOID)
+}
+
+fn refresh_a(c: &mut Cpu) {
+    adapt(c, refresh_a_entry)
+}
+
+fn refresh_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let args = [a.d(0)];
+    refresh_list(c, args[0])?;
+    Ok(Out::VOID)
+}
+
+fn activate_a(c: &mut Cpu) {
+    adapt(c, activate_a_entry)
+}
+
+fn activate_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let args = [a.d(0), a.d(1)];
+    on_activate(c, args[0], args[1])?;
+    Ok(Out::VOID)
+}
+
+fn created_a(c: &mut Cpu) {
+    adapt(c, created_a_entry)
+}
+
+fn created_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let args = [a.d(0), a.d(1)];
+    on_widget_created(c, args[0], args[1])?;
+    Ok(Out::VOID)
+}
 
 fn notify_a(c: &mut Cpu) {
     let (this, event, channel) = (abi::arg64(c, 0), abi::arg64(c, 2), abi::arg64(c, 3));
@@ -559,18 +583,14 @@ fn action_a(c: &mut Cpu) {
 }
 
 fn ctor_a(c: &mut Cpu) {
-    let args = [
-        abi::arg64(c, 0),
-        abi::arg64(c, 1),
-        abi::arg64(c, 2),
-        abi::arg64(c, 3),
-    ];
-    let ra = c.g[RA][0];
-    if let Ok(result) = request_line_ctor(c, args[0], args[1], args[2], args[3]) {
-        c.g[V0][0] = result;
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, ctor_a_entry)
+}
+
+fn ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let args = [a.d(0), a.d(1), a.d(2), a.d(3)];
+    Ok(Out::raw(request_line_ctor(
+        c, args[0], args[1], args[2], args[3],
+    )?))
 }
 
 fn init_a(c: &mut Cpu) {

@@ -26,7 +26,7 @@
 //! values the old bodies left in argument registers for their callees are not passed on either
 //! (`gcall` zeroes them; the boundary oracle ignores trailing zero arguments).
 
-use crate::abi::{arg, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, Vec4, vu0_scratch};
@@ -40,6 +40,8 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::{SifRpc, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::{Cpu, Time};
+#[cfg(test)]
+use ssx3_game_base::abi::arg;
 use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch::lend;
 
@@ -2416,12 +2418,11 @@ fn e_cents_to_pitch(c: &mut Cpu, a: &Args) -> Done {
 }
 
 fn a_umul32x32(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(v) = umul32x32(c, arg(c, 0), arg(c, 1)) {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_umul32x32)
+}
+
+fn e_umul32x32(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(umul32x32(c, a.w(0), a.w(1))?))
 }
 
 fn a_tick(c: &mut Cpu) {

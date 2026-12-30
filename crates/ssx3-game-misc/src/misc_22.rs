@@ -21,7 +21,7 @@
 //! and scratch GPR leftovers (`a1` masking, `v1`, `at`, `t0..t6` temporaries of the old
 //! bodies). Kernel services: none.
 
-use crate::abi::{arg64, ret, set_fret, set_ret};
+use crate::abi::{ret, set_fret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
@@ -599,39 +599,53 @@ fn store_const(c: &mut Cpu, a1: u64, value: u32) -> u64 {
     0
 }
 
-macro_rules! store_const_adapter {
-    ($adapter:ident, $core:ident) => {
-        fn $adapter(c: &mut Cpu) {
-            let v = $core(c, arg64(c, 1));
-            c.g[V0][0] = v;
-            ret(c);
-        }
-    };
-}
-
 /// `0x003c559c`: store `0x4958e8` at `*a1`, return 0.
 pub fn store_const_4958e8(c: &mut Cpu, a1: u64) -> u64 {
     store_const(c, a1, 0x0049_58e8)
 }
-store_const_adapter!(a_store_const_4958e8, store_const_4958e8);
+fn a_store_const_4958e8(c: &mut Cpu) {
+    adapt(c, e_store_const_4958e8)
+}
+
+fn e_store_const_4958e8(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(store_const_4958e8(c, a.d(1))))
+}
 
 /// `0x003c55ac`: store `0x4958f0` at `*a1`, return 0.
 pub fn store_const_4958f0(c: &mut Cpu, a1: u64) -> u64 {
     store_const(c, a1, 0x0049_58f0)
 }
-store_const_adapter!(a_store_const_4958f0, store_const_4958f0);
+fn a_store_const_4958f0(c: &mut Cpu) {
+    adapt(c, e_store_const_4958f0)
+}
+
+fn e_store_const_4958f0(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(store_const_4958f0(c, a.d(1))))
+}
 
 /// `0x003c55bc`: store `0x4958f8` at `*a1`, return 0.
 pub fn store_const_4958f8(c: &mut Cpu, a1: u64) -> u64 {
     store_const(c, a1, 0x0049_58f8)
 }
-store_const_adapter!(a_store_const_4958f8, store_const_4958f8);
+fn a_store_const_4958f8(c: &mut Cpu) {
+    adapt(c, e_store_const_4958f8)
+}
+
+fn e_store_const_4958f8(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(store_const_4958f8(c, a.d(1))))
+}
 
 /// `0x003c55cc`: store `0x495910` at `*a1`, return 0.
 pub fn store_const_495910(c: &mut Cpu, a1: u64) -> u64 {
     store_const(c, a1, 0x0049_5910)
 }
-store_const_adapter!(a_store_const_495910, store_const_495910);
+fn a_store_const_495910(c: &mut Cpu) {
+    adapt(c, e_store_const_495910)
+}
+
+fn e_store_const_495910(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(store_const_495910(c, a.d(1))))
+}
 
 // --- The throw tails (0x00412d08 / 0x00412d88). ------------------------------------------------
 

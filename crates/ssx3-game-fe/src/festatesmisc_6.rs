@@ -30,7 +30,7 @@ use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::gamemode::read_game_mode_man;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::GameModule;
 use ssx3_game_base::replay::replay_state;
 use ssx3_game_base::scratch::lend;
@@ -120,39 +120,6 @@ fn wcall(c: &mut Cpu, widget: u64, slot: u32, args: &[u64]) -> R<u64> {
 
 // Adapters: read the registers, run the typed function, write `v0` and return.
 
-/// A typed body that calls guest code and returns `v0`.
-macro_rules! value_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if let Ok(value) = $native(c $(, $arg)*) {
-                c.g[V0][0] = value;
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
-/// A typed body that calls guest code and either returns `v0` or leaves it as the caller had it
-/// (`None`: no instruction of that path wrote `v0`, so the last callee's answer stays).
-macro_rules! option_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if let Ok(value) = $native(c $(, $arg)*) {
-                if let Some(value) = value {
-                    c.g[V0][0] = value;
-                }
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
 // ---------------------------------------------------------------------------------------------
 // Addresses and layouts shared by several functions.
 
@@ -236,13 +203,27 @@ pub fn trophy_init(c: &mut Cpu, this: u64) -> R<Option<u64>> {
     }
     Ok(Some(call(c, START_SCREEN, &[screen, 0, 0])?))
 }
-option_adapter!(trophy_init_a, trophy_init, this = 0);
+pub fn trophy_init_a(c: &mut Cpu) {
+    adapt(c, trophy_init_a_entry)
+}
+
+fn trophy_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(trophy_init(c, this)?.map_or(Out::VOID, Out::raw))
+}
 
 /// `cFEStateTrophyRoom_OnActivate` (0x1d43d0): `cUIState_OnActivate(this)` and its answer.
 pub fn trophy_on_activate(c: &mut Cpu, this: u64) -> R<u64> {
     call(c, UISTATE_ON_ACTIVATE, &[this])
 }
-value_adapter!(trophy_on_activate_a, trophy_on_activate, this = 0);
+pub fn trophy_on_activate_a(c: &mut Cpu) {
+    adapt(c, trophy_on_activate_a_entry)
+}
+
+fn trophy_on_activate_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(trophy_on_activate(c, this)?))
+}
 
 /// `cFEStateTrophyRoom_Update` (0x1d4760): loads the pending trophy textures while any image
 /// request is outstanding, then `cUIState_Update(this)`.
@@ -252,7 +233,14 @@ pub fn trophy_update(c: &mut Cpu, this: u64) -> R<u64> {
     }
     call(c, UISTATE_UPDATE, &[this])
 }
-value_adapter!(trophy_update_a, trophy_update, this = 0);
+pub fn trophy_update_a(c: &mut Cpu) {
+    adapt(c, trophy_update_a_entry)
+}
+
+fn trophy_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(trophy_update(c, this)?))
+}
 
 /// `cFEStateTrophyRoom_ShowTrophyInfo` (0x1d4890): without an info widget `v0` is left alone;
 /// with one, a zero selection hides it and any other shows it and fills in the event's stat text
@@ -284,12 +272,15 @@ pub fn trophy_show_info(c: &mut Cpu, this: u64, selection: u64) -> R<Option<u64>
         ],
     )?))
 }
-option_adapter!(
-    trophy_show_info_a,
-    trophy_show_info,
-    this = 0,
-    selection = 1
-);
+pub fn trophy_show_info_a(c: &mut Cpu) {
+    adapt(c, trophy_show_info_a_entry)
+}
+
+fn trophy_show_info_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let selection = a.d(1);
+    Ok(trophy_show_info(c, this, selection)?.map_or(Out::VOID, Out::raw))
+}
 
 /// `cFEStateTrophyRoom_ShowTrophyImage` (0x1d47a0): picks the texture handle for `selection` (a
 /// negative one or an unavailable one hides the image widget; a zero one asks the peak's medal
@@ -336,12 +327,15 @@ pub fn trophy_show_image(c: &mut Cpu, this: u64, selection: u64) -> R<Option<u64
     let image = rd(c, this, TR_IMAGE);
     Ok(Some(wcall(c, image, WIDGET_SET_VISIBLE, &[0, image])?))
 }
-option_adapter!(
-    trophy_show_image_a,
-    trophy_show_image,
-    this = 0,
-    selection = 1
-);
+pub fn trophy_show_image_a(c: &mut Cpu) {
+    adapt(c, trophy_show_image_a_entry)
+}
+
+fn trophy_show_image_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let selection = a.d(1);
+    Ok(trophy_show_image(c, this, selection)?.map_or(Out::VOID, Out::raw))
+}
 
 /// `cFEStateTrophyRoom_LoadTrophyTextures` (0x1d4a20): for each of the five image requests that is
 /// outstanding (non-negative) and ready, imports the image into a texture, stores the texture
@@ -388,7 +382,14 @@ pub fn trophy_load_textures(c: &mut Cpu, this: u64) -> R<Option<u64>> {
     }
     Ok(Some(result))
 }
-option_adapter!(trophy_load_textures_a, trophy_load_textures, this = 0);
+pub fn trophy_load_textures_a(c: &mut Cpu) {
+    adapt(c, trophy_load_textures_a_entry)
+}
+
+fn trophy_load_textures_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(trophy_load_textures(c, this)?.map_or(Out::VOID, Out::raw))
+}
 
 /// The trophy room's state id word (`+0xc`) and the vtable its constructor stores.
 const STATE_ID: u32 = 0x0c;
@@ -443,15 +444,18 @@ pub fn trophy_ctor(c: &mut Cpu, this: u64, engine: u64, a2: u64, a3: u64, t0: u6
     call(c, TROPHY_REQUEST_IMAGES, &[this])?;
     Ok(this)
 }
-value_adapter!(
-    trophy_ctor_a,
-    trophy_ctor,
-    this = 0,
-    engine = 1,
-    a2 = 2,
-    a3 = 3,
-    t0 = 4
-);
+pub fn trophy_ctor_a(c: &mut Cpu) {
+    adapt(c, trophy_ctor_a_entry)
+}
+
+fn trophy_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let engine = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    let t0 = a.d(4);
+    Ok(Out::raw(trophy_ctor(c, this, engine, a2, a3, t0)?))
+}
 
 /// `cFEStateTrophyRoom_QueryEventReward` (0x1ced90): the medal answer for one event of one peak
 /// and kind on the character interface. Kind 2 asks the collectibles query for event 0 and the
@@ -491,15 +495,20 @@ pub fn trophy_query_reward(
         &[interface, profile, character, first, second, per_peak],
     )
 }
-value_adapter!(
-    trophy_query_reward_a,
-    trophy_query_reward,
-    profile = 0,
-    character = 1,
-    peak = 2,
-    kind = 3,
-    event = 4
-);
+pub fn trophy_query_reward_a(c: &mut Cpu) {
+    adapt(c, trophy_query_reward_a_entry)
+}
+
+fn trophy_query_reward_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let profile = a.d(0);
+    let character = a.d(1);
+    let peak = a.d(2);
+    let kind = a.d(3);
+    let event = a.d(4);
+    Ok(Out::raw(trophy_query_reward(
+        c, profile, character, peak, kind, event,
+    )?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // MemCardStateBase (festatetrophyroom.cpp): the base of the memory-card screens.
@@ -572,21 +581,33 @@ fn memcard_construct(c: &mut Cpu, this: u64, engine: u64, mode: u64, context: u6
 pub fn memcard_ctor_2(c: &mut Cpu, this: u64, engine: u64, mode: u64, context: u64) -> R<u64> {
     memcard_construct(c, this, engine, mode, context)
 }
-value_adapter!(
-    memcard_ctor_2_a,
-    memcard_ctor_2,
-    this = 0,
-    engine = 1,
-    mode = 2,
-    context = 3
-);
+pub fn memcard_ctor_2_a(c: &mut Cpu) {
+    adapt(c, memcard_ctor_2_a_entry)
+}
+
+fn memcard_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let engine = a.d(1);
+    let mode = a.d(2);
+    let context = a.d(3);
+    Ok(Out::raw(memcard_ctor_2(c, this, engine, mode, context)?))
+}
 
 /// `MemCardStateBase_ctor` (0x1d53b0): as `ctor_2` with no context (the context word is cleared,
 /// the third lane of both calls is zero). Returns `this`.
 pub fn memcard_ctor(c: &mut Cpu, this: u64, engine: u64, mode: u64) -> R<u64> {
     memcard_construct(c, this, engine, mode, 0)
 }
-value_adapter!(memcard_ctor_a, memcard_ctor, this = 0, engine = 1, mode = 2);
+pub fn memcard_ctor_a(c: &mut Cpu) {
+    adapt(c, memcard_ctor_a_entry)
+}
+
+fn memcard_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let engine = a.d(1);
+    let mode = a.d(2);
+    Ok(Out::raw(memcard_ctor(c, this, engine, mode)?))
+}
 
 /// `MemCardStateBase_dtor` (0x1d5428): leaves the base vtables, clears the live-card global and
 /// runs the `cUIState` destructor with the deletion flags. Returns its answer.
@@ -597,7 +618,15 @@ pub fn memcard_dtor(c: &mut Cpu, this: u64, flags: u64) -> R<u64> {
     wr(c, this, VTABLE, MC_BASE_VTABLE);
     call(c, MC_UISTATE_DTOR, &[this, flags, this])
 }
-value_adapter!(memcard_dtor_a, memcard_dtor, this = 0, flags = 1);
+pub fn memcard_dtor_a(c: &mut Cpu) {
+    adapt(c, memcard_dtor_a_entry)
+}
+
+fn memcard_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    Ok(Out::raw(memcard_dtor(c, this, flags)?))
+}
 
 /// `MemCardStateBase_Shutdown` (0x1d58b8): hands a replay buffer the save interface owns back to
 /// it, closes the save interface, winds the card manager down when it is active, frees an
@@ -633,7 +662,14 @@ pub fn memcard_shutdown(c: &mut Cpu, this: u64) -> R<u64> {
     }
     call(c, OVERLAY_SHUTDOWN, &[this])
 }
-value_adapter!(memcard_shutdown_a, memcard_shutdown, this = 0);
+pub fn memcard_shutdown_a(c: &mut Cpu) {
+    adapt(c, memcard_shutdown_a_entry)
+}
+
+fn memcard_shutdown_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(memcard_shutdown(c, this)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // cOVStateOverlay and the OVScreenPauseFreeride shutdown (ovstatemap.cpp, ovtemplatepausemenu.cpp).
@@ -684,7 +720,14 @@ pub fn overlay_shutdown(c: &mut Cpu, this: u64) -> R<u64> {
     }
     call(c, UISTATE_SHUTDOWN, &[this])
 }
-value_adapter!(overlay_shutdown_a, overlay_shutdown, this = 0);
+pub fn overlay_shutdown_a(c: &mut Cpu) {
+    adapt(c, overlay_shutdown_a_entry)
+}
+
+fn overlay_shutdown_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(overlay_shutdown(c, this)?))
+}
 
 /// `OVScreenPauseFreeride_Shutdown` (0x1f88e8): clears the screen's `+0xc4` word and runs the
 /// overlay shutdown with the same `this`. Returns its answer.
@@ -692,7 +735,14 @@ pub fn pause_freeride_shutdown(c: &mut Cpu, this: u64) -> R<u64> {
     wr(c, this, PAUSE_FREERIDE_WORD, 0);
     call(c, OVERLAY_SHUTDOWN, &[this])
 }
-value_adapter!(pause_freeride_shutdown_a, pause_freeride_shutdown, this = 0);
+pub fn pause_freeride_shutdown_a(c: &mut Cpu) {
+    adapt(c, pause_freeride_shutdown_a_entry)
+}
+
+fn pause_freeride_shutdown_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(pause_freeride_shutdown(c, this)?))
+}
 
 /// The pause-freeride screen's cleared word.
 const PAUSE_FREERIDE_WORD: u32 = 0xc4;
@@ -719,12 +769,15 @@ pub fn overlay_on_widget_action(c: &mut Cpu, widget: u64, event: u64) -> R<u64> 
         &[widget, event, target],
     )
 }
-value_adapter!(
-    overlay_on_widget_action_a,
-    overlay_on_widget_action,
-    widget = 1,
-    event = 2
-);
+pub fn overlay_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, overlay_on_widget_action_a_entry)
+}
+
+fn overlay_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let widget = a.d(1);
+    let event = a.d(2);
+    Ok(Out::raw(overlay_on_widget_action(c, widget, event)?))
+}
 
 /// The object of the screen the overlay plays animations on (`+0x40`) and the engine's animation
 /// set (`engine + 0x50`).
@@ -752,13 +805,16 @@ pub fn overlay_play_object_anim(c: &mut Cpu, this: u64, object: u64, anim: u64) 
     }
     call(c, SET_ANIM, &[found, created, 3, 0, 0])
 }
-value_adapter!(
-    overlay_play_object_anim_a,
-    overlay_play_object_anim,
-    this = 0,
-    object = 1,
-    anim = 2
-);
+pub fn overlay_play_object_anim_a(c: &mut Cpu) {
+    adapt(c, overlay_play_object_anim_a_entry)
+}
+
+fn overlay_play_object_anim_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let object = a.d(1);
+    let anim = a.d(2);
+    Ok(Out::raw(overlay_play_object_anim(c, this, object, anim)?))
+}
 
 /// `GameUI_GetResultsScreenId` (0x20a8b0): the results screen id for state `a0` and sub-state
 /// `a1`: 0x16 for states 6 to 11, 0xb for states 4, 5 and 0 and for sub-state 3, else 0xa.
@@ -848,13 +904,25 @@ fn state_open(c: &mut Cpu, name: u64) -> R<u64> {
 pub fn game_ui_is_replay_menu_open(c: &mut Cpu) -> R<u64> {
     state_open(c, STR_REPLAY_STATE)
 }
-value_adapter!(game_ui_is_replay_menu_open_a, game_ui_is_replay_menu_open);
+pub fn game_ui_is_replay_menu_open_a(c: &mut Cpu) {
+    adapt(c, game_ui_is_replay_menu_open_a_entry)
+}
+
+fn game_ui_is_replay_menu_open_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(game_ui_is_replay_menu_open(c)?))
+}
 
 /// `GameUI_IsPauseMenuOpen` (0x20cba0): 1 when the pause menu state is on the stack.
 pub fn game_ui_is_pause_menu_open(c: &mut Cpu) -> R<u64> {
     state_open(c, STR_PAUSE_STATE)
 }
-value_adapter!(game_ui_is_pause_menu_open_a, game_ui_is_pause_menu_open);
+pub fn game_ui_is_pause_menu_open_a(c: &mut Cpu) {
+    adapt(c, game_ui_is_pause_menu_open_a_entry)
+}
+
+fn game_ui_is_pause_menu_open_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(game_ui_is_pause_menu_open(c)?))
+}
 
 /// The slot of the current state that asks whether the pause menu may open, and the flag word
 /// (`+0x1c`, bit 0) that forbids it.
@@ -881,7 +949,13 @@ pub fn game_ui_can_open_pause_menu(c: &mut Cpu) -> R<u64> {
     }
     wcall(c, state, STATE_ALLOWS_PAUSE, &[state])
 }
-value_adapter!(game_ui_can_open_pause_menu_a, game_ui_can_open_pause_menu);
+pub fn game_ui_can_open_pause_menu_a(c: &mut Cpu) {
+    adapt(c, game_ui_can_open_pause_menu_a_entry)
+}
+
+fn game_ui_can_open_pause_menu_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(game_ui_can_open_pause_menu(c)?))
+}
 
 /// The finish-screen state words in the new-race record's neighbour (`0x535bc8` again): the
 /// finish screens `GameUI_OpenFinishScreen` picks and the status word it sets for kind 4.
@@ -910,7 +984,13 @@ pub fn game_ui_open_finish_screen(c: &mut Cpu) -> R<u64> {
     };
     call(c, OPEN_SCREEN, &[screen])
 }
-value_adapter!(game_ui_open_finish_screen_a, game_ui_open_finish_screen);
+pub fn game_ui_open_finish_screen_a(c: &mut Cpu) {
+    adapt(c, game_ui_open_finish_screen_a_entry)
+}
+
+fn game_ui_open_finish_screen_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(game_ui_open_finish_screen(c)?))
+}
 
 /// The lobby object the online pause menu holds (`gp - 0x204`) and the values it sets: the
 /// time-out (`+0x64`, `+0x68`) the pause menu shows.
@@ -987,7 +1067,13 @@ pub fn game_ui_open_pause_menu(c: &mut Cpu) -> R<u64> {
     c.sb(address, 0);
     Ok(answer)
 }
-value_adapter!(game_ui_open_pause_menu_a, game_ui_open_pause_menu);
+pub fn game_ui_open_pause_menu_a(c: &mut Cpu) {
+    adapt(c, game_ui_open_pause_menu_a_entry)
+}
+
+fn game_ui_open_pause_menu_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(game_ui_open_pause_menu(c)?))
+}
 
 /// The game UI's `+0x28` replay object's first word (the replay mode) and the cutoff below which
 /// a running replay blocks the overlays.
@@ -1116,11 +1202,14 @@ pub fn game_ui_open_screen_for_state(c: &mut Cpu, mode: u64) -> R<u64> {
     c.sw(address, OV_STATUS_EXIT);
     Ok(OV_STATUS_EXIT)
 }
-value_adapter!(
-    game_ui_open_screen_for_state_a,
-    game_ui_open_screen_for_state,
-    mode = 0
-);
+pub fn game_ui_open_screen_for_state_a(c: &mut Cpu) {
+    adapt(c, game_ui_open_screen_for_state_a_entry)
+}
+
+fn game_ui_open_screen_for_state_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let mode = a.d(0);
+    Ok(Out::raw(game_ui_open_screen_for_state(c, mode)?))
+}
 
 /// The game UI's `+0x28` object the update calls the game's PDA removal with, the PDA-template
 /// close and the flow-state / current-state fields the post-pause check reads.
@@ -1211,7 +1300,13 @@ pub fn game_ui_update(c: &mut Cpu) -> R<u64> {
         }
     }
 }
-value_adapter!(game_ui_update_a, game_ui_update);
+pub fn game_ui_update_a(c: &mut Cpu) {
+    adapt(c, game_ui_update_a_entry)
+}
+
+fn game_ui_update_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(game_ui_update(c)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // GameUI_HandleMenuResult (ovtemplatedialog.cpp, cOVStateManager::gotoNextOverlay).
@@ -1390,7 +1485,13 @@ pub fn game_ui_handle_menu_result(c: &mut Cpu) -> R<u64> {
         _ => Ok(STATE_JUMP_TABLE_END),
     }
 }
-value_adapter!(game_ui_handle_menu_result_a, game_ui_handle_menu_result);
+pub fn game_ui_handle_menu_result_a(c: &mut Cpu) {
+    adapt(c, game_ui_handle_menu_result_a_entry)
+}
+
+fn game_ui_handle_menu_result_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(game_ui_handle_menu_result(c)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // OVScreenBCFail and OVScreenPauseFreeride (ovstateenterlodge.cpp, ovtemplatepausemenu.cpp).
@@ -1477,13 +1578,16 @@ pub fn bc_fail_on_widget_action(c: &mut Cpu, this: u64, widget: u64, event: u64)
     call(c, MISSION_CANCEL, &[manager])?;
     Ok(Some(pop_state_and_select_next(c, this)?))
 }
-option_adapter!(
-    bc_fail_on_widget_action_a,
-    bc_fail_on_widget_action,
-    this = 0,
-    widget = 1,
-    event = 2
-);
+pub fn bc_fail_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, bc_fail_on_widget_action_a_entry)
+}
+
+fn bc_fail_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    let event = a.d(2);
+    Ok(bc_fail_on_widget_action(c, this, widget, event)?.map_or(Out::VOID, Out::raw))
+}
 
 /// The pause-freeride screen's fields: the group (`+0xc0`), the item count (`+0xbc`), the item
 /// words (`+0x9c`, eight of them) indexing the entry table at `+0xd8`, the fade alpha (`+0xc8`)
@@ -1539,12 +1643,15 @@ pub fn pause_freeride_on_activate(c: &mut Cpu, this: u64, a1: u64) -> R<u64> {
     }
     call(c, UISTATE_ON_ACTIVATE, &[this, a1])
 }
-value_adapter!(
-    pause_freeride_on_activate_a,
-    pause_freeride_on_activate,
-    this = 0,
-    a1 = 1
-);
+pub fn pause_freeride_on_activate_a(c: &mut Cpu) {
+    adapt(c, pause_freeride_on_activate_a_entry)
+}
+
+fn pause_freeride_on_activate_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    Ok(Out::raw(pause_freeride_on_activate(c, this, a1)?))
+}
 
 /// The fade update's message-center callee, the unread-count query that gates it.
 const MESSAGE_UNREAD_COUNT: u32 = 0x001e_3408;
@@ -1636,7 +1743,14 @@ pub fn pause_freeride_update(c: &mut Cpu, this: u64) -> R<u64> {
     call(c, PDA_TEMPLATE_CLOSE, &[])?;
     pop_state_and_select_next(c, this)
 }
-value_adapter!(pause_freeride_update_a, pause_freeride_update, this = 0);
+pub fn pause_freeride_update_a(c: &mut Cpu) {
+    adapt(c, pause_freeride_update_a_entry)
+}
+
+fn pause_freeride_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(pause_freeride_update(c, this)?))
+}
 
 /// The pause-freeride screen's setup constants: the screen name, the animation state flags and
 /// speed, the label table (`0x441bc0`, one string pointer per item), the locale's `HasString`
@@ -1766,7 +1880,14 @@ pub fn pause_freeride_init(c: &mut Cpu, this: u64) -> R<u64> {
     let audio = call(c, GET_AUDIO, &[])?;
     call(c, AUDIO_START, &[audio])
 }
-value_adapter!(pause_freeride_init_a, pause_freeride_init, this = 0);
+pub fn pause_freeride_init_a(c: &mut Cpu) {
+    adapt(c, pause_freeride_init_a_entry)
+}
+
+fn pause_freeride_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(pause_freeride_init(c, this)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // Candidates.

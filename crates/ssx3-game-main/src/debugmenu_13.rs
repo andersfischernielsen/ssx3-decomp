@@ -20,12 +20,11 @@
 //! callees that ignore them, the byte-then-word store pairs of the slot constructors, and the
 //! other FPU register leftovers. Kernel services: none.
 
-use crate::abi::{arg64, ret};
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -396,25 +395,25 @@ pub fn aivisual_effects_menus_static_init_destroy(
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_avalanche_menu_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let flags = arg64(c, 1);
-    if let Ok(v) = avalanche_menu_ctor_2(c, this, flags) {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        ret(c);
-    }
+    adapt(c, e_avalanche_menu_ctor_2)
+}
+
+fn e_avalanche_menu_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    Ok(Out::raw(avalanche_menu_ctor_2(c, this, flags)?))
 }
 
 fn a_aivisual_effects_menus_static_init_destroy(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let init = arg64(c, 0);
-    let prio = arg64(c, 1);
-    if let Ok(v) = aivisual_effects_menus_static_init_destroy(c, init, prio) {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        ret(c);
-    }
+    adapt(c, e_aivisual_effects_menus_static_init_destroy)
+}
+
+fn e_aivisual_effects_menus_static_init_destroy(c: &mut Cpu, a: &Args) -> Done {
+    let init = a.d(0);
+    let prio = a.d(1);
+    Ok(Out::raw(aivisual_effects_menus_static_init_destroy(
+        c, init, prio,
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

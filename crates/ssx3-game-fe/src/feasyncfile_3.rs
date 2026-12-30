@@ -81,49 +81,6 @@ fn vcall(
 }
 
 // Adapters: read the registers, run the typed function, write `v0` and return.
-macro_rules! flow_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if $native(c $(, $arg)*).is_ok() {
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
-macro_rules! value_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if let Ok(value) = $native(c $(, $arg)*) {
-                c.g[V0][0] = value;
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
-/// Like `value_adapter!`, for functions that may return without writing `v0` at all.
-macro_rules! option_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if let Ok(value) = $native(c $(, $arg)*) {
-                if let Some(value) = value {
-                    c.g[V0][0] = value;
-                }
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
 
 // ---------------------------------------------------------------------------------------------
 // AsyncFile: the 0x30-byte request records, their free list and the file mutex.
@@ -622,13 +579,26 @@ pub fn async_file_cancel(c: &mut Cpu, id: u64) -> Result<u64, Unwound> {
     Ok(1)
 }
 
-flow_adapter!(
-    async_file_pool_push_a,
-    async_file_pool_push,
-    list = 0,
-    item = 1
-);
-value_adapter!(async_file_pool_pop_a, async_file_pool_pop, list = 0);
+pub fn async_file_pool_push_a(c: &mut Cpu) {
+    adapt(c, async_file_pool_push_a_entry)
+}
+
+fn async_file_pool_push_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let list = a.d(0);
+    let item = a.d(1);
+    async_file_pool_push(c, list, item)?;
+    Ok(Out::VOID)
+}
+
+pub fn async_file_pool_pop_a(c: &mut Cpu) {
+    adapt(c, async_file_pool_pop_a_entry)
+}
+
+fn async_file_pool_pop_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let list = a.d(0);
+    Ok(Out::raw(async_file_pool_pop(c, list)?))
+}
+
 pub fn async_file_assign_serial_a(c: &mut Cpu) {
     adapt(c, async_file_assign_serial_a_entry)
 }
@@ -638,45 +608,141 @@ fn async_file_assign_serial_a_entry(c: &mut Cpu, a: &Args) -> Done {
     async_file_assign_serial(c, request);
     Ok(Out::VOID)
 }
-flow_adapter!(async_file_free_a, async_file_free, request = 0);
-flow_adapter!(async_file_finish_a, async_file_finish, request = 0);
-flow_adapter!(async_file_on_close_a, async_file_on_close, request = 2);
-flow_adapter!(
-    async_file_on_read_chunk_a,
-    async_file_on_read_chunk,
-    request = 2
-);
-flow_adapter!(async_file_on_size_a, async_file_on_size, request = 2);
-flow_adapter!(async_file_on_open_a, async_file_on_open, request = 2);
-flow_adapter!(
-    async_file_on_read_range_chunk_a,
-    async_file_on_read_range_chunk,
-    request = 2
-);
-flow_adapter!(async_file_init_a, async_file_init, count = 0, memtype = 1);
-value_adapter!(async_file_load_a, async_file_load, name = 0, hint = 1);
-value_adapter!(
-    async_file_load_into_a,
-    async_file_load_into,
-    name = 0,
-    buffer = 1,
-    size = 2
-);
-value_adapter!(
-    async_file_read_range_a,
-    async_file_read_range,
-    file = 0,
-    offset = 1,
-    buffer = 2,
-    length = 3
-);
-flow_adapter!(
-    async_file_set_callback_a,
-    async_file_set_callback,
-    id = 0,
-    callback = 1
-);
-value_adapter!(async_file_cancel_a, async_file_cancel, id = 0);
+pub fn async_file_free_a(c: &mut Cpu) {
+    adapt(c, async_file_free_a_entry)
+}
+
+fn async_file_free_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let request = a.d(0);
+    async_file_free(c, request)?;
+    Ok(Out::VOID)
+}
+
+pub fn async_file_finish_a(c: &mut Cpu) {
+    adapt(c, async_file_finish_a_entry)
+}
+
+fn async_file_finish_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let request = a.d(0);
+    async_file_finish(c, request)?;
+    Ok(Out::VOID)
+}
+
+pub fn async_file_on_close_a(c: &mut Cpu) {
+    adapt(c, async_file_on_close_a_entry)
+}
+
+fn async_file_on_close_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let request = a.d(2);
+    async_file_on_close(c, request)?;
+    Ok(Out::VOID)
+}
+
+pub fn async_file_on_read_chunk_a(c: &mut Cpu) {
+    adapt(c, async_file_on_read_chunk_a_entry)
+}
+
+fn async_file_on_read_chunk_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let request = a.d(2);
+    async_file_on_read_chunk(c, request)?;
+    Ok(Out::VOID)
+}
+
+pub fn async_file_on_size_a(c: &mut Cpu) {
+    adapt(c, async_file_on_size_a_entry)
+}
+
+fn async_file_on_size_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let request = a.d(2);
+    async_file_on_size(c, request)?;
+    Ok(Out::VOID)
+}
+
+pub fn async_file_on_open_a(c: &mut Cpu) {
+    adapt(c, async_file_on_open_a_entry)
+}
+
+fn async_file_on_open_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let request = a.d(2);
+    async_file_on_open(c, request)?;
+    Ok(Out::VOID)
+}
+
+pub fn async_file_on_read_range_chunk_a(c: &mut Cpu) {
+    adapt(c, async_file_on_read_range_chunk_a_entry)
+}
+
+fn async_file_on_read_range_chunk_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let request = a.d(2);
+    async_file_on_read_range_chunk(c, request)?;
+    Ok(Out::VOID)
+}
+
+pub fn async_file_init_a(c: &mut Cpu) {
+    adapt(c, async_file_init_a_entry)
+}
+
+fn async_file_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let count = a.d(0);
+    let memtype = a.d(1);
+    async_file_init(c, count, memtype)?;
+    Ok(Out::VOID)
+}
+
+pub fn async_file_load_a(c: &mut Cpu) {
+    adapt(c, async_file_load_a_entry)
+}
+
+fn async_file_load_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let name = a.d(0);
+    let hint = a.d(1);
+    Ok(Out::raw(async_file_load(c, name, hint)?))
+}
+
+pub fn async_file_load_into_a(c: &mut Cpu) {
+    adapt(c, async_file_load_into_a_entry)
+}
+
+fn async_file_load_into_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let name = a.d(0);
+    let buffer = a.d(1);
+    let size = a.d(2);
+    Ok(Out::raw(async_file_load_into(c, name, buffer, size)?))
+}
+
+pub fn async_file_read_range_a(c: &mut Cpu) {
+    adapt(c, async_file_read_range_a_entry)
+}
+
+fn async_file_read_range_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let file = a.d(0);
+    let offset = a.d(1);
+    let buffer = a.d(2);
+    let length = a.d(3);
+    Ok(Out::raw(async_file_read_range(
+        c, file, offset, buffer, length,
+    )?))
+}
+
+pub fn async_file_set_callback_a(c: &mut Cpu) {
+    adapt(c, async_file_set_callback_a_entry)
+}
+
+fn async_file_set_callback_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let id = a.d(0);
+    let callback = a.d(1);
+    async_file_set_callback(c, id, callback)?;
+    Ok(Out::VOID)
+}
+
+pub fn async_file_cancel_a(c: &mut Cpu) {
+    adapt(c, async_file_cancel_a_entry)
+}
+
+fn async_file_cancel_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let id = a.d(0);
+    Ok(Out::raw(async_file_cancel(c, id)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // cFEAsyncManager: five 0x11c-byte file entries, `this` is the first one.
@@ -1153,35 +1219,55 @@ pub fn fe_async_manager_load_slot(c: &mut Cpu, this: u64, slot: u64) -> Flow {
     Ok(())
 }
 
-flow_adapter!(
-    fe_async_manager_request_texture_a,
-    fe_async_manager_request_texture,
-    this = 0,
-    slot = 1,
-    param = 2
-);
-flow_adapter!(
-    fe_async_manager_request_peak_map_a,
-    fe_async_manager_request_peak_map,
-    this = 0,
-    peak = 1,
-    slot = 2,
-    param = 3
-);
-flow_adapter!(
-    fe_async_manager_request_session_texture_a,
-    fe_async_manager_request_session_texture,
-    this = 0,
-    session = 1,
-    slot = 2,
-    param = 3
-);
-flow_adapter!(
-    fe_async_manager_cancel_a,
-    fe_async_manager_cancel,
-    this = 0,
-    slot = 1
-);
+pub fn fe_async_manager_request_texture_a(c: &mut Cpu) {
+    adapt(c, fe_async_manager_request_texture_a_entry)
+}
+
+fn fe_async_manager_request_texture_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let slot = a.d(1);
+    let param = a.d(2);
+    fe_async_manager_request_texture(c, this, slot, param)?;
+    Ok(Out::VOID)
+}
+
+pub fn fe_async_manager_request_peak_map_a(c: &mut Cpu) {
+    adapt(c, fe_async_manager_request_peak_map_a_entry)
+}
+
+fn fe_async_manager_request_peak_map_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let peak = a.d(1);
+    let slot = a.d(2);
+    let param = a.d(3);
+    fe_async_manager_request_peak_map(c, this, peak, slot, param)?;
+    Ok(Out::VOID)
+}
+
+pub fn fe_async_manager_request_session_texture_a(c: &mut Cpu) {
+    adapt(c, fe_async_manager_request_session_texture_a_entry)
+}
+
+fn fe_async_manager_request_session_texture_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let session = a.d(1);
+    let slot = a.d(2);
+    let param = a.d(3);
+    fe_async_manager_request_session_texture(c, this, session, slot, param)?;
+    Ok(Out::VOID)
+}
+
+pub fn fe_async_manager_cancel_a(c: &mut Cpu) {
+    adapt(c, fe_async_manager_cancel_a_entry)
+}
+
+fn fe_async_manager_cancel_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let slot = a.d(1);
+    fe_async_manager_cancel(c, this, slot)?;
+    Ok(Out::VOID)
+}
+
 pub fn fe_async_manager_get_state_a(c: &mut Cpu) {
     let (this, slot) = (abi::arg64(c, 0), abi::arg64(c, 1));
     c.g[V0][0] = fe_async_manager_get_state(c, this, slot);
@@ -1192,23 +1278,45 @@ pub fn fe_async_manager_set_state_a(c: &mut Cpu) {
     fe_async_manager_set_state(c, this, slot, state);
     abi::ret(c);
 }
-flow_adapter!(fe_async_manager_update_a, fe_async_manager_update, this = 0);
-value_adapter!(
-    fe_async_manager_find_free_slot_a,
-    fe_async_manager_find_free_slot,
-    this = 0
-);
-flow_adapter!(
-    fe_async_manager_free_all_a,
-    fe_async_manager_free_all,
-    this = 0
-);
-flow_adapter!(
-    fe_async_manager_load_slot_a,
-    fe_async_manager_load_slot,
-    this = 0,
-    slot = 1
-);
+pub fn fe_async_manager_update_a(c: &mut Cpu) {
+    adapt(c, fe_async_manager_update_a_entry)
+}
+
+fn fe_async_manager_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    fe_async_manager_update(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn fe_async_manager_find_free_slot_a(c: &mut Cpu) {
+    adapt(c, fe_async_manager_find_free_slot_a_entry)
+}
+
+fn fe_async_manager_find_free_slot_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(fe_async_manager_find_free_slot(c, this)?))
+}
+
+pub fn fe_async_manager_free_all_a(c: &mut Cpu) {
+    adapt(c, fe_async_manager_free_all_a_entry)
+}
+
+fn fe_async_manager_free_all_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    fe_async_manager_free_all(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn fe_async_manager_load_slot_a(c: &mut Cpu) {
+    adapt(c, fe_async_manager_load_slot_a_entry)
+}
+
+fn fe_async_manager_load_slot_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let slot = a.d(1);
+    fe_async_manager_load_slot(c, this, slot)?;
+    Ok(Out::VOID)
+}
 
 // ---------------------------------------------------------------------------------------------
 // cFEStateNetConfig.
@@ -1588,17 +1696,50 @@ pub fn net_config_start_connect(c: &mut Cpu, this: u64) -> Flow {
     Ok(())
 }
 
-value_adapter!(net_config_ctor_a, net_config_ctor, this = 0, ui = 1);
-flow_adapter!(net_config_dtor_a, net_config_dtor, this = 0, flags = 1);
-flow_adapter!(net_config_init_a, net_config_init, this = 0);
-flow_adapter!(
-    net_config_shutdown_a,
-    net_config_shutdown,
-    this = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn net_config_ctor_a(c: &mut Cpu) {
+    adapt(c, net_config_ctor_a_entry)
+}
+
+fn net_config_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let ui = a.d(1);
+    Ok(Out::raw(net_config_ctor(c, this, ui)?))
+}
+
+pub fn net_config_dtor_a(c: &mut Cpu) {
+    adapt(c, net_config_dtor_a_entry)
+}
+
+fn net_config_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    net_config_dtor(c, this, flags)?;
+    Ok(Out::VOID)
+}
+
+pub fn net_config_init_a(c: &mut Cpu) {
+    adapt(c, net_config_init_a_entry)
+}
+
+fn net_config_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    net_config_init(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn net_config_shutdown_a(c: &mut Cpu) {
+    adapt(c, net_config_shutdown_a_entry)
+}
+
+fn net_config_shutdown_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    net_config_shutdown(c, this, a1, a2, a3)?;
+    Ok(Out::VOID)
+}
+
 pub fn net_config_set_state6_a(c: &mut Cpu) {
     adapt(c, net_config_set_state6_a_entry)
 }
@@ -1608,18 +1749,45 @@ fn net_config_set_state6_a_entry(c: &mut Cpu, a: &Args) -> Done {
     net_config_set_state6(c, this);
     Ok(Out::VOID)
 }
-flow_adapter!(net_config_update_a, net_config_update, this = 0);
-flow_adapter!(net_config_check_card_a, net_config_check_card, this = 0);
-flow_adapter!(
-    net_config_scan_next_card_a,
-    net_config_scan_next_card,
-    this = 0
-);
-flow_adapter!(
-    net_config_start_connect_a,
-    net_config_start_connect,
-    this = 0
-);
+pub fn net_config_update_a(c: &mut Cpu) {
+    adapt(c, net_config_update_a_entry)
+}
+
+fn net_config_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    net_config_update(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn net_config_check_card_a(c: &mut Cpu) {
+    adapt(c, net_config_check_card_a_entry)
+}
+
+fn net_config_check_card_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    net_config_check_card(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn net_config_scan_next_card_a(c: &mut Cpu) {
+    adapt(c, net_config_scan_next_card_a_entry)
+}
+
+fn net_config_scan_next_card_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    net_config_scan_next_card(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn net_config_start_connect_a(c: &mut Cpu) {
+    adapt(c, net_config_start_connect_a_entry)
+}
+
+fn net_config_start_connect_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    net_config_start_connect(c, this)?;
+    Ok(Out::VOID)
+}
 
 /// The `"%d"` format (`D_004A12C0`) of the card number, an ASCII string.
 const CHECKING_CARD_NUMBER_FORMAT: u32 = 0x004a_12c0;
@@ -1667,12 +1835,16 @@ pub fn net_config_show_checking_card_popup(c: &mut Cpu, this: u64, name: u64) ->
     call(c, POPUP_SHOW, &[this, popup])?;
     Ok(())
 }
-flow_adapter!(
-    net_config_show_checking_card_popup_a,
-    net_config_show_checking_card_popup,
-    this = 0,
-    name = 1
-);
+pub fn net_config_show_checking_card_popup_a(c: &mut Cpu) {
+    adapt(c, net_config_show_checking_card_popup_a_entry)
+}
+
+fn net_config_show_checking_card_popup_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let name = a.d(1);
+    net_config_show_checking_card_popup(c, this, name)?;
+    Ok(Out::VOID)
+}
 
 const BASE_POPUP_EVENT: u32 = 0x001a_97b8;
 const MENU_SET_SELECTED: u32 = 0x0039_b960;
@@ -1970,52 +2142,98 @@ pub fn net_config_on_connecting_popup_event(
     call(c, BASE_POPUP_EVENT, &[this, popup, kind])
 }
 
-value_adapter!(
-    net_config_on_popup_event_passthrough_a,
-    net_config_on_popup_event_passthrough,
-    this = 0,
-    popup = 1,
-    kind = 2
-);
-value_adapter!(
-    net_config_on_retry_popup_event_a,
-    net_config_on_retry_popup_event,
-    this = 0,
-    popup = 1,
-    kind = 2,
-    a3 = 3
-);
-flow_adapter!(
-    net_config_handle_load_error_a,
-    net_config_handle_load_error,
-    this = 0,
-    error = 1
-);
-flow_adapter!(
-    net_config_set_list_visible_a,
-    net_config_set_list_visible,
-    this = 0,
-    mode = 1
-);
-flow_adapter!(
-    net_config_start_card_scan_a,
-    net_config_start_card_scan,
-    this = 0
-);
-flow_adapter!(
-    net_config_on_widget_created_a,
-    net_config_on_widget_created,
-    this = 0,
-    item = 1
-);
-flow_adapter!(net_config_menu_setup_a, net_config_menu_setup, menu = 1);
-value_adapter!(
-    net_config_on_connecting_popup_event_a,
-    net_config_on_connecting_popup_event,
-    this = 0,
-    popup = 1,
-    kind = 2
-);
+pub fn net_config_on_popup_event_passthrough_a(c: &mut Cpu) {
+    adapt(c, net_config_on_popup_event_passthrough_a_entry)
+}
+
+fn net_config_on_popup_event_passthrough_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let popup = a.d(1);
+    let kind = a.d(2);
+    Ok(Out::raw(net_config_on_popup_event_passthrough(
+        c, this, popup, kind,
+    )?))
+}
+
+pub fn net_config_on_retry_popup_event_a(c: &mut Cpu) {
+    adapt(c, net_config_on_retry_popup_event_a_entry)
+}
+
+fn net_config_on_retry_popup_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let popup = a.d(1);
+    let kind = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(net_config_on_retry_popup_event(
+        c, this, popup, kind, a3,
+    )?))
+}
+
+pub fn net_config_handle_load_error_a(c: &mut Cpu) {
+    adapt(c, net_config_handle_load_error_a_entry)
+}
+
+fn net_config_handle_load_error_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let error = a.d(1);
+    net_config_handle_load_error(c, this, error)?;
+    Ok(Out::VOID)
+}
+
+pub fn net_config_set_list_visible_a(c: &mut Cpu) {
+    adapt(c, net_config_set_list_visible_a_entry)
+}
+
+fn net_config_set_list_visible_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let mode = a.d(1);
+    net_config_set_list_visible(c, this, mode)?;
+    Ok(Out::VOID)
+}
+
+pub fn net_config_start_card_scan_a(c: &mut Cpu) {
+    adapt(c, net_config_start_card_scan_a_entry)
+}
+
+fn net_config_start_card_scan_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    net_config_start_card_scan(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn net_config_on_widget_created_a(c: &mut Cpu) {
+    adapt(c, net_config_on_widget_created_a_entry)
+}
+
+fn net_config_on_widget_created_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let item = a.d(1);
+    net_config_on_widget_created(c, this, item)?;
+    Ok(Out::VOID)
+}
+
+pub fn net_config_menu_setup_a(c: &mut Cpu) {
+    adapt(c, net_config_menu_setup_a_entry)
+}
+
+fn net_config_menu_setup_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let menu = a.d(1);
+    net_config_menu_setup(c, menu)?;
+    Ok(Out::VOID)
+}
+
+pub fn net_config_on_connecting_popup_event_a(c: &mut Cpu) {
+    adapt(c, net_config_on_connecting_popup_event_a_entry)
+}
+
+fn net_config_on_connecting_popup_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let popup = a.d(1);
+    let kind = a.d(2);
+    Ok(Out::raw(net_config_on_connecting_popup_event(
+        c, this, popup, kind,
+    )?))
+}
 
 const SET_HASH_LIST: u32 = 0x001a_8a40;
 const STATE_STACK_CLEAR: u32 = 0x0039_f190;
@@ -2230,14 +2448,18 @@ pub fn net_config_on_create_config_popup_event(
     Ok(())
 }
 
-flow_adapter!(
-    net_config_on_create_config_popup_event_a,
-    net_config_on_create_config_popup_event,
-    this = 0,
-    popup = 1,
-    kind = 2,
-    a3 = 3
-);
+pub fn net_config_on_create_config_popup_event_a(c: &mut Cpu) {
+    adapt(c, net_config_on_create_config_popup_event_a_entry)
+}
+
+fn net_config_on_create_config_popup_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let popup = a.d(1);
+    let kind = a.d(2);
+    let a3 = a.d(3);
+    net_config_on_create_config_popup_event(c, this, popup, kind, a3)?;
+    Ok(Out::VOID)
+}
 
 /// `cFEStateNetConfig_OnChildEvent(this, popup, kind)`: route a popup's event by its id.
 pub fn net_config_on_child_event(
@@ -2429,41 +2651,69 @@ pub fn net_config_on_widget_action(
     }
 }
 
-value_adapter!(
-    net_config_on_disconnect_popup_event_a,
-    net_config_on_disconnect_popup_event,
-    this = 0,
-    popup = 1,
-    kind = 2
-);
-value_adapter!(
-    net_config_on_auth_popup_event_a,
-    net_config_on_auth_popup_event,
-    this = 0,
-    popup = 1,
-    kind = 2
-);
-value_adapter!(
-    net_config_on_login_popup_event_a,
-    net_config_on_login_popup_event,
-    this = 0,
-    popup = 1,
-    kind = 2
-);
-value_adapter!(
-    net_config_on_info_popup_closed_a,
-    net_config_on_info_popup_closed,
-    this = 0,
-    popup = 1,
-    kind = 2
-);
-value_adapter!(
-    net_config_on_child_event_a,
-    net_config_on_child_event,
-    this = 0,
-    popup = 1,
-    kind = 2
-);
+pub fn net_config_on_disconnect_popup_event_a(c: &mut Cpu) {
+    adapt(c, net_config_on_disconnect_popup_event_a_entry)
+}
+
+fn net_config_on_disconnect_popup_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let popup = a.d(1);
+    let kind = a.d(2);
+    Ok(Out::raw(net_config_on_disconnect_popup_event(
+        c, this, popup, kind,
+    )?))
+}
+
+pub fn net_config_on_auth_popup_event_a(c: &mut Cpu) {
+    adapt(c, net_config_on_auth_popup_event_a_entry)
+}
+
+fn net_config_on_auth_popup_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let popup = a.d(1);
+    let kind = a.d(2);
+    Ok(Out::raw(net_config_on_auth_popup_event(
+        c, this, popup, kind,
+    )?))
+}
+
+pub fn net_config_on_login_popup_event_a(c: &mut Cpu) {
+    adapt(c, net_config_on_login_popup_event_a_entry)
+}
+
+fn net_config_on_login_popup_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let popup = a.d(1);
+    let kind = a.d(2);
+    Ok(Out::raw(net_config_on_login_popup_event(
+        c, this, popup, kind,
+    )?))
+}
+
+pub fn net_config_on_info_popup_closed_a(c: &mut Cpu) {
+    adapt(c, net_config_on_info_popup_closed_a_entry)
+}
+
+fn net_config_on_info_popup_closed_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let popup = a.d(1);
+    let kind = a.d(2);
+    Ok(Out::raw(net_config_on_info_popup_closed(
+        c, this, popup, kind,
+    )?))
+}
+
+pub fn net_config_on_child_event_a(c: &mut Cpu) {
+    adapt(c, net_config_on_child_event_a_entry)
+}
+
+fn net_config_on_child_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let popup = a.d(1);
+    let kind = a.d(2);
+    Ok(Out::raw(net_config_on_child_event(c, this, popup, kind)?))
+}
+
 pub fn net_config_v21_a(c: &mut Cpu) {
     c.g[V0][0] = net_config_v21();
     abi::ret(c);
@@ -2473,25 +2723,36 @@ pub fn net_config_on_widget_list_box_a(c: &mut Cpu) {
     c.g[V0][0] = net_config_on_widget_list_box(c, this, key);
     abi::ret(c);
 }
-value_adapter!(
-    net_config_get_error_text_a,
-    net_config_get_error_text,
-    message = 1
-);
-value_adapter!(
-    net_config_widget_command_a,
-    net_config_widget_command,
-    this = 0,
-    id = 1,
-    message = 2
-);
-option_adapter!(
-    net_config_on_widget_action_a,
-    net_config_on_widget_action,
-    this = 0,
-    widget = 1,
-    message = 2
-);
+pub fn net_config_get_error_text_a(c: &mut Cpu) {
+    adapt(c, net_config_get_error_text_a_entry)
+}
+
+fn net_config_get_error_text_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let message = a.d(1);
+    Ok(Out::raw(net_config_get_error_text(c, message)?))
+}
+
+pub fn net_config_widget_command_a(c: &mut Cpu) {
+    adapt(c, net_config_widget_command_a_entry)
+}
+
+fn net_config_widget_command_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let id = a.d(1);
+    let message = a.d(2);
+    Ok(Out::raw(net_config_widget_command(c, this, id, message)?))
+}
+
+pub fn net_config_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, net_config_on_widget_action_a_entry)
+}
+
+fn net_config_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    let message = a.d(2);
+    Ok(net_config_on_widget_action(c, this, widget, message)?.map_or(Out::VOID, Out::raw))
+}
 
 // ---------------------------------------------------------------------------------------------
 // cFEStateCreateDuplicate.
@@ -2909,59 +3170,138 @@ pub fn dup_on_created_popup_event(
     call(c, BASE_POPUP_EVENT, &[this, popup, kind])
 }
 
-value_adapter!(dup_ctor_a, dup_ctor, this = 0, ui = 1, existing = 2);
-flow_adapter!(dup_init_a, dup_init, this = 0);
-flow_adapter!(dup_update_a, dup_update, this = 0, a1 = 1, a2 = 2, a3 = 3);
-flow_adapter!(dup_menu_setup_a, dup_menu_setup, this = 0, menu = 1);
-flow_adapter!(dup_submit_account_a, dup_submit_account, this = 0);
-flow_adapter!(
-    dup_submit_persona_name_a,
-    dup_submit_persona_name,
-    this = 0,
-    name = 1
-);
-flow_adapter!(
-    dup_on_widget_action_a,
-    dup_on_widget_action,
-    this = 0,
-    widget = 1,
-    message = 2
-);
-value_adapter!(
-    dup_widget_command_a,
-    dup_widget_command,
-    this = 0,
-    id = 1,
-    message = 2
-);
-value_adapter!(
-    dup_on_child_event_a,
-    dup_on_child_event,
-    this = 0,
-    popup = 1,
-    kind = 2
-);
-value_adapter!(
-    dup_on_error_popup_event_a,
-    dup_on_error_popup_event,
-    this = 0,
-    popup = 1,
-    kind = 2
-);
-value_adapter!(
-    dup_on_save_account_answer_a,
-    dup_on_save_account_answer,
-    this = 0,
-    popup = 1,
-    kind = 2
-);
-value_adapter!(
-    dup_on_created_popup_event_a,
-    dup_on_created_popup_event,
-    this = 0,
-    popup = 1,
-    kind = 2
-);
+pub fn dup_ctor_a(c: &mut Cpu) {
+    adapt(c, dup_ctor_a_entry)
+}
+
+fn dup_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let ui = a.d(1);
+    let existing = a.d(2);
+    Ok(Out::raw(dup_ctor(c, this, ui, existing)?))
+}
+
+pub fn dup_init_a(c: &mut Cpu) {
+    adapt(c, dup_init_a_entry)
+}
+
+fn dup_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    dup_init(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn dup_update_a(c: &mut Cpu) {
+    adapt(c, dup_update_a_entry)
+}
+
+fn dup_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    dup_update(c, this, a1, a2, a3)?;
+    Ok(Out::VOID)
+}
+
+pub fn dup_menu_setup_a(c: &mut Cpu) {
+    adapt(c, dup_menu_setup_a_entry)
+}
+
+fn dup_menu_setup_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let menu = a.d(1);
+    dup_menu_setup(c, this, menu)?;
+    Ok(Out::VOID)
+}
+
+pub fn dup_submit_account_a(c: &mut Cpu) {
+    adapt(c, dup_submit_account_a_entry)
+}
+
+fn dup_submit_account_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    dup_submit_account(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn dup_submit_persona_name_a(c: &mut Cpu) {
+    adapt(c, dup_submit_persona_name_a_entry)
+}
+
+fn dup_submit_persona_name_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let name = a.d(1);
+    dup_submit_persona_name(c, this, name)?;
+    Ok(Out::VOID)
+}
+
+pub fn dup_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, dup_on_widget_action_a_entry)
+}
+
+fn dup_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    let message = a.d(2);
+    dup_on_widget_action(c, this, widget, message)?;
+    Ok(Out::VOID)
+}
+
+pub fn dup_widget_command_a(c: &mut Cpu) {
+    adapt(c, dup_widget_command_a_entry)
+}
+
+fn dup_widget_command_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let id = a.d(1);
+    let message = a.d(2);
+    Ok(Out::raw(dup_widget_command(c, this, id, message)?))
+}
+
+pub fn dup_on_child_event_a(c: &mut Cpu) {
+    adapt(c, dup_on_child_event_a_entry)
+}
+
+fn dup_on_child_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let popup = a.d(1);
+    let kind = a.d(2);
+    Ok(Out::raw(dup_on_child_event(c, this, popup, kind)?))
+}
+
+pub fn dup_on_error_popup_event_a(c: &mut Cpu) {
+    adapt(c, dup_on_error_popup_event_a_entry)
+}
+
+fn dup_on_error_popup_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let popup = a.d(1);
+    let kind = a.d(2);
+    Ok(Out::raw(dup_on_error_popup_event(c, this, popup, kind)?))
+}
+
+pub fn dup_on_save_account_answer_a(c: &mut Cpu) {
+    adapt(c, dup_on_save_account_answer_a_entry)
+}
+
+fn dup_on_save_account_answer_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let popup = a.d(1);
+    let kind = a.d(2);
+    Ok(Out::raw(dup_on_save_account_answer(c, this, popup, kind)?))
+}
+
+pub fn dup_on_created_popup_event_a(c: &mut Cpu) {
+    adapt(c, dup_on_created_popup_event_a_entry)
+}
+
+fn dup_on_created_popup_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let popup = a.d(1);
+    let kind = a.d(2);
+    Ok(Out::raw(dup_on_created_popup_event(c, this, popup, kind)?))
+}
 
 // `cFEStateCreateDuplicate_OnWidgetCreated(this, item)` (0x1bbe00): the screen's name text
 // selects the account-name widget by the hash of its name. The `SelectName%d` names are formatted
@@ -3012,12 +3352,16 @@ pub fn dup_on_widget_created(c: &mut Cpu, this: u64, item: u64) -> Flow {
     }
     Ok(())
 }
-flow_adapter!(
-    dup_on_widget_created_a,
-    dup_on_widget_created,
-    this = 0,
-    item = 1
-);
+pub fn dup_on_widget_created_a(c: &mut Cpu) {
+    adapt(c, dup_on_widget_created_a_entry)
+}
+
+fn dup_on_widget_created_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let item = a.d(1);
+    dup_on_widget_created(c, this, item)?;
+    Ok(Out::VOID)
+}
 
 // ---------------------------------------------------------------------------------------------
 // n47 f7c: the card error popup, the config list, the name suggestions and `AsyncFile_Shutdown`.
@@ -3160,14 +3504,18 @@ pub fn net_config_show_card_error_popup(
     call(c, POPUP_SHOW, &[this, popup])?;
     Ok(())
 }
-flow_adapter!(
-    net_config_show_card_error_popup_a,
-    net_config_show_card_error_popup,
-    this = 0,
-    popup_id = 1,
-    error = 2,
-    slot = 3
-);
+pub fn net_config_show_card_error_popup_a(c: &mut Cpu) {
+    adapt(c, net_config_show_card_error_popup_a_entry)
+}
+
+fn net_config_show_card_error_popup_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let popup_id = a.d(1);
+    let error = a.d(2);
+    let slot = a.d(3);
+    net_config_show_card_error_popup(c, this, popup_id, error, slot)?;
+    Ok(Out::VOID)
+}
 
 /// `UStr_SprintfAsciiFmt(buf, "%d", number)` as an owned text; a format fault halts the machine.
 fn card_number_text(c: &mut Cpu, number: u32) -> Option<Vec<u16>> {
@@ -3425,11 +3773,15 @@ pub fn net_config_load_config_list(c: &mut Cpu, this: u64) -> Flow {
     wr(c, this, net::STATE, 5);
     Ok(())
 }
-flow_adapter!(
-    net_config_load_config_list_a,
-    net_config_load_config_list,
-    this = 0
-);
+pub fn net_config_load_config_list_a(c: &mut Cpu) {
+    adapt(c, net_config_load_config_list_a_entry)
+}
+
+fn net_config_load_config_list_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    net_config_load_config_list(c, this)?;
+    Ok(Out::VOID)
+}
 
 const DUP_NAME_SUGGESTION_FORMAT: u32 = 0x0046_4cb8; // "SelectName%d"
 const WIDGET_SET_TEXT: u32 = 0x003a_0c50;
@@ -3463,11 +3815,15 @@ pub fn dup_fill_name_suggestions(c: &mut Cpu, this: u64) -> Flow {
     }
     Ok(())
 }
-flow_adapter!(
-    dup_fill_name_suggestions_a,
-    dup_fill_name_suggestions,
-    this = 0
-);
+pub fn dup_fill_name_suggestions_a(c: &mut Cpu) {
+    adapt(c, dup_fill_name_suggestions_a_entry)
+}
+
+fn dup_fill_name_suggestions_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    dup_fill_name_suggestions(c, this)?;
+    Ok(Out::VOID)
+}
 
 const ASYNC_CANCEL: u32 = 0x003d_faf0;
 const ASYNC_SHUTDOWN: u32 = 0x003d_f570;
@@ -3536,7 +3892,14 @@ pub fn async_file_shutdown(c: &mut Cpu) -> Flow {
     c.sw(POOL_BASE, 0);
     Ok(())
 }
-flow_adapter!(async_file_shutdown_a, async_file_shutdown);
+pub fn async_file_shutdown_a(c: &mut Cpu) {
+    adapt(c, async_file_shutdown_a_entry)
+}
+
+fn async_file_shutdown_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    async_file_shutdown(c)?;
+    Ok(Out::VOID)
+}
 
 /// The replacements of this unit are not installed yet: the orchestrator installs after the
 /// combined qualification (`CANDIDATES`).

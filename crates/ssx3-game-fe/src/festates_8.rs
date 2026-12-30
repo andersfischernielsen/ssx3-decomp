@@ -21,12 +21,14 @@ use crate::call::Unwound;
 use crate::ps2f::FpuF32;
 use ssx3_core::speakers::{Surround, store as store_surround, surround};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::RA;
+use ssx3_ee_rt::cpu::reg::{GP, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SsxAudio, read_audio};
 use ssx3_game_base::gamemode::read_game_mode_man;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{GameCamera, GameModule};
 use ssx3_game_base::replay::{read_replay, replay_state, with_replay};
 use ssx3_game_base::scratch::lend;
@@ -152,61 +154,8 @@ fn set_text_id(c: &mut Cpu, widget: u64, name: u32) -> R<u64> {
     call(c, UI_TEXT_SET_TEXT_ID, &[widget, hash])
 }
 
-macro_rules! flow_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if $native(c $(, $arg)*).is_ok() {
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
-macro_rules! value_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if let Ok(value) = $native(c $(, $arg)*) {
-                c.g[V0][0] = value;
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
 // A function whose result register is only set on some paths (`None`: `v0` keeps the caller's
 // value).
-macro_rules! option_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if let Ok(value) = $native(c $(, $arg)*) {
-                if let Some(value) = value {
-                    c.g[V0][0] = value;
-                }
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
-macro_rules! leaf_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            $(let $arg = abi::arg64(c, $index);)*
-            let value = $native(c $(, $arg)*);
-            c.g[V0][0] = value;
-            abi::ret(c);
-        }
-    };
-}
 
 // A virtual stub: nothing to compute, nothing to answer (`v0` keeps the caller's value).
 macro_rules! unit_adapter {
@@ -1387,7 +1336,15 @@ pub fn be_options_init(c: &mut Cpu, this: u64) -> R<()> {
     }
     Ok(())
 }
-flow_adapter!(be_options_init_a, be_options_init, this = 0);
+pub fn be_options_init_a(c: &mut Cpu) {
+    adapt(c, be_options_init_a_entry)
+}
+
+fn be_options_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    be_options_init(c, this)?;
+    Ok(Out::VOID)
+}
 
 /// `Is_FA238`: whether the widget's tag (`+0x38`) is the hash of the name at `name`.
 fn be_options_is_widget(c: &mut Cpu, widget: u64, name: u32) -> R<bool> {
@@ -1476,13 +1433,17 @@ pub fn be_options_on_widget_action(c: &mut Cpu, this: u64, widget: u64, event: u
     }
     Ok(())
 }
-flow_adapter!(
-    be_options_on_widget_action_a,
-    be_options_on_widget_action,
-    this = 0,
-    widget = 1,
-    event = 2
-);
+pub fn be_options_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, be_options_on_widget_action_a_entry)
+}
+
+fn be_options_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    let event = a.d(2);
+    be_options_on_widget_action(c, this, widget, event)?;
+    Ok(Out::VOID)
+}
 
 /// The widget tests of event 9, in the old body's order: the first control whose name matches
 /// stores its value (and applies it); none matching changes nothing.
@@ -2751,7 +2712,15 @@ pub fn save_replay_v26(c: &mut Cpu, this: u64) -> R<()> {
     }
     Ok(())
 }
-flow_adapter!(save_replay_v26_a, save_replay_v26, this = 0);
+pub fn save_replay_v26_a(c: &mut Cpu) {
+    adapt(c, save_replay_v26_a_entry)
+}
+
+fn save_replay_v26_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    save_replay_v26(c, this)?;
+    Ok(Out::VOID)
+}
 
 // ---------------------------------------------------------------------------------------------
 // `Replay_EndPlayback`.
@@ -3088,11 +3057,15 @@ pub fn options_sound_refresh_controls(c: &mut Cpu, this: u64) -> R<()> {
     }
     Ok(())
 }
-flow_adapter!(
-    options_sound_refresh_controls_a,
-    options_sound_refresh_controls,
-    this = 0
-);
+pub fn options_sound_refresh_controls_a(c: &mut Cpu) {
+    adapt(c, options_sound_refresh_controls_a_entry)
+}
+
+fn options_sound_refresh_controls_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    options_sound_refresh_controls(c, this)?;
+    Ok(Out::VOID)
+}
 
 /// `cFEStateOptionsSound_Init(this)`: creates and starts the page's screen, fills its controls
 /// (`RefreshControls`), and shows the group the advanced flag selects (`ongroup` or `fegroup`)
@@ -3428,155 +3401,308 @@ fn options_sound_control_changed(c: &mut Cpu, this: u64, selected: u64, interfac
 // ---------------------------------------------------------------------------------------------
 // Register adapters (authored; not installed: `TYPED` stays empty until the batch qualifies).
 
-leaf_adapter!(bolt_alloc_node_a, bolt_alloc_node, this = 0);
-leaf_adapter!(bolt_get_prev_node_a, bolt_get_prev_node, this = 0, node = 1);
-leaf_adapter!(bolt_get_next_node_a, bolt_get_next_node, this = 0, node = 1);
+pub fn bolt_alloc_node_a(c: &mut Cpu) {
+    adapt(c, bolt_alloc_node_a_entry)
+}
+
+fn bolt_alloc_node_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(bolt_alloc_node(c, this)))
+}
+
+pub fn bolt_get_prev_node_a(c: &mut Cpu) {
+    adapt(c, bolt_get_prev_node_a_entry)
+}
+
+fn bolt_get_prev_node_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let node = a.d(1);
+    Ok(Out::raw(bolt_get_prev_node(c, this, node)))
+}
+
+pub fn bolt_get_next_node_a(c: &mut Cpu) {
+    adapt(c, bolt_get_next_node_a_entry)
+}
+
+fn bolt_get_next_node_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let node = a.d(1);
+    Ok(Out::raw(bolt_get_next_node(c, this, node)))
+}
+
 pure_adapter!(bolt_node_index_a, bolt_node_index, this = 0, node = 1);
-leaf_adapter!(
-    bolt_find_node_a,
-    bolt_find_node,
-    this = 0,
-    part = 1,
-    low = 2,
-    create = 3
-);
+pub fn bolt_find_node_a(c: &mut Cpu) {
+    adapt(c, bolt_find_node_a_entry)
+}
+
+fn bolt_find_node_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let part = a.d(1);
+    let low = a.d(2);
+    let create = a.d(3);
+    Ok(Out::raw(bolt_find_node(c, this, part, low, create)))
+}
+
 leaf_option_adapter!(bolt_free_node_a, bolt_free_node, this = 0, node = 1);
-value_adapter!(bolt_ctor_a, bolt_ctor, this = 0);
-value_adapter!(bolt_reset_a, bolt_reset, this = 0);
-leaf_adapter!(
-    bolt_get_model_slot_a,
-    bolt_get_model_slot,
-    this = 0,
-    part = 1,
-    low = 2
-);
-leaf_adapter!(
-    bolt_set_model_slot_a,
-    bolt_set_model_slot,
-    this = 0,
-    part = 1,
-    low = 2,
-    value = 3
-);
-leaf_adapter!(
-    bolt_get_texture_slot_a,
-    bolt_get_texture_slot,
-    this = 0,
-    part = 1,
-    low = 2
-);
-leaf_adapter!(
-    bolt_set_texture_slot_a,
-    bolt_set_texture_slot,
-    this = 0,
-    part = 1,
-    low = 2,
-    value = 3
-);
-value_adapter!(hiscore_ctor_a, hiscore_ctor, this = 0);
-value_adapter!(
-    hiscore_ctor_2_a,
-    hiscore_ctor_2,
-    this = 0,
-    a1 = 1,
-    owner = 2
-);
-flow_adapter!(
-    hiscore_dtor_a,
-    hiscore_dtor,
-    this = 0,
-    flags = 1,
-    a2 = 2,
-    a3 = 3
-);
-flow_adapter!(
-    be_options_dtor_a,
-    be_options_dtor,
-    this = 0,
-    flags = 1,
-    a2 = 2,
-    a3 = 3
-);
-value_adapter!(
-    be_options_ctor_a,
-    be_options_ctor,
-    this = 0,
-    a1 = 1,
-    owner = 2
-);
-value_adapter!(in_game_error_ctor_a, in_game_error_ctor, this = 0);
-value_adapter!(
-    in_game_error_ctor_2_a,
-    in_game_error_ctor_2,
-    this = 0,
-    a1 = 1,
-    owner = 2
-);
-flow_adapter!(
-    in_game_error_dtor_a,
-    in_game_error_dtor,
-    this = 0,
-    flags = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn bolt_ctor_a(c: &mut Cpu) {
+    adapt(c, bolt_ctor_a_entry)
+}
+
+fn bolt_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(bolt_ctor(c, this)?))
+}
+
+pub fn bolt_reset_a(c: &mut Cpu) {
+    adapt(c, bolt_reset_a_entry)
+}
+
+fn bolt_reset_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(bolt_reset(c, this)?))
+}
+
+pub fn bolt_get_model_slot_a(c: &mut Cpu) {
+    adapt(c, bolt_get_model_slot_a_entry)
+}
+
+fn bolt_get_model_slot_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let part = a.d(1);
+    let low = a.d(2);
+    Ok(Out::raw(bolt_get_model_slot(c, this, part, low)))
+}
+
+pub fn bolt_set_model_slot_a(c: &mut Cpu) {
+    adapt(c, bolt_set_model_slot_a_entry)
+}
+
+fn bolt_set_model_slot_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let part = a.d(1);
+    let low = a.d(2);
+    let value = a.d(3);
+    Ok(Out::raw(bolt_set_model_slot(c, this, part, low, value)))
+}
+
+pub fn bolt_get_texture_slot_a(c: &mut Cpu) {
+    adapt(c, bolt_get_texture_slot_a_entry)
+}
+
+fn bolt_get_texture_slot_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let part = a.d(1);
+    let low = a.d(2);
+    Ok(Out::raw(bolt_get_texture_slot(c, this, part, low)))
+}
+
+pub fn bolt_set_texture_slot_a(c: &mut Cpu) {
+    adapt(c, bolt_set_texture_slot_a_entry)
+}
+
+fn bolt_set_texture_slot_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let part = a.d(1);
+    let low = a.d(2);
+    let value = a.d(3);
+    Ok(Out::raw(bolt_set_texture_slot(c, this, part, low, value)))
+}
+
+pub fn hiscore_ctor_a(c: &mut Cpu) {
+    adapt(c, hiscore_ctor_a_entry)
+}
+
+fn hiscore_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(hiscore_ctor(c, this)?))
+}
+
+pub fn hiscore_ctor_2_a(c: &mut Cpu) {
+    adapt(c, hiscore_ctor_2_a_entry)
+}
+
+fn hiscore_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let owner = a.d(2);
+    Ok(Out::raw(hiscore_ctor_2(c, this, a1, owner)?))
+}
+
+pub fn hiscore_dtor_a(c: &mut Cpu) {
+    adapt(c, hiscore_dtor_a_entry)
+}
+
+fn hiscore_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    hiscore_dtor(c, this, flags, a2, a3)?;
+    Ok(Out::VOID)
+}
+
+pub fn be_options_dtor_a(c: &mut Cpu) {
+    adapt(c, be_options_dtor_a_entry)
+}
+
+fn be_options_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    be_options_dtor(c, this, flags, a2, a3)?;
+    Ok(Out::VOID)
+}
+
+pub fn be_options_ctor_a(c: &mut Cpu) {
+    adapt(c, be_options_ctor_a_entry)
+}
+
+fn be_options_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let owner = a.d(2);
+    Ok(Out::raw(be_options_ctor(c, this, a1, owner)?))
+}
+
+pub fn in_game_error_ctor_a(c: &mut Cpu) {
+    adapt(c, in_game_error_ctor_a_entry)
+}
+
+fn in_game_error_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(in_game_error_ctor(c, this)?))
+}
+
+pub fn in_game_error_ctor_2_a(c: &mut Cpu) {
+    adapt(c, in_game_error_ctor_2_a_entry)
+}
+
+fn in_game_error_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let owner = a.d(2);
+    Ok(Out::raw(in_game_error_ctor_2(c, this, a1, owner)?))
+}
+
+pub fn in_game_error_dtor_a(c: &mut Cpu) {
+    adapt(c, in_game_error_dtor_a_entry)
+}
+
+fn in_game_error_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    in_game_error_dtor(c, this, flags, a2, a3)?;
+    Ok(Out::VOID)
+}
+
 unit_adapter!(in_game_error_v13_a, in_game_error_v13);
 pure_adapter!(in_game_error_transition_in_a, in_game_error_transition_in);
-flow_adapter!(
-    rival_pre_dtor_a,
-    rival_pre_dtor,
-    this = 0,
-    flags = 1,
-    a2 = 2,
-    a3 = 3
-);
-value_adapter!(
-    rival_pre_ctor_a,
-    rival_pre_ctor,
-    this = 0,
-    a1 = 1,
-    owner = 2
-);
-flow_adapter!(
-    save_replay_dtor_a,
-    save_replay_dtor,
-    this = 0,
-    flags = 1,
-    a2 = 2,
-    a3 = 3
-);
-value_adapter!(save_replay_ctor_2_a, save_replay_ctor_2, this = 0);
-value_adapter!(
-    save_replay_ctor_a,
-    save_replay_ctor,
-    this = 0,
-    a1 = 1,
-    a2 = 2
-);
-value_adapter!(
-    options_sound_ctor_a,
-    options_sound_ctor,
-    this = 0,
-    owner = 1
-);
-value_adapter!(options_sound_ctor_2_a, options_sound_ctor_2, this = 0);
-flow_adapter!(
-    options_sound_dtor_a,
-    options_sound_dtor,
-    this = 0,
-    flags = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn rival_pre_dtor_a(c: &mut Cpu) {
+    adapt(c, rival_pre_dtor_a_entry)
+}
+
+fn rival_pre_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    rival_pre_dtor(c, this, flags, a2, a3)?;
+    Ok(Out::VOID)
+}
+
+pub fn rival_pre_ctor_a(c: &mut Cpu) {
+    adapt(c, rival_pre_ctor_a_entry)
+}
+
+fn rival_pre_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let owner = a.d(2);
+    Ok(Out::raw(rival_pre_ctor(c, this, a1, owner)?))
+}
+
+pub fn save_replay_dtor_a(c: &mut Cpu) {
+    adapt(c, save_replay_dtor_a_entry)
+}
+
+fn save_replay_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    save_replay_dtor(c, this, flags, a2, a3)?;
+    Ok(Out::VOID)
+}
+
+pub fn save_replay_ctor_2_a(c: &mut Cpu) {
+    adapt(c, save_replay_ctor_2_a_entry)
+}
+
+fn save_replay_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(save_replay_ctor_2(c, this)?))
+}
+
+pub fn save_replay_ctor_a(c: &mut Cpu) {
+    adapt(c, save_replay_ctor_a_entry)
+}
+
+fn save_replay_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    Ok(Out::raw(save_replay_ctor(c, this, a1, a2)?))
+}
+
+pub fn options_sound_ctor_a(c: &mut Cpu) {
+    adapt(c, options_sound_ctor_a_entry)
+}
+
+fn options_sound_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let owner = a.d(1);
+    Ok(Out::raw(options_sound_ctor(c, this, owner)?))
+}
+
+pub fn options_sound_ctor_2_a(c: &mut Cpu) {
+    adapt(c, options_sound_ctor_2_a_entry)
+}
+
+fn options_sound_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(options_sound_ctor_2(c, this)?))
+}
+
+pub fn options_sound_dtor_a(c: &mut Cpu) {
+    adapt(c, options_sound_dtor_a_entry)
+}
+
+fn options_sound_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    options_sound_dtor(c, this, flags, a2, a3)?;
+    Ok(Out::VOID)
+}
+
 unit_adapter!(options_sound_on_deactivate_a, options_sound_on_deactivate);
-flow_adapter!(
-    options_sound_on_activate_a,
-    options_sound_on_activate,
-    this = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn options_sound_on_activate_a(c: &mut Cpu) {
+    adapt(c, options_sound_on_activate_a_entry)
+}
+
+fn options_sound_on_activate_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    options_sound_on_activate(c, this, a1, a2, a3)?;
+    Ok(Out::VOID)
+}
+
 pure_adapter!(
     options_sound_on_widget_notify_a,
     options_sound_on_widget_notify,
@@ -3585,152 +3711,371 @@ pure_adapter!(
 pure_adapter!(options_sound_v21_a, options_sound_v21, event = 2);
 pure_adapter!(be_options_v21_a, be_options_v21, event = 2);
 pure_adapter!(be_options_v22_a, be_options_v22, event = 2);
-value_adapter!(toys_ctor_a, toys_ctor, this = 0, a1 = 1, a2 = 2, a3 = 3);
+pub fn toys_ctor_a(c: &mut Cpu) {
+    adapt(c, toys_ctor_a_entry)
+}
+
+fn toys_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(toys_ctor(c, this, a1, a2, a3)?))
+}
+
 pure_adapter!(toys_get_icon_path_a, toys_get_icon_path);
-value_adapter!(toys_get_icon_id_a, toys_get_icon_id, this = 0, index = 1);
-value_adapter!(toys_init_buttons_a, toys_init_buttons, this = 0);
-leaf_adapter!(toys_clear_item_flags_a, toys_clear_item_flags, this = 0);
-value_adapter!(hiscore_init_a, hiscore_init, this = 0);
-option_adapter!(
-    hiscore_on_widget_action_a,
-    hiscore_on_widget_action,
-    this = 0,
-    widget = 1,
-    action = 2
-);
-value_adapter!(be_options_on_render_a, be_options_on_render, this = 0);
-value_adapter!(be_options_update_a, be_options_update, this = 0);
-value_adapter!(
-    be_options_on_widget_notify_a,
-    be_options_on_widget_notify,
-    widget = 1,
-    event = 2,
-    index = 3
-);
-value_adapter!(in_game_error_init_a, in_game_error_init, this = 0);
-value_adapter!(in_game_error_update_a, in_game_error_update, this = 0);
-value_adapter!(
-    in_game_error_show_cancel_game_a,
-    in_game_error_show_cancel_game,
-    this = 0,
-    shown = 1
-);
-option_adapter!(
-    in_game_error_on_widget_action_a,
-    in_game_error_on_widget_action,
-    this = 0,
-    selected = 1,
-    event = 2
-);
-value_adapter!(
-    in_game_error_update_server_timeout_text_a,
-    in_game_error_update_server_timeout_text,
-    this = 0
-);
-value_adapter!(
-    in_game_error_update_opponent_disconnected_text_a,
-    in_game_error_update_opponent_disconnected_text,
-    this = 0
-);
-value_adapter!(
-    in_game_error_handle_select_a,
-    in_game_error_handle_select,
-    this = 0,
-    selected = 1
-);
-value_adapter!(
-    in_game_error_show_continue_button_a,
-    in_game_error_show_continue_button,
-    this = 0,
-    shown = 1
-);
-value_adapter!(
-    in_game_error_highlight_continue_a,
-    in_game_error_highlight_continue,
-    this = 0,
-    highlighted = 1
-);
-value_adapter!(
-    in_game_error_highlight_cancel_a,
-    in_game_error_highlight_cancel,
-    this = 0,
-    highlighted = 1
-);
-value_adapter!(rival_pre_init_a, rival_pre_init, this = 0);
-value_adapter!(
-    rival_pre_transition_in_a,
-    rival_pre_transition_in,
-    this = 0,
-    msg = 1
-);
+pub fn toys_get_icon_id_a(c: &mut Cpu) {
+    adapt(c, toys_get_icon_id_a_entry)
+}
+
+fn toys_get_icon_id_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let index = a.d(1);
+    Ok(Out::raw(toys_get_icon_id(c, this, index)?))
+}
+
+pub fn toys_init_buttons_a(c: &mut Cpu) {
+    adapt(c, toys_init_buttons_a_entry)
+}
+
+fn toys_init_buttons_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(toys_init_buttons(c, this)?))
+}
+
+pub fn toys_clear_item_flags_a(c: &mut Cpu) {
+    adapt(c, toys_clear_item_flags_a_entry)
+}
+
+fn toys_clear_item_flags_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(toys_clear_item_flags(c, this)))
+}
+
+pub fn hiscore_init_a(c: &mut Cpu) {
+    adapt(c, hiscore_init_a_entry)
+}
+
+fn hiscore_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(hiscore_init(c, this)?))
+}
+
+pub fn hiscore_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, hiscore_on_widget_action_a_entry)
+}
+
+fn hiscore_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    let action = a.d(2);
+    Ok(hiscore_on_widget_action(c, this, widget, action)?.map_or(Out::VOID, Out::raw))
+}
+
+pub fn be_options_on_render_a(c: &mut Cpu) {
+    adapt(c, be_options_on_render_a_entry)
+}
+
+fn be_options_on_render_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(be_options_on_render(c, this)?))
+}
+
+pub fn be_options_update_a(c: &mut Cpu) {
+    adapt(c, be_options_update_a_entry)
+}
+
+fn be_options_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(be_options_update(c, this)?))
+}
+
+pub fn be_options_on_widget_notify_a(c: &mut Cpu) {
+    adapt(c, be_options_on_widget_notify_a_entry)
+}
+
+fn be_options_on_widget_notify_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let widget = a.d(1);
+    let event = a.d(2);
+    let index = a.d(3);
+    Ok(Out::raw(be_options_on_widget_notify(
+        c, widget, event, index,
+    )?))
+}
+
+pub fn in_game_error_init_a(c: &mut Cpu) {
+    adapt(c, in_game_error_init_a_entry)
+}
+
+fn in_game_error_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(in_game_error_init(c, this)?))
+}
+
+pub fn in_game_error_update_a(c: &mut Cpu) {
+    adapt(c, in_game_error_update_a_entry)
+}
+
+fn in_game_error_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(in_game_error_update(c, this)?))
+}
+
+pub fn in_game_error_show_cancel_game_a(c: &mut Cpu) {
+    adapt(c, in_game_error_show_cancel_game_a_entry)
+}
+
+fn in_game_error_show_cancel_game_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let shown = a.d(1);
+    Ok(Out::raw(in_game_error_show_cancel_game(c, this, shown)?))
+}
+
+pub fn in_game_error_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, in_game_error_on_widget_action_a_entry)
+}
+
+fn in_game_error_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let selected = a.d(1);
+    let event = a.d(2);
+    Ok(in_game_error_on_widget_action(c, this, selected, event)?.map_or(Out::VOID, Out::raw))
+}
+
+pub fn in_game_error_update_server_timeout_text_a(c: &mut Cpu) {
+    adapt(c, in_game_error_update_server_timeout_text_a_entry)
+}
+
+fn in_game_error_update_server_timeout_text_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(in_game_error_update_server_timeout_text(c, this)?))
+}
+
+pub fn in_game_error_update_opponent_disconnected_text_a(c: &mut Cpu) {
+    adapt(c, in_game_error_update_opponent_disconnected_text_a_entry)
+}
+
+fn in_game_error_update_opponent_disconnected_text_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(in_game_error_update_opponent_disconnected_text(
+        c, this,
+    )?))
+}
+
+pub fn in_game_error_handle_select_a(c: &mut Cpu) {
+    adapt(c, in_game_error_handle_select_a_entry)
+}
+
+fn in_game_error_handle_select_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let selected = a.d(1);
+    Ok(Out::raw(in_game_error_handle_select(c, this, selected)?))
+}
+
+pub fn in_game_error_show_continue_button_a(c: &mut Cpu) {
+    adapt(c, in_game_error_show_continue_button_a_entry)
+}
+
+fn in_game_error_show_continue_button_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let shown = a.d(1);
+    Ok(Out::raw(in_game_error_show_continue_button(
+        c, this, shown,
+    )?))
+}
+
+pub fn in_game_error_highlight_continue_a(c: &mut Cpu) {
+    adapt(c, in_game_error_highlight_continue_a_entry)
+}
+
+fn in_game_error_highlight_continue_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let highlighted = a.d(1);
+    Ok(Out::raw(in_game_error_highlight_continue(
+        c,
+        this,
+        highlighted,
+    )?))
+}
+
+pub fn in_game_error_highlight_cancel_a(c: &mut Cpu) {
+    adapt(c, in_game_error_highlight_cancel_a_entry)
+}
+
+fn in_game_error_highlight_cancel_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let highlighted = a.d(1);
+    Ok(Out::raw(in_game_error_highlight_cancel(
+        c,
+        this,
+        highlighted,
+    )?))
+}
+
+pub fn rival_pre_init_a(c: &mut Cpu) {
+    adapt(c, rival_pre_init_a_entry)
+}
+
+fn rival_pre_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(rival_pre_init(c, this)?))
+}
+
+pub fn rival_pre_transition_in_a(c: &mut Cpu) {
+    adapt(c, rival_pre_transition_in_a_entry)
+}
+
+fn rival_pre_transition_in_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let msg = a.d(1);
+    Ok(Out::raw(rival_pre_transition_in(c, this, msg)?))
+}
+
 pure_adapter!(
     rival_pre_on_widget_notify_a,
     rival_pre_on_widget_notify,
     event = 2
 );
-option_adapter!(
-    rival_pre_on_widget_action_a,
-    rival_pre_on_widget_action,
-    this = 0,
-    widget = 1,
-    event = 2
-);
-value_adapter!(save_replay_init_a, save_replay_init, this = 0);
-value_adapter!(save_replay_shutdown_a, save_replay_shutdown, this = 0);
-value_adapter!(save_replay_update_done_a, save_replay_update_done, this = 0);
-value_adapter!(
-    save_replay_hide_action_buttons_a,
-    save_replay_hide_action_buttons,
-    this = 0,
-    hidden = 1
-);
-value_adapter!(
-    save_replay_hide_delete_button_a,
-    save_replay_hide_delete_button,
-    this = 0,
-    hidden = 1
-);
-value_adapter!(
-    save_replay_hide_main_button_a,
-    save_replay_hide_main_button,
-    this = 0,
-    hidden = 2
-);
-option_adapter!(
-    save_replay_on_widget_action_a,
-    save_replay_on_widget_action,
-    this = 0,
-    selected = 1,
-    event = 2
-);
-value_adapter!(
-    save_replay_on_child_event_a,
-    save_replay_on_child_event,
-    this = 0,
-    child = 1,
-    event = 2
-);
-value_adapter!(replay_end_playback_a, replay_end_playback, this = 0);
-value_adapter!(options_sound_init_a, options_sound_init, this = 0);
-value_adapter!(
-    options_sound_on_child_event_a,
-    options_sound_on_child_event,
-    this = 0,
-    child = 1,
-    event = 2
-);
-option_adapter!(
-    options_sound_on_widget_action_a,
-    options_sound_on_widget_action,
-    this = 0,
-    selected = 1,
-    event = 2
-);
-value_adapter!(
-    options_sound_set_speaker_mode_a,
-    options_sound_set_speaker_mode,
-    mode = 1
-);
+pub fn rival_pre_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, rival_pre_on_widget_action_a_entry)
+}
+
+fn rival_pre_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    let event = a.d(2);
+    Ok(rival_pre_on_widget_action(c, this, widget, event)?.map_or(Out::VOID, Out::raw))
+}
+
+pub fn save_replay_init_a(c: &mut Cpu) {
+    adapt(c, save_replay_init_a_entry)
+}
+
+fn save_replay_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(save_replay_init(c, this)?))
+}
+
+pub fn save_replay_shutdown_a(c: &mut Cpu) {
+    adapt(c, save_replay_shutdown_a_entry)
+}
+
+fn save_replay_shutdown_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(save_replay_shutdown(c, this)?))
+}
+
+pub fn save_replay_update_done_a(c: &mut Cpu) {
+    adapt(c, save_replay_update_done_a_entry)
+}
+
+fn save_replay_update_done_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(save_replay_update_done(c, this)?))
+}
+
+pub fn save_replay_hide_action_buttons_a(c: &mut Cpu) {
+    adapt(c, save_replay_hide_action_buttons_a_entry)
+}
+
+fn save_replay_hide_action_buttons_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let hidden = a.d(1);
+    Ok(Out::raw(save_replay_hide_action_buttons(c, this, hidden)?))
+}
+
+pub fn save_replay_hide_delete_button_a(c: &mut Cpu) {
+    adapt(c, save_replay_hide_delete_button_a_entry)
+}
+
+fn save_replay_hide_delete_button_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let hidden = a.d(1);
+    Ok(Out::raw(save_replay_hide_delete_button(c, this, hidden)?))
+}
+
+pub fn save_replay_hide_main_button_a(c: &mut Cpu) {
+    adapt(c, save_replay_hide_main_button_a_entry)
+}
+
+fn save_replay_hide_main_button_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let hidden = a.d(2);
+    Ok(Out::raw(save_replay_hide_main_button(c, this, hidden)?))
+}
+
+pub fn save_replay_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, save_replay_on_widget_action_a_entry)
+}
+
+fn save_replay_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let selected = a.d(1);
+    let event = a.d(2);
+    Ok(save_replay_on_widget_action(c, this, selected, event)?.map_or(Out::VOID, Out::raw))
+}
+
+pub fn save_replay_on_child_event_a(c: &mut Cpu) {
+    adapt(c, save_replay_on_child_event_a_entry)
+}
+
+fn save_replay_on_child_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let child = a.d(1);
+    let event = a.d(2);
+    Ok(Out::raw(save_replay_on_child_event(c, this, child, event)?))
+}
+
+pub fn replay_end_playback_a(c: &mut Cpu) {
+    adapt(c, replay_end_playback_a_entry)
+}
+
+fn replay_end_playback_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(replay_end_playback(c, this)?))
+}
+
+pub fn options_sound_init_a(c: &mut Cpu) {
+    adapt(c, options_sound_init_a_entry)
+}
+
+fn options_sound_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(options_sound_init(c, this)?))
+}
+
+pub fn options_sound_on_child_event_a(c: &mut Cpu) {
+    adapt(c, options_sound_on_child_event_a_entry)
+}
+
+fn options_sound_on_child_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let child = a.d(1);
+    let event = a.d(2);
+    Ok(Out::raw(options_sound_on_child_event(
+        c, this, child, event,
+    )?))
+}
+
+pub fn options_sound_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, options_sound_on_widget_action_a_entry)
+}
+
+fn options_sound_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let selected = a.d(1);
+    let event = a.d(2);
+    Ok(options_sound_on_widget_action(c, this, selected, event)?.map_or(Out::VOID, Out::raw))
+}
+
+pub fn options_sound_set_speaker_mode_a(c: &mut Cpu) {
+    adapt(c, options_sound_set_speaker_mode_a_entry)
+}
+
+fn options_sound_set_speaker_mode_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let mode = a.d(1);
+    Ok(Out::raw(options_sound_set_speaker_mode(c, mode)?))
+}
 
 /// This unit installs nothing until the orchestrator qualifies it.
 pub const TYPED: &[(u32, GuestFn, &str)] = &[

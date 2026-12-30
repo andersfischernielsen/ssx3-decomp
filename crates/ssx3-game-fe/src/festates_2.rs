@@ -33,7 +33,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
 use ssx3_game_base::hud::{Hud1P, HudRiderInfo, read_hud, with_hud};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::ui::TextureElement;
@@ -887,13 +887,12 @@ pub fn hud1p_ctor_a(c: &mut Cpu) {
 }
 
 pub fn hud1p_ctor_2_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = abi::arg64(c, 0);
-    if let Ok(value) = hud1p_ctor_2(c, this) {
-        c.g[V0][0] = value;
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, hud1p_ctor_2_a_entry)
+}
+
+fn hud1p_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(hud1p_ctor_2(c, this)?))
 }
 
 pub fn hud1p_dtor_a(c: &mut Cpu) {

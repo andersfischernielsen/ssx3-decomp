@@ -26,7 +26,7 @@
 //! generated body; the typed adapter is the entry body. Kernel services: none. No function is
 //! held out of `TYPED`.
 
-use crate::abi::{arg, ret, set_ret};
+use crate::abi::ret;
 use crate::call::{Unwound, gcall, gvcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -519,12 +519,13 @@ fn e_game_module_load_state(c: &mut Cpu, a: &Args) -> Done {
 }
 
 fn a_game_module_can_restart_from_pause(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(v) = game_module_can_restart_from_pause(c, arg(c, 0)) {
-        set_ret(c, v as u32);
-        c.g[RA][0] = ra;
-        ret(c);
-    }
+    adapt(c, e_game_module_can_restart_from_pause)
+}
+
+fn e_game_module_can_restart_from_pause(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        game_module_can_restart_from_pause(c, a.w(0))? as u32
+    ))
 }
 
 fn a_app_module_unload(c: &mut Cpu) {

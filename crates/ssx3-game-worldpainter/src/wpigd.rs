@@ -11,7 +11,6 @@
 //! leftovers of the constructors, and stale argument registers for callees that ignore them.
 //! Kernel services: none.
 
-use crate::abi::{arg64, ret};
 use crate::call::Unwound;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
@@ -416,30 +415,122 @@ pub fn twpigd_weather_blend(c: &mut Cpu, self_full: u64, target_full: u64, t: Fp
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-macro_rules! ctor_adapter {
-    ($adapter:ident, $typed:ident $(,)?) => {
-        fn $adapter(c: &mut Cpu) {
-            let this = arg64(c, 0);
-            let v = $typed(c, this);
-            c.g[V0][0] = v;
-            ret(c);
-        }
-    };
+fn a_twpigd_music_trigger_ctor(c: &mut Cpu) {
+    adapt(c, e_twpigd_music_trigger_ctor)
 }
 
-ctor_adapter!(a_twpigd_music_trigger_ctor, twpigd_music_trigger_ctor);
-ctor_adapter!(a_twpigd_mix_ctor, twpigd_mix_ctor);
-ctor_adapter!(a_twpigd_ambience_ctor, twpigd_ambience_ctor);
-ctor_adapter!(a_twpigd_speech_ctor, twpigd_speech_ctor);
-ctor_adapter!(a_twpigd_camera_ctor, twpigd_camera_ctor);
-ctor_adapter!(a_twpigd_fog_ctor, twpigd_fog_ctor);
-ctor_adapter!(a_twpigd_light_glow_ctor, twpigd_light_glow_ctor);
-ctor_adapter!(a_twpigd_screen_tint_ctor, twpigd_screen_tint_ctor);
-ctor_adapter!(a_twpigd_sky_box_ctor, twpigd_sky_box_ctor);
-ctor_adapter!(a_twpigd_sun_ctor, twpigd_sun_ctor);
-ctor_adapter!(a_twpigd_surface_ctor, twpigd_surface_ctor);
-ctor_adapter!(a_twpigd_weather_ctor, twpigd_weather_ctor);
-ctor_adapter!(a_twpigd_danger_ctor, twpigd_danger_ctor);
+fn e_twpigd_music_trigger_ctor(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(twpigd_music_trigger_ctor(c, this)))
+}
+
+fn a_twpigd_mix_ctor(c: &mut Cpu) {
+    adapt(c, e_twpigd_mix_ctor)
+}
+
+fn e_twpigd_mix_ctor(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(twpigd_mix_ctor(c, this)))
+}
+
+fn a_twpigd_ambience_ctor(c: &mut Cpu) {
+    adapt(c, e_twpigd_ambience_ctor)
+}
+
+fn e_twpigd_ambience_ctor(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(twpigd_ambience_ctor(c, this)))
+}
+
+fn a_twpigd_speech_ctor(c: &mut Cpu) {
+    adapt(c, e_twpigd_speech_ctor)
+}
+
+fn e_twpigd_speech_ctor(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(twpigd_speech_ctor(c, this)))
+}
+
+fn a_twpigd_camera_ctor(c: &mut Cpu) {
+    adapt(c, e_twpigd_camera_ctor)
+}
+
+fn e_twpigd_camera_ctor(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(twpigd_camera_ctor(c, this)))
+}
+
+fn a_twpigd_fog_ctor(c: &mut Cpu) {
+    adapt(c, e_twpigd_fog_ctor)
+}
+
+fn e_twpigd_fog_ctor(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(twpigd_fog_ctor(c, this)))
+}
+
+fn a_twpigd_light_glow_ctor(c: &mut Cpu) {
+    adapt(c, e_twpigd_light_glow_ctor)
+}
+
+fn e_twpigd_light_glow_ctor(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(twpigd_light_glow_ctor(c, this)))
+}
+
+fn a_twpigd_screen_tint_ctor(c: &mut Cpu) {
+    adapt(c, e_twpigd_screen_tint_ctor)
+}
+
+fn e_twpigd_screen_tint_ctor(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(twpigd_screen_tint_ctor(c, this)))
+}
+
+fn a_twpigd_sky_box_ctor(c: &mut Cpu) {
+    adapt(c, e_twpigd_sky_box_ctor)
+}
+
+fn e_twpigd_sky_box_ctor(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(twpigd_sky_box_ctor(c, this)))
+}
+
+fn a_twpigd_sun_ctor(c: &mut Cpu) {
+    adapt(c, e_twpigd_sun_ctor)
+}
+
+fn e_twpigd_sun_ctor(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(twpigd_sun_ctor(c, this)))
+}
+
+fn a_twpigd_surface_ctor(c: &mut Cpu) {
+    adapt(c, e_twpigd_surface_ctor)
+}
+
+fn e_twpigd_surface_ctor(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(twpigd_surface_ctor(c, this)))
+}
+
+fn a_twpigd_weather_ctor(c: &mut Cpu) {
+    adapt(c, e_twpigd_weather_ctor)
+}
+
+fn e_twpigd_weather_ctor(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(twpigd_weather_ctor(c, this)))
+}
+
+fn a_twpigd_danger_ctor(c: &mut Cpu) {
+    adapt(c, e_twpigd_danger_ctor)
+}
+
+fn e_twpigd_danger_ctor(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(twpigd_danger_ctor(c, this)))
+}
 
 fn a_weather_save_state(c: &mut Cpu) {
     adapt(c, e_weather_save_state)

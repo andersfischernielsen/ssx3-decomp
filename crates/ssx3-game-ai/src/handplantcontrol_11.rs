@@ -21,7 +21,6 @@
 //! delivery inside the vtable copy loops, FCC leftovers and the stale argument registers the
 //! callees do not read. Kernel services: none.
 
-use crate::abi::{arg, set_fret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
@@ -240,22 +239,12 @@ fn lit(c: &mut Cpu, off: u32) -> FpuF32 {
 
 // --- Register adapters. ------------------------------------------------------------------------
 
-/// Finish a function that made calls: put the caller's return address back (nothing if a callee
-/// unwound).
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_rider_get_heading(c: &mut Cpu) {
+    adapt(c, e_rider_get_heading)
 }
 
-fn a_rider_get_heading(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(h) = rider_get_heading(c, arg(c, 0)) {
-        set_fret(c, h);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn e_rider_get_heading(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(rider_get_heading(c, a.w(0))?))
 }
 
 fn a_rider_set_boost_mode(c: &mut Cpu) {
@@ -267,24 +256,77 @@ fn e_rider_set_boost_mode(c: &mut Cpu, a: &Args) -> Done {
     Ok(Out::VOID)
 }
 
-macro_rules! dtor_adapter {
-    ($name:ident, $f:ident) => {
-        fn $name(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let r = $f(c, arg(c, 0), arg(c, 1));
-            done_void(c, ra, r);
-        }
-    };
+fn a_rider_ground_state_dtor(c: &mut Cpu) {
+    adapt(c, e_rider_ground_state_dtor)
 }
 
-dtor_adapter!(a_rider_ground_state_dtor, rider_ground_state_dtor);
-dtor_adapter!(a_rider_air_state_dtor, rider_air_state_dtor);
-dtor_adapter!(a_rider_railslide_state_dtor, rider_railslide_state_dtor);
-dtor_adapter!(a_rider_static_state_dtor, rider_static_state_dtor);
-dtor_adapter!(a_rider_handplant_state_dtor, rider_handplant_state_dtor);
-dtor_adapter!(a_rider_cruise_sub_dtor, rider_cruise_sub_dtor);
-dtor_adapter!(a_rider_board_press_sub_dtor, rider_board_press_sub_dtor);
-dtor_adapter!(a_rider_prewind_sub_dtor, rider_prewind_sub_dtor);
+fn e_rider_ground_state_dtor(c: &mut Cpu, a: &Args) -> Done {
+    rider_ground_state_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_rider_air_state_dtor(c: &mut Cpu) {
+    adapt(c, e_rider_air_state_dtor)
+}
+
+fn e_rider_air_state_dtor(c: &mut Cpu, a: &Args) -> Done {
+    rider_air_state_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_rider_railslide_state_dtor(c: &mut Cpu) {
+    adapt(c, e_rider_railslide_state_dtor)
+}
+
+fn e_rider_railslide_state_dtor(c: &mut Cpu, a: &Args) -> Done {
+    rider_railslide_state_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_rider_static_state_dtor(c: &mut Cpu) {
+    adapt(c, e_rider_static_state_dtor)
+}
+
+fn e_rider_static_state_dtor(c: &mut Cpu, a: &Args) -> Done {
+    rider_static_state_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_rider_handplant_state_dtor(c: &mut Cpu) {
+    adapt(c, e_rider_handplant_state_dtor)
+}
+
+fn e_rider_handplant_state_dtor(c: &mut Cpu, a: &Args) -> Done {
+    rider_handplant_state_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_rider_cruise_sub_dtor(c: &mut Cpu) {
+    adapt(c, e_rider_cruise_sub_dtor)
+}
+
+fn e_rider_cruise_sub_dtor(c: &mut Cpu, a: &Args) -> Done {
+    rider_cruise_sub_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_rider_board_press_sub_dtor(c: &mut Cpu) {
+    adapt(c, e_rider_board_press_sub_dtor)
+}
+
+fn e_rider_board_press_sub_dtor(c: &mut Cpu, a: &Args) -> Done {
+    rider_board_press_sub_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_rider_prewind_sub_dtor(c: &mut Cpu) {
+    adapt(c, e_rider_prewind_sub_dtor)
+}
+
+fn e_rider_prewind_sub_dtor(c: &mut Cpu, a: &Args) -> Done {
+    rider_prewind_sub_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
 
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[

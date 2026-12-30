@@ -27,13 +27,13 @@
 //! them, the FPU condition bit and the FPU leftovers. The gate enter's sine/cosine pair is lent
 //! guest memory (`scratch::lend`), because `Math_SinCos` writes through its two pointers.
 
-use crate::abi::arg;
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::{read_sequence, with_anim};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::rider_handler::{
     WIPEOUT_MOTION, read_gate_control, read_natural_air_control, read_wipeout_control,
     read_wipeout_motion, with_gate_control, with_natural_air_control, with_wipeout_control,
@@ -688,49 +688,50 @@ pub fn rider_natural_air_sub_handle_input(c: &mut Cpu, this: u32, pad: u32) -> R
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-/// Finish a function that made calls and has no result: put the caller's return address back
-/// (nothing if a callee unwound).
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_rider_gate_sub_enter(c: &mut Cpu) {
+    adapt(c, e_rider_gate_sub_enter)
 }
 
-macro_rules! void_adapter {
-    ($name:ident, $f:ident, $($i:expr),*) => {
-        fn $name(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let r = $f(c, $(arg(c, $i)),*);
-            done_void(c, ra, r);
-        }
-    };
+fn e_rider_gate_sub_enter(c: &mut Cpu, a: &Args) -> Done {
+    rider_gate_sub_enter(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
-void_adapter!(a_rider_gate_sub_enter, rider_gate_sub_enter, 0);
-void_adapter!(
-    a_rider_gate_sub_handle_input,
-    rider_gate_sub_handle_input,
-    0,
-    1
-);
-void_adapter!(
-    a_rider_gate_sub_update_charge,
-    rider_gate_sub_update_charge,
-    0,
-    1
-);
-void_adapter!(
-    a_rider_wipeout_sub_update_phase1,
-    rider_wipeout_sub_update_phase1,
-    0
-);
-void_adapter!(
-    a_rider_natural_air_sub_handle_input,
-    rider_natural_air_sub_handle_input,
-    0,
-    1
-);
+fn a_rider_gate_sub_handle_input(c: &mut Cpu) {
+    adapt(c, e_rider_gate_sub_handle_input)
+}
+
+fn e_rider_gate_sub_handle_input(c: &mut Cpu, a: &Args) -> Done {
+    rider_gate_sub_handle_input(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_rider_gate_sub_update_charge(c: &mut Cpu) {
+    adapt(c, e_rider_gate_sub_update_charge)
+}
+
+fn e_rider_gate_sub_update_charge(c: &mut Cpu, a: &Args) -> Done {
+    rider_gate_sub_update_charge(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_rider_wipeout_sub_update_phase1(c: &mut Cpu) {
+    adapt(c, e_rider_wipeout_sub_update_phase1)
+}
+
+fn e_rider_wipeout_sub_update_phase1(c: &mut Cpu, a: &Args) -> Done {
+    rider_wipeout_sub_update_phase1(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_rider_natural_air_sub_handle_input(c: &mut Cpu) {
+    adapt(c, e_rider_natural_air_sub_handle_input)
+}
+
+fn e_rider_natural_air_sub_handle_input(c: &mut Cpu, a: &Args) -> Done {
+    rider_natural_air_sub_handle_input(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
 
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[

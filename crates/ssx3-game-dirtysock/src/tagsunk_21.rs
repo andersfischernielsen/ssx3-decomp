@@ -12,7 +12,6 @@
 //! argument lanes for callees that ignore them.
 //! Kernel services: none.
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use crate::tags::{TagRecord, write_text};
 use crate::tagsunk_2::{call_wide, send_direct};
@@ -25,6 +24,8 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 #[cfg(test)]
 use ssx3_game_base::abi::arg;
+#[cfg(test)]
+use ssx3_game_base::abi::arg64;
 use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
@@ -626,16 +627,6 @@ pub fn lobby_man_on_user_stats_reply(c: &mut Cpu, this: u32, msg: u32) -> R<u64>
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_opt_u64(c: &mut Cpu, ra: u64, r: R<Option<u64>>) {
-    if let Ok(v) = r {
-        if let Some(v) = v {
-            c.g[V0][0] = v;
-        }
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_lobby_man_get_rank_list_count(c: &mut Cpu) {
     adapt(c, e_lobby_man_get_rank_list_count)
 }
@@ -658,9 +649,11 @@ fn e_lobby_man_challenge_room_user(c: &mut Cpu, a: &Args) -> Done {
 }
 
 fn a_lobby_man_cancel_challenge(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_cancel_challenge(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_opt_u64(c, ra, r);
+    adapt(c, e_lobby_man_cancel_challenge)
+}
+
+fn e_lobby_man_cancel_challenge(c: &mut Cpu, a: &Args) -> Done {
+    Ok(lobby_man_cancel_challenge(c, a.d(0), a.d(1), a.d(2))?.map_or(Out::VOID, Out::raw))
 }
 
 fn a_lobby_man_clear_challenge_lock(c: &mut Cpu) {

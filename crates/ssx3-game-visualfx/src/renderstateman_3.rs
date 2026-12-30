@@ -20,7 +20,6 @@
 //! registers for callees that ignore them, and the `f12`/`f13`/`v0` leftovers of the call
 //! paths. Kernel services: none.
 
-use crate::abi::{arg, ret};
 use crate::call::{Unwound, VSlot};
 use crate::events::{deliver_event_here, event_due};
 use crate::fx_buffers::AirStreamerSegs;
@@ -594,8 +593,11 @@ fn e_visual_effects_man_ctor(c: &mut Cpu, a: &Args) -> Done {
 }
 
 fn a_world_painter_get_irradiance_name3(c: &mut Cpu) {
-    c.g[V0][0] = world_painter_get_irradiance_name3(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_world_painter_get_irradiance_name3)
+}
+
+fn e_world_painter_get_irradiance_name3(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_painter_get_irradiance_name3(c, a.w(0))))
 }
 
 fn a_c_air_streamer_fx_dtor(c: &mut Cpu) {

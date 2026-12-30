@@ -17,7 +17,6 @@
 //! (`v1`, `a0`, `a3`) and jump-table reads (`0x0045ab90`, folded into the typed
 //! match). Kernel services: none.
 
-use crate::abi::ret;
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -166,45 +165,113 @@ fn e_debug_printf_stub_afe8(c: &mut Cpu, a: &Args) -> Done {
     Ok(Out::raw(debug_printf_stub_afe8(c, a.d(0))))
 }
 
-macro_rules! leaf_adapter {
-    ($adapter:ident, $core:ident) => {
-        fn $adapter(c: &mut Cpu) {
-            $core(c);
-            ret(c);
-        }
-    };
+fn a_be_interface_commit_0015bb00(c: &mut Cpu) {
+    adapt(c, e_be_interface_commit_0015bb00)
 }
 
-leaf_adapter!(a_be_interface_commit_0015bb00, be_interface_commit_0015bb00);
-leaf_adapter!(a_be_interface_reset_0015bb08, be_interface_reset_0015bb08);
-leaf_adapter!(
-    a_be_interface_save_state_0015bb10,
-    be_interface_save_state_0015bb10
-);
-leaf_adapter!(
-    a_be_interface_load_state_0015bb18,
-    be_interface_load_state_0015bb18
-);
-leaf_adapter!(
-    a_be_mission_int_commit_0015bcc0,
-    be_mission_int_commit_0015bcc0
-);
-leaf_adapter!(
-    a_be_mission_int_reset_0015bcc8,
-    be_mission_int_reset_0015bcc8
-);
-leaf_adapter!(
-    a_be_char_db_int_commit_0015c6c8,
-    be_char_db_int_commit_0015c6c8
-);
-leaf_adapter!(
-    a_be_char_db_int_reset_0015c6d0,
-    be_char_db_int_reset_0015c6d0
-);
-leaf_adapter!(a_be_save_int_commit_0015c6d8, be_save_int_commit_0015c6d8);
-leaf_adapter!(a_be_save_int_reset_0015c6e0, be_save_int_reset_0015c6e0);
-leaf_adapter!(a_be_econ_int_commit_0015c7d0, be_econ_int_commit_0015c7d0);
-leaf_adapter!(a_be_econ_int_reset_0015c7d8, be_econ_int_reset_0015c7d8);
+fn e_be_interface_commit_0015bb00(c: &mut Cpu, _: &Args) -> Done {
+    be_interface_commit_0015bb00(c);
+    Ok(Out::VOID)
+}
+
+fn a_be_interface_reset_0015bb08(c: &mut Cpu) {
+    adapt(c, e_be_interface_reset_0015bb08)
+}
+
+fn e_be_interface_reset_0015bb08(c: &mut Cpu, _: &Args) -> Done {
+    be_interface_reset_0015bb08(c);
+    Ok(Out::VOID)
+}
+
+fn a_be_interface_save_state_0015bb10(c: &mut Cpu) {
+    adapt(c, e_be_interface_save_state_0015bb10)
+}
+
+fn e_be_interface_save_state_0015bb10(c: &mut Cpu, _: &Args) -> Done {
+    be_interface_save_state_0015bb10(c);
+    Ok(Out::VOID)
+}
+
+fn a_be_interface_load_state_0015bb18(c: &mut Cpu) {
+    adapt(c, e_be_interface_load_state_0015bb18)
+}
+
+fn e_be_interface_load_state_0015bb18(c: &mut Cpu, _: &Args) -> Done {
+    be_interface_load_state_0015bb18(c);
+    Ok(Out::VOID)
+}
+
+fn a_be_mission_int_commit_0015bcc0(c: &mut Cpu) {
+    adapt(c, e_be_mission_int_commit_0015bcc0)
+}
+
+fn e_be_mission_int_commit_0015bcc0(c: &mut Cpu, _: &Args) -> Done {
+    be_mission_int_commit_0015bcc0(c);
+    Ok(Out::VOID)
+}
+
+fn a_be_mission_int_reset_0015bcc8(c: &mut Cpu) {
+    adapt(c, e_be_mission_int_reset_0015bcc8)
+}
+
+fn e_be_mission_int_reset_0015bcc8(c: &mut Cpu, _: &Args) -> Done {
+    be_mission_int_reset_0015bcc8(c);
+    Ok(Out::VOID)
+}
+
+fn a_be_char_db_int_commit_0015c6c8(c: &mut Cpu) {
+    adapt(c, e_be_char_db_int_commit_0015c6c8)
+}
+
+fn e_be_char_db_int_commit_0015c6c8(c: &mut Cpu, _: &Args) -> Done {
+    be_char_db_int_commit_0015c6c8(c);
+    Ok(Out::VOID)
+}
+
+fn a_be_char_db_int_reset_0015c6d0(c: &mut Cpu) {
+    adapt(c, e_be_char_db_int_reset_0015c6d0)
+}
+
+fn e_be_char_db_int_reset_0015c6d0(c: &mut Cpu, _: &Args) -> Done {
+    be_char_db_int_reset_0015c6d0(c);
+    Ok(Out::VOID)
+}
+
+fn a_be_save_int_commit_0015c6d8(c: &mut Cpu) {
+    adapt(c, e_be_save_int_commit_0015c6d8)
+}
+
+fn e_be_save_int_commit_0015c6d8(c: &mut Cpu, _: &Args) -> Done {
+    be_save_int_commit_0015c6d8(c);
+    Ok(Out::VOID)
+}
+
+fn a_be_save_int_reset_0015c6e0(c: &mut Cpu) {
+    adapt(c, e_be_save_int_reset_0015c6e0)
+}
+
+fn e_be_save_int_reset_0015c6e0(c: &mut Cpu, _: &Args) -> Done {
+    be_save_int_reset_0015c6e0(c);
+    Ok(Out::VOID)
+}
+
+fn a_be_econ_int_commit_0015c7d0(c: &mut Cpu) {
+    adapt(c, e_be_econ_int_commit_0015c7d0)
+}
+
+fn e_be_econ_int_commit_0015c7d0(c: &mut Cpu, _: &Args) -> Done {
+    be_econ_int_commit_0015c7d0(c);
+    Ok(Out::VOID)
+}
+
+fn a_be_econ_int_reset_0015c7d8(c: &mut Cpu) {
+    adapt(c, e_be_econ_int_reset_0015c7d8)
+}
+
+fn e_be_econ_int_reset_0015c7d8(c: &mut Cpu, _: &Args) -> Done {
+    be_econ_int_reset_0015c7d8(c);
+    Ok(Out::VOID)
+}
 
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[

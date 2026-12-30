@@ -29,6 +29,7 @@ use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::inseq_state::{
     read_channel_spline, read_script_player, read_script_player_entity, with_channel_spline,
     with_script_player,
@@ -674,17 +675,6 @@ macro_rules! adapter_void {
     };
 }
 
-/// An adapter for a function that makes no calls.
-macro_rules! leaf {
-    ($name:ident, |$c:ident| $value:expr) => {
-        fn $name($c: &mut Cpu) {
-            let v: u32 = $value;
-            set_ret($c, v);
-            ret($c);
-        }
-    };
-}
-
 macro_rules! leaf_void {
     ($name:ident, |$c:ident| $call:expr) => {
         fn $name($c: &mut Cpu) {
@@ -702,26 +692,62 @@ adapter_void!(a_instance_run_to_end, |c| {
     let (a, b) = (arg(c, 0), arg(c, 1));
     in_seq_instance_run_to_end(c, a, b)
 });
-leaf!(a_instance_get_data, |c| {
-    let a = arg(c, 0);
-    in_seq_instance_get_data(c, a)
-});
-leaf!(a_instance_get_owner, |c| {
-    let a = arg(c, 0);
-    in_seq_instance_get_owner(c, a)
-});
-leaf!(a_get_channel_count, |c| {
-    let a = arg(c, 0);
-    in_seq_get_channel_count(c, a)
-});
+fn a_instance_get_data(c: &mut Cpu) {
+    adapt(c, e_instance_get_data)
+}
+
+fn e_instance_get_data(c: &mut Cpu, args: &Args) -> Done {
+    let v: u32 = {
+        let a = args.w(0);
+        in_seq_instance_get_data(c, a)
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
+fn a_instance_get_owner(c: &mut Cpu) {
+    adapt(c, e_instance_get_owner)
+}
+
+fn e_instance_get_owner(c: &mut Cpu, args: &Args) -> Done {
+    let v: u32 = {
+        let a = args.w(0);
+        in_seq_instance_get_owner(c, a)
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
+fn a_get_channel_count(c: &mut Cpu) {
+    adapt(c, e_get_channel_count)
+}
+
+fn e_get_channel_count(c: &mut Cpu, args: &Args) -> Done {
+    let v: u32 = {
+        let a = args.w(0);
+        in_seq_get_channel_count(c, a)
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
 adapter!(a_find_channel_data, |c| {
     let (a, b) = (arg(c, 0), arg(c, 1));
     in_seq_find_channel_data(c, a, b)
 });
-leaf!(a_find_weakest_highlight, |c| {
-    let (a, b, d, e) = (arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    replay_find_weakest_highlight(c, a, b, d, e)
-});
+fn a_find_weakest_highlight(c: &mut Cpu) {
+    adapt(c, e_find_weakest_highlight)
+}
+
+fn e_find_weakest_highlight(c: &mut Cpu, a: &Args) -> Done {
+    let v: u32 = {
+        let (a, b, d, e) = (a.w(0), a.w(1), a.w(2), a.w(3));
+        replay_find_weakest_highlight(c, a, b, d, e)
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
 adapter_void!(a_run_to_end, |c| {
     let (a, b, d) = (arg(c, 0), arg(c, 1), arg(c, 2));
     in_seq_run_to_end(c, a, b, d)
@@ -750,26 +776,77 @@ leaf_void!(a_curve_track_stop, |c| {
     let a = arg(c, 0);
     in_seq_curve_track_stop(c, a)
 });
-leaf!(a_curve_track_get_value_ptr, |c| {
-    let a = arg(c, 0);
-    in_seq_curve_track_get_value_ptr(a)
-});
-leaf!(a_curve_track_v05, |c| {
-    let a = arg(c, 0);
-    in_seq_curve_track_v05(c, a)
-});
-leaf!(a_curve_track_get_next_event_time, |c| {
-    in_seq_curve_track_get_next_event_time()
-});
-leaf!(a_curve_track_get_type, |c| in_seq_curve_track_get_type());
-leaf!(a_curve_track_get_channel, |c| {
-    let a = arg(c, 0);
-    in_seq_curve_track_get_channel(c, a)
-});
-leaf!(a_curve_track_is_started, |c| {
-    let a = arg(c, 0);
-    in_seq_curve_track_is_started(c, a) as u32
-});
+fn a_curve_track_get_value_ptr(c: &mut Cpu) {
+    adapt(c, e_curve_track_get_value_ptr)
+}
+
+fn e_curve_track_get_value_ptr(c: &mut Cpu, args: &Args) -> Done {
+    let v: u32 = {
+        let a = args.w(0);
+        in_seq_curve_track_get_value_ptr(a)
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
+fn a_curve_track_v05(c: &mut Cpu) {
+    adapt(c, e_curve_track_v05)
+}
+
+fn e_curve_track_v05(c: &mut Cpu, args: &Args) -> Done {
+    let v: u32 = {
+        let a = args.w(0);
+        in_seq_curve_track_v05(c, a)
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
+fn a_curve_track_get_next_event_time(c: &mut Cpu) {
+    adapt(c, e_curve_track_get_next_event_time)
+}
+
+fn e_curve_track_get_next_event_time(c: &mut Cpu, _: &Args) -> Done {
+    let v: u32 = { in_seq_curve_track_get_next_event_time() };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
+fn a_curve_track_get_type(c: &mut Cpu) {
+    adapt(c, e_curve_track_get_type)
+}
+
+fn e_curve_track_get_type(c: &mut Cpu, _: &Args) -> Done {
+    let v: u32 = in_seq_curve_track_get_type();
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
+fn a_curve_track_get_channel(c: &mut Cpu) {
+    adapt(c, e_curve_track_get_channel)
+}
+
+fn e_curve_track_get_channel(c: &mut Cpu, args: &Args) -> Done {
+    let v: u32 = {
+        let a = args.w(0);
+        in_seq_curve_track_get_channel(c, a)
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
+fn a_curve_track_is_started(c: &mut Cpu) {
+    adapt(c, e_curve_track_is_started)
+}
+
+fn e_curve_track_is_started(c: &mut Cpu, args: &Args) -> Done {
+    let v: u32 = {
+        let a = args.w(0);
+        in_seq_curve_track_is_started(c, a) as u32
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
 
 /// The replacements of this unit: (address, adapter, name).
 /// Replay_RecycleOldestSnapshot called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or

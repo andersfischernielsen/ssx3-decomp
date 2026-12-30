@@ -190,13 +190,14 @@ fn fe_module_get_player_pad_mask_a_entry(c: &mut Cpu, a: &Args) -> Done {
 }
 
 fn keyboard_screen_set_text_a(c: &mut Cpu) {
-    let screen = abi::arg(c, 0);
-    let text = abi::arg64(c, 1);
-    let ra = c.g[RA][0];
-    if keyboard_screen_set_text(c, screen, text).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, keyboard_screen_set_text_a_entry)
+}
+
+fn keyboard_screen_set_text_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let screen = a.w(0);
+    let text = a.d(1);
+    keyboard_screen_set_text(c, screen, text)?;
+    Ok(Out::VOID)
 }
 
 fn keyboard_screen_cursor_left_a(c: &mut Cpu) {
@@ -210,12 +211,13 @@ fn keyboard_screen_cursor_left_a_entry(c: &mut Cpu, a: &Args) -> Done {
 }
 
 fn keyboard_screen_type_key_a(c: &mut Cpu) {
-    let screen = abi::arg(c, 0);
-    let ra = c.g[RA][0];
-    if keyboard_screen_type_key(c, screen).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, keyboard_screen_type_key_a_entry)
+}
+
+fn keyboard_screen_type_key_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let screen = a.w(0);
+    keyboard_screen_type_key(c, screen)?;
+    Ok(Out::VOID)
 }
 
 fn keyboardscreen_get_key_object_name_a(c: &mut Cpu) {

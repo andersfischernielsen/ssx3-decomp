@@ -25,7 +25,7 @@
 //! table starts at `0x004a_788e`, 6 mod 8), so the fixtures only reach the unaligned
 //! loop. Kernel services: none.
 
-use crate::abi::{arg, arg64, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
@@ -751,24 +751,53 @@ fn e_bebagt_int_test_uber_trick_bit_b(c: &mut Cpu, a: &Args) -> Done {
     )?))
 }
 
-macro_rules! trick_field_adapter {
-    ($adapter:ident, $body:ident) => {
-        fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let v = $body(c, arg(c, 2));
-            c.g[V0][0] = v as u64;
-            c.g[RA][0] = ra;
-            c.pc = ra as u32;
-        }
-    };
+fn a_bebagtint_get_trick_field0(c: &mut Cpu) {
+    adapt(c, e_bebagtint_get_trick_field0)
 }
 
-trick_field_adapter!(a_bebagtint_get_trick_field0, bebagtint_get_trick_field0);
-trick_field_adapter!(a_bebagtint_get_trick_field2, bebagtint_get_trick_field2);
-trick_field_adapter!(a_bebagtint_get_trick_field4, bebagtint_get_trick_field4);
-trick_field_adapter!(a_bebagtint_get_trick_field6, bebagtint_get_trick_field6);
-trick_field_adapter!(a_bebagtint_get_trick_field8, bebagtint_get_trick_field8);
-trick_field_adapter!(a_bebagtint_get_trick_fielda, bebagtint_get_trick_fielda);
+fn e_bebagtint_get_trick_field0(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(bebagtint_get_trick_field0(c, a.w(2)) as u64))
+}
+
+fn a_bebagtint_get_trick_field2(c: &mut Cpu) {
+    adapt(c, e_bebagtint_get_trick_field2)
+}
+
+fn e_bebagtint_get_trick_field2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(bebagtint_get_trick_field2(c, a.w(2)) as u64))
+}
+
+fn a_bebagtint_get_trick_field4(c: &mut Cpu) {
+    adapt(c, e_bebagtint_get_trick_field4)
+}
+
+fn e_bebagtint_get_trick_field4(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(bebagtint_get_trick_field4(c, a.w(2)) as u64))
+}
+
+fn a_bebagtint_get_trick_field6(c: &mut Cpu) {
+    adapt(c, e_bebagtint_get_trick_field6)
+}
+
+fn e_bebagtint_get_trick_field6(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(bebagtint_get_trick_field6(c, a.w(2)) as u64))
+}
+
+fn a_bebagtint_get_trick_field8(c: &mut Cpu) {
+    adapt(c, e_bebagtint_get_trick_field8)
+}
+
+fn e_bebagtint_get_trick_field8(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(bebagtint_get_trick_field8(c, a.w(2)) as u64))
+}
+
+fn a_bebagtint_get_trick_fielda(c: &mut Cpu) {
+    adapt(c, e_bebagtint_get_trick_fielda)
+}
+
+fn e_bebagtint_get_trick_fielda(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(bebagtint_get_trick_fielda(c, a.w(2)) as u64))
+}
 
 fn a_be_bagt_int_destroy_instance(c: &mut Cpu) {
     adapt(c, e_be_bagt_int_destroy_instance)
@@ -819,14 +848,13 @@ fn e_beb_agt_int_get_trick_points_2(c: &mut Cpu, a: &Args) -> Done {
 }
 
 fn a_bebagt_int_init_default_tricks(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let mode = arg64(c, 0);
-    let entries = arg64(c, 1);
-    if let Ok(v) = bebagt_int_init_default_tricks(c, mode, entries) {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_bebagt_int_init_default_tricks)
+}
+
+fn e_bebagt_int_init_default_tricks(c: &mut Cpu, a: &Args) -> Done {
+    let mode = a.d(0);
+    let entries = a.d(1);
+    Ok(Out::raw(bebagt_int_init_default_tricks(c, mode, entries)?))
 }
 
 fn a_beb_bagt_int_reset(c: &mut Cpu) {

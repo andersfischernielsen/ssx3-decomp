@@ -31,7 +31,7 @@
 //! never zero). Not reached by a fixture: a callee that unwinds, and the process update whose
 //! task update changed the process state (the task's virtual is a fake that does not).
 
-use crate::abi::{arg, set_ret};
+use crate::abi::set_ret;
 use crate::call::{Unwound, gcall, gvcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -1653,36 +1653,167 @@ pub fn task_handle_event(c: &mut Cpu, this: u32, event: u32) -> R<()> {
     Ok(())
 }
 
-macro_rules! adapt1 {
-    ($($name:ident => $f:ident),* $(,)?) => {
-        $(fn $name(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let r = $f(c, arg(c, 0));
-            done(c, ra, r);
-        })*
-    };
+fn a_process_v11(c: &mut Cpu) {
+    adapt(c, e_process_v11)
 }
 
-adapt1!(
-    a_process_v11 => process_v11,
-    a_process_v12 => process_v12,
-    a_process_v13 => process_v13,
-    a_process_v14 => process_v14,
-    a_process_v15 => process_v15,
-    a_process_v16 => process_v16,
-    a_process_v05 => process_v05,
-    a_task_v07 => task_v07,
-    a_task_v08 => task_v08,
-    a_task_v09 => task_v09,
-    a_task_v10 => task_v10,
-    a_task_v11 => task_v11,
-    a_task_v12 => task_v12,
-    a_task_v13 => task_v13,
-    a_task_v14 => task_v14,
-    a_task_v15 => task_v15,
-    a_task_v16 => task_v16,
-    a_task_run_update_handler => task_run_update_handler,
-);
+fn e_process_v11(c: &mut Cpu, a: &Args) -> Done {
+    process_v11(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_process_v12(c: &mut Cpu) {
+    adapt(c, e_process_v12)
+}
+
+fn e_process_v12(c: &mut Cpu, a: &Args) -> Done {
+    process_v12(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_process_v13(c: &mut Cpu) {
+    adapt(c, e_process_v13)
+}
+
+fn e_process_v13(c: &mut Cpu, a: &Args) -> Done {
+    process_v13(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_process_v14(c: &mut Cpu) {
+    adapt(c, e_process_v14)
+}
+
+fn e_process_v14(c: &mut Cpu, a: &Args) -> Done {
+    process_v14(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_process_v15(c: &mut Cpu) {
+    adapt(c, e_process_v15)
+}
+
+fn e_process_v15(c: &mut Cpu, a: &Args) -> Done {
+    process_v15(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_process_v16(c: &mut Cpu) {
+    adapt(c, e_process_v16)
+}
+
+fn e_process_v16(c: &mut Cpu, a: &Args) -> Done {
+    process_v16(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_process_v05(c: &mut Cpu) {
+    adapt(c, e_process_v05)
+}
+
+fn e_process_v05(c: &mut Cpu, a: &Args) -> Done {
+    process_v05(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_task_v07(c: &mut Cpu) {
+    adapt(c, e_task_v07)
+}
+
+fn e_task_v07(c: &mut Cpu, a: &Args) -> Done {
+    task_v07(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_task_v08(c: &mut Cpu) {
+    adapt(c, e_task_v08)
+}
+
+fn e_task_v08(c: &mut Cpu, a: &Args) -> Done {
+    task_v08(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_task_v09(c: &mut Cpu) {
+    adapt(c, e_task_v09)
+}
+
+fn e_task_v09(c: &mut Cpu, a: &Args) -> Done {
+    task_v09(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_task_v10(c: &mut Cpu) {
+    adapt(c, e_task_v10)
+}
+
+fn e_task_v10(c: &mut Cpu, a: &Args) -> Done {
+    task_v10(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_task_v11(c: &mut Cpu) {
+    adapt(c, e_task_v11)
+}
+
+fn e_task_v11(c: &mut Cpu, a: &Args) -> Done {
+    task_v11(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_task_v12(c: &mut Cpu) {
+    adapt(c, e_task_v12)
+}
+
+fn e_task_v12(c: &mut Cpu, a: &Args) -> Done {
+    task_v12(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_task_v13(c: &mut Cpu) {
+    adapt(c, e_task_v13)
+}
+
+fn e_task_v13(c: &mut Cpu, a: &Args) -> Done {
+    task_v13(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_task_v14(c: &mut Cpu) {
+    adapt(c, e_task_v14)
+}
+
+fn e_task_v14(c: &mut Cpu, a: &Args) -> Done {
+    task_v14(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_task_v15(c: &mut Cpu) {
+    adapt(c, e_task_v15)
+}
+
+fn e_task_v15(c: &mut Cpu, a: &Args) -> Done {
+    task_v15(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_task_v16(c: &mut Cpu) {
+    adapt(c, e_task_v16)
+}
+
+fn e_task_v16(c: &mut Cpu, a: &Args) -> Done {
+    task_v16(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_task_run_update_handler(c: &mut Cpu) {
+    adapt(c, e_task_run_update_handler)
+}
+
+fn e_task_run_update_handler(c: &mut Cpu, a: &Args) -> Done {
+    task_run_update_handler(c, a.w(0))?;
+    Ok(Out::VOID)
+}
 
 fn a_process_lookup_func(c: &mut Cpu) {
     adapt(c, e_process_lookup_func)

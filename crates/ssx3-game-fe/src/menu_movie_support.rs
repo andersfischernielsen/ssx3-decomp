@@ -17,7 +17,7 @@ use ssx3_ee_rt::cpu::reg::A0;
 use ssx3_ee_rt::cpu::reg::{RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 const PLAYER_AUDIO: u32 = 0;
 const PLAYER_VIDEO_BUFFER: u32 = 4;
@@ -160,51 +160,54 @@ pub fn rcmp_decoder_reset(c: &mut Cpu, decoder: u64, frame: u64) -> Flow {
 }
 
 fn audio_done_adapter(c: &mut Cpu) {
-    let player = abi::arg64(c, 0);
-    let return_address = c.g[RA][0];
-    if let Ok(result) = av_player_is_audio_done(c, player) {
-        c.g[V0][0] = result;
-        c.g[RA][0] = return_address;
-        abi::ret(c);
-    }
+    adapt(c, audio_done_adapter_entry)
+}
+
+fn audio_done_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let player = a.d(0);
+    Ok(Out::raw(av_player_is_audio_done(c, player)?))
 }
 
 fn shutdown_adapter(c: &mut Cpu) {
-    let player = abi::arg64(c, 0);
-    let flags = abi::arg64(c, 1);
-    let return_address = c.g[RA][0];
-    if av_player_shutdown(c, player, flags).is_ok() {
-        c.g[RA][0] = return_address;
-        abi::ret(c);
-    }
+    adapt(c, shutdown_adapter_entry)
+}
+
+fn shutdown_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let player = a.d(0);
+    let flags = a.d(1);
+    av_player_shutdown(c, player, flags)?;
+    Ok(Out::VOID)
 }
 
 fn pause_adapter(c: &mut Cpu) {
-    let player = abi::arg64(c, 0);
-    let return_address = c.g[RA][0];
-    if av_player_pause(c, player).is_ok() {
-        c.g[RA][0] = return_address;
-        abi::ret(c);
-    }
+    adapt(c, pause_adapter_entry)
+}
+
+fn pause_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let player = a.d(0);
+    av_player_pause(c, player)?;
+    Ok(Out::VOID)
 }
 
 fn resume_adapter(c: &mut Cpu) {
-    let player = abi::arg64(c, 0);
-    let return_address = c.g[RA][0];
-    if av_player_resume(c, player).is_ok() {
-        c.g[RA][0] = return_address;
-        abi::ret(c);
-    }
+    adapt(c, resume_adapter_entry)
+}
+
+fn resume_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let player = a.d(0);
+    av_player_resume(c, player)?;
+    Ok(Out::VOID)
 }
 
 fn reset_adapter(c: &mut Cpu) {
-    let decoder = abi::arg64(c, 0);
-    let frame = abi::arg64(c, 1);
-    let return_address = c.g[RA][0];
-    if rcmp_decoder_reset(c, decoder, frame).is_ok() {
-        c.g[RA][0] = return_address;
-        abi::ret(c);
-    }
+    adapt(c, reset_adapter_entry)
+}
+
+fn reset_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let decoder = a.d(0);
+    let frame = a.d(1);
+    rcmp_decoder_reset(c, decoder, frame)?;
+    Ok(Out::VOID)
 }
 
 fn av_audio_done_adapter(c: &mut Cpu) {

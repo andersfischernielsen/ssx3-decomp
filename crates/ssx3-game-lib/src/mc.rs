@@ -15,9 +15,8 @@
 use crate::abi;
 use crate::call::{Flow, Unwound};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::RA;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 /// `libmc_client`: the RPC client block every `sceMc*` shares.
 const CLIENT: u32 = 0x0052_71c0;
@@ -103,12 +102,13 @@ fn libmc_get_rpc_buffers_a(c: &mut Cpu) {
 /// `gcall` overwrites `ra`: the register-level caller's goes back before returning. A body that
 /// was unwound leaves the machine as it is.
 fn libmc_chdir_callback_a(c: &mut Cpu) {
-    let pwd = abi::arg64(c, 0);
-    let ra = c.g[RA][0];
-    if libmc_chdir_callback(c, pwd).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, libmc_chdir_callback_a_entry)
+}
+
+fn libmc_chdir_callback_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let pwd = a.d(0);
+    libmc_chdir_callback(c, pwd)?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, register adapter, name).

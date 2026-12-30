@@ -28,7 +28,7 @@
 //! Not reproduced on purpose: cycle charges, the stack frame and `ra` save of the section lookup,
 //! `HI`/`LO` after the multiplies, and the scratch values the old bodies left in registers.
 
-use crate::abi::{arg, ret};
+use crate::abi::ret;
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -111,12 +111,11 @@ pub fn world_get_section_script_func(c: &mut Cpu, world: u32, handle: u32) -> R<
 // --- Adapters. -------------------------------------------------------------------------------
 
 fn a_world_get_section_script_func(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(v) = world_get_section_script_func(c, arg(c, 0), arg(c, 1)) {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        ret(c);
-    }
+    adapt(c, e_world_get_section_script_func)
+}
+
+fn e_world_get_section_script_func(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_get_section_script_func(c, a.w(0), a.w(1))?))
 }
 
 fn a_wscript_cache_get_object_slot(c: &mut Cpu) {

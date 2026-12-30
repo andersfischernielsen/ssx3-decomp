@@ -29,7 +29,6 @@
 //!
 //! Kernel services: none.
 
-use crate::abi::{arg, arg64, set_ret};
 use crate::call::{Unwound, VSlot};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, Vec4, VuF32, floats, lanes, vu0_scratch};
@@ -868,12 +867,13 @@ pub fn computer_actor_rider_find_speed_marker(
 }
 
 fn a_computer_actor_rider_find_speed_marker(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(v) = computer_actor_rider_find_speed_marker(c, arg64(c, 0), arg(c, 1), arg(c, 2)) {
-        set_ret(c, v as u32);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_computer_actor_rider_find_speed_marker)
+}
+
+fn e_computer_actor_rider_find_speed_marker(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        computer_actor_rider_find_speed_marker(c, a.d(0), a.w(1), a.w(2))? as u32,
+    ))
 }
 
 /// Typed and tested, not yet installed (the orchestrator moves a row into `TYPED` after the

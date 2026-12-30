@@ -15,17 +15,18 @@
 //! `TYPED` is empty on purpose: the orchestrator installs after qualification. Authored
 //! adapters are listed in the test-only `CANDIDATES`.
 
-use crate::abi;
 use crate::call::Unwound;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::cpu::reg::GP;
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::V0;
 #[cfg(test)]
 use ssx3_ee_rt::cpu::reg::{A0, T0};
-use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::scratch::lend;
 
@@ -126,21 +127,6 @@ fn vcall(c: &mut Cpu, object: u64, vtable_field: u32, slot: u32, args: &[u64]) -
 }
 
 // Adapters: read the registers, run the typed function, write `v0` and return.
-
-/// A typed body that calls guest code and returns `v0`.
-macro_rules! value_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if let Ok(value) = $native(c $(, $arg)*) {
-                c.g[V0][0] = value;
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
 
 // ---------------------------------------------------------------------------------------------
 // HUD_DrawWobbleText (ovstatehud.cpp, `cOVStateHUD1P_renderExplodeText`).
@@ -306,18 +292,19 @@ pub fn hud_draw_wobble_text(
 
 /// The adapter: `a1` text, `a2` font, `f12` scale, `f13` x, `f14` y.
 pub fn hud_draw_wobble_text_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let hud = abi::arg64(c, 0);
-    let text = abi::arg64(c, 1);
-    let font = abi::arg64(c, 2);
-    let scale = abi::farg(c, 0);
-    let pen_x = abi::farg(c, 1);
-    let pen_y = abi::farg(c, 2);
-    if let Ok(value) = hud_draw_wobble_text(c, hud, text, font, scale, pen_x, pen_y) {
-        c.g[V0][0] = value;
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, hud_draw_wobble_text_a_entry)
+}
+
+fn hud_draw_wobble_text_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let hud = a.d(0);
+    let text = a.d(1);
+    let font = a.d(2);
+    let scale = a.f(0);
+    let pen_x = a.f(1);
+    let pen_y = a.f(2);
+    Ok(Out::raw(hud_draw_wobble_text(
+        c, hud, text, font, scale, pen_x, pen_y,
+    )?))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -528,16 +515,21 @@ pub fn hud_draw_icon_text(
     });
     Ok(font)
 }
-value_adapter!(
-    hud_draw_icon_text_a,
-    hud_draw_icon_text,
-    this = 0,
-    pos = 1,
-    scale = 2,
-    color = 3,
-    align_x = 4,
-    align_y = 5
-);
+pub fn hud_draw_icon_text_a(c: &mut Cpu) {
+    adapt(c, hud_draw_icon_text_a_entry)
+}
+
+fn hud_draw_icon_text_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let pos = a.d(1);
+    let scale = a.d(2);
+    let color = a.d(3);
+    let align_x = a.d(4);
+    let align_y = a.d(5);
+    Ok(Out::raw(hud_draw_icon_text(
+        c, this, pos, scale, color, align_x, align_y,
+    )?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // GameStatePreRaceLoad_Update (festateloadscreen.cpp, `cGFEventStartState`).
@@ -761,11 +753,14 @@ pub fn game_state_pre_race_load_update(c: &mut Cpu, this: u64) -> R<u64> {
         _ => Ok(0x0048_0000),
     }
 }
-value_adapter!(
-    game_state_pre_race_load_update_a,
-    game_state_pre_race_load_update,
-    this = 0
-);
+pub fn game_state_pre_race_load_update_a(c: &mut Cpu) {
+    adapt(c, game_state_pre_race_load_update_a_entry)
+}
+
+fn game_state_pre_race_load_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(game_state_pre_race_load_update(c, this)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // FEModule_Render (fereal.cpp, `cRealFE::render`).
@@ -1003,7 +998,14 @@ pub fn fe_module_render(c: &mut Cpu, this: u64) -> R<u64> {
         fe_module_render_scene(c, this)
     }
 }
-value_adapter!(fe_module_render_a, fe_module_render, this = 0);
+pub fn fe_module_render_a(c: &mut Cpu) {
+    adapt(c, fe_module_render_a_entry)
+}
+
+fn fe_module_render_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(fe_module_render(c, this)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // GameUI_PushPopupScreen (ovtemplatedialog.cpp, `cOVStateManager_triggerPopup`).
@@ -1225,11 +1227,14 @@ pub fn game_ui_push_popup_screen(c: &mut Cpu, kind: u64) -> R<u64> {
     wr(c, pushed, ui_state::PARENT_STATE, current);
     call(c, POPUP_PUSH, &[state_stack, pushed])
 }
-value_adapter!(
-    game_ui_push_popup_screen_a,
-    game_ui_push_popup_screen,
-    kind = 0
-);
+pub fn game_ui_push_popup_screen_a(c: &mut Cpu) {
+    adapt(c, game_ui_push_popup_screen_a_entry)
+}
+
+fn game_ui_push_popup_screen_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let kind = a.d(0);
+    Ok(Out::raw(game_ui_push_popup_screen(c, kind)?))
+}
 
 /// Authored adapters, installed by tests only (address, adapter, name).
 #[cfg(test)]

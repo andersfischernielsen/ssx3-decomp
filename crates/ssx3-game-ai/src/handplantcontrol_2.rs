@@ -32,7 +32,6 @@
 //! value the old body had loaded there before the overlap query; a real callee clobbers it).
 //! Kernel services: none.
 
-use crate::abi::arg;
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{self, FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
@@ -531,12 +530,11 @@ fn e_rider_air_state_update(c: &mut Cpu, a: &Args) -> Done {
 }
 
 fn a_rider_air_state_cast_board_ray(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(reach) = rider_air_state_cast_board_ray(c, arg(c, 0), arg(c, 1)) {
-        c.f[0] = reach.0;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_rider_air_state_cast_board_ray)
+}
+
+fn e_rider_air_state_cast_board_ray(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(rider_air_state_cast_board_ray(c, a.w(0), a.w(1))?))
 }
 
 fn a_rider_air_state_play_land_anim(c: &mut Cpu) {

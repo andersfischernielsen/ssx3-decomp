@@ -32,7 +32,7 @@
 /// `PadDevice_StopActuators(pad)`.
 /// `RiderSphereTree_UpdateFromBones(tree)`.
 const SPHERE_TREE_UPDATE: u32 = 0x0032_9ae0;
-use crate::abi::{arg, arg64, set_ret};
+use crate::abi::{arg, arg64};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
@@ -454,12 +454,11 @@ pub fn rider_try_air_reverse(c: &mut Cpu, rider: u32) -> R<bool> {
 }
 
 fn a_rider_try_air_reverse(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(r) = rider_try_air_reverse(c, arg(c, 0)) {
-        set_ret(c, r as u32);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_rider_try_air_reverse)
+}
+
+fn e_rider_try_air_reverse(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_try_air_reverse(c, a.w(0))? as u32))
 }
 
 // --- Rider_GetTrickSkillFactor. ----------------------------------------------------------------
@@ -478,12 +477,11 @@ pub fn rider_get_trick_skill_factor(c: &mut Cpu, rider: u32) -> R<FpuF32> {
 }
 
 fn a_rider_get_trick_skill_factor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(f) = rider_get_trick_skill_factor(c, arg(c, 0)) {
-        c.f[0] = f.0;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_rider_get_trick_skill_factor)
+}
+
+fn e_rider_get_trick_skill_factor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(rider_get_trick_skill_factor(c, a.w(0))?))
 }
 
 // --- Rider_IsOnGround_Wrapper. -----------------------------------------------------------------

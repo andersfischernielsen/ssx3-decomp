@@ -175,12 +175,11 @@ fn update_music_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
 }
 
 fn stream_handle_adapter(c: &mut Cpu) {
-    let return_address = c.g[RA][0];
-    if let Ok(handle) = stream_handle(c) {
-        c.g[V0][0] = handle;
-        c.g[RA][0] = return_address;
-        abi::ret(c);
-    }
+    adapt(c, stream_handle_adapter_entry)
+}
+
+fn stream_handle_adapter_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(stream_handle(c)?))
 }
 
 fn banks_and_streams_adapter(c: &mut Cpu) {

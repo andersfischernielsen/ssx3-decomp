@@ -787,14 +787,13 @@ pub fn libpad_send_act_dma(c: &mut Cpu, port: u32, slot: u32) -> R<u32> {
 }
 
 fn a_libpad_send_act_dma(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let port = arg(c, 0);
-    let slot = arg(c, 1);
-    if let Ok(v) = libpad_send_act_dma(c, port, slot) {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_libpad_send_act_dma)
+}
+
+fn e_libpad_send_act_dma(c: &mut Cpu, a: &Args) -> Done {
+    let port = a.w(0);
+    let slot = a.w(1);
+    Ok(Out::word(libpad_send_act_dma(c, port, slot)?))
 }
 
 // --- scePadSetActDirect (0x00400190). ---------------------------------------------------------
@@ -844,15 +843,14 @@ pub fn sce_pad_set_act_direct(c: &mut Cpu, port: u32, slot: u32, data: u32) -> R
 }
 
 fn a_sce_pad_set_act_direct(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let port = arg(c, 0);
-    let slot = arg(c, 1);
-    let data = arg(c, 2);
-    if let Ok(v) = sce_pad_set_act_direct(c, port, slot, data) {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_sce_pad_set_act_direct)
+}
+
+fn e_sce_pad_set_act_direct(c: &mut Cpu, a: &Args) -> Done {
+    let port = a.w(0);
+    let slot = a.w(1);
+    let data = a.w(2);
+    Ok(Out::word(sce_pad_set_act_direct(c, port, slot, data)?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

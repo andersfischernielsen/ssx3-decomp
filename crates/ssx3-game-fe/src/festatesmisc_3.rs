@@ -26,12 +26,12 @@ use crate::ui_boundaries::str_hash_bytes;
 use ssx3_ee_rt::Cpu;
 #[cfg(test)]
 use ssx3_ee_rt::cpu::reg::{A0, T0};
-use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
+use ssx3_ee_rt::cpu::reg::{GP, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::read_font;
 use ssx3_game_base::hud::{Hud1P, HudRadar, read_hud, with_hud};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_seg::seg_14b10::trick_build_name_value;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
@@ -127,51 +127,6 @@ fn find_named(c: &mut Cpu, this: u64, name: u32) -> R<u64> {
 
 // Adapters: read the registers, run the typed function, write `v0` and return.
 
-/// A typed body that calls guest code and returns `v0`.
-macro_rules! value_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if let Ok(value) = $native(c $(, $arg)*) {
-                c.g[V0][0] = value;
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
-/// A typed body that calls guest code and either returns `v0` or leaves it as the caller had it
-/// (`None`: no instruction of that path wrote `v0`).
-macro_rules! option_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if let Ok(value) = $native(c $(, $arg)*) {
-                if let Some(value) = value {
-                    c.g[V0][0] = value;
-                }
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
-/// A leaf (no calls) returning `v0`.
-macro_rules! leaf_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            $(let $arg = abi::arg64(c, $index);)*
-            let value = $native(c $(, $arg)*);
-            c.g[V0][0] = value;
-            abi::ret(c);
-        }
-    };
-}
-
 // ---------------------------------------------------------------------------------------------
 // Addresses and layouts.
 
@@ -216,28 +171,34 @@ pub fn ui_state_on_activate(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64) -
     }
     wcall(c, this, 0x68, &[addi(node, 0x40), a2, a3])
 }
-value_adapter!(
-    ui_state_on_activate_a,
-    ui_state_on_activate,
-    this = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn ui_state_on_activate_a(c: &mut Cpu) {
+    adapt(c, ui_state_on_activate_a_entry)
+}
+
+fn ui_state_on_activate_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(ui_state_on_activate(c, this, a1, a2, a3)?))
+}
 
 /// `cFEStateRuleSelect_OnActivate` (0x191c48): `UIState_OnActivate` with every lane as it came
 /// in. Returns the callee's `v0`.
 pub fn rule_select_on_activate(c: &mut Cpu, a0: u64, a1: u64, a2: u64, a3: u64) -> R<u64> {
     call(c, UISTATE_ON_ACTIVATE, &[a0, a1, a2, a3])
 }
-value_adapter!(
-    rule_select_on_activate_a,
-    rule_select_on_activate,
-    a0 = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn rule_select_on_activate_a(c: &mut Cpu) {
+    adapt(c, rule_select_on_activate_a_entry)
+}
+
+fn rule_select_on_activate_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(rule_select_on_activate(c, a0, a1, a2, a3)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // cFEStateTitle_Init (ovstates.cpp).
@@ -262,7 +223,14 @@ pub fn title_init(c: &mut Cpu, this: u64) -> R<u64> {
     let audio = call(c, AUDIO_GET_INSTANCE, &[])?;
     call(c, AUDIO_SET_FE_MUSIC_SCREEN, &[audio, 0])
 }
-value_adapter!(title_init_a, title_init, this = 0);
+pub fn title_init_a(c: &mut Cpu) {
+    adapt(c, title_init_a_entry)
+}
+
+fn title_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(title_init(c, this)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // cFEStateCareerStats (festatebuyattrib.cpp): the career statistics screens.
@@ -320,14 +288,17 @@ pub fn career_stats_ctor(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64) -> R
     c.sb(at(this, CS_PLAYERS), players);
     Ok(this)
 }
-value_adapter!(
-    career_stats_ctor_a,
-    career_stats_ctor,
-    this = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn career_stats_ctor_a(c: &mut Cpu) {
+    adapt(c, career_stats_ctor_a_entry)
+}
+
+fn career_stats_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(career_stats_ctor(c, this, a1, a2, a3)?))
+}
 
 /// `cFEStateCareerStats_Init` (0x1f5508): creates and starts the career-stats screen on the
 /// state's engine (the engine word is read before the hash call), clears the page, scroll and
@@ -350,7 +321,14 @@ pub fn career_stats_init(c: &mut Cpu, this: u64) -> R<u64> {
     let audio = call(c, AUDIO_GET_INSTANCE, &[])?;
     call(c, AUDIO_SET_FE_MUSIC_SCREEN, &[audio, 8])
 }
-value_adapter!(career_stats_init_a, career_stats_init, this = 0);
+pub fn career_stats_init_a(c: &mut Cpu) {
+    adapt(c, career_stats_init_a_entry)
+}
+
+fn career_stats_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(career_stats_init(c, this)?))
+}
 
 /// `cFEStateCareerStats_TransitionIn` (0x1f55c0): with a nonzero `a1` the highlights page is
 /// rebuilt (`a1`..`a3` are the entry lanes the old body hands on). Returns 0.
@@ -360,14 +338,17 @@ pub fn career_stats_transition_in(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: 
     }
     Ok(0)
 }
-value_adapter!(
-    career_stats_transition_in_a,
-    career_stats_transition_in,
-    this = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn career_stats_transition_in_a(c: &mut Cpu) {
+    adapt(c, career_stats_transition_in_a_entry)
+}
+
+fn career_stats_transition_in_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(career_stats_transition_in(c, this, a1, a2, a3)?))
+}
 
 /// `cFEStateCareerStats_OnActivate` (0x1f55e8): the base `OnActivate` with every lane as it came
 /// in, then `SelectPage(this, current page)`. Returns the select call's `v0`.
@@ -376,14 +357,17 @@ pub fn career_stats_on_activate(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u6
     let page = rd(c, this, CS_PAGE);
     call(c, CS_SELECT_PAGE, &[this, page])
 }
-value_adapter!(
-    career_stats_on_activate_a,
-    career_stats_on_activate,
-    this = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn career_stats_on_activate_a(c: &mut Cpu) {
+    adapt(c, career_stats_on_activate_a_entry)
+}
+
+fn career_stats_on_activate_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(career_stats_on_activate(c, this, a1, a2, a3)?))
+}
 
 /// `cFEStateCareerStats_OnWidgetNotify` (0x1f5618): `0x100` for the notifications 6, 8 and 9,
 /// `0x101` for everything else (whole-register compares).
@@ -393,11 +377,14 @@ pub fn career_stats_on_widget_notify(_c: &mut Cpu, notification: u64) -> u64 {
         _ => 0x101,
     }
 }
-leaf_adapter!(
-    career_stats_on_widget_notify_a,
-    career_stats_on_widget_notify,
-    notification = 2
-);
+pub fn career_stats_on_widget_notify_a(c: &mut Cpu) {
+    adapt(c, career_stats_on_widget_notify_a_entry)
+}
+
+fn career_stats_on_widget_notify_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let notification = a.d(2);
+    Ok(Out::raw(career_stats_on_widget_notify(c, notification)))
+}
 
 /// `cFEStateCareerStats_OnWidgetAction` (0x1f5650): action 6 on a widget asks the engine's
 /// factory for the state of the widget's index and switches to it. `None` leaves `v0` as the
@@ -425,13 +412,16 @@ pub fn career_stats_on_widget_action(
     let engine = rd(c, this, ENGINE);
     Ok(Some(call(c, SWITCH_STATE, &[addi(engine, 0x18), state])?))
 }
-option_adapter!(
-    career_stats_on_widget_action_a,
-    career_stats_on_widget_action,
-    this = 0,
-    widget = 1,
-    action = 2
-);
+pub fn career_stats_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, career_stats_on_widget_action_a_entry)
+}
+
+fn career_stats_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    let action = a.d(2);
+    Ok(career_stats_on_widget_action(c, this, widget, action)?.map_or(Out::VOID, Out::raw))
+}
 
 /// Hash a navigation sound's name, look its value up in the screen and, if it has one, start it
 /// (the screen word is read after the hash call and again after the lookup).
@@ -549,12 +539,15 @@ pub fn career_stats_handle_input(c: &mut Cpu, this: u64, input: u64) -> R<u64> {
     }
     Ok(changed)
 }
-value_adapter!(
-    career_stats_handle_input_a,
-    career_stats_handle_input,
-    this = 0,
-    input = 1
-);
+pub fn career_stats_handle_input_a(c: &mut Cpu) {
+    adapt(c, career_stats_handle_input_a_entry)
+}
+
+fn career_stats_handle_input_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let input = a.d(1);
+    Ok(Out::raw(career_stats_handle_input(c, this, input)?))
+}
 
 /// `cFEStateCareerStats_ShowPage` (0x1f5a38): hides the four page groups, shows the current
 /// page's group (the highlights and race groups show `1`, records and freestyle `0` into the two
@@ -598,7 +591,14 @@ pub fn career_stats_show_page(c: &mut Cpu, this: u64) -> R<u64> {
     }
     Ok(result)
 }
-value_adapter!(career_stats_show_page_a, career_stats_show_page, this = 0);
+pub fn career_stats_show_page_a(c: &mut Cpu) {
+    adapt(c, career_stats_show_page_a_entry)
+}
+
+fn career_stats_show_page_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(career_stats_show_page(c, this)?))
+}
 
 /// `cFEStateCareerStats_SelectPage` (0x1f5ba8): stores the page, switches the four tab widgets
 /// off, switches the chosen page's tab on (the widget is called without a null check, as the old
@@ -630,12 +630,15 @@ pub fn career_stats_select_page(c: &mut Cpu, this: u64, page: u64) -> R<u64> {
     wcall(c, tab, 0x38, &[1])?;
     call(c, builder, &[this])
 }
-value_adapter!(
-    career_stats_select_page_a,
-    career_stats_select_page,
-    this = 0,
-    page = 1
-);
+pub fn career_stats_select_page_a(c: &mut Cpu) {
+    adapt(c, career_stats_select_page_a_entry)
+}
+
+fn career_stats_select_page_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let page = a.d(1);
+    Ok(Out::raw(career_stats_select_page(c, this, page)?))
+}
 
 /// `cFEStateCareerStats_SetText` (0x1f6840): `UIText_SetString` on the screen's named widget.
 /// Returns the setter's `v0`, `0` without a widget.
@@ -648,13 +651,16 @@ pub fn career_stats_set_text(c: &mut Cpu, this: u64, name: u64, text: u64) -> R<
     }
     call(c, SET_STRING, &[widget, text])
 }
-value_adapter!(
-    career_stats_set_text_a,
-    career_stats_set_text,
-    this = 0,
-    name = 1,
-    text = 2
-);
+pub fn career_stats_set_text_a(c: &mut Cpu) {
+    adapt(c, career_stats_set_text_a_entry)
+}
+
+fn career_stats_set_text_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let name = a.d(1);
+    let text = a.d(2);
+    Ok(Out::raw(career_stats_set_text(c, this, name, text)?))
+}
 
 /// `cFEStateCareerStats_ctor_2` (0x220e58): the `cUIState` constructor (`a1 = 0`, the entry
 /// `a2`/`a3`), then the state's vtable. Returns `this`.
@@ -663,13 +669,16 @@ pub fn career_stats_ctor_2(c: &mut Cpu, this: u64, a2: u64, a3: u64) -> R<u64> {
     wr(c, this, VTABLE, CAREER_VTABLE as u64);
     Ok(this)
 }
-value_adapter!(
-    career_stats_ctor_2_a,
-    career_stats_ctor_2,
-    this = 0,
-    a2 = 2,
-    a3 = 3
-);
+pub fn career_stats_ctor_2_a(c: &mut Cpu) {
+    adapt(c, career_stats_ctor_2_a_entry)
+}
+
+fn career_stats_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(career_stats_ctor_2(c, this, a2, a3)?))
+}
 
 /// `cFEStateCareerStats_dtor` (0x220e90): restores the base `cUIState` vtable and runs the base
 /// destructor with every lane as it came in. Returns the callee's `v0`.
@@ -677,14 +686,17 @@ pub fn career_stats_dtor(c: &mut Cpu, this: u64, flags: u64, a2: u64, a3: u64) -
     wr(c, this, VTABLE, UISTATE_VTABLE as u64);
     call(c, UISTATE_DTOR, &[this, flags, a2, a3])
 }
-value_adapter!(
-    career_stats_dtor_a,
-    career_stats_dtor,
-    this = 0,
-    flags = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn career_stats_dtor_a(c: &mut Cpu) {
+    adapt(c, career_stats_dtor_a_entry)
+}
+
+fn career_stats_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(career_stats_dtor(c, this, flags, a2, a3)?))
+}
 
 /// The table of rank-event ids (`DAT_004780d0`, eight words) and of the freestyle events
 /// (`DAT_00478110`, twelve words).
@@ -771,11 +783,14 @@ pub fn career_stats_count_medals(c: &mut Cpu, this: u64) -> R<u64> {
     }
     Ok(0)
 }
-value_adapter!(
-    career_stats_count_medals_a,
-    career_stats_count_medals,
-    this = 0
-);
+pub fn career_stats_count_medals_a(c: &mut Cpu) {
+    adapt(c, career_stats_count_medals_a_entry)
+}
+
+fn career_stats_count_medals_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(career_stats_count_medals(c, this)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // The freestyle and records pages (n35). Every widget name and text these pages build with
@@ -989,11 +1004,14 @@ pub fn career_stats_show_freestyle_page(c: &mut Cpu, this: u64) -> R<u64> {
     }
     Ok(0)
 }
-value_adapter!(
-    career_stats_show_freestyle_page_a,
-    career_stats_show_freestyle_page,
-    this = 0
-);
+pub fn career_stats_show_freestyle_page_a(c: &mut Cpu) {
+    adapt(c, career_stats_show_freestyle_page_a_entry)
+}
+
+fn career_stats_show_freestyle_page_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(career_stats_show_freestyle_page(c, this)?))
+}
 
 /// `cFEStateCareerStats_ShowRecordsPage` (0x1f6890): copies the rider's 0x54-byte record block
 /// (`BEScoreInt_GetBestRecords`) into a Rust array, fills seven count/event rows from it
@@ -1057,11 +1075,14 @@ pub fn career_stats_show_records_page(c: &mut Cpu, this: u64) -> R<u64> {
     set_page_text(c, this, REC_FAVORITE_TEXT, &text)?;
     Ok(0)
 }
-value_adapter!(
-    career_stats_show_records_page_a,
-    career_stats_show_records_page,
-    this = 0
-);
+pub fn career_stats_show_records_page_a(c: &mut Cpu) {
+    adapt(c, career_stats_show_records_page_a_entry)
+}
+
+fn career_stats_show_records_page_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(career_stats_show_records_page(c, this)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // The highlights and race pages (n47). Same shape as the freestyle page: every widget name and
@@ -1219,11 +1240,14 @@ pub fn career_stats_show_highlights_page(c: &mut Cpu, this: u64) -> R<u64> {
     }
     Ok(0)
 }
-value_adapter!(
-    career_stats_show_highlights_page_a,
-    career_stats_show_highlights_page,
-    this = 0
-);
+pub fn career_stats_show_highlights_page_a(c: &mut Cpu) {
+    adapt(c, career_stats_show_highlights_page_a_entry)
+}
+
+fn career_stats_show_highlights_page_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(career_stats_show_highlights_page(c, this)?))
+}
 
 /// `cFEStateCareerStats_ShowRacePage` (0x1f60e0): the arrows (`+0x50` > 0, `+5 < count (+0x58)`),
 /// the `medals / count` header and five rows of peak number, track (`<name> Race` for every third
@@ -1303,11 +1327,14 @@ pub fn career_stats_show_race_page(c: &mut Cpu, this: u64) -> R<u64> {
     }
     Ok(0)
 }
-value_adapter!(
-    career_stats_show_race_page_a,
-    career_stats_show_race_page,
-    this = 0
-);
+pub fn career_stats_show_race_page_a(c: &mut Cpu) {
+    adapt(c, career_stats_show_race_page_a_entry)
+}
+
+fn career_stats_show_race_page_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(career_stats_show_race_page(c, this)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // HUDMeter (ovstatetrophy.cpp): a screen-space bar whose rectangle block lives at the start of
@@ -1487,7 +1514,14 @@ pub fn hud_meter_ctor(c: &mut Cpu, this: u64) -> u64 {
     c.sw(address, sx(count));
     this
 }
-leaf_adapter!(hud_meter_ctor_a, hud_meter_ctor, this = 0);
+pub fn hud_meter_ctor_a(c: &mut Cpu) {
+    adapt(c, hud_meter_ctor_a_entry)
+}
+
+fn hud_meter_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(hud_meter_ctor(c, this)))
+}
 
 /// `HUDMeter_dtor` (0x20eb08): the vtable and the instance count restored; when the last meter
 /// goes the HUD-data flag is cleared; the delete flag (bit 0 of `a1`) frees the object with the
@@ -1506,14 +1540,17 @@ pub fn hud_meter_dtor(c: &mut Cpu, this: u64, flags: u64, a2: u64, a3: u64) -> R
     }
     call(c, HUD_DELETE, &[this, flags, a2, a3])
 }
-value_adapter!(
-    hud_meter_dtor_a,
-    hud_meter_dtor,
-    this = 0,
-    flags = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn hud_meter_dtor_a(c: &mut Cpu) {
+    adapt(c, hud_meter_dtor_a_entry)
+}
+
+fn hud_meter_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(hud_meter_dtor(c, this, flags, a2, a3)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // cFELoadState (festateloadhint.cpp): the load screen; the multiplayer variant also shows two
@@ -1553,7 +1590,14 @@ pub fn load_state_init(c: &mut Cpu, this: u64) -> R<u64> {
     call(c, SHOW_MP_PLAYER_STATS, &[this, 0])?;
     call(c, SHOW_MP_PLAYER_STATS, &[this, 1])
 }
-value_adapter!(load_state_init_a, load_state_init, this = 0);
+pub fn load_state_init_a(c: &mut Cpu) {
+    adapt(c, load_state_init_a_entry)
+}
+
+fn load_state_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(load_state_init(c, this)?))
+}
 
 /// `cFELoadState_OnWidgetCreated` (0x245cd0): looks the backend up; every mode but multiplayer
 /// sets the created widget up as a result widget. Returns the setup's `v0`, or the mode byte
@@ -1567,12 +1611,15 @@ pub fn load_state_on_widget_created(c: &mut Cpu, this: u64, widget: u64) -> R<u6
     }
     call(c, SETUP_RESULT_WIDGET, &[this, widget])
 }
-value_adapter!(
-    load_state_on_widget_created_a,
-    load_state_on_widget_created,
-    this = 0,
-    widget = 1
-);
+pub fn load_state_on_widget_created_a(c: &mut Cpu) {
+    adapt(c, load_state_on_widget_created_a_entry)
+}
+
+fn load_state_on_widget_created_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    Ok(Out::raw(load_state_on_widget_created(c, this, widget)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // Candidates.

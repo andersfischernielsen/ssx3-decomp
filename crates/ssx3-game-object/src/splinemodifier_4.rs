@@ -33,7 +33,6 @@
 //! back-edge (native code charges no cycles, so no event becomes due inside it), and incidental
 //! `v0` leftovers on this void path. Kernel services: none.
 
-use crate::abi::arg64;
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32};
 use crate::splinemodifier_3::{
@@ -448,12 +447,11 @@ fn e_multi_spline_modifier_v22(c: &mut Cpu, a: &Args) -> Done {
 }
 
 fn a_multi_spline_modifier_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(v) = multi_spline_modifier_ctor_2(c, arg64(c, 0), arg64(c, 1)) {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_multi_spline_modifier_ctor_2)
+}
+
+fn e_multi_spline_modifier_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(multi_spline_modifier_ctor_2(c, a.d(0), a.d(1))?))
 }
 
 fn a_multi_spline_modifier_remove_node_instances(c: &mut Cpu) {
@@ -466,12 +464,11 @@ fn e_multi_spline_modifier_remove_node_instances(c: &mut Cpu, a: &Args) -> Done 
 }
 
 fn a_rail_modifier_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(v) = rail_modifier_ctor_2(c, arg64(c, 0), arg64(c, 1)) {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_rail_modifier_ctor_2)
+}
+
+fn e_rail_modifier_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(rail_modifier_ctor_2(c, a.d(0), a.d(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

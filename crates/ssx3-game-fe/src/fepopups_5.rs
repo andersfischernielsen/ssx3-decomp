@@ -19,13 +19,15 @@ use crate::abi;
 use crate::call::Unwound;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::cpu::reg::GP;
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::V0;
 #[cfg(test)]
 use ssx3_ee_rt::cpu::reg::{A0, T0};
-use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::gamemode::read_game_mode_man;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
@@ -90,60 +92,6 @@ pub fn vcall(c: &mut Cpu, object: u64, vtable_field: u32, slot: u32, args: &[u64
 }
 
 // Adapters: read the registers, run the typed function, write `v0` and return.
-
-/// `v0` is the typed result.
-macro_rules! value_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if let Ok(value) = $native(c $(, $arg)*) {
-                c.g[V0][0] = value;
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
-/// For functions that return without writing `v0` on some path.
-macro_rules! option_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if let Ok(value) = $native(c $(, $arg)*) {
-                if let Some(value) = value {
-                    c.g[V0][0] = value;
-                }
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
-/// A leaf (no calls, no frame) whose result is `v0`.
-macro_rules! leaf_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            $(let $arg = abi::arg64(c, $index);)*
-            c.g[V0][0] = $native(c $(, $arg)*);
-            abi::ret(c);
-        }
-    };
-}
-
-/// A leaf that does not write `v0`.
-macro_rules! leaf_void_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            $(let $arg = abi::arg64(c, $index);)*
-            $native(c $(, $arg)*);
-            abi::ret(c);
-        }
-    };
-}
 
 pub const STR_HASH: u32 = 0x0031_7670;
 pub const MEMSET: u32 = 0x003e_6448;
@@ -616,107 +564,207 @@ pub fn buy_popup_on_widget_action(
     Ok(Some(1))
 }
 
-value_adapter!(buy_popup_reset_params_a, buy_popup_reset_params, block = 0);
-value_adapter!(
-    buy_popup_set_song_credit_params_a,
-    buy_popup_set_song_credit_params,
-    block = 0,
-    song = 1,
-    credit = 2
-);
-value_adapter!(
-    buy_popup_set_music_track_params_a,
-    buy_popup_set_music_track_params,
-    block = 0,
-    name = 1,
-    cost = 2,
-    money = 3
-);
-value_adapter!(
-    buy_popup_set_item_params_a,
-    buy_popup_set_item_params,
-    block = 0,
-    name = 1,
-    cost = 2,
-    money = 3
-);
-value_adapter!(
-    buy_popup_set_reward_item_params_a,
-    buy_popup_set_reward_item_params,
-    block = 0,
-    kind = 1,
-    name = 2,
-    cost = 3,
-    money = 4
-);
-value_adapter!(
-    buy_popup_set_uber_trick_params_a,
-    buy_popup_set_uber_trick_params,
-    this = 0,
-    trick = 1,
-    a2 = 2,
-    a3 = 3
-);
-value_adapter!(
-    buy_popup_set_attrib_params_a,
-    buy_popup_set_attrib_params,
-    this = 0,
-    a2 = 2,
-    a3 = 3
-);
-value_adapter!(
-    buy_popup_ctor_a,
-    buy_popup_ctor,
-    this = 0,
-    engine = 1,
-    owner = 2,
-    index = 3
-);
-value_adapter!(buy_popup_ctor_2_a, buy_popup_ctor_2, this = 0);
-value_adapter!(buy_popup_dtor_a, buy_popup_dtor, this = 0, flags = 1);
-value_adapter!(
-    buy_popup_set_song_credit_params_thunk_a,
-    buy_popup_set_song_credit_params_thunk,
-    this = 0,
-    song = 1,
-    credit = 2
-);
-value_adapter!(
-    buy_popup_set_music_track_params_thunk_a,
-    buy_popup_set_music_track_params_thunk,
-    this = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
-value_adapter!(
-    buy_popup_set_reward_item_params_thunk_a,
-    buy_popup_set_reward_item_params_thunk,
-    this = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3,
-    a4 = 4
-);
-value_adapter!(buy_popup_init_a, buy_popup_init, this = 0);
-value_adapter!(
-    buy_popup_on_widget_created_a,
-    buy_popup_on_widget_created,
-    this = 0,
-    widget = 1
-);
-leaf_adapter!(
-    buy_popup_on_widget_notify_a,
-    buy_popup_on_widget_notify,
-    key = 2
-);
-option_adapter!(
-    buy_popup_on_widget_action_a,
-    buy_popup_on_widget_action,
-    this = 0,
-    item = 1,
-    event = 2
-);
+pub fn buy_popup_reset_params_a(c: &mut Cpu) {
+    adapt(c, buy_popup_reset_params_a_entry)
+}
+
+fn buy_popup_reset_params_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let block = a.d(0);
+    Ok(Out::raw(buy_popup_reset_params(c, block)?))
+}
+
+pub fn buy_popup_set_song_credit_params_a(c: &mut Cpu) {
+    adapt(c, buy_popup_set_song_credit_params_a_entry)
+}
+
+fn buy_popup_set_song_credit_params_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let block = a.d(0);
+    let song = a.d(1);
+    let credit = a.d(2);
+    Ok(Out::raw(buy_popup_set_song_credit_params(
+        c, block, song, credit,
+    )?))
+}
+
+pub fn buy_popup_set_music_track_params_a(c: &mut Cpu) {
+    adapt(c, buy_popup_set_music_track_params_a_entry)
+}
+
+fn buy_popup_set_music_track_params_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let block = a.d(0);
+    let name = a.d(1);
+    let cost = a.d(2);
+    let money = a.d(3);
+    Ok(Out::raw(buy_popup_set_music_track_params(
+        c, block, name, cost, money,
+    )?))
+}
+
+pub fn buy_popup_set_item_params_a(c: &mut Cpu) {
+    adapt(c, buy_popup_set_item_params_a_entry)
+}
+
+fn buy_popup_set_item_params_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let block = a.d(0);
+    let name = a.d(1);
+    let cost = a.d(2);
+    let money = a.d(3);
+    Ok(Out::raw(buy_popup_set_item_params(
+        c, block, name, cost, money,
+    )?))
+}
+
+pub fn buy_popup_set_reward_item_params_a(c: &mut Cpu) {
+    adapt(c, buy_popup_set_reward_item_params_a_entry)
+}
+
+fn buy_popup_set_reward_item_params_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let block = a.d(0);
+    let kind = a.d(1);
+    let name = a.d(2);
+    let cost = a.d(3);
+    let money = a.d(4);
+    Ok(Out::raw(buy_popup_set_reward_item_params(
+        c, block, kind, name, cost, money,
+    )?))
+}
+
+pub fn buy_popup_set_uber_trick_params_a(c: &mut Cpu) {
+    adapt(c, buy_popup_set_uber_trick_params_a_entry)
+}
+
+fn buy_popup_set_uber_trick_params_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let trick = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(buy_popup_set_uber_trick_params(
+        c, this, trick, a2, a3,
+    )?))
+}
+
+pub fn buy_popup_set_attrib_params_a(c: &mut Cpu) {
+    adapt(c, buy_popup_set_attrib_params_a_entry)
+}
+
+fn buy_popup_set_attrib_params_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(buy_popup_set_attrib_params(c, this, a2, a3)?))
+}
+
+pub fn buy_popup_ctor_a(c: &mut Cpu) {
+    adapt(c, buy_popup_ctor_a_entry)
+}
+
+fn buy_popup_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let engine = a.d(1);
+    let owner = a.d(2);
+    let index = a.d(3);
+    Ok(Out::raw(buy_popup_ctor(c, this, engine, owner, index)?))
+}
+
+pub fn buy_popup_ctor_2_a(c: &mut Cpu) {
+    adapt(c, buy_popup_ctor_2_a_entry)
+}
+
+fn buy_popup_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(buy_popup_ctor_2(c, this)?))
+}
+
+pub fn buy_popup_dtor_a(c: &mut Cpu) {
+    adapt(c, buy_popup_dtor_a_entry)
+}
+
+fn buy_popup_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    Ok(Out::raw(buy_popup_dtor(c, this, flags)?))
+}
+
+pub fn buy_popup_set_song_credit_params_thunk_a(c: &mut Cpu) {
+    adapt(c, buy_popup_set_song_credit_params_thunk_a_entry)
+}
+
+fn buy_popup_set_song_credit_params_thunk_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let song = a.d(1);
+    let credit = a.d(2);
+    Ok(Out::raw(buy_popup_set_song_credit_params_thunk(
+        c, this, song, credit,
+    )?))
+}
+
+pub fn buy_popup_set_music_track_params_thunk_a(c: &mut Cpu) {
+    adapt(c, buy_popup_set_music_track_params_thunk_a_entry)
+}
+
+fn buy_popup_set_music_track_params_thunk_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(buy_popup_set_music_track_params_thunk(
+        c, this, a1, a2, a3,
+    )?))
+}
+
+pub fn buy_popup_set_reward_item_params_thunk_a(c: &mut Cpu) {
+    adapt(c, buy_popup_set_reward_item_params_thunk_a_entry)
+}
+
+fn buy_popup_set_reward_item_params_thunk_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    let a4 = a.d(4);
+    Ok(Out::raw(buy_popup_set_reward_item_params_thunk(
+        c, this, a1, a2, a3, a4,
+    )?))
+}
+
+pub fn buy_popup_init_a(c: &mut Cpu) {
+    adapt(c, buy_popup_init_a_entry)
+}
+
+fn buy_popup_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(buy_popup_init(c, this)?))
+}
+
+pub fn buy_popup_on_widget_created_a(c: &mut Cpu) {
+    adapt(c, buy_popup_on_widget_created_a_entry)
+}
+
+fn buy_popup_on_widget_created_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    Ok(Out::raw(buy_popup_on_widget_created(c, this, widget)?))
+}
+
+pub fn buy_popup_on_widget_notify_a(c: &mut Cpu) {
+    adapt(c, buy_popup_on_widget_notify_a_entry)
+}
+
+fn buy_popup_on_widget_notify_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let key = a.d(2);
+    Ok(Out::raw(buy_popup_on_widget_notify(c, key)))
+}
+
+pub fn buy_popup_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, buy_popup_on_widget_action_a_entry)
+}
+
+fn buy_popup_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let item = a.d(1);
+    let event = a.d(2);
+    Ok(buy_popup_on_widget_action(c, this, item, event)?.map_or(Out::VOID, Out::raw))
+}
 
 // ---------------------------------------------------------------------------------------------
 // Small front-end states: constructors, destructors and thunks.
@@ -987,129 +1035,319 @@ pub fn peak_results_ctor(c: &mut Cpu, this: u64, engine: u64, a2: u64) -> Ret {
     Ok(this)
 }
 
-value_adapter!(rule_select_ctor_2_a, rule_select_ctor_2, this = 0);
-value_adapter!(rule_select_dtor_a, rule_select_dtor, this = 0, flags = 1);
-value_adapter!(net_ssx_world_ctor_2_a, net_ssx_world_ctor_2, this = 0);
-value_adapter!(
-    net_ssx_world_dtor_a,
-    net_ssx_world_dtor,
-    this = 0,
-    flags = 1
-);
-value_adapter!(reward_gallery_ctor_2_a, reward_gallery_ctor_2, this = 0);
-value_adapter!(
-    reward_gallery_dtor_a,
-    reward_gallery_dtor,
-    this = 0,
-    flags = 1
-);
-value_adapter!(
-    reward_gallery_toys_ctor_2_a,
-    reward_gallery_toys_ctor_2,
-    this = 0
-);
-value_adapter!(
-    reward_gallery_toys_dtor_a,
-    reward_gallery_toys_dtor,
-    this = 0,
-    flags = 1
-);
-value_adapter!(preview_reward_ctor_2_a, preview_reward_ctor_2, this = 0);
-value_adapter!(mountain_room_ctor_2_a, mountain_room_ctor_2, this = 0);
-value_adapter!(
-    mountain_room_hide_widget48_a,
-    mountain_room_hide_widget48,
-    this = 0
-);
-value_adapter!(mp_circuit_ctor_2_a, mp_circuit_ctor_2, this = 0);
-value_adapter!(mp_circuit_dtor_a, mp_circuit_dtor, this = 0, flags = 1);
-value_adapter!(select_persona_ctor_2_a, select_persona_ctor_2, this = 0);
-value_adapter!(
-    select_persona_dtor_a,
-    select_persona_dtor,
-    this = 0,
-    flags = 1
-);
-value_adapter!(
-    challenge_received_popup_ctor_2_a,
-    challenge_received_popup_ctor_2,
-    this = 0
-);
-value_adapter!(
-    challenge_received_popup_dtor_a,
-    challenge_received_popup_dtor,
-    this = 0,
-    flags = 1
-);
-value_adapter!(feui_sound_v01_a, feui_sound_v01, this = 0, flags = 1);
-value_adapter!(
-    ui_input_base_dtor_a,
-    ui_input_base_dtor,
-    this = 0,
-    flags = 1
-);
-leaf_void_adapter!(ui_input_base_v39_a, ui_input_base_v39, out = 0, value = 1);
-leaf_void_adapter!(
-    ui_input_base_set_port_a,
-    ui_input_base_set_port,
-    this = 0,
-    port = 1
-);
-leaf_adapter!(
-    reward_gallery_toys_get_item_record_a,
-    reward_gallery_toys_get_item_record,
-    this = 0,
-    index = 1
-);
-leaf_adapter!(
-    reward_gallery_toys_get_item_price_a,
-    reward_gallery_toys_get_item_price,
-    this = 0,
-    item = 1
-);
-leaf_adapter!(
-    reward_gallery_toys_get_item_field0_e_a,
-    reward_gallery_toys_get_item_field0_e,
-    this = 0,
-    item = 1
-);
-leaf_adapter!(
-    reward_gallery_toys_get_item_name_a,
-    reward_gallery_toys_get_item_name,
-    this = 0,
-    item = 1
-);
-leaf_adapter!(
-    peak_results_on_widget_notify_a,
-    peak_results_on_widget_notify,
-    key = 2
-);
-value_adapter!(peak_results_update_a, peak_results_update, this = 0);
-leaf_adapter!(
-    peak_results_on_widget_action_a,
-    peak_results_on_widget_action,
-    item = 1,
-    event = 2
-);
-value_adapter!(
-    peak_results_on_activate_a,
-    peak_results_on_activate,
-    this = 0
-);
-value_adapter!(
-    message_center_dtor_a,
-    message_center_dtor,
-    this = 0,
-    flags = 1
-);
-value_adapter!(peak_results_dtor_a, peak_results_dtor, this = 0, flags = 1);
-value_adapter!(
-    peak_results_ctor_a,
-    peak_results_ctor,
-    this = 0,
-    engine = 1,
-    a2 = 2
-);
+pub fn rule_select_ctor_2_a(c: &mut Cpu) {
+    adapt(c, rule_select_ctor_2_a_entry)
+}
+
+fn rule_select_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(rule_select_ctor_2(c, this)?))
+}
+
+pub fn rule_select_dtor_a(c: &mut Cpu) {
+    adapt(c, rule_select_dtor_a_entry)
+}
+
+fn rule_select_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    Ok(Out::raw(rule_select_dtor(c, this, flags)?))
+}
+
+pub fn net_ssx_world_ctor_2_a(c: &mut Cpu) {
+    adapt(c, net_ssx_world_ctor_2_a_entry)
+}
+
+fn net_ssx_world_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(net_ssx_world_ctor_2(c, this)?))
+}
+
+pub fn net_ssx_world_dtor_a(c: &mut Cpu) {
+    adapt(c, net_ssx_world_dtor_a_entry)
+}
+
+fn net_ssx_world_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    Ok(Out::raw(net_ssx_world_dtor(c, this, flags)?))
+}
+
+pub fn reward_gallery_ctor_2_a(c: &mut Cpu) {
+    adapt(c, reward_gallery_ctor_2_a_entry)
+}
+
+fn reward_gallery_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(reward_gallery_ctor_2(c, this)?))
+}
+
+pub fn reward_gallery_dtor_a(c: &mut Cpu) {
+    adapt(c, reward_gallery_dtor_a_entry)
+}
+
+fn reward_gallery_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    Ok(Out::raw(reward_gallery_dtor(c, this, flags)?))
+}
+
+pub fn reward_gallery_toys_ctor_2_a(c: &mut Cpu) {
+    adapt(c, reward_gallery_toys_ctor_2_a_entry)
+}
+
+fn reward_gallery_toys_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(reward_gallery_toys_ctor_2(c, this)?))
+}
+
+pub fn reward_gallery_toys_dtor_a(c: &mut Cpu) {
+    adapt(c, reward_gallery_toys_dtor_a_entry)
+}
+
+fn reward_gallery_toys_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    Ok(Out::raw(reward_gallery_toys_dtor(c, this, flags)?))
+}
+
+pub fn preview_reward_ctor_2_a(c: &mut Cpu) {
+    adapt(c, preview_reward_ctor_2_a_entry)
+}
+
+fn preview_reward_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(preview_reward_ctor_2(c, this)?))
+}
+
+pub fn mountain_room_ctor_2_a(c: &mut Cpu) {
+    adapt(c, mountain_room_ctor_2_a_entry)
+}
+
+fn mountain_room_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(mountain_room_ctor_2(c, this)?))
+}
+
+pub fn mountain_room_hide_widget48_a(c: &mut Cpu) {
+    adapt(c, mountain_room_hide_widget48_a_entry)
+}
+
+fn mountain_room_hide_widget48_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(mountain_room_hide_widget48(c, this)?))
+}
+
+pub fn mp_circuit_ctor_2_a(c: &mut Cpu) {
+    adapt(c, mp_circuit_ctor_2_a_entry)
+}
+
+fn mp_circuit_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(mp_circuit_ctor_2(c, this)?))
+}
+
+pub fn mp_circuit_dtor_a(c: &mut Cpu) {
+    adapt(c, mp_circuit_dtor_a_entry)
+}
+
+fn mp_circuit_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    Ok(Out::raw(mp_circuit_dtor(c, this, flags)?))
+}
+
+pub fn select_persona_ctor_2_a(c: &mut Cpu) {
+    adapt(c, select_persona_ctor_2_a_entry)
+}
+
+fn select_persona_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(select_persona_ctor_2(c, this)?))
+}
+
+pub fn select_persona_dtor_a(c: &mut Cpu) {
+    adapt(c, select_persona_dtor_a_entry)
+}
+
+fn select_persona_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    Ok(Out::raw(select_persona_dtor(c, this, flags)?))
+}
+
+pub fn challenge_received_popup_ctor_2_a(c: &mut Cpu) {
+    adapt(c, challenge_received_popup_ctor_2_a_entry)
+}
+
+fn challenge_received_popup_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(challenge_received_popup_ctor_2(c, this)?))
+}
+
+pub fn challenge_received_popup_dtor_a(c: &mut Cpu) {
+    adapt(c, challenge_received_popup_dtor_a_entry)
+}
+
+fn challenge_received_popup_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    Ok(Out::raw(challenge_received_popup_dtor(c, this, flags)?))
+}
+
+pub fn feui_sound_v01_a(c: &mut Cpu) {
+    adapt(c, feui_sound_v01_a_entry)
+}
+
+fn feui_sound_v01_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    Ok(Out::raw(feui_sound_v01(c, this, flags)?))
+}
+
+pub fn ui_input_base_dtor_a(c: &mut Cpu) {
+    adapt(c, ui_input_base_dtor_a_entry)
+}
+
+fn ui_input_base_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    Ok(Out::raw(ui_input_base_dtor(c, this, flags)?))
+}
+
+pub fn ui_input_base_v39_a(c: &mut Cpu) {
+    adapt(c, ui_input_base_v39_a_entry)
+}
+
+fn ui_input_base_v39_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let out = a.d(0);
+    let value = a.d(1);
+    ui_input_base_v39(c, out, value);
+    Ok(Out::VOID)
+}
+
+pub fn ui_input_base_set_port_a(c: &mut Cpu) {
+    adapt(c, ui_input_base_set_port_a_entry)
+}
+
+fn ui_input_base_set_port_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let port = a.d(1);
+    ui_input_base_set_port(c, this, port);
+    Ok(Out::VOID)
+}
+
+pub fn reward_gallery_toys_get_item_record_a(c: &mut Cpu) {
+    adapt(c, reward_gallery_toys_get_item_record_a_entry)
+}
+
+fn reward_gallery_toys_get_item_record_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let index = a.d(1);
+    Ok(Out::raw(reward_gallery_toys_get_item_record(
+        c, this, index,
+    )))
+}
+
+pub fn reward_gallery_toys_get_item_price_a(c: &mut Cpu) {
+    adapt(c, reward_gallery_toys_get_item_price_a_entry)
+}
+
+fn reward_gallery_toys_get_item_price_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let item = a.d(1);
+    Ok(Out::raw(reward_gallery_toys_get_item_price(c, this, item)))
+}
+
+pub fn reward_gallery_toys_get_item_field0_e_a(c: &mut Cpu) {
+    adapt(c, reward_gallery_toys_get_item_field0_e_a_entry)
+}
+
+fn reward_gallery_toys_get_item_field0_e_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let item = a.d(1);
+    Ok(Out::raw(reward_gallery_toys_get_item_field0_e(
+        c, this, item,
+    )))
+}
+
+pub fn reward_gallery_toys_get_item_name_a(c: &mut Cpu) {
+    adapt(c, reward_gallery_toys_get_item_name_a_entry)
+}
+
+fn reward_gallery_toys_get_item_name_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let item = a.d(1);
+    Ok(Out::raw(reward_gallery_toys_get_item_name(c, this, item)))
+}
+
+pub fn peak_results_on_widget_notify_a(c: &mut Cpu) {
+    adapt(c, peak_results_on_widget_notify_a_entry)
+}
+
+fn peak_results_on_widget_notify_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let key = a.d(2);
+    Ok(Out::raw(peak_results_on_widget_notify(c, key)))
+}
+
+pub fn peak_results_update_a(c: &mut Cpu) {
+    adapt(c, peak_results_update_a_entry)
+}
+
+fn peak_results_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(peak_results_update(c, this)?))
+}
+
+pub fn peak_results_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, peak_results_on_widget_action_a_entry)
+}
+
+fn peak_results_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let item = a.d(1);
+    let event = a.d(2);
+    Ok(Out::raw(peak_results_on_widget_action(c, item, event)))
+}
+
+pub fn peak_results_on_activate_a(c: &mut Cpu) {
+    adapt(c, peak_results_on_activate_a_entry)
+}
+
+fn peak_results_on_activate_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(peak_results_on_activate(c, this)?))
+}
+
+pub fn message_center_dtor_a(c: &mut Cpu) {
+    adapt(c, message_center_dtor_a_entry)
+}
+
+fn message_center_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    Ok(Out::raw(message_center_dtor(c, this, flags)?))
+}
+
+pub fn peak_results_dtor_a(c: &mut Cpu) {
+    adapt(c, peak_results_dtor_a_entry)
+}
+
+fn peak_results_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    Ok(Out::raw(peak_results_dtor(c, this, flags)?))
+}
+
+pub fn peak_results_ctor_a(c: &mut Cpu) {
+    adapt(c, peak_results_ctor_a_entry)
+}
+
+fn peak_results_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let engine = a.d(1);
+    let a2 = a.d(2);
+    Ok(Out::raw(peak_results_ctor(c, this, engine, a2)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // Constant leaves: virtual stubs whose body is `jr ra` with a constant (or nothing) in `v0`/`f0`.
@@ -1118,475 +1356,719 @@ value_adapter!(
 pub fn c_fe_state_reward_gallery_get_icon_path(_c: &mut Cpu, _this: u64) -> u64 {
     0
 }
-leaf_adapter!(
-    c_fe_state_reward_gallery_get_icon_path_a,
-    c_fe_state_reward_gallery_get_icon_path,
-    this = 0
-);
+pub fn c_fe_state_reward_gallery_get_icon_path_a(c: &mut Cpu) {
+    adapt(c, c_fe_state_reward_gallery_get_icon_path_a_entry)
+}
+
+fn c_fe_state_reward_gallery_get_icon_path_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(c_fe_state_reward_gallery_get_icon_path(c, this)))
+}
 
 /// `cFEStateRewardGallery_v27` (0x001dfaa8): returns 0.
 pub fn c_fe_state_reward_gallery_v27(_c: &mut Cpu, _this: u64) -> u64 {
     0
 }
-leaf_adapter!(
-    c_fe_state_reward_gallery_v27_a,
-    c_fe_state_reward_gallery_v27,
-    this = 0
-);
+pub fn c_fe_state_reward_gallery_v27_a(c: &mut Cpu) {
+    adapt(c, c_fe_state_reward_gallery_v27_a_entry)
+}
+
+fn c_fe_state_reward_gallery_v27_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(c_fe_state_reward_gallery_v27(c, this)))
+}
 
 /// `cFEStateRewardGallery_GetItemRecord` (0x001dfad0): returns 0.
 pub fn c_fe_state_reward_gallery_get_item_record(_c: &mut Cpu, _this: u64) -> u64 {
     0
 }
-leaf_adapter!(
-    c_fe_state_reward_gallery_get_item_record_a,
-    c_fe_state_reward_gallery_get_item_record,
-    this = 0
-);
+pub fn c_fe_state_reward_gallery_get_item_record_a(c: &mut Cpu) {
+    adapt(c, c_fe_state_reward_gallery_get_item_record_a_entry)
+}
+
+fn c_fe_state_reward_gallery_get_item_record_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(c_fe_state_reward_gallery_get_item_record(c, this)))
+}
 
 /// `cFEStateRewardGallery_GetItemPrice` (0x001dfad8): returns 0.
 pub fn c_fe_state_reward_gallery_get_item_price(_c: &mut Cpu, _this: u64) -> u64 {
     0
 }
-leaf_adapter!(
-    c_fe_state_reward_gallery_get_item_price_a,
-    c_fe_state_reward_gallery_get_item_price,
-    this = 0
-);
+pub fn c_fe_state_reward_gallery_get_item_price_a(c: &mut Cpu) {
+    adapt(c, c_fe_state_reward_gallery_get_item_price_a_entry)
+}
+
+fn c_fe_state_reward_gallery_get_item_price_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(c_fe_state_reward_gallery_get_item_price(c, this)))
+}
 
 /// `cFEStateRewardGallery_GetItemField0E` (0x001dfae0): returns 0.
 pub fn c_fe_state_reward_gallery_get_item_field0_e(_c: &mut Cpu, _this: u64) -> u64 {
     0
 }
-leaf_adapter!(
-    c_fe_state_reward_gallery_get_item_field0_e_a,
-    c_fe_state_reward_gallery_get_item_field0_e,
-    this = 0
-);
+pub fn c_fe_state_reward_gallery_get_item_field0_e_a(c: &mut Cpu) {
+    adapt(c, c_fe_state_reward_gallery_get_item_field0_e_a_entry)
+}
+
+fn c_fe_state_reward_gallery_get_item_field0_e_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(c_fe_state_reward_gallery_get_item_field0_e(
+        c, this,
+    )))
+}
 
 /// `cFEStateRewardGallery_GetItemName` (0x001dfae8): returns 0.
 pub fn c_fe_state_reward_gallery_get_item_name(_c: &mut Cpu, _this: u64) -> u64 {
     0
 }
-leaf_adapter!(
-    c_fe_state_reward_gallery_get_item_name_a,
-    c_fe_state_reward_gallery_get_item_name,
-    this = 0
-);
+pub fn c_fe_state_reward_gallery_get_item_name_a(c: &mut Cpu) {
+    adapt(c, c_fe_state_reward_gallery_get_item_name_a_entry)
+}
+
+fn c_fe_state_reward_gallery_get_item_name_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(c_fe_state_reward_gallery_get_item_name(c, this)))
+}
 
 /// `cFEStateSelectPersona_v29` (0x001e0940): returns 0.
 pub fn c_fe_state_select_persona_v29(_c: &mut Cpu, _this: u64) -> u64 {
     0
 }
-leaf_adapter!(
-    c_fe_state_select_persona_v29_a,
-    c_fe_state_select_persona_v29,
-    this = 0
-);
+pub fn c_fe_state_select_persona_v29_a(c: &mut Cpu) {
+    adapt(c, c_fe_state_select_persona_v29_a_entry)
+}
+
+fn c_fe_state_select_persona_v29_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(c_fe_state_select_persona_v29(c, this)))
+}
 
 /// `UIInputBase_v02` (0x001e1138): returns 0.
 pub fn ui_input_base_v02(_c: &mut Cpu, _this: u64) -> u64 {
     0
 }
-leaf_adapter!(ui_input_base_v02_a, ui_input_base_v02, this = 0);
+pub fn ui_input_base_v02_a(c: &mut Cpu) {
+    adapt(c, ui_input_base_v02_a_entry)
+}
+
+fn ui_input_base_v02_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(ui_input_base_v02(c, this)))
+}
 
 /// `UIInputBase_IsStart` (0x001e1140): returns 0.
 pub fn ui_input_base_is_start(_c: &mut Cpu, _this: u64) -> u64 {
     0
 }
-leaf_adapter!(ui_input_base_is_start_a, ui_input_base_is_start, this = 0);
+pub fn ui_input_base_is_start_a(c: &mut Cpu) {
+    adapt(c, ui_input_base_is_start_a_entry)
+}
+
+fn ui_input_base_is_start_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(ui_input_base_is_start(c, this)))
+}
 
 /// `UIInputBase_IsSelect` (0x001e1148): returns 0.
 pub fn ui_input_base_is_select(_c: &mut Cpu, _this: u64) -> u64 {
     0
 }
-leaf_adapter!(ui_input_base_is_select_a, ui_input_base_is_select, this = 0);
+pub fn ui_input_base_is_select_a(c: &mut Cpu) {
+    adapt(c, ui_input_base_is_select_a_entry)
+}
+
+fn ui_input_base_is_select_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(ui_input_base_is_select(c, this)))
+}
 
 /// `UIInputBase_IsNext` (0x001e1150): returns 0.
 pub fn ui_input_base_is_next(_c: &mut Cpu, _this: u64) -> u64 {
     0
 }
-leaf_adapter!(ui_input_base_is_next_a, ui_input_base_is_next, this = 0);
+pub fn ui_input_base_is_next_a(c: &mut Cpu) {
+    adapt(c, ui_input_base_is_next_a_entry)
+}
+
+fn ui_input_base_is_next_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(ui_input_base_is_next(c, this)))
+}
 
 /// `UIInputBase_IsPrevious` (0x001e1158): returns 0.
 pub fn ui_input_base_is_previous(_c: &mut Cpu, _this: u64) -> u64 {
     0
 }
-leaf_adapter!(
-    ui_input_base_is_previous_a,
-    ui_input_base_is_previous,
-    this = 0
-);
+pub fn ui_input_base_is_previous_a(c: &mut Cpu) {
+    adapt(c, ui_input_base_is_previous_a_entry)
+}
+
+fn ui_input_base_is_previous_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(ui_input_base_is_previous(c, this)))
+}
 
 /// `UIInputBase_IsOption` (0x001e1160): returns 0.
 pub fn ui_input_base_is_option(_c: &mut Cpu, _this: u64) -> u64 {
     0
 }
-leaf_adapter!(ui_input_base_is_option_a, ui_input_base_is_option, this = 0);
+pub fn ui_input_base_is_option_a(c: &mut Cpu) {
+    adapt(c, ui_input_base_is_option_a_entry)
+}
+
+fn ui_input_base_is_option_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(ui_input_base_is_option(c, this)))
+}
 
 /// `UIInputBase_IsMisc` (0x001e1168): returns 0.
 pub fn ui_input_base_is_misc(_c: &mut Cpu, _this: u64) -> u64 {
     0
 }
-leaf_adapter!(ui_input_base_is_misc_a, ui_input_base_is_misc, this = 0);
+pub fn ui_input_base_is_misc_a(c: &mut Cpu) {
+    adapt(c, ui_input_base_is_misc_a_entry)
+}
+
+fn ui_input_base_is_misc_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(ui_input_base_is_misc(c, this)))
+}
 
 /// `UIInputBase_IsNextHeld` (0x001e1170): returns 0.
 pub fn ui_input_base_is_next_held(_c: &mut Cpu, _this: u64) -> u64 {
     0
 }
-leaf_adapter!(
-    ui_input_base_is_next_held_a,
-    ui_input_base_is_next_held,
-    this = 0
-);
+pub fn ui_input_base_is_next_held_a(c: &mut Cpu) {
+    adapt(c, ui_input_base_is_next_held_a_entry)
+}
+
+fn ui_input_base_is_next_held_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(ui_input_base_is_next_held(c, this)))
+}
 
 /// `UIInputBase_IsPreviousHeld` (0x001e1178): returns 0.
 pub fn ui_input_base_is_previous_held(_c: &mut Cpu, _this: u64) -> u64 {
     0
 }
-leaf_adapter!(
-    ui_input_base_is_previous_held_a,
-    ui_input_base_is_previous_held,
-    this = 0
-);
+pub fn ui_input_base_is_previous_held_a(c: &mut Cpu) {
+    adapt(c, ui_input_base_is_previous_held_a_entry)
+}
+
+fn ui_input_base_is_previous_held_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(ui_input_base_is_previous_held(c, this)))
+}
 
 /// `UIInputBase_IsOptionHeld` (0x001e1180): returns 0.
 pub fn ui_input_base_is_option_held(_c: &mut Cpu, _this: u64) -> u64 {
     0
 }
-leaf_adapter!(
-    ui_input_base_is_option_held_a,
-    ui_input_base_is_option_held,
-    this = 0
-);
+pub fn ui_input_base_is_option_held_a(c: &mut Cpu) {
+    adapt(c, ui_input_base_is_option_held_a_entry)
+}
+
+fn ui_input_base_is_option_held_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(ui_input_base_is_option_held(c, this)))
+}
 
 /// `UIInputBase_IsMiscHeld` (0x001e1188): returns 0.
 pub fn ui_input_base_is_misc_held(_c: &mut Cpu, _this: u64) -> u64 {
     0
 }
-leaf_adapter!(
-    ui_input_base_is_misc_held_a,
-    ui_input_base_is_misc_held,
-    this = 0
-);
+pub fn ui_input_base_is_misc_held_a(c: &mut Cpu) {
+    adapt(c, ui_input_base_is_misc_held_a_entry)
+}
+
+fn ui_input_base_is_misc_held_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(ui_input_base_is_misc_held(c, this)))
+}
 
 /// `UIInputBase_IsNextReleased` (0x001e1190): returns 0.
 pub fn ui_input_base_is_next_released(_c: &mut Cpu, _this: u64) -> u64 {
     0
 }
-leaf_adapter!(
-    ui_input_base_is_next_released_a,
-    ui_input_base_is_next_released,
-    this = 0
-);
+pub fn ui_input_base_is_next_released_a(c: &mut Cpu) {
+    adapt(c, ui_input_base_is_next_released_a_entry)
+}
+
+fn ui_input_base_is_next_released_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(ui_input_base_is_next_released(c, this)))
+}
 
 /// `UIInputBase_IsPreviousReleased` (0x001e1198): returns 0.
 pub fn ui_input_base_is_previous_released(_c: &mut Cpu, _this: u64) -> u64 {
     0
 }
-leaf_adapter!(
-    ui_input_base_is_previous_released_a,
-    ui_input_base_is_previous_released,
-    this = 0
-);
+pub fn ui_input_base_is_previous_released_a(c: &mut Cpu) {
+    adapt(c, ui_input_base_is_previous_released_a_entry)
+}
+
+fn ui_input_base_is_previous_released_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(ui_input_base_is_previous_released(c, this)))
+}
 
 /// `UIInputBase_IsOptionReleased` (0x001e11a0): returns 0.
 pub fn ui_input_base_is_option_released(_c: &mut Cpu, _this: u64) -> u64 {
     0
 }
-leaf_adapter!(
-    ui_input_base_is_option_released_a,
-    ui_input_base_is_option_released,
-    this = 0
-);
+pub fn ui_input_base_is_option_released_a(c: &mut Cpu) {
+    adapt(c, ui_input_base_is_option_released_a_entry)
+}
+
+fn ui_input_base_is_option_released_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(ui_input_base_is_option_released(c, this)))
+}
 
 /// `UIInputBase_IsMiscReleased` (0x001e11a8): returns 0.
 pub fn ui_input_base_is_misc_released(_c: &mut Cpu, _this: u64) -> u64 {
     0
 }
-leaf_adapter!(
-    ui_input_base_is_misc_released_a,
-    ui_input_base_is_misc_released,
-    this = 0
-);
+pub fn ui_input_base_is_misc_released_a(c: &mut Cpu) {
+    adapt(c, ui_input_base_is_misc_released_a_entry)
+}
+
+fn ui_input_base_is_misc_released_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(ui_input_base_is_misc_released(c, this)))
+}
 
 /// `UIInputBase_IsUp` (0x001e11b0): returns 0.
 pub fn ui_input_base_is_up(_c: &mut Cpu, _this: u64) -> u64 {
     0
 }
-leaf_adapter!(ui_input_base_is_up_a, ui_input_base_is_up, this = 0);
+pub fn ui_input_base_is_up_a(c: &mut Cpu) {
+    adapt(c, ui_input_base_is_up_a_entry)
+}
+
+fn ui_input_base_is_up_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(ui_input_base_is_up(c, this)))
+}
 
 /// `UIInputBase_IsDown` (0x001e11b8): returns 0.
 pub fn ui_input_base_is_down(_c: &mut Cpu, _this: u64) -> u64 {
     0
 }
-leaf_adapter!(ui_input_base_is_down_a, ui_input_base_is_down, this = 0);
+pub fn ui_input_base_is_down_a(c: &mut Cpu) {
+    adapt(c, ui_input_base_is_down_a_entry)
+}
+
+fn ui_input_base_is_down_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(ui_input_base_is_down(c, this)))
+}
 
 /// `UIInputBase_IsLeft` (0x001e11c0): returns 0.
 pub fn ui_input_base_is_left(_c: &mut Cpu, _this: u64) -> u64 {
     0
 }
-leaf_adapter!(ui_input_base_is_left_a, ui_input_base_is_left, this = 0);
+pub fn ui_input_base_is_left_a(c: &mut Cpu) {
+    adapt(c, ui_input_base_is_left_a_entry)
+}
+
+fn ui_input_base_is_left_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(ui_input_base_is_left(c, this)))
+}
 
 /// `UIInputBase_IsRight` (0x001e11c8): returns 0.
 pub fn ui_input_base_is_right(_c: &mut Cpu, _this: u64) -> u64 {
     0
 }
-leaf_adapter!(ui_input_base_is_right_a, ui_input_base_is_right, this = 0);
+pub fn ui_input_base_is_right_a(c: &mut Cpu) {
+    adapt(c, ui_input_base_is_right_a_entry)
+}
+
+fn ui_input_base_is_right_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(ui_input_base_is_right(c, this)))
+}
 
 /// `UIInputBase_IsUpHeld` (0x001e11d0): returns 0.
 pub fn ui_input_base_is_up_held(_c: &mut Cpu, _this: u64) -> u64 {
     0
 }
-leaf_adapter!(
-    ui_input_base_is_up_held_a,
-    ui_input_base_is_up_held,
-    this = 0
-);
+pub fn ui_input_base_is_up_held_a(c: &mut Cpu) {
+    adapt(c, ui_input_base_is_up_held_a_entry)
+}
+
+fn ui_input_base_is_up_held_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(ui_input_base_is_up_held(c, this)))
+}
 
 /// `UIInputBase_IsDownHeld` (0x001e11d8): returns 0.
 pub fn ui_input_base_is_down_held(_c: &mut Cpu, _this: u64) -> u64 {
     0
 }
-leaf_adapter!(
-    ui_input_base_is_down_held_a,
-    ui_input_base_is_down_held,
-    this = 0
-);
+pub fn ui_input_base_is_down_held_a(c: &mut Cpu) {
+    adapt(c, ui_input_base_is_down_held_a_entry)
+}
+
+fn ui_input_base_is_down_held_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(ui_input_base_is_down_held(c, this)))
+}
 
 /// `UIInputBase_IsLeftHeld` (0x001e11e0): returns 0.
 pub fn ui_input_base_is_left_held(_c: &mut Cpu, _this: u64) -> u64 {
     0
 }
-leaf_adapter!(
-    ui_input_base_is_left_held_a,
-    ui_input_base_is_left_held,
-    this = 0
-);
+pub fn ui_input_base_is_left_held_a(c: &mut Cpu) {
+    adapt(c, ui_input_base_is_left_held_a_entry)
+}
+
+fn ui_input_base_is_left_held_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(ui_input_base_is_left_held(c, this)))
+}
 
 /// `UIInputBase_IsRightHeld` (0x001e11e8): returns 0.
 pub fn ui_input_base_is_right_held(_c: &mut Cpu, _this: u64) -> u64 {
     0
 }
-leaf_adapter!(
-    ui_input_base_is_right_held_a,
-    ui_input_base_is_right_held,
-    this = 0
-);
+pub fn ui_input_base_is_right_held_a(c: &mut Cpu) {
+    adapt(c, ui_input_base_is_right_held_a_entry)
+}
+
+fn ui_input_base_is_right_held_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(ui_input_base_is_right_held(c, this)))
+}
 
 /// `UIInputBase_IsRShift1` (0x001e11f0): returns 0.
 pub fn ui_input_base_is_r_shift1(_c: &mut Cpu, _this: u64) -> u64 {
     0
 }
-leaf_adapter!(
-    ui_input_base_is_r_shift1_a,
-    ui_input_base_is_r_shift1,
-    this = 0
-);
+pub fn ui_input_base_is_r_shift1_a(c: &mut Cpu) {
+    adapt(c, ui_input_base_is_r_shift1_a_entry)
+}
+
+fn ui_input_base_is_r_shift1_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(ui_input_base_is_r_shift1(c, this)))
+}
 
 /// `UIInputBase_IsRShift2` (0x001e11f8): returns 0.
 pub fn ui_input_base_is_r_shift2(_c: &mut Cpu, _this: u64) -> u64 {
     0
 }
-leaf_adapter!(
-    ui_input_base_is_r_shift2_a,
-    ui_input_base_is_r_shift2,
-    this = 0
-);
+pub fn ui_input_base_is_r_shift2_a(c: &mut Cpu) {
+    adapt(c, ui_input_base_is_r_shift2_a_entry)
+}
+
+fn ui_input_base_is_r_shift2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(ui_input_base_is_r_shift2(c, this)))
+}
 
 /// `UIInputBase_IsLShift1` (0x001e1200): returns 0.
 pub fn ui_input_base_is_l_shift1(_c: &mut Cpu, _this: u64) -> u64 {
     0
 }
-leaf_adapter!(
-    ui_input_base_is_l_shift1_a,
-    ui_input_base_is_l_shift1,
-    this = 0
-);
+pub fn ui_input_base_is_l_shift1_a(c: &mut Cpu) {
+    adapt(c, ui_input_base_is_l_shift1_a_entry)
+}
+
+fn ui_input_base_is_l_shift1_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(ui_input_base_is_l_shift1(c, this)))
+}
 
 /// `UIInputBase_IsLShift2` (0x001e1208): returns 0.
 pub fn ui_input_base_is_l_shift2(_c: &mut Cpu, _this: u64) -> u64 {
     0
 }
-leaf_adapter!(
-    ui_input_base_is_l_shift2_a,
-    ui_input_base_is_l_shift2,
-    this = 0
-);
+pub fn ui_input_base_is_l_shift2_a(c: &mut Cpu) {
+    adapt(c, ui_input_base_is_l_shift2_a_entry)
+}
+
+fn ui_input_base_is_l_shift2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(ui_input_base_is_l_shift2(c, this)))
+}
 
 /// `UIInputBase_IsRShift1Held` (0x001e1210): returns 0.
 pub fn ui_input_base_is_r_shift1_held(_c: &mut Cpu, _this: u64) -> u64 {
     0
 }
-leaf_adapter!(
-    ui_input_base_is_r_shift1_held_a,
-    ui_input_base_is_r_shift1_held,
-    this = 0
-);
+pub fn ui_input_base_is_r_shift1_held_a(c: &mut Cpu) {
+    adapt(c, ui_input_base_is_r_shift1_held_a_entry)
+}
+
+fn ui_input_base_is_r_shift1_held_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(ui_input_base_is_r_shift1_held(c, this)))
+}
 
 /// `UIInputBase_IsRShift2Held` (0x001e1218): returns 0.
 pub fn ui_input_base_is_r_shift2_held(_c: &mut Cpu, _this: u64) -> u64 {
     0
 }
-leaf_adapter!(
-    ui_input_base_is_r_shift2_held_a,
-    ui_input_base_is_r_shift2_held,
-    this = 0
-);
+pub fn ui_input_base_is_r_shift2_held_a(c: &mut Cpu) {
+    adapt(c, ui_input_base_is_r_shift2_held_a_entry)
+}
+
+fn ui_input_base_is_r_shift2_held_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(ui_input_base_is_r_shift2_held(c, this)))
+}
 
 /// `UIInputBase_IsLShift1Held` (0x001e1220): returns 0.
 pub fn ui_input_base_is_l_shift1_held(_c: &mut Cpu, _this: u64) -> u64 {
     0
 }
-leaf_adapter!(
-    ui_input_base_is_l_shift1_held_a,
-    ui_input_base_is_l_shift1_held,
-    this = 0
-);
+pub fn ui_input_base_is_l_shift1_held_a(c: &mut Cpu) {
+    adapt(c, ui_input_base_is_l_shift1_held_a_entry)
+}
+
+fn ui_input_base_is_l_shift1_held_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(ui_input_base_is_l_shift1_held(c, this)))
+}
 
 /// `UIInputBase_IsLShift2Held` (0x001e1228): returns 0.
 pub fn ui_input_base_is_l_shift2_held(_c: &mut Cpu, _this: u64) -> u64 {
     0
 }
-leaf_adapter!(
-    ui_input_base_is_l_shift2_held_a,
-    ui_input_base_is_l_shift2_held,
-    this = 0
-);
+pub fn ui_input_base_is_l_shift2_held_a(c: &mut Cpu) {
+    adapt(c, ui_input_base_is_l_shift2_held_a_entry)
+}
+
+fn ui_input_base_is_l_shift2_held_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(ui_input_base_is_l_shift2_held(c, this)))
+}
 
 /// `UIInputBase_IsCamZoom` (0x001e1230): returns 0.
 pub fn ui_input_base_is_cam_zoom(_c: &mut Cpu, _this: u64) -> u64 {
     0
 }
-leaf_adapter!(
-    ui_input_base_is_cam_zoom_a,
-    ui_input_base_is_cam_zoom,
-    this = 0
-);
+pub fn ui_input_base_is_cam_zoom_a(c: &mut Cpu) {
+    adapt(c, ui_input_base_is_cam_zoom_a_entry)
+}
+
+fn ui_input_base_is_cam_zoom_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(ui_input_base_is_cam_zoom(c, this)))
+}
 
 /// `UIInputBase_IsCamPan` (0x001e1238): returns 0.
 pub fn ui_input_base_is_cam_pan(_c: &mut Cpu, _this: u64) -> u64 {
     0
 }
-leaf_adapter!(
-    ui_input_base_is_cam_pan_a,
-    ui_input_base_is_cam_pan,
-    this = 0
-);
+pub fn ui_input_base_is_cam_pan_a(c: &mut Cpu) {
+    adapt(c, ui_input_base_is_cam_pan_a_entry)
+}
+
+fn ui_input_base_is_cam_pan_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(ui_input_base_is_cam_pan(c, this)))
+}
 
 /// `UIInputBase_IsCamRotate` (0x001e1240): returns 0.
 pub fn ui_input_base_is_cam_rotate(_c: &mut Cpu, _this: u64) -> u64 {
     0
 }
-leaf_adapter!(
-    ui_input_base_is_cam_rotate_a,
-    ui_input_base_is_cam_rotate,
-    this = 0
-);
+pub fn ui_input_base_is_cam_rotate_a(c: &mut Cpu) {
+    adapt(c, ui_input_base_is_cam_rotate_a_entry)
+}
+
+fn ui_input_base_is_cam_rotate_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(ui_input_base_is_cam_rotate(c, this)))
+}
 
 /// `UIInputBase_IsAnyButton` (0x001e1278): returns 0.
 pub fn ui_input_base_is_any_button(_c: &mut Cpu, _this: u64) -> u64 {
     0
 }
-leaf_adapter!(
-    ui_input_base_is_any_button_a,
-    ui_input_base_is_any_button,
-    this = 0
-);
+pub fn ui_input_base_is_any_button_a(c: &mut Cpu) {
+    adapt(c, ui_input_base_is_any_button_a_entry)
+}
+
+fn ui_input_base_is_any_button_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(ui_input_base_is_any_button(c, this)))
+}
 
 /// `UIInputBase_v41` (0x001e1280): returns 0.
 pub fn ui_input_base_v41(_c: &mut Cpu, _this: u64) -> u64 {
     0
 }
-leaf_adapter!(ui_input_base_v41_a, ui_input_base_v41, this = 0);
+pub fn ui_input_base_v41_a(c: &mut Cpu) {
+    adapt(c, ui_input_base_v41_a_entry)
+}
+
+fn ui_input_base_v41_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(ui_input_base_v41(c, this)))
+}
 
 /// `UIInputBase_v42` (0x001e1288): returns 0.
 pub fn ui_input_base_v42(_c: &mut Cpu, _this: u64) -> u64 {
     0
 }
-leaf_adapter!(ui_input_base_v42_a, ui_input_base_v42, this = 0);
+pub fn ui_input_base_v42_a(c: &mut Cpu) {
+    adapt(c, ui_input_base_v42_a_entry)
+}
+
+fn ui_input_base_v42_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(ui_input_base_v42(c, this)))
+}
 
 /// `UIInputBase_v43` (0x001e1290): returns 0.
 pub fn ui_input_base_v43(_c: &mut Cpu, _this: u64) -> u64 {
     0
 }
-leaf_adapter!(ui_input_base_v43_a, ui_input_base_v43, this = 0);
+pub fn ui_input_base_v43_a(c: &mut Cpu) {
+    adapt(c, ui_input_base_v43_a_entry)
+}
+
+fn ui_input_base_v43_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(ui_input_base_v43(c, this)))
+}
 
 /// `UIInputBase_v45` (0x001e12a0): returns 0.
 pub fn ui_input_base_v45(_c: &mut Cpu, _this: u64) -> u64 {
     0
 }
-leaf_adapter!(ui_input_base_v45_a, ui_input_base_v45, this = 0);
+pub fn ui_input_base_v45_a(c: &mut Cpu) {
+    adapt(c, ui_input_base_v45_a_entry)
+}
+
+fn ui_input_base_v45_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(ui_input_base_v45(c, this)))
+}
 
 /// `OVScreenPeakChallengeResults_HandleInput` (0x001e8e90): returns 0.
 pub fn ov_screen_peak_challenge_results_handle_input(_c: &mut Cpu, _this: u64) -> u64 {
     0
 }
-leaf_adapter!(
-    ov_screen_peak_challenge_results_handle_input_a,
-    ov_screen_peak_challenge_results_handle_input,
-    this = 0
-);
+pub fn ov_screen_peak_challenge_results_handle_input_a(c: &mut Cpu) {
+    adapt(c, ov_screen_peak_challenge_results_handle_input_a_entry)
+}
+
+fn ov_screen_peak_challenge_results_handle_input_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(ov_screen_peak_challenge_results_handle_input(
+        c, this,
+    )))
+}
 
 /// `cFEStateRewardGallery_v26` (0x001dfaa0): returns 0xffff_ffff_ffff_ffff.
 pub fn c_fe_state_reward_gallery_v26(_c: &mut Cpu, _this: u64) -> u64 {
     0xffff_ffff_ffff_ffff
 }
-leaf_adapter!(
-    c_fe_state_reward_gallery_v26_a,
-    c_fe_state_reward_gallery_v26,
-    this = 0
-);
+pub fn c_fe_state_reward_gallery_v26_a(c: &mut Cpu) {
+    adapt(c, c_fe_state_reward_gallery_v26_a_entry)
+}
+
+fn c_fe_state_reward_gallery_v26_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(c_fe_state_reward_gallery_v26(c, this)))
+}
 
 /// `cFEStateChallengeReceivedPopup_TransitionOut` (0x001e0ab8): returns 1.
 pub fn c_fe_state_challenge_received_popup_transition_out(_c: &mut Cpu, _this: u64) -> u64 {
     1
 }
-leaf_adapter!(
-    c_fe_state_challenge_received_popup_transition_out_a,
-    c_fe_state_challenge_received_popup_transition_out,
-    this = 0
-);
+pub fn c_fe_state_challenge_received_popup_transition_out_a(c: &mut Cpu) {
+    adapt(
+        c,
+        c_fe_state_challenge_received_popup_transition_out_a_entry,
+    )
+}
+
+fn c_fe_state_challenge_received_popup_transition_out_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(
+        c_fe_state_challenge_received_popup_transition_out(c, this),
+    ))
+}
 
 /// `cFEStateRewardGallery_InitButtons` (0x001dfac0): returns without touching `v0`.
 pub fn c_fe_state_reward_gallery_init_buttons(_c: &mut Cpu, _this: u64) {}
-leaf_void_adapter!(
-    c_fe_state_reward_gallery_init_buttons_a,
-    c_fe_state_reward_gallery_init_buttons,
-    this = 0
-);
+pub fn c_fe_state_reward_gallery_init_buttons_a(c: &mut Cpu) {
+    adapt(c, c_fe_state_reward_gallery_init_buttons_a_entry)
+}
+
+fn c_fe_state_reward_gallery_init_buttons_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    c_fe_state_reward_gallery_init_buttons(c, this);
+    Ok(Out::VOID)
+}
 
 /// `cFEStateRewardGallery_v29` (0x001dfac8): returns without touching `v0`.
 pub fn c_fe_state_reward_gallery_v29(_c: &mut Cpu, _this: u64) {}
-leaf_void_adapter!(
-    c_fe_state_reward_gallery_v29_a,
-    c_fe_state_reward_gallery_v29,
-    this = 0
-);
+pub fn c_fe_state_reward_gallery_v29_a(c: &mut Cpu) {
+    adapt(c, c_fe_state_reward_gallery_v29_a_entry)
+}
+
+fn c_fe_state_reward_gallery_v29_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    c_fe_state_reward_gallery_v29(c, this);
+    Ok(Out::VOID)
+}
 
 /// `FEUISound_v03` (0x001e0770): returns without touching `v0`.
 pub fn feui_sound_v03(_c: &mut Cpu, _this: u64) {}
-leaf_void_adapter!(feui_sound_v03_a, feui_sound_v03, this = 0);
+pub fn feui_sound_v03_a(c: &mut Cpu) {
+    adapt(c, feui_sound_v03_a_entry)
+}
+
+fn feui_sound_v03_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    feui_sound_v03(c, this);
+    Ok(Out::VOID)
+}
 
 /// `FEUISound_v04` (0x001e0778): returns without touching `v0`.
 pub fn feui_sound_v04(_c: &mut Cpu, _this: u64) {}
-leaf_void_adapter!(feui_sound_v04_a, feui_sound_v04, this = 0);
+pub fn feui_sound_v04_a(c: &mut Cpu) {
+    adapt(c, feui_sound_v04_a_entry)
+}
+
+fn feui_sound_v04_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    feui_sound_v04(c, this);
+    Ok(Out::VOID)
+}
 
 /// `cFEStateSelectPersona_v32` (0x001e0948): returns without touching `v0`.
 pub fn c_fe_state_select_persona_v32(_c: &mut Cpu, _this: u64) {}
-leaf_void_adapter!(
-    c_fe_state_select_persona_v32_a,
-    c_fe_state_select_persona_v32,
-    this = 0
-);
+pub fn c_fe_state_select_persona_v32_a(c: &mut Cpu) {
+    adapt(c, c_fe_state_select_persona_v32_a_entry)
+}
+
+fn c_fe_state_select_persona_v32_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    c_fe_state_select_persona_v32(c, this);
+    Ok(Out::VOID)
+}
 
 /// `UIInputBase_PollUsbKeyboard` (0x001e12a8): returns without touching `v0`.
 pub fn ui_input_base_poll_usb_keyboard(_c: &mut Cpu, _this: u64) {}
-leaf_void_adapter!(
-    ui_input_base_poll_usb_keyboard_a,
-    ui_input_base_poll_usb_keyboard,
-    this = 0
-);
+pub fn ui_input_base_poll_usb_keyboard_a(c: &mut Cpu) {
+    adapt(c, ui_input_base_poll_usb_keyboard_a_entry)
+}
+
+fn ui_input_base_poll_usb_keyboard_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    ui_input_base_poll_usb_keyboard(c, this);
+    Ok(Out::VOID)
+}
 
 /// `UIInputBase_GetCamZoom` (0x001e1248): the float result is 0.0 (`mtc1 zero, f0`).
 pub fn ui_input_base_get_cam_zoom(_c: &mut Cpu, _this: u64) -> f32 {
@@ -2554,114 +3036,203 @@ pub fn message_center_delete_message(c: &mut Cpu, this: u64, index: u64) -> Ret 
     call(c, MC_UPDATE_SCROLL_ARROWS, &[this])
 }
 
-value_adapter!(
-    message_center_ctor_a,
-    message_center_ctor,
-    this = 0,
-    engine = 1,
-    a2 = 2
-);
-value_adapter!(message_center_init_a, message_center_init, this = 0);
-value_adapter!(message_center_shutdown_a, message_center_shutdown, this = 0);
-value_adapter!(
-    message_center_set_row_subject_a,
-    message_center_set_row_subject,
-    this = 0,
-    slot = 1,
-    id = 2,
-    level = 3
-);
-value_adapter!(
-    message_center_on_widget_created_a,
-    message_center_on_widget_created,
-    this = 0,
-    widget = 1
-);
-value_adapter!(
-    message_center_on_activate_a,
-    message_center_on_activate,
-    this = 0
-);
-option_adapter!(
-    message_center_on_widget_action_a,
-    message_center_on_widget_action,
-    this = 0,
-    widget = 1,
-    event = 2
-);
-value_adapter!(
-    message_center_update_button_text_a,
-    message_center_update_button_text,
-    this = 0
-);
-value_adapter!(
-    message_center_on_widget_notify_a,
-    message_center_on_widget_notify,
-    this = 0,
-    key = 2,
-    value = 3
-);
-value_adapter!(
-    message_center_on_child_event_a,
-    message_center_on_child_event,
-    this = 0,
-    event = 2
-);
-value_adapter!(
-    message_center_update_scroll_arrows_a,
-    message_center_update_scroll_arrows,
-    this = 0
-);
-value_adapter!(
-    message_center_update_count_text_a,
-    message_center_update_count_text,
-    this = 0
-);
-option_adapter!(
-    message_center_hide_widget_a,
-    message_center_hide_widget,
-    this = 0,
-    widget = 1
-);
-option_adapter!(
-    message_center_show_widget_a,
-    message_center_show_widget,
-    this = 0,
-    widget = 1
-);
-value_adapter!(
-    message_center_refresh_list_a,
-    message_center_refresh_list,
-    this = 0
-);
-value_adapter!(
-    message_center_get_group_variant_a,
-    message_center_get_group_variant,
-    this = 0,
-    id = 1
-);
-value_adapter!(
-    message_center_set_row_a,
-    message_center_set_row,
-    this = 0,
-    index = 1,
-    slot = 2,
-    id = 3,
-    variant = 4
-);
-value_adapter!(
-    message_center_open_view_popup_a,
-    message_center_open_view_popup,
-    this = 0,
-    id = 1,
-    arg = 2
-);
-value_adapter!(
-    message_center_delete_message_a,
-    message_center_delete_message,
-    this = 0,
-    index = 1
-);
+pub fn message_center_ctor_a(c: &mut Cpu) {
+    adapt(c, message_center_ctor_a_entry)
+}
+
+fn message_center_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let engine = a.d(1);
+    let a2 = a.d(2);
+    Ok(Out::raw(message_center_ctor(c, this, engine, a2)?))
+}
+
+pub fn message_center_init_a(c: &mut Cpu) {
+    adapt(c, message_center_init_a_entry)
+}
+
+fn message_center_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(message_center_init(c, this)?))
+}
+
+pub fn message_center_shutdown_a(c: &mut Cpu) {
+    adapt(c, message_center_shutdown_a_entry)
+}
+
+fn message_center_shutdown_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(message_center_shutdown(c, this)?))
+}
+
+pub fn message_center_set_row_subject_a(c: &mut Cpu) {
+    adapt(c, message_center_set_row_subject_a_entry)
+}
+
+fn message_center_set_row_subject_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let slot = a.d(1);
+    let id = a.d(2);
+    let level = a.d(3);
+    Ok(Out::raw(message_center_set_row_subject(
+        c, this, slot, id, level,
+    )?))
+}
+
+pub fn message_center_on_widget_created_a(c: &mut Cpu) {
+    adapt(c, message_center_on_widget_created_a_entry)
+}
+
+fn message_center_on_widget_created_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    Ok(Out::raw(message_center_on_widget_created(c, this, widget)?))
+}
+
+pub fn message_center_on_activate_a(c: &mut Cpu) {
+    adapt(c, message_center_on_activate_a_entry)
+}
+
+fn message_center_on_activate_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(message_center_on_activate(c, this)?))
+}
+
+pub fn message_center_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, message_center_on_widget_action_a_entry)
+}
+
+fn message_center_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    let event = a.d(2);
+    Ok(message_center_on_widget_action(c, this, widget, event)?.map_or(Out::VOID, Out::raw))
+}
+
+pub fn message_center_update_button_text_a(c: &mut Cpu) {
+    adapt(c, message_center_update_button_text_a_entry)
+}
+
+fn message_center_update_button_text_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(message_center_update_button_text(c, this)?))
+}
+
+pub fn message_center_on_widget_notify_a(c: &mut Cpu) {
+    adapt(c, message_center_on_widget_notify_a_entry)
+}
+
+fn message_center_on_widget_notify_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let key = a.d(2);
+    let value = a.d(3);
+    Ok(Out::raw(message_center_on_widget_notify(
+        c, this, key, value,
+    )?))
+}
+
+pub fn message_center_on_child_event_a(c: &mut Cpu) {
+    adapt(c, message_center_on_child_event_a_entry)
+}
+
+fn message_center_on_child_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let event = a.d(2);
+    Ok(Out::raw(message_center_on_child_event(c, this, event)?))
+}
+
+pub fn message_center_update_scroll_arrows_a(c: &mut Cpu) {
+    adapt(c, message_center_update_scroll_arrows_a_entry)
+}
+
+fn message_center_update_scroll_arrows_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(message_center_update_scroll_arrows(c, this)?))
+}
+
+pub fn message_center_update_count_text_a(c: &mut Cpu) {
+    adapt(c, message_center_update_count_text_a_entry)
+}
+
+fn message_center_update_count_text_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(message_center_update_count_text(c, this)?))
+}
+
+pub fn message_center_hide_widget_a(c: &mut Cpu) {
+    adapt(c, message_center_hide_widget_a_entry)
+}
+
+fn message_center_hide_widget_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    Ok(message_center_hide_widget(c, this, widget)?.map_or(Out::VOID, Out::raw))
+}
+
+pub fn message_center_show_widget_a(c: &mut Cpu) {
+    adapt(c, message_center_show_widget_a_entry)
+}
+
+fn message_center_show_widget_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    Ok(message_center_show_widget(c, this, widget)?.map_or(Out::VOID, Out::raw))
+}
+
+pub fn message_center_refresh_list_a(c: &mut Cpu) {
+    adapt(c, message_center_refresh_list_a_entry)
+}
+
+fn message_center_refresh_list_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(message_center_refresh_list(c, this)?))
+}
+
+pub fn message_center_get_group_variant_a(c: &mut Cpu) {
+    adapt(c, message_center_get_group_variant_a_entry)
+}
+
+fn message_center_get_group_variant_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let id = a.d(1);
+    Ok(Out::raw(message_center_get_group_variant(c, this, id)?))
+}
+
+pub fn message_center_set_row_a(c: &mut Cpu) {
+    adapt(c, message_center_set_row_a_entry)
+}
+
+fn message_center_set_row_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let index = a.d(1);
+    let slot = a.d(2);
+    let id = a.d(3);
+    let variant = a.d(4);
+    Ok(Out::raw(message_center_set_row(
+        c, this, index, slot, id, variant,
+    )?))
+}
+
+pub fn message_center_open_view_popup_a(c: &mut Cpu) {
+    adapt(c, message_center_open_view_popup_a_entry)
+}
+
+fn message_center_open_view_popup_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let id = a.d(1);
+    let arg = a.d(2);
+    Ok(Out::raw(message_center_open_view_popup(c, this, id, arg)?))
+}
+
+pub fn message_center_delete_message_a(c: &mut Cpu) {
+    adapt(c, message_center_delete_message_a_entry)
+}
+
+fn message_center_delete_message_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let index = a.d(1);
+    Ok(Out::raw(message_center_delete_message(c, this, index)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // OVScreenPeakChallengeResults::Init
@@ -2830,7 +3401,14 @@ pub fn peak_results_init(c: &mut Cpu, this: u64) -> Ret {
     Ok(0)
 }
 
-value_adapter!(peak_results_init_a, peak_results_init, this = 0);
+pub fn peak_results_init_a(c: &mut Cpu) {
+    adapt(c, peak_results_init_a_entry)
+}
+
+fn peak_results_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(peak_results_init(c, this)?))
+}
 
 /// The replacements of this unit are not installed yet: the orchestrator installs after the
 /// combined qualification (`CANDIDATES`).

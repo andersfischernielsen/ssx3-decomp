@@ -252,13 +252,12 @@ pub fn rider_get_start_pose_angle(c: &mut Cpu, r: u32) -> R<FpuF32> {
 }
 
 fn a_rider_get_start_pose_angle(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = arg(c, 0);
-    if let Ok(v) = rider_get_start_pose_angle(c, r) {
-        c.f[0] = v.0;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_rider_get_start_pose_angle)
+}
+
+fn e_rider_get_start_pose_angle(c: &mut Cpu, a: &Args) -> Done {
+    let r = a.w(0);
+    Ok(Out::fpu(rider_get_start_pose_angle(c, r)?))
 }
 
 // --- Rider_ctor (0x11b698). ------------------------------------------------------------------
