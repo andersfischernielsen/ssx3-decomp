@@ -417,4 +417,44 @@ mod tests {
         assert_eq!(logged(&mut c)[0], u64::from(OBJ + 0x10));
         assert_eq!(r.word(), v);
     }
+
+    /// Doubles lane 1 into `v0` and passes float lane 2 on in `f0`; unwinds when lane 0 is 0.
+    fn entry(c: &mut Cpu, a: &Args) -> Done {
+        if a.w(0) == 0 {
+            c.pc = 0x1234;
+            return Err(Unwound);
+        }
+        assert_eq!(a.d(3), 0xdead_0003);
+        Ok(Out {
+            v0: Some(u64::from(a.w(1)) * 2),
+            f0: Some(a.f(2).0),
+        })
+    }
+
+    #[test]
+    fn adapt_runs_the_entry_on_the_registers() {
+        let mut c = machine();
+        c.g[A0][0] = 1;
+        c.g[A1][0] = 21;
+        c.f[14] = 2.5f32.to_bits();
+        c.g[RA][0] = 0x5000;
+        adapt(&mut c, entry);
+        assert_eq!((c.g[V0][0], c.f[0], c.pc), (42, 2.5f32.to_bits(), 0x5000));
+    }
+
+    #[test]
+    fn adapt_leaves_an_unwind_where_the_callee_set_it() {
+        let mut c = machine();
+        c.g[A0][0] = 0;
+        c.g[V0][0] = 7;
+        c.g[RA][0] = 0x5000;
+        adapt(&mut c, entry);
+        assert_eq!((c.g[V0][0], c.pc), (7, 0x1234));
+    }
+
+    #[test]
+    fn a_word_result_is_sign_extended() {
+        assert_eq!(Out::word(0x8000_0000).v0(), Some(0xffff_ffff_8000_0000));
+        assert_eq!(Out::VOID.v0(), None);
+    }
 }
