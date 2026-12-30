@@ -3294,6 +3294,22 @@ pub(crate) mod tests {
         wr32(c, VOICES + V_PUPS, decoder);
     }
 
+    pub(crate) fn replaced_test_ramp(c: &mut Cpu, decoder: u32) {
+        register_test_voice(c, decoder);
+        wr32(c, VOICES + V_FILTER_HEAD, decoder);
+        assert!(ssx3_game_base::ports::set(VOICE_MIX_RAMP, a_voice_mix_ramp));
+        fakes::hook(VOICE_MIX_RAMP, |c| {
+            let ra = c.g[RA][0];
+            let node = rd32(c, arg(c, 0) + V_FILTER_HEAD);
+            let method = rd32(c, node);
+            let result = gcall(c, method, [node, 16, 0, 0]).unwrap();
+            set_ret(c, result);
+            c.g[RA][0] = ra;
+            ret(c);
+        });
+        call_voice_mix_ramp(c, VOICES).unwrap();
+    }
+
     pub(crate) fn mix_test_head(c: &mut Cpu, node: u32) {
         wr32(c, VOICES + V_FILTER_HEAD, node);
         mix_voice(c, 0, VOICES, 16).unwrap();

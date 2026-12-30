@@ -4,8 +4,8 @@
 //!
 //! Codec state keeps its guest address and layout. MicroTalk uses a bit reader, gains,
 //! filter coefficients, 324 history samples and a 432-sample frame followed by the
-//! `CMTBLKDecf` fields at 0xd44. EA-XA still reads and writes guest memory.
-//! MicroTalk keeps its decoder in the arena between calls. Other callers
+//! `CMTBLKDecf` fields at 0xd44. EA-XA has a 28-sample tail and an embedded predictor
+//! at 0x94. Arena allocations keep their typed decoder between calls. Other callers
 //! use the same code on a temporary view of the guest block.
 //!
 //! Helpers called through guest ports see the current state and the original guest
@@ -45,6 +45,7 @@ const UTK_SET_INPUT: u32 = 0x003c_dde8;
 #[cfg(test)]
 const UTK_PARSE_HEADER: u32 = 0x003c_d6f0;
 const UTK_LPC_FILTER: u32 = 0x003c_e410;
+const EAXA_SET_INPUT: u32 = 0x003c_cf60;
 const PCM16_TO_FLOAT: u32 = 0x003c_9e50;
 const UTK_READ_BITS: u32 = 0x003c_d1f8;
 const UTK_SKIP_BITS: u32 = 0x003c_d260;
@@ -60,6 +61,13 @@ const UTK_SET_MODE: u32 = 0x003c_e0d8;
 const UTK_MEM_DECODE: u32 = 0x003c_9360;
 const UTK_LOOP_DECODE: u32 = 0x003c_9520;
 const UTK_STREAM_DECODE: u32 = 0x003c_96f0;
+const EAXA_DECODE: u32 = 0x003c_cf90;
+const EAXA_DECODE_BLOCKS: u32 = 0x003c_ca08;
+const EAXA_DECODE_RAW: u32 = 0x003c_c938;
+const EAXA_GET_HISTORY: u32 = 0x003c_d138;
+const EAXA_SET_HISTORY: u32 = 0x003c_d190;
+const EAXA_LOOP_DECODE: u32 = 0x003c_a0b8;
+const EAXA_STREAM_DECODE: u32 = 0x003c_a460;
 #[cfg(test)]
 const PCM16_SCALAR: u32 = 0x003c_9da0;
 
@@ -543,35 +551,85 @@ impl UtkDecoder {
     }
 }
 
-/// `CEAXABLKDecf` field offsets (the stream state at 0x4.., the predictor state at 0x94..).
 mod eaxa {
-    /// Decoded samples still waiting in the block buffer (negated while a partial block is
-    /// pending).
-    pub const PENDING: u32 = 0x4;
-    /// Samples left in the stream.
-    pub const REMAINING: u32 = 0x8;
-    /// The input size.
-    pub const SIZE: u32 = 0xc;
-    /// Read pointer into the block buffer.
-    pub const READ: u32 = 0x10;
-    /// One decoded block (28 floats).
     pub const BUF: u32 = 0x24;
-    /// The `decodexac` state: sample count, the two history floats, input, output.
     pub const COUNT: u32 = 0x94;
-    pub const HIST1: u32 = 0x98;
-    pub const HIST2: u32 = 0x9c;
-    pub const INPUT: u32 = 0xa0;
-    pub const OUT: u32 = 0xa4;
-    /// Samples per block.
     pub const BLOCK: i32 = 28;
-    /// The `decodexac` state as `SND_EaxaDecodeBlocks` sees it (`st` = `COUNT`).
-    pub const ST_LEFT: u32 = 0x0;
-    pub const ST_HIST1: u32 = 0x4;
-    pub const ST_HIST2: u32 = 0x8;
-    pub const ST_INPUT: u32 = 0xc;
-    pub const ST_OUTPUT: u32 = 0x10;
-    /// The raw-block header byte.
     pub const RAW_HEADER: u32 = 0xee;
+}
+
+ssx3_ee_rt::guest_record! {
+    /// The predictor can also be passed on its own to either block entry.
+    struct XaBlock: 0x14 {
+        0 => count: u32,
+        4 => h1: u32,
+        8 => h2: u32,
+        0xc => input: u32,
+        0x10 => output: u32,
+    }
+}
+
+ssx3_ee_rt::guest_record! {
+    /// The read cursor usually points into samples. A caller can also
+    /// supply an external tail, so it remains a guest address.
+    struct XaDecoder: 0xa8 {
+        4 => pending: u32,
+        8 => remaining: u32,
+        0xc => size: u32,
+        0x10 => read: u32,
+        0x24 => samples: [u32;28],
+        0x94 => block: XaBlock,
+    }
+}
+
+ssx3_ee_rt::guest_struct! {
+    struct Eaxa: 0xa8 {
+        0 => decoder: XaDecoder,
+    }
+}
+
+impl DecoderView for XaDecoder {
+    fn original(&self) -> &[u8] {
+        &self.raw
+    }
+}
+impl DecoderView for XaBlock {
+    fn original(&self) -> &[u8] {
+        &self.raw
+    }
+}
+
+fn with_xa<T>(c: &mut Cpu, at: u32, f: impl FnOnce(&mut Bus, &mut XaDecoder) -> T) -> T {
+    c.with_live::<Eaxa, _>(at, |bus, live| {
+        XaDecoder::view(bus, at, live.map(|v| &mut v.decoder), f)
+    })
+}
+
+// At either standalone block entry the operand is the 20-byte
+// predictor. It need not have an enclosing decoder at all.
+fn with_xa_block<T>(c: &mut Cpu, at: u32, f: impl FnOnce(&mut Ports<'_>, &mut XaBlock) -> T) -> T {
+    crate::snd_ee::lend_mix_buffers(c, &[at], |c| {
+        XaBlock::view(&mut Ports { c, at, exc: 0 }, at, None, f)
+    })
+}
+
+fn release_xa(c: &mut Cpu, decoder: u32) {
+    if c.live_object::<Eaxa>(decoder).is_some() {
+        c.release_object(decoder);
+    }
+}
+
+fn feed_xa(c: &mut Cpu, decoder: u32, data: u32, count: u32) -> R<u32> {
+    call_eaxa_set_input(c, decoder, data, count << 2, count)
+}
+
+fn free_xa_node(c: &mut Cpu, d: u32) -> R<Option<u32>> {
+    let decoder = rw(c, d.wrapping_add(DX_DECODER));
+    if decoder == 0 {
+        return Ok(None);
+    }
+    release_xa(c, decoder);
+    Ok(Some(call_eaxa_free(c, decoder, 0, 0, 0)?))
 }
 
 // --- Helpers. ------------------------------------------------------------------------------
@@ -647,10 +705,10 @@ pub fn utk_set_mode(c: &mut Cpu, this: u32, version: u32) {
 /// `void SND_EaxaSetHistory(Eaxa *self, float h[2])` (0x3cd190): the predictor history
 /// (`xap.sample1`, `xap.sample2`).
 pub fn eaxa_set_history(c: &mut Cpu, this: u32, h: u32) {
-    let h1 = rf(c, h);
-    wf(c, this.wrapping_add(eaxa::HIST1), h1);
-    let h2 = rf(c, h.wrapping_add(4));
-    wf(c, this.wrapping_add(eaxa::HIST2), h2);
+    with_xa(c, this, |bus, x| {
+        x.block.h1 = bus.read32(h);
+        x.block.h2 = bus.read32(h.wrapping_add(4));
+    });
 }
 
 /// `int SND_EaxaSetInput(Eaxa *self, u8 *data, int size, int count)` (0x3ccf60): attach a block
@@ -659,13 +717,15 @@ pub fn eaxa_set_input(c: &mut Cpu, this: u32, data: u32, size: u32, count: u32) 
     if data == 0 {
         return u32::MAX;
     }
-    if rw(c, this.wrapping_add(eaxa::REMAINING)) != 0 {
-        return u32::MAX;
-    }
-    ww(c, this.wrapping_add(eaxa::INPUT), data);
-    ww(c, this.wrapping_add(eaxa::REMAINING), count);
-    ww(c, this.wrapping_add(eaxa::SIZE), size);
-    0
+    with_xa(c, this, |_, x| {
+        if x.remaining != 0 {
+            return u32::MAX;
+        }
+        x.block.input = data;
+        x.remaining = count;
+        x.size = size;
+        0
+    })
 }
 
 // --- Allocator thunks. ---------------------------------------------------------------------
@@ -1258,6 +1318,166 @@ pub fn dec_utk_init_mem(c: &mut Cpu, this: u32, cfg: u32) -> R<()> {
 
 // --- EA-XA. --------------------------------------------------------------------------------
 
+impl XaBlock {
+    // Keep the count at its entry value until all blocks have completed.
+    // A PCM call can change both history floats and both cursors.
+    fn blocks(&mut self, io: &mut impl DecoderIo, out: &mut Words<'_>) -> R<()> {
+        let mut left = self.count as i32;
+        while left > 0 {
+            let header = io.bus().read8(self.input) as u32;
+            left -= eaxa::BLOCK;
+            if header != eaxa::RAW_HEADER {
+                self.adpcm(io.bus(), header, out);
+            } else if let Some(mut p) = io.ports() {
+                p.call(self, call_eaxa_decode_raw_block)?;
+            } else {
+                self.pcm(io.bus(), out);
+            }
+        }
+        self.count = left as u32;
+        Ok(())
+    }
+
+    fn adpcm(&mut self, bus: &mut Bus, header: u32, out: &mut Words<'_>) {
+        let predictor = header >> 4;
+        let shift = header & 0xf;
+        let c0 = FpuF32(bus.read32(EAXA_COEFS + (predictor << 2)));
+        let c1 = FpuF32(bus.read32(EAXA_COEFS + (predictor << 2) + 0x10));
+        let hi_shift = 12u32.wrapping_sub(shift) & 31;
+        let lo_shift = shift + 16;
+        let (mut h1, mut h2) = (FpuF32(self.h1), FpuF32(self.h2));
+        for p in 0..14u32 {
+            let b = bus.read8(self.input.wrapping_add(1 + p)) as i8 as i32;
+            let hi = (((b >> 4) as u32) << hi_shift) as i32;
+            let lo = (((b as u32) << 28) as i32) >> lo_shift;
+            let acc = FpuF32::madd(FpuF32::from_i32(hi) + FpuF32::ZERO, h1, c0);
+            h2 = FpuF32::madd(acc, h2, c1);
+            out.write(bus, self.output.wrapping_add(8 * p), h2.0);
+            let acc = FpuF32::madd(FpuF32::from_i32(lo) + FpuF32::ZERO, h2, c0);
+            h1 = FpuF32::madd(acc, h1, c1);
+            out.write(bus, self.output.wrapping_add(8 * p + 4), h1.0);
+        }
+        self.h1 = h1.0;
+        self.h2 = h2.0;
+        self.input = self.input.wrapping_add(15);
+        self.output = self.output.wrapping_add(0x70);
+    }
+
+    fn pcm(&mut self, bus: &mut Bus, out: &mut Words<'_>) {
+        let sample = |bus: &mut Bus, at| FpuF32::from_i32(be(bus, at) as i16 as i32).0;
+        self.h1 = sample(bus, self.input.wrapping_add(1));
+        self.h2 = sample(bus, self.input.wrapping_add(3));
+        let mut from = self.input.wrapping_add(5);
+        for _ in 0..eaxa::BLOCK {
+            let v = sample(bus, from);
+            out.write(bus, self.output, v);
+            self.output = self.output.wrapping_add(4);
+            from = from.wrapping_add(2);
+        }
+        self.input = from;
+    }
+}
+
+impl XaDecoder {
+    fn run_blocks(&mut self, io: &mut impl DecoderIo, buf: u32, out: &mut Words<'_>) -> R<()> {
+        if let Some(mut p) = io.ports() {
+            p.call(self, |c, s| {
+                call_eaxa_decode_blocks(c, s.wrapping_add(eaxa::COUNT))
+            })?;
+            Ok(())
+        } else if self.block.output == buf {
+            self.block.blocks(
+                io,
+                &mut Words {
+                    base: buf,
+                    samples: Some(&mut self.samples),
+                },
+            )
+        } else {
+            self.block.blocks(io, out)
+        }
+    }
+
+    // A stream normally resumes inside the previous block. A supplied
+    // read pointer or a replacement block writer can point elsewhere.
+    fn copy_tail(&self, bus: &mut Bus, buf: u32, read: u32, out: &mut Words<'_>, dst: u32, n: u32) {
+        let offset = read.wrapping_sub(buf);
+        let start = (offset / 4) as usize;
+        if offset & 3 == 0
+            && let Some(tail) = self.samples.get(start..start + n as usize)
+        {
+            out.copy(bus, dst, tail);
+        } else {
+            for i in 0..n {
+                let word = bus.read32(read.wrapping_add(4 * i));
+                out.write(bus, dst.wrapping_add(4 * i), word);
+            }
+        }
+    }
+
+    fn decode(
+        &mut self,
+        io: &mut impl DecoderIo,
+        at: u32,
+        dst: u32,
+        n: u32,
+        mut out: Words<'_>,
+    ) -> R<u32> {
+        self.block.output = dst;
+        if self.remaining == 0 {
+            return Ok(0);
+        }
+        let buf = at.wrapping_add(eaxa::BUF);
+        let mut m = (n as i32).min(self.remaining as i32);
+        let mut delivered = 0;
+        if self.pending != 0 {
+            let k = m.min(self.pending as i32);
+            if k > 0 {
+                self.copy_tail(io.bus(), buf, self.read, &mut out, dst, k as u32);
+                let bytes = (k as u32) << 2;
+                self.block.output = dst.wrapping_add(bytes);
+                self.read = self.read.wrapping_add(bytes);
+            }
+            delivered = k;
+            self.remaining = self.remaining.wrapping_sub(k as u32);
+            self.pending = self.pending.wrapping_sub(k as u32);
+            m = m.wrapping_sub(k);
+        }
+        let blocks = m / eaxa::BLOCK * eaxa::BLOCK;
+        let rest = m - blocks;
+        self.block.count = blocks as u32;
+        if blocks > 0 {
+            self.run_blocks(io, buf, &mut out)?;
+            self.remaining = self.remaining.wrapping_sub(blocks as u32);
+            delivered = delivered.wrapping_add(blocks);
+        }
+        if rest > 0 {
+            let saved = self.block.output;
+            self.block.count = rest as u32;
+            self.block.output = buf;
+            self.run_blocks(io, buf, &mut out)?;
+            self.remaining = self.remaining.wrapping_sub(rest as u32);
+            // The predictor consumed a full block, leaving count negative.
+            self.read = self.block.output.wrapping_add(self.block.count << 2);
+            self.pending = self.block.count.wrapping_neg();
+            self.block.output = self.block.output.wrapping_sub(0x70);
+            self.copy_tail(
+                io.bus(),
+                buf,
+                self.block.output,
+                &mut out,
+                saved,
+                rest as u32,
+            );
+            delivered = delivered.wrapping_add(rest);
+        }
+        if (self.remaining as i32) <= 0 {
+            self.pending = 0;
+        }
+        Ok(delivered as u32)
+    }
+}
+
 /// `void SND_EaxaDecodeBlocks(EaxaState *st)` (0x3cca08, `decodexac`): decode 28-sample blocks
 /// while `st->left > 0`. A block is a header byte (high nibble: the predictor, low nibble: the
 /// shift) and 14 bytes of nibbles, high first:
@@ -1266,56 +1486,7 @@ pub fn dec_utk_init_mem(c: &mut Cpu, this: u32, cfg: u32) -> R<()> {
 /// history, input and output are then reloaded from the state. The count is written back at the
 /// end only.
 pub fn eaxa_decode_blocks(c: &mut Cpu, st: u32) -> R<()> {
-    let zero = FpuF32::ZERO;
-    let mut left = rw(c, st.wrapping_add(eaxa::ST_LEFT)) as i32;
-    let mut h1 = rf(c, st.wrapping_add(eaxa::ST_HIST1));
-    let mut h2 = rf(c, st.wrapping_add(eaxa::ST_HIST2));
-    let mut input = rw(c, st.wrapping_add(eaxa::ST_INPUT));
-    let mut output = rw(c, st.wrapping_add(eaxa::ST_OUTPUT));
-    while left > 0 {
-        let header = rb(c, input);
-        left = left.wrapping_sub(eaxa::BLOCK);
-        if header == eaxa::RAW_HEADER {
-            call_eaxa_decode_raw_block(c, st)?;
-            h1 = rf(c, st.wrapping_add(eaxa::ST_HIST1));
-            h2 = rf(c, st.wrapping_add(eaxa::ST_HIST2));
-            input = rw(c, st.wrapping_add(eaxa::ST_INPUT));
-            output = rw(c, st.wrapping_add(eaxa::ST_OUTPUT));
-            continue;
-        }
-        let predictor = header >> 4;
-        let shift = header & 0xf;
-        let c0 = rf(c, EAXA_COEFS.wrapping_add(predictor << 2));
-        let c1 = rf(
-            c,
-            EAXA_COEFS.wrapping_add(predictor << 2).wrapping_add(0x10),
-        );
-        let hi_shift = 12u32.wrapping_sub(shift) & 31;
-        let lo_shift = shift.wrapping_add(16) & 31;
-        for p in 0..14u32 {
-            let b = c.bus.read8(input.wrapping_add(1 + p)) as i8 as i32;
-            let hi = (((b >> 4) as u32) << hi_shift) as i32;
-            let lo = (((b as u32) << 28) as i32) >> lo_shift;
-            let acc = FpuF32::madd(FpuF32::from_i32(hi) + zero, h1, c0);
-            h2 = FpuF32::madd(acc, h2, c1);
-            wf(c, output.wrapping_add(8 * p), h2);
-            let acc = FpuF32::madd(FpuF32::from_i32(lo) + zero, h2, c0);
-            h1 = FpuF32::madd(acc, h1, c1);
-            wf(c, output.wrapping_add(8 * p + 4), h1);
-        }
-        input = input.wrapping_add(15);
-        output = output.wrapping_add(0x70);
-        wf(c, st.wrapping_add(eaxa::ST_HIST1), h1);
-        wf(c, st.wrapping_add(eaxa::ST_HIST2), h2);
-        ww(c, st.wrapping_add(eaxa::ST_INPUT), input);
-        ww(c, st.wrapping_add(eaxa::ST_OUTPUT), output);
-    }
-    ww(c, st.wrapping_add(eaxa::ST_LEFT), left as u32);
-    wf(c, st.wrapping_add(eaxa::ST_HIST1), h1);
-    wf(c, st.wrapping_add(eaxa::ST_HIST2), h2);
-    ww(c, st.wrapping_add(eaxa::ST_INPUT), input);
-    ww(c, st.wrapping_add(eaxa::ST_OUTPUT), output);
-    Ok(())
+    with_xa_block(c, st, |p, state| state.blocks(p, &mut Words::guest()))
 }
 
 /// `int SND_EaxaDecode(Eaxa *s, float **pout, int n)` (0x3ccf90, `CEAXABLKDecf_Decode`): decode
@@ -1327,69 +1498,32 @@ pub fn eaxa_decode_blocks(c: &mut Cpu, st: u32) -> R<()> {
 /// pending (`PENDING` negated count, read pointer `READ`). The stream's remaining count goes
 /// down by every sample delivered; when it runs out nothing stays pending.
 pub fn eaxa_decode(c: &mut Cpu, s: u32, pout: u32, n: u32) -> R<u32> {
-    let at = |o: u32| s.wrapping_add(o);
-    let n = n as i32;
-    let out = rw(c, pout);
-    let remaining = rw(c, at(eaxa::REMAINING)) as i32;
-    ww(c, at(eaxa::OUT), out);
-    if remaining == 0 {
-        return Ok(0);
+    let dst = rw(c, pout);
+    let base = scratch_base(c);
+    let offset = dst.wrapping_sub(base);
+    let fits = offset >= Scratch::SIZE
+        || (offset & 3 == 0 && (n as i32).max(0) as u32 <= (Scratch::SIZE - offset) / 4);
+    if fits
+        && c.live_object::<Eaxa>(s).is_some()
+        && native_port!(EAXA_DECODE_BLOCKS, a_eaxa_decode_blocks)
+        && native_port!(EAXA_DECODE_RAW, a_eaxa_decode_raw_block)
+        && let Some(r) = c.with_live_buffers::<Eaxa, Scratch, _>(s, base, |bus, live, scratch| {
+            let x = &mut live?.decoder;
+            let samples = scratch
+                .filter(|_| offset < Scratch::SIZE)
+                .map(|v| &mut v.samples[..]);
+            Some(x.decode(bus, s, dst, n, Words { base, samples }))
+        })
+    {
+        return r;
     }
-    let mut m = if n < remaining { n } else { remaining };
-    let pending = rw(c, at(eaxa::PENDING)) as i32;
-    let mut delivered: i32 = 0;
-    if pending != 0 {
-        let k = if m < pending { m } else { pending };
-        for _ in 0..k.max(0) {
-            let rd = rw(c, at(eaxa::READ));
-            let dst = rw(c, at(eaxa::OUT));
-            let v = rw(c, rd);
-            ww(c, dst, v);
-            ww(c, at(eaxa::OUT), dst.wrapping_add(4));
-            ww(c, at(eaxa::READ), rd.wrapping_add(4));
-        }
-        delivered = k;
-        let left = rw(c, at(eaxa::REMAINING)).wrapping_sub(k as u32);
-        let pend = rw(c, at(eaxa::PENDING)).wrapping_sub(k as u32);
-        m = m.wrapping_sub(k);
-        ww(c, at(eaxa::REMAINING), left);
-        ww(c, at(eaxa::PENDING), pend);
-    }
-    // Whole blocks, then the remainder.
-    let blocks = idiv(m, eaxa::BLOCK).wrapping_mul(eaxa::BLOCK);
-    let rest = m.wrapping_sub(blocks);
-    ww(c, at(eaxa::COUNT), blocks as u32);
-    if blocks > 0 {
-        delivered = delivered.wrapping_add(blocks);
-        call_eaxa_decode_blocks(c, at(eaxa::COUNT))?;
-        let left = rw(c, at(eaxa::REMAINING)).wrapping_sub(blocks as u32);
-        ww(c, at(eaxa::REMAINING), left);
-    }
-    if rest > 0 {
-        let saved_out = rw(c, at(eaxa::OUT));
-        ww(c, at(eaxa::COUNT), rest as u32);
-        ww(c, at(eaxa::OUT), at(eaxa::BUF));
-        call_eaxa_decode_blocks(c, at(eaxa::COUNT))?;
-        let decoded = rw(c, at(eaxa::COUNT));
-        let block_out = rw(c, at(eaxa::OUT));
-        let left = rw(c, at(eaxa::REMAINING)).wrapping_sub(rest as u32);
-        ww(c, at(eaxa::REMAINING), left);
-        ww(c, at(eaxa::READ), block_out.wrapping_add(decoded << 2));
-        ww(c, at(eaxa::PENDING), 0u32.wrapping_sub(decoded));
-        ww(c, at(eaxa::OUT), block_out.wrapping_sub(0x70));
-        delivered = delivered.wrapping_add(rest);
-        let mut dst = saved_out;
-        for i in 0..rest as u32 {
-            let block = rw(c, at(eaxa::OUT));
-            let v = rw(c, block.wrapping_add(i << 2));
-            ww(c, dst, v);
-            dst = dst.wrapping_add(4);
-        }
-    }
-    if (rw(c, at(eaxa::REMAINING)) as i32) <= 0 {
-        ww(c, at(eaxa::PENDING), 0);
-    }
-    Ok(delivered as u32)
+    // The decoder can call a replacement with the predictor pointer.
+    // Publish both buffers and reload them even if the callee unwinds.
+    crate::snd_ee::lend_mix_buffers(c, &[s], |c| {
+        XaDecoder::view(&mut Ports { c, at: s, exc: 0 }, s, None, |p, x| {
+            x.decode(p, s, dst, n, Words::guest())
+        })
+    })
 }
 
 /// The EA-XA stream decoder object: its ADPCM decoder, the current block (sample data), the
@@ -1471,7 +1605,7 @@ pub fn dec_eaxa_decode_stream(c: &mut Cpu, d: u32, n: u32, out: u32) -> R<u32> {
                         ww(c, at(DX_BLOCK_POS), 0);
                         let decoder = rw(c, at(DX_DECODER));
                         let block = rw(c, at(DX_BLOCK));
-                        call_eaxa_set_input(c, decoder, block, samples << 2, samples)?;
+                        feed_xa(c, decoder, block, samples)?;
                     } else {
                         if n > 0 && rw(c, at(DX_UNRELEASED)) != 0 {
                             let dst = rw(c, cursor);
@@ -1558,21 +1692,13 @@ pub fn dec_utk_free_stream(c: &mut Cpu, d: u32) -> R<Option<u32>> {
 /// free the ADPCM decoder at `+0x1c` when there is one. The result is `SND_EaxaFree`'s (`None`:
 /// not called).
 pub fn dec_eaxa_free_stream(c: &mut Cpu, d: u32) -> R<Option<u32>> {
-    let decoder = rw(c, d.wrapping_add(DX_DECODER));
-    if decoder == 0 {
-        return Ok(None);
-    }
-    Ok(Some(call_eaxa_free(c, decoder, 0, 0, 0)?))
+    free_xa_node(c, d)
 }
 
 /// `void SND_DecEaxa_FreeLoop(DecEaxa *d)` (0x3ca360): free the looping ADPCM decoder at `+0x1c`
 /// when there is one. The result is `SND_EaxaFree`'s (`None`: not called).
 pub fn dec_eaxa_free_loop(c: &mut Cpu, d: u32) -> R<Option<u32>> {
-    let decoder = rw(c, d.wrapping_add(DX_DECODER));
-    if decoder == 0 {
-        return Ok(None);
-    }
-    Ok(Some(call_eaxa_free(c, decoder, 0, 0, 0)?))
+    free_xa_node(c, d)
 }
 
 /// `void *SND_EaxaAlloc(...)` (0x3ccef0): the decoder library's allocator hook (`CODANew`,
@@ -1585,6 +1711,7 @@ pub fn eaxa_alloc(c: &mut Cpu, a0: u32, a1: u32, a2: u32, a3: u32) -> R<u32> {
 /// `void SND_EaxaFree(...)` (0x3ccf18): the decoder library's deallocator hook (`CODADelete`),
 /// called with the arguments as they came.
 pub fn eaxa_free(c: &mut Cpu, a0: u32, a1: u32, a2: u32, a3: u32) -> R<u32> {
+    release_xa(c, a0);
     let f = rw(c, CODA_DELETE);
     gcall(c, f, [a0, a1, a2, a3])
 }
@@ -1592,11 +1719,16 @@ pub fn eaxa_free(c: &mut Cpu, a0: u32, a1: u32, a2: u32, a3: u32) -> R<u32> {
 /// `Eaxa *SND_EaxaReset(Eaxa *self)` (0x3ccf40): no input, no size, no samples left and both
 /// predictor histories cleared. Returns `self`.
 pub fn eaxa_reset(c: &mut Cpu, this: u32) -> u32 {
-    ww(c, this.wrapping_add(eaxa::SIZE), 0);
-    ww(c, this.wrapping_add(eaxa::REMAINING), 0);
-    ww(c, this.wrapping_add(eaxa::PENDING), 0);
-    ww(c, this.wrapping_add(eaxa::HIST1), 0);
-    ww(c, this.wrapping_add(eaxa::HIST2), 0);
+    if crate::snd_memory::in_heap(c, this, Eaxa::SIZE) {
+        c.object::<Eaxa>(this);
+    }
+    with_xa(c, this, |_, x| {
+        x.size = 0;
+        x.remaining = 0;
+        x.pending = 0;
+        x.block.h1 = 0;
+        x.block.h2 = 0;
+    });
     this
 }
 
@@ -1615,9 +1747,9 @@ pub fn dec_set_free_func(c: &mut Cpu, f: u32) {
 /// returned by value as one 64-bit word: `sample1` (`+0x98`) in the low half, `sample2`
 /// (`+0x9c`) in the high half.
 pub fn eaxa_get_history(c: &mut Cpu, this: u32) -> u64 {
-    let h1 = rw(c, this.wrapping_add(eaxa::HIST1));
-    let h2 = rw(c, this.wrapping_add(eaxa::HIST2));
-    (h2 as u64) << 32 | h1 as u64
+    with_xa(c, this, |_, x| {
+        (u64::from(x.block.h2) << 32) | u64::from(x.block.h1)
+    })
 }
 
 /// `SND_DecUtk_InitLoop` and `SND_DecEaxa_InitLoop` state: the looping decoder object is
@@ -1669,7 +1801,7 @@ pub fn dec_utk_init_loop(c: &mut Cpu, this: u32, cfg: u32) -> R<()> {
 /// get-position slot gets 0x3ca358.
 pub fn dec_eaxa_init_loop(c: &mut Cpu, this: u32, cfg: u32) -> R<()> {
     let at = |o: u32| this.wrapping_add(o);
-    ww(c, this, 0x003c_a0b8);
+    ww(c, this, EAXA_LOOP_DECODE);
     ww(c, at(4), 0x003c_a360);
     let data = rw(c, cfg.wrapping_add(CFG_DATA));
     ww(c, at(DU_POS), 0);
@@ -1688,7 +1820,7 @@ pub fn dec_eaxa_init_loop(c: &mut Cpu, this: u32, cfg: u32) -> R<()> {
         let count = rw(c, at(DU_LOOP_START));
         let decoder = rw(c, at(DU_DECODER));
         let input = rw(c, cfg.wrapping_add(CFG_INPUT));
-        call_eaxa_set_input(c, decoder, input, count << 2, count)?;
+        feed_xa(c, decoder, input, count)?;
     } else {
         let input = rw(c, cfg.wrapping_add(CFG_INPUT));
         ww(c, at(0x34), input);
@@ -1716,7 +1848,7 @@ const DX_VERSION_LOOP: u32 = 0x30;
 pub fn dec_eaxa_init_stream(c: &mut Cpu, d: u32, desc: u32) -> R<()> {
     let at = |o: u32| d.wrapping_add(o);
     ww(c, at(4), 0x003c_a5e8);
-    ww(c, d, 0x003c_a460);
+    ww(c, d, EAXA_STREAM_DECODE);
     let voice = rw(c, desc.wrapping_add(0x1c));
     let master = crate::snd_ee::call_voice_get_master_channel(c, voice)?;
     let stream = crate::sndstrm::call_adapt_find_by_channel(c, master)?;
@@ -2107,6 +2239,18 @@ pub(super) fn private_decoder(c: &mut Cpu, method: u32, node: u32) -> Option<u32
         UTK_STREAM_DECODE => (
             native_port!(UTK_STREAM_DECODE, a_dec_utk_decode_stream),
             DS_DECODER,
+        ),
+        EAXA_MEM_DECODE => (
+            native_port!(EAXA_MEM_DECODE, a_dec_eaxa_decode_mem),
+            EM_DECODER,
+        ),
+        EAXA_LOOP_DECODE => (
+            native_port!(EAXA_LOOP_DECODE, a_dec_eaxa_decode_loop),
+            DU_DECODER,
+        ),
+        EAXA_STREAM_DECODE => (
+            native_port!(EAXA_STREAM_DECODE, a_dec_eaxa_decode_stream),
+            DX_DECODER,
         ),
         _ => (false, 0),
     };
@@ -2623,11 +2767,7 @@ pub fn dec_eaxa_decode_mem(c: &mut Cpu, d: u32, n: u32, buf: u32) -> R<u32> {
 /// `void SND_DecEaxa_Free(DecEaxaMem *d)` (0x3ca000, `SFILTER_unpackxafrestore`): free the ADPCM
 /// decoder at `+0x1c` when there is one. The result is `SND_EaxaFree`'s (`None`: not called).
 pub fn dec_eaxa_free_mem(c: &mut Cpu, d: u32) -> R<Option<u32>> {
-    let decoder = rw(c, d.wrapping_add(EM_DECODER));
-    if decoder == 0 {
-        return Ok(None);
-    }
-    Ok(Some(call_eaxa_free(c, decoder, 0, 0, 0)?))
+    free_xa_node(c, d)
 }
 
 /// `int SND_DecEaxa_InitMem(DecEaxaMem *d, Cfg *cfg)` (0x3ca028, `SFILTER_unpackxafinit`): set up
@@ -2651,7 +2791,7 @@ pub fn dec_eaxa_init_mem(c: &mut Cpu, d: u32, cfg: u32) -> R<u32> {
     let frames = rw(c, at(EM_TOTAL));
     let samples = rw(c, at(EM_SAMPLES));
     let decoder = rw(c, at(EM_DECODER));
-    call_eaxa_set_input(c, decoder, samples, frames << 2, frames)
+    feed_xa(c, decoder, samples, frames)
 }
 
 /// `int SND_DecEaxa_DecodeLoop(DecEaxaLoop *d, int n, int, float *buf)` (0x3ca0b8,
@@ -2679,7 +2819,7 @@ pub fn dec_eaxa_decode_loop(c: &mut Cpu, d: u32, n: u32, buf: u32) -> R<u32> {
                 let k = idiv(start, 0x1c).wrapping_mul(0x1c);
                 let decoder = rw(c, at(DU_DECODER));
                 let sample = rw(c, at(XL_SAMPLE));
-                call_eaxa_set_input(c, decoder, sample, (k as u32) << 2, k as u32)?;
+                feed_xa(c, decoder, sample, k as u32)?;
                 ww(c, at(XL_FED), 1);
             }
             while n != 0 {
@@ -2705,7 +2845,7 @@ pub fn dec_eaxa_decode_loop(c: &mut Cpu, d: u32, n: u32, buf: u32) -> R<u32> {
                 let sample = rw(c, at(XL_SAMPLE));
                 let from = sample.wrapping_add((blocks.wrapping_mul(15)) as u32);
                 let decoder = rw(c, at(DU_DECODER));
-                call_eaxa_set_input(c, decoder, from, count << 2, count)?;
+                feed_xa(c, decoder, from, count)?;
                 if rw(c, at(XL_START_MET)) != 0 {
                     let h1 = rw(c, at(XL_HIST1));
                     let h2 = rw(c, at(XL_HIST2));
@@ -2754,7 +2894,7 @@ pub fn dec_eaxa_decode_loop(c: &mut Cpu, d: u32, n: u32, buf: u32) -> R<u32> {
                     let count = end.wrapping_sub(start).wrapping_add(1);
                     ww(c, at(DU_POS), start);
                     let decoder = rw(c, at(DU_DECODER));
-                    call_eaxa_set_input(c, decoder, data, count << 2, count)?;
+                    feed_xa(c, decoder, data, count)?;
                 }
                 if n <= 0 {
                     break;
@@ -2771,29 +2911,11 @@ pub fn dec_eaxa_decode_loop(c: &mut Cpu, d: u32, n: u32, buf: u32) -> R<u32> {
 /// output (`st+0x10`, advanced by 0x70) as floats; the input (`st+0xc`) moves past them. Another
 /// header leaves the state alone. (`v0` is left alone: the callers do not read it.)
 pub fn eaxa_decode_raw_block(c: &mut Cpu, st: u32) {
-    let src = rw(c, st.wrapping_add(eaxa::ST_INPUT));
-    if rb(c, src) != eaxa::RAW_HEADER {
-        return;
-    }
-    fn sample(c: &mut Cpu, at: u32) -> FpuF32 {
-        let high = rb(c, at);
-        let low = rb(c, at.wrapping_add(1));
-        FpuF32::from_i32((((high << 8) | low) as u16 as i16) as i32)
-    }
-    let h1 = sample(c, src.wrapping_add(1));
-    wf(c, st.wrapping_add(eaxa::ST_HIST1), h1);
-    let h2 = sample(c, src.wrapping_add(3));
-    wf(c, st.wrapping_add(eaxa::ST_HIST2), h2);
-    let mut out = rw(c, st.wrapping_add(eaxa::ST_OUTPUT));
-    let mut from = src.wrapping_add(5);
-    for _ in 0..eaxa::BLOCK {
-        let v = sample(c, from);
-        wf(c, out, v);
-        out = out.wrapping_add(4);
-        from = from.wrapping_add(2);
-    }
-    ww(c, st.wrapping_add(eaxa::ST_INPUT), from);
-    ww(c, st.wrapping_add(eaxa::ST_OUTPUT), out);
+    with_xa_block(c, st, |p, state| {
+        if p.bus().read8(state.input) as u32 == eaxa::RAW_HEADER {
+            state.pcm(p.bus(), &mut Words::guest());
+        }
+    });
 }
 
 // --- Register adapters of the third list. --------------------------------------------------
@@ -3135,7 +3257,10 @@ pub fn call_eaxa_set_input(
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
         .rehooked(a_eaxa_set_input)
     {
-        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+        // Added by hand so a replacement sees the decoder state.
+        return crate::snd_ee::lend_mix_buffers(c, &[x0], |c| {
+            ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3])
+        });
     }
     let _call = ssx3_game_base::ports::Direct::enter(
         AT,
@@ -3172,7 +3297,10 @@ pub fn call_eaxa_decode(
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
         .rehooked(a_eaxa_decode)
     {
-        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+        // Added by hand so a replacement sees the decoder state.
+        return crate::snd_ee::lend_mix_buffers(c, &[x0], |c| {
+            ssx3_game_base::call::gcall(c, AT, [x0, x1, x2])
+        });
     }
     let _call =
         ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
@@ -3202,7 +3330,10 @@ pub fn call_eaxa_get_history(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
         .rehooked(a_eaxa_get_history)
     {
-        return ssx3_game_base::call::gcall(c, AT, [x0]);
+        // Added by hand so a replacement sees the decoder state.
+        return crate::snd_ee::lend_mix_buffers(c, &[x0], |c| {
+            ssx3_game_base::call::gcall(c, AT, [x0])
+        });
     }
     let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
     // The argument registers `gcall` leaves, for register-level code below the callee.
@@ -3237,7 +3368,10 @@ pub fn call_eaxa_set_history(
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
         .rehooked(a_eaxa_set_history)
     {
-        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+        // Added by hand so a replacement sees the decoder state.
+        return crate::snd_ee::lend_mix_buffers(c, &[x0], |c| {
+            ssx3_game_base::call::gcall(c, AT, [x0, x1])
+        });
     }
     let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
     // The argument registers `gcall` leaves, for register-level code below the callee.
@@ -3908,10 +4042,14 @@ pub fn call_utk_lpc_filter(
 }
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
-    (0x003c_cf60, a_eaxa_set_input, "SND_EaxaSetInput"),
-    (0x003c_cf90, a_eaxa_decode, "SND_EaxaDecode"),
-    (0x003c_ca08, a_eaxa_decode_blocks, "SND_EaxaDecodeBlocks"),
-    (0x003c_d190, a_eaxa_set_history, "SND_EaxaSetHistory"),
+    (EAXA_SET_INPUT, a_eaxa_set_input, "SND_EaxaSetInput"),
+    (EAXA_DECODE, a_eaxa_decode, "SND_EaxaDecode"),
+    (
+        EAXA_DECODE_BLOCKS,
+        a_eaxa_decode_blocks,
+        "SND_EaxaDecodeBlocks",
+    ),
+    (EAXA_SET_HISTORY, a_eaxa_set_history, "SND_EaxaSetHistory"),
     (
         UTK_DECODE_EXCITATION,
         a_utk_decode_excitation,
@@ -3933,7 +4071,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         "SND_DecUtk_DecodeLoop",
     ),
     (
-        0x003c_a460,
+        EAXA_STREAM_DECODE,
         a_dec_eaxa_decode_stream,
         "SND_DecEaxa_DecodeStream",
     ),
@@ -3967,7 +4105,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x003c_a388, a_dec_eaxa_init_loop, "SND_DecEaxa_InitLoop"),
     (0x003c_c918, a_dec_set_alloc_func, "SND_DecSetAllocFunc"),
     (0x003c_c928, a_dec_set_free_func, "SND_DecSetFreeFunc"),
-    (0x003c_d138, a_eaxa_get_history, "SND_EaxaGetHistory"),
+    (EAXA_GET_HISTORY, a_eaxa_get_history, "SND_EaxaGetHistory"),
     (
         0x003c_9da0,
         a_pcm16_to_float_scalar,
@@ -4005,12 +4143,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x003c_a000, a_dec_eaxa_free_mem, "SND_DecEaxa_Free"),
     (0x003c_a028, a_dec_eaxa_init_mem, "SND_DecEaxa_InitMem"),
     (
-        0x003c_a0b8,
+        EAXA_LOOP_DECODE,
         a_dec_eaxa_decode_loop,
         "SND_DecEaxa_DecodeLoop",
     ),
     (
-        0x003c_c938,
+        EAXA_DECODE_RAW,
         a_eaxa_decode_raw_block,
         "SND_EaxaDecodeRawBlock",
     ),
@@ -4031,6 +4169,18 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    mod eaxa {
+        pub use super::super::eaxa::*;
+        pub const PENDING: u32 = 4;
+        pub const REMAINING: u32 = 8;
+        pub const READ: u32 = 0x10;
+        pub const HIST1: u32 = 0x98;
+        pub const INPUT: u32 = 0xa0;
+        pub const ST_LEFT: u32 = 0;
+        pub const ST_HIST1: u32 = 4;
+        pub const ST_INPUT: u32 = 0xc;
+        pub const ST_OUTPUT: u32 = 0x10;
+    }
     mod utk {
         pub use super::super::utk::*;
         pub const DATAPTR: u32 = 0;
@@ -4557,6 +4707,303 @@ mod tests {
         assert_eq!(rw(c, OBJ + DS_PREV), 2);
     });
 
+    fn xa_block(c: &mut Cpu, slot: u32) {
+        ww(c, OBJ + slot, ST);
+        ww(c, ST + eaxa::REMAINING, 28);
+        ww(c, ST + eaxa::INPUT, IN);
+        // Predictor zero, shift 12, alternating signed nibbles.
+        ww(c, EAXA_COEFS, 0);
+        ww(c, EAXA_COEFS + 16, 0);
+        wb(c, IN, 12);
+        for i in 1..15 {
+            wb(c, IN + i, 0x1f);
+        }
+    }
+
+    scratch_test!(xa_crosses_scratch, c, {
+        xa_block(c, EM_DECODER);
+        c.object::<Eaxa>(ST);
+        ww(c, CUR, OUT + Scratch::SIZE - 4);
+        assert_eq!(eaxa_decode(c, ST, CUR, 2).unwrap(), 2);
+        assert_eq!(
+            *c.object::<Scratch>(OUT).samples.last().unwrap(),
+            1.0f32.to_bits()
+        );
+        assert_eq!(rw(c, OUT + Scratch::SIZE), (-1.0f32).to_bits());
+        assert_eq!(c.object::<Eaxa>(ST).decoder.remaining, 26);
+    });
+
+    scratch_test!(xa_lifetime, c, {
+        use crate::snd_memory::{mem_alloc, mem_free};
+        Eaxa::check_layout();
+        crate::snd::mem_init_heap(c, U, 0x4000);
+        let a = mem_alloc(c, Eaxa::SIZE);
+        for offset in [4, 8, 12, 0x98, 0x9c, 0xa0] {
+            ww(c, a + offset, 43);
+        }
+        assert_eq!(eaxa_reset(c, a), a);
+        assert!(c.live_object::<Eaxa>(a).is_some());
+        let x = &mut c.object::<Eaxa>(a).decoder;
+        assert_eq!(
+            (
+                x.pending,
+                x.remaining,
+                x.size,
+                x.block.h1,
+                x.block.h2,
+                x.block.input
+            ),
+            (0, 0, 0, 0, 0, 43)
+        );
+        x.samples[27] = 73;
+        mem_free(c, a);
+        assert!(c.live_object::<Eaxa>(a).is_none());
+        assert_eq!(rw(c, a + 0x90), 73);
+        assert_eq!(mem_alloc(c, Eaxa::SIZE), a);
+        ww(c, OBJ + DX_DECODER, a);
+        hook(0x003c_cf18, |c| {
+            let a = arg(c, 0);
+            assert_eq!(rw(c, a + 0x98), 81);
+            set_ret(c, 5);
+            ret(c);
+        });
+        for free in [dec_eaxa_free_mem, dec_eaxa_free_loop, dec_eaxa_free_stream] {
+            eaxa_reset(c, a);
+            c.object::<Eaxa>(a).decoder.block.h1 = 81;
+            assert_eq!(free(c, OBJ).unwrap(), Some(5));
+            assert!(c.live_object::<Eaxa>(a).is_none());
+        }
+        ww(c, CODA_DELETE, 0x003c_cf18);
+        eaxa_reset(c, a);
+        c.object::<Eaxa>(a).decoder.block.h1 = 81;
+        assert_eq!(eaxa_free(c, a, 0, 0, 0).unwrap(), 5);
+        assert!(c.live_object::<Eaxa>(a).is_none());
+        eaxa_reset(c, a);
+        crate::snd::mem_init_heap(c, U, 0x4000);
+        assert!(c.live_object::<Eaxa>(a).is_none());
+    });
+
+    scratch_test!(xa_tail, c, {
+        ww(c, OBJ + DU_DECODER, ST);
+        ww(c, OBJ + DX_VERSION_LOOP, 3);
+        ww(c, EAXA_COEFS + 16, 1.0f32.to_bits());
+        let (a, b) = (2.0f32.to_bits(), 3.0f32.to_bits());
+        ww(c, ARR, a);
+        ww(c, ARR + 4, b);
+        c.object::<Eaxa>(ST);
+        eaxa_set_history(c, ST, ARR);
+        assert_eq!(eaxa_get_history(c, ST), (u64::from(b) << 32) | u64::from(a));
+        assert_eq!(eaxa_set_input(c, ST, IN, 15, 28), 0);
+        assert_eq!(eaxa_set_input(c, ST, IN + 15, 30, 56), u32::MAX);
+        // Zero nibbles with predictor (0,1) alternate the two seeds.
+        decode(c, EAXA_LOOP_DECODE, 3, 3, &[3., 2., 3.]);
+        let x = &c.object::<Eaxa>(ST).decoder;
+        assert_eq!(
+            (x.size, x.remaining, x.pending, x.read),
+            (15, 25, 25, ST + 0x30)
+        );
+        assert_eq!(
+            (x.block.input, x.block.output, x.block.count),
+            (IN + 15, ST + 0x24, (-25i32) as u32)
+        );
+        assert_eq!(x.samples, [b, a].repeat(14).as_slice());
+        ww(c, CUR, ARR);
+        assert_eq!(eaxa_decode(c, ST, CUR, 30).unwrap(), 25);
+        assert_eq!((rw(c, ARR), rw(c, ARR + 4), rw(c, ARR + 96)), (a, b, a));
+        let x = &c.object::<Eaxa>(ST).decoder;
+        assert_eq!(
+            (x.remaining, x.pending, x.read, x.block.output),
+            (0, 0, ST + 0x94, ARR + 100)
+        );
+    });
+
+    scratch_test!(xa_stream, c, {
+        ww(c, OBJ + DX_DECODER, ST);
+        c.object::<Eaxa>(ST);
+        assert_eq!(eaxa_set_input(c, ST, IN, 61, 28), 0);
+        wb(c, IN, 0xee);
+        wb(c, IN + 2, 5);
+        wb(c, IN + 3, 0xff);
+        wb(c, IN + 4, 0xf9);
+        for i in 0..28 {
+            wb(c, IN + 5 + 2 * i, 0xff);
+            wb(c, IN + 6 + 2 * i, 0xfe);
+        }
+        decode(c, EAXA_STREAM_DECODE, 28, 28, &[-2.; 28]);
+        let x = &c.object::<Eaxa>(ST).decoder;
+        assert_eq!(
+            (x.block.h1, x.block.h2),
+            (5.0f32.to_bits(), (-7.0f32).to_bits())
+        );
+        assert_eq!(
+            (x.block.input, x.block.output, x.remaining),
+            (IN + 61, OUT + 128, 0)
+        );
+        assert_eq!(rw(c, OBJ + DX_UNRELEASED), 28);
+    });
+
+    scratch_test!(xa_interior, c, {
+        xa_block(c, EM_DECODER);
+        let st = ST + eaxa::COUNT;
+        let b = &mut c.object::<Eaxa>(ST).decoder.block;
+        b.count = 1;
+        b.output = OUT;
+        eaxa_decode_blocks(c, st).unwrap();
+        assert_eq!(c.object::<Scratch>(OUT).samples[1], (-1.0f32).to_bits());
+        let b = &mut c.object::<Eaxa>(ST).decoder.block;
+        assert_eq!(
+            (b.input, b.output, b.count),
+            (IN + 15, OUT + 112, (-27i32) as u32)
+        );
+        wb(c, IN + 15, 0xee);
+        wb(c, IN + 17, 11);
+        wb(c, IN + 21, 8);
+        eaxa_decode_raw_block(c, st);
+        let b = &c.object::<Eaxa>(ST).decoder.block;
+        assert_eq!(
+            (b.h1, b.input, b.output),
+            (11.0f32.to_bits(), IN + 76, OUT + 224)
+        );
+        assert_eq!(c.object::<Scratch>(OUT).samples[28], 8.0f32.to_bits());
+    });
+
+    scratch_test!(xa_helpers, c, {
+        xa_block(c, EM_DECODER);
+        ww(c, OBJ + EM_TOTAL, 57);
+        wb(c, IN + 15, 0xee);
+        c.object::<Eaxa>(ST).decoder.remaining = 57;
+        hook(EAXA_DECODE_RAW, |c| {
+            let st = arg(c, 0);
+            assert_eq!(st, ST + eaxa::COUNT);
+            assert_eq!(
+                (rw(c, st), rw(c, st + 12), rw(c, st + 16)),
+                (56, IN + 15, OUT + 128)
+            );
+            assert_eq!(rw(c, st + 4), (-1.0f32).to_bits());
+            assert_eq!(rw(c, OUT + 16), 1.0f32.to_bits());
+            ww(c, st + 4, 42);
+            ww(c, st + 12, IN + 76);
+            ww(c, st + 16, OUT + 240);
+            ww(c, OUT + 128, 9);
+            ret(c);
+        });
+        assert_eq!(dec_eaxa_decode_mem(c, OBJ, 56, OUT + 16).unwrap(), 56);
+        assert_eq!(c.object::<Scratch>(OUT).samples[32], 9);
+        let x = &c.object::<Eaxa>(ST).decoder;
+        assert_eq!(
+            (x.block.h1, x.block.input, x.block.output, x.remaining),
+            (42, IN + 76, OUT + 240, 1)
+        );
+    });
+
+    // Interceptions stay installed. Check the block hook in a child
+    // without a raw-block hook that would also force the guest path.
+    scratch_test!(xa_block_hook, c, {
+        ww(c, OBJ + EM_TOTAL, 1);
+        ww(c, OBJ + EM_DECODER, ST);
+        let x = &mut c.object::<Eaxa>(ST).decoder;
+        x.remaining = 1;
+        x.block.input = IN;
+        x.block.h1 = 42;
+        hook(EAXA_DECODE_BLOCKS, |c| {
+            let st = arg(c, 0);
+            assert_eq!(
+                (rw(c, st), rw(c, st + 4), rw(c, st + 16)),
+                (1, 42, ST + 0x24)
+            );
+            ww(c, ST + 0x24, 39);
+            ww(c, st, (-27i32) as u32);
+            ww(c, st + 16, ST + 0x94);
+            ret(c);
+        });
+        assert_eq!(dec_eaxa_decode_mem(c, OBJ, 1, OUT).unwrap(), 1);
+        assert_eq!(c.object::<Scratch>(OUT).samples[0], 39);
+        assert_eq!(c.object::<Eaxa>(ST).decoder.samples[0], 39);
+    });
+
+    scratch_test!(xa_replacements, c, {
+        ww(c, OBJ + EM_TOTAL, 2);
+        ww(c, OBJ + EM_DECODER, ST);
+        c.object::<Eaxa>(ST).decoder.size = 41;
+        hook(EAXA_DECODE, |c| {
+            assert_eq!(rw(c, ST + 12), 41);
+            ww(c, ST + 12, 42);
+            set_ret(c, 1);
+            ret(c);
+        });
+        assert_eq!(dec_eaxa_decode_mem(c, OBJ, 1, OUT).unwrap(), 1);
+        assert_eq!(c.object::<Eaxa>(ST).decoder.size, 42);
+        ww(c, OBJ2 + 8, OBJ);
+        ww(c, OBJ2 + 0x1c, 0x8000);
+        ww(c, OBJ, 0x003c_9f58);
+        hook(0x003c_9f58, |c| {
+            assert_eq!(rw(c, ST + 12), 42);
+            ww(c, ST + 12, 43);
+            set_ret(c, 0);
+            ret(c);
+        });
+        assert_eq!(
+            crate::snd_dsp::dsp_resample_process(c, OBJ2, 16, OUT, ARR).unwrap(),
+            0
+        );
+        assert_eq!(c.object::<Eaxa>(ST).decoder.size, 43);
+    });
+
+    scratch_test!(xa_loop_hooks, c, {
+        xa_block(c, DU_DECODER);
+        ww(c, OBJ + XL_SAMPLE, IN);
+        ww(c, OBJ + XL_FED, 1);
+        c.object::<Eaxa>(ST).decoder.remaining = 0;
+        hook(EAXA_SET_INPUT, |c| {
+            assert_eq!(rw(c, ST + 8), 0);
+            ww(c, ST + 8, 1);
+            ww(c, ST + 0xa0, IN);
+            set_ret(c, 0);
+            ret(c);
+        });
+        hook(EAXA_GET_HISTORY, |c| {
+            ww(c, ST + 12, 72);
+            set_ret(c, 49);
+            ret(c);
+        });
+        hook(EAXA_SET_HISTORY, |c| {
+            let src = arg(c, 1);
+            assert_eq!(rw(c, src), 49);
+            ww(c, ST + 12, 73);
+            ret(c);
+        });
+        for size in [72, 73] {
+            decode(c, EAXA_LOOP_DECODE, 1, 1, &[1.]);
+            assert_eq!(c.object::<Eaxa>(ST).decoder.size, size);
+        }
+    });
+
+    scratch_test!(scratch_eaxa_mem, c, {
+        xa_block(c, EM_DECODER);
+        ww(c, OBJ + EM_TOTAL, 28);
+        decode(c, 0x003c_9f58, 28, 28, &[1., -1.].repeat(14));
+    });
+
+    scratch_test!(scratch_eaxa_loop, c, {
+        xa_block(c, DU_DECODER);
+        ww(c, OBJ + DX_VERSION_LOOP, 3);
+        ww(c, ST + eaxa::PENDING, 1);
+        ww(c, ST + eaxa::READ, ST + eaxa::BUF);
+        ww(c, ST + eaxa::BUF, 3.0f32.to_bits());
+        decode(c, EAXA_LOOP_DECODE, 3, 3, &[3., 1., -1.]);
+    });
+
+    scratch_test!(scratch_eaxa_stream, c, {
+        xa_block(c, DX_DECODER);
+        wb(c, IN, 0xee);
+        for i in 0..28 {
+            wb(c, IN + 5 + 2 * i, 0xff);
+            wb(c, IN + 6 + 2 * i, 0xfe);
+        }
+        decode(c, EAXA_STREAM_DECODE, 28, 28, &[-2.; 28]);
+        assert_eq!(rw(c, OBJ + DX_UNRELEASED), 28);
+    });
+
     // Each child replaces one stage or writer and checks the mixer's render block.
     fn resample_with_hook(c: &mut Cpu, stage: u32) {
         use crate::snd_ee::RenderBlock;
@@ -4647,6 +5094,33 @@ mod tests {
         assert_eq!(c.object::<Utk>(U).decoder.shift, 43);
     });
 
+    macro_rules! xa_stage_state {
+        ($name:ident, $route:ident) => {
+            scratch_test!($name, c, {
+                ww(c, OBJ + EM_DECODER, ST);
+                c.object::<Eaxa>(ST).decoder.size = 64;
+                hook(EAXA_MEM_DECODE, change_xa_size);
+                run_decoder_stage(c, EAXA_MEM_DECODE, Route::$route);
+                assert_eq!(c.object::<Eaxa>(ST).decoder.size, 65);
+            });
+        };
+    }
+
+    xa_stage_state!(xa_under_resampler, Resampler);
+    xa_stage_state!(xa_under_lowpass, Lowpass);
+    xa_stage_state!(xa_under_stretch, Stretch);
+    xa_stage_state!(xa_voice_head, Voice);
+
+    scratch_test!(replaced_ramp_calls_replaced_xa, c, {
+        ww(c, OBJ, EAXA_MEM_DECODE);
+        ww(c, OBJ + EM_DECODER, ST);
+        ww(c, TEMPBUF + 4, ARR);
+        c.object::<Eaxa>(ST).decoder.size = 64;
+        hook(EAXA_MEM_DECODE, change_xa_size);
+        crate::snd_ee::tests::replaced_test_ramp(c, OBJ);
+        assert_eq!(c.object::<Eaxa>(ST).decoder.size, 65);
+    });
+
     macro_rules! stage_hook {
         ($name:ident, $stage:expr) => {
             scratch_test!($name, c, {
@@ -4667,6 +5141,10 @@ mod tests {
     stage_hook!(hook_utk_mem, UTK_MEM_DECODE);
     stage_hook!(hook_utk_loop, UTK_LOOP_DECODE);
     stage_hook!(hook_utk_stream, UTK_STREAM_DECODE);
+
+    stage_hook!(hook_xa_mem, EAXA_MEM_DECODE);
+    stage_hook!(hook_xa_loop, EAXA_LOOP_DECODE);
+    stage_hook!(hook_xa_stream, EAXA_STREAM_DECODE);
 
     fn writer_hook(c: &mut Cpu) {
         change_block(c);
@@ -4699,6 +5177,47 @@ mod tests {
 
     utk_writer!(hook_utk_decode, UTK_DECODE);
     utk_writer!(hook_utk_frame, UTK_DECODE_FRAME);
+
+    macro_rules! xa_writer {
+        ($name:ident, $at:expr) => {
+            scratch_test!($name, c, {
+                xa_block(c, EM_DECODER);
+                ww(c, OBJ + EM_TOTAL, 28);
+                wb(c, IN, eaxa::RAW_HEADER);
+                c.object::<Eaxa>(ST);
+                hook($at, writer_hook);
+                resample_with_hook(c, EAXA_MEM_DECODE);
+            });
+        };
+    }
+
+    xa_writer!(hook_xa_decode, EAXA_DECODE);
+    xa_writer!(hook_xa_blocks, EAXA_DECODE_BLOCKS);
+    xa_writer!(hook_xa_raw, EAXA_DECODE_RAW);
+
+    fn change_xa_size(c: &mut Cpu) {
+        assert_eq!(rw(c, ST + 12), 64);
+        ww(c, ST + 12, 65);
+        set_ret(c, 0);
+        ret(c);
+    }
+
+    scratch_test!(hook_xa_loop_feed, c, {
+        ww(c, OBJ + DU_DECODER, ST);
+        ww(c, OBJ + XL_SAMPLE, IN);
+        ww(c, OBJ + XL_SUSTAIN_START, 28);
+        c.object::<Eaxa>(ST).decoder.size = 64;
+        hook(EAXA_SET_INPUT, change_xa_size);
+        dec_eaxa_decode_loop(c, OBJ, 0, OUT).unwrap();
+        assert_eq!(c.object::<Eaxa>(ST).decoder.size, 65);
+    });
+
+    scratch_test!(hook_xa_history, c, {
+        c.object::<Eaxa>(ST).decoder.size = 64;
+        hook(EAXA_SET_HISTORY, change_xa_size);
+        call_eaxa_set_history(c, ST, CUR).unwrap();
+        assert_eq!(c.object::<Eaxa>(ST).decoder.size, 65);
+    });
 
     // Each helper runs at least once. Change an unused word in the
     // borrowed scratch buffer on the first call and leave it there.
@@ -4873,12 +5392,12 @@ mod tests {
     );
     gated!(
         fake_eaxa_set_history,
-        0x003c_d190,
+        EAXA_SET_HISTORY,
         ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_eaxa_set_input,
-        0x003c_cf60,
+        EAXA_SET_INPUT,
         ssx3_game_base::difftest::fakes::deleted_body
     );
 
@@ -4899,7 +5418,7 @@ mod tests {
         if c.bus.read32(GATE) != MAGIC {
             return fall_back(c);
         }
-        fakes::fake_call(c, 0x003c_cf90);
+        fakes::fake_call(c, EAXA_DECODE);
         let n = c.bus.read32(CALLS_DECODE);
         c.bus.write32(CALLS_DECODE, n + 1);
         let k = c.bus.read32(SCRIPT + 4 * (n % 8));
@@ -5069,7 +5588,7 @@ mod tests {
 
     #[test]
     fn eaxa_set_history_boundary() {
-        run(a_eaxa_set_history, 0x003c_d190, SEEDS, &|c, r, _| {
+        run(a_eaxa_set_history, EAXA_SET_HISTORY, SEEDS, &|c, r, _| {
             edge_floats(c, r, ARR, 2);
             args(c, &[OBJ, ARR]);
         });
@@ -5097,7 +5616,7 @@ mod tests {
     /// Both outcomes of the no-data and busy checks, and the attach.
     #[test]
     fn eaxa_set_input_boundary() {
-        run(a_eaxa_set_input, 0x003c_cf60, SEEDS, &|c, r, seed| {
+        run(a_eaxa_set_input, EAXA_SET_INPUT, SEEDS, &|c, r, seed| {
             let busy = if seed % 3 == 0 { r.next_u32() | 1 } else { 0 };
             word(c, OBJ + eaxa::REMAINING, busy);
             let data = if seed % 5 == 0 { 0 } else { IN };
@@ -5476,25 +5995,30 @@ mod tests {
     /// mid-block, zero and negative counts, all predictors and shifts.
     #[test]
     fn eaxa_decode_blocks_boundary() {
-        run(a_eaxa_decode_blocks, 0x003c_ca08, SEEDS, &|c, r, _| {
-            eaxa_stream(c, r, IN);
-            word(
-                c,
-                ST + eaxa::ST_LEFT,
-                pick(r, &[0, 1, 28, 29, 56, 57, 100, 0xffff_fff0]),
-            );
-            edge_floats(c, r, ST + eaxa::ST_HIST1, 2);
-            word(c, ST + eaxa::ST_INPUT, IN);
-            word(c, ST + eaxa::ST_OUTPUT, OUT);
-            args(c, &[ST]);
-        });
+        run(
+            a_eaxa_decode_blocks,
+            EAXA_DECODE_BLOCKS,
+            SEEDS,
+            &|c, r, _| {
+                eaxa_stream(c, r, IN);
+                word(
+                    c,
+                    ST + eaxa::ST_LEFT,
+                    pick(r, &[0, 1, 28, 29, 56, 57, 100, 0xffff_fff0]),
+                );
+                edge_floats(c, r, ST + eaxa::ST_HIST1, 2);
+                word(c, ST + eaxa::ST_INPUT, IN);
+                word(c, ST + eaxa::ST_OUTPUT, OUT);
+                args(c, &[ST]);
+            },
+        );
     }
 
     /// Nothing left; pending samples copied out (all or part of them); whole blocks; a
     /// remainder decoded into the block buffer and left pending; the stream running out.
     #[test]
     fn eaxa_decode_boundary() {
-        run(a_eaxa_decode, 0x003c_cf90, SEEDS, &|c, r, _| {
+        run(a_eaxa_decode, EAXA_DECODE, SEEDS, &|c, r, _| {
             eaxa_stream(c, r, IN);
             floats(c, r, RDB, 40, 1000.0);
             floats(c, r, OBJ + eaxa::BUF, 28, 1000.0);
@@ -5515,33 +6039,38 @@ mod tests {
     /// (cleared remainder only when samples were decoded since the last release).
     #[test]
     fn dec_eaxa_decode_stream_boundary() {
-        run(a_dec_eaxa_decode_stream, 0x003c_a460, SEEDS, &|c, r, _| {
-            word(c, GATE, MAGIC);
-            let n = pick(r, &[0, 1, 5, 40, 100, 0xffff_ffff]);
-            for i in 0..8 {
-                let k = pick(r, &[0, 0, 1, 7, n, n.wrapping_add(3)]);
-                word(c, SCRIPT + 4 * i, k);
-            }
-            word(c, SCRIPT + 28, n.wrapping_add(1));
-            for i in 0..4 {
-                let block = if r.next_u32() % 3 == 0 {
-                    0
-                } else {
-                    IN + 0x40 * i
-                };
-                word(c, SCRIPT_POP + 8 * i, block);
-                word(c, SCRIPT_POP + 8 * i + 4, pick(r, &[28, 56, 100]));
-            }
-            bytes(c, r, IN, 0x400);
-            word(c, OBJ2 + DX_DECODER, OBJ);
-            word(c, OBJ2 + DX_VERSION, pick(r, &[1, 2, 3, 4]));
-            word(c, OBJ2 + DX_STREAM, r.next_u32() | 0x10);
-            word(c, OBJ2 + DX_UNRELEASED, pick(r, &[0, 0, 17]));
-            word(c, OBJ2 + DX_BLOCK_POS, r.next_u32() % 100);
-            c.bus.write8(OBJ2 + DX_CHANNEL, r.next_u32() as u8);
-            let junk = r.next_u32();
-            args(c, &[OBJ2, n, junk, OUT]);
-        });
+        run(
+            a_dec_eaxa_decode_stream,
+            EAXA_STREAM_DECODE,
+            SEEDS,
+            &|c, r, _| {
+                word(c, GATE, MAGIC);
+                let n = pick(r, &[0, 1, 5, 40, 100, 0xffff_ffff]);
+                for i in 0..8 {
+                    let k = pick(r, &[0, 0, 1, 7, n, n.wrapping_add(3)]);
+                    word(c, SCRIPT + 4 * i, k);
+                }
+                word(c, SCRIPT + 28, n.wrapping_add(1));
+                for i in 0..4 {
+                    let block = if r.next_u32() % 3 == 0 {
+                        0
+                    } else {
+                        IN + 0x40 * i
+                    };
+                    word(c, SCRIPT_POP + 8 * i, block);
+                    word(c, SCRIPT_POP + 8 * i + 4, pick(r, &[28, 56, 100]));
+                }
+                bytes(c, r, IN, 0x400);
+                word(c, OBJ2 + DX_DECODER, OBJ);
+                word(c, OBJ2 + DX_VERSION, pick(r, &[1, 2, 3, 4]));
+                word(c, OBJ2 + DX_STREAM, r.next_u32() | 0x10);
+                word(c, OBJ2 + DX_UNRELEASED, pick(r, &[0, 0, 17]));
+                word(c, OBJ2 + DX_BLOCK_POS, r.next_u32() % 100);
+                c.bus.write8(OBJ2 + DX_CHANNEL, r.next_u32() as u8);
+                let junk = r.next_u32();
+                args(c, &[OBJ2, n, junk, OUT]);
+            },
+        );
     }
 
     // --- Second list: decoder objects, allocator hooks, PCM16. ----------------------------
@@ -5644,14 +6173,19 @@ mod tests {
     /// Finite and edge floats as the two history samples; the result pair goes through RAM.
     #[test]
     fn eaxa_get_history_boundary() {
-        run(new_eaxa_get_history, 0x003c_d138, SEEDS, &|c, r, seed| {
-            if seed % 2 == 0 {
-                edge_floats(c, r, OBJ + eaxa::HIST1, 2);
-            } else {
-                floats(c, r, OBJ + eaxa::HIST1, 2, 1000.0);
-            }
-            args(c, &[OBJ]);
-        });
+        run(
+            new_eaxa_get_history,
+            EAXA_GET_HISTORY,
+            SEEDS,
+            &|c, r, seed| {
+                if seed % 2 == 0 {
+                    edge_floats(c, r, OBJ + eaxa::HIST1, 2);
+                } else {
+                    floats(c, r, OBJ + eaxa::HIST1, 2, 1000.0);
+                }
+                args(c, &[OBJ]);
+            },
+        );
     }
 
     /// The allocator and deallocator hooks are faked targets; arguments pass through and so
@@ -5948,7 +6482,7 @@ mod tests {
             return fall_back(c);
         }
         let want = c.g[A2][0] as u32 as i32;
-        fakes::fake_call(c, 0x003c_cf90);
+        fakes::fake_call(c, EAXA_DECODE);
         let n = c.bus.read32(CALLS3);
         c.bus.write32(CALLS3, n + 1);
         let k = c.bus.read32(SCRIPT3 + 4 * (n % 8)) as i32;
@@ -6143,10 +6677,10 @@ mod tests {
     #[test]
     fn dec_eaxa_decode_loop_boundary() {
         install();
-        hook(0x003c_cf90, fake_eaxa_decode_capped);
+        hook(EAXA_DECODE, fake_eaxa_decode_capped);
         run(
             new_dec_eaxa_decode_loop,
-            0x003c_a0b8,
+            EAXA_LOOP_DECODE,
             HEAVY,
             &|c, r, seed| {
                 bytes(c, r, IN, 0x2000);
@@ -6194,18 +6728,23 @@ mod tests {
     /// every byte pair occur.
     #[test]
     fn eaxa_decode_raw_block_boundary() {
-        run(a_eaxa_decode_raw_block, 0x003c_c938, SEEDS, &|c, r, _| {
-            bytes(c, r, IN, 0x100);
-            let header = if r.next_u32() % 3 == 0 {
-                r.next_u32() as u8
-            } else {
-                0xee
-            };
-            c.bus.write8(IN, header);
-            noise(c, r, ST, 8);
-            word(c, ST + eaxa::ST_INPUT, IN);
-            word(c, ST + eaxa::ST_OUTPUT, OUT + pick(r, &[0, 4, 16]));
-            args(c, &[ST]);
-        });
+        run(
+            a_eaxa_decode_raw_block,
+            EAXA_DECODE_RAW,
+            SEEDS,
+            &|c, r, _| {
+                bytes(c, r, IN, 0x100);
+                let header = if r.next_u32() % 3 == 0 {
+                    r.next_u32() as u8
+                } else {
+                    0xee
+                };
+                c.bus.write8(IN, header);
+                noise(c, r, ST, 8);
+                word(c, ST + eaxa::ST_INPUT, IN);
+                word(c, ST + eaxa::ST_OUTPUT, OUT + pick(r, &[0, 4, 16]));
+                args(c, &[ST]);
+            },
+        );
     }
 }
