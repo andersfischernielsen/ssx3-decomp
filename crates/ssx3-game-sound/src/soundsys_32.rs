@@ -18,7 +18,7 @@
 //! registers of callees that do not read them, the `v0` leftovers of void functions, and FPU
 //! register residue. Kernel services: none.
 
-use crate::abi::{arg, arg64, farg};
+use crate::abi::arg64;
 use crate::call::Unwound;
 use crate::guest::Addr;
 use crate::guest_call;
@@ -34,7 +34,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
     BANK_MANAGER, SsxAudio, audio_vbase, read_audio, read_audio_base, with_audio, with_audio_base,
 };
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{Ai, read_rider};
 use ssx3_game_base::vbase::vbase;
 
@@ -574,21 +574,30 @@ fn a_ssxaudio_avalanche_update_stub(c: &mut Cpu) {
 }
 
 fn a_ssxaudio_avalanche_sound_callback(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssxaudio_avalanche_sound_callback(c, arg64(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ssxaudio_avalanche_sound_callback)
+}
+
+fn e_ssxaudio_avalanche_sound_callback(c: &mut Cpu, a: &Args) -> Done {
+    ssxaudio_avalanche_sound_callback(c, a.d(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_play_wipeout_impact_sfx(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_play_wipeout_impact_sfx(c, arg64(c, 0), arg64(c, 1), farg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_play_wipeout_impact_sfx)
+}
+
+fn e_ssx_audio_system_play_wipeout_impact_sfx(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_play_wipeout_impact_sfx(c, a.d(0), a.d(1), a.f(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_play_wipeout_slide_sfx(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_play_wipeout_slide_sfx(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_play_wipeout_slide_sfx)
+}
+
+fn e_ssx_audio_system_play_wipeout_slide_sfx(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_play_wipeout_slide_sfx(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_rider_say2082(c: &mut Cpu) {

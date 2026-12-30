@@ -27,14 +27,14 @@
 //! event delivery timing in the clear loop (native code charges no cycles), and stale
 //! argument registers for callees that ignore them. Kernel services: none.
 
-use crate::abi::{arg, arg64};
+use crate::abi::arg;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::tags::TagRecord;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
@@ -923,161 +923,254 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_lobby_man_query_own_stats(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_query_own_stats(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_query_own_stats)
+}
+
+fn e_lobby_man_query_own_stats(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_query_own_stats(c, a.d(0))?))
 }
 
 fn a_lobby_man_peek_room(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_peek_room(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_peek_room)
+}
+
+fn e_lobby_man_peek_room(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_peek_room(c, a.d(0), a.d(1))?))
 }
 
 fn a_lobby_man_create_room(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_create_room(c, arg64(c, 0), arg(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_create_room)
+}
+
+fn e_lobby_man_create_room(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_create_room(
+        c,
+        a.d(0),
+        a.w(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_lobby_man_request_news(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_request_news(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_request_news)
+}
+
+fn e_lobby_man_request_news(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_request_news(c, a.d(0), a.d(1))?))
 }
 
 fn a_lobby_man_start_quick_play(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_start_quick_play(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_start_quick_play)
+}
+
+fn e_lobby_man_start_quick_play(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_start_quick_play(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_lobby_man_get_rank_list_entry(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_get_rank_list_entry(c, arg(c, 0), arg64(c, 1), arg(c, 2), arg(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_get_rank_list_entry)
+}
+
+fn e_lobby_man_get_rank_list_entry(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_get_rank_list_entry(
+        c,
+        a.w(0),
+        a.d(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_lobby_man_chal_request_host(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_chal_request_host(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_chal_request_host)
+}
+
+fn e_lobby_man_chal_request_host(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_chal_request_host(c, a.d(0), a.d(1))?))
 }
 
 fn a_lobby_man_chal_request_join(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_chal_request_join(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_chal_request_join)
+}
+
+fn e_lobby_man_chal_request_join(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_chal_request_join(c, a.d(0), a.d(1))?))
 }
 
 fn a_lobby_man_send_private_message(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_send_private_message(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_send_private_message)
+}
+
+fn e_lobby_man_send_private_message(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_send_private_message(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_lobby_man_move_to_room_index(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_move_to_room_index(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_move_to_room_index)
+}
+
+fn e_lobby_man_move_to_room_index(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_move_to_room_index(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_lobby_man_get_kick_reason(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = lobby_man_get_kick_reason(c, arg(c, 0));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_lobby_man_get_kick_reason)
+}
+
+fn e_lobby_man_get_kick_reason(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_get_kick_reason(c, a.w(0))))
 }
 
 fn a_lobby_man_ping_user(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_ping_user(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_ping_user)
+}
+
+fn e_lobby_man_ping_user(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_ping_user(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_lobby_man_on_quick_play_reply(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_on_quick_play_reply(c, arg(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_on_quick_play_reply)
+}
+
+fn e_lobby_man_on_quick_play_reply(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_on_quick_play_reply(c, a.w(0), a.w(1))?))
 }
 
 fn a_lobby_man_get_room_count(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_get_room_count(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_get_room_count)
+}
+
+fn e_lobby_man_get_room_count(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_get_room_count(c, a.w(0))?))
 }
 
 fn a_lobby_man_get_room_name(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_get_room_name(c, arg(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_get_room_name)
+}
+
+fn e_lobby_man_get_room_name(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_get_room_name(c, a.w(0), a.d(1))?))
 }
 
 fn a_lobby_man_is_room_flagged(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_is_room_flagged(c, arg(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_is_room_flagged)
+}
+
+fn e_lobby_man_is_room_flagged(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_is_room_flagged(c, a.w(0), a.d(1))?))
 }
 
 fn a_lobby_man_get_room_user_count(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_get_room_user_count(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_get_room_user_count)
+}
+
+fn e_lobby_man_get_room_user_count(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_get_room_user_count(c, a.w(0))?))
 }
 
 fn a_lobby_man_get_room_user_name(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_get_room_user_name(c, arg(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_get_room_user_name)
+}
+
+fn e_lobby_man_get_room_user_name(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_get_room_user_name(
+        c,
+        a.w(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_lobby_man_is_room_user_flagged(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_is_room_user_flagged(c, arg(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_is_room_user_flagged)
+}
+
+fn e_lobby_man_is_room_user_flagged(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_is_room_user_flagged(c, a.w(0), a.d(1))?))
 }
 
 fn a_lobby_man_is_in_room(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_is_in_room(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_is_in_room)
+}
+
+fn e_lobby_man_is_in_room(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_is_in_room(c, a.w(0))?))
 }
 
 fn a_lobby_man_reset_chal_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_reset_chal_state(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_reset_chal_state)
+}
+
+fn e_lobby_man_reset_chal_state(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_reset_chal_state(c, a.w(0))?))
 }
 
 fn a_lobby_man_accept_challenge(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_accept_challenge(c, arg64(c, 0), arg64(c, 1), arg(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_accept_challenge)
+}
+
+fn e_lobby_man_accept_challenge(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_accept_challenge(
+        c,
+        a.d(0),
+        a.d(1),
+        a.w(2),
+    )?))
 }
 
 fn a_lobby_man_send_lock_chal(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_send_lock_chal(c, arg64(c, 0), arg64(c, 1), arg(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_send_lock_chal)
+}
+
+fn e_lobby_man_send_lock_chal(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_send_lock_chal(
+        c,
+        a.d(0),
+        a.d(1),
+        a.w(2),
+    )?))
 }
 
 fn a_lobby_man_reset_account_info(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_reset_account_info(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_reset_account_info)
+}
+
+fn e_lobby_man_reset_account_info(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_reset_account_info(c, a.w(0))?))
 }
 
 fn a_buddy_man_create(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_man_create(c);
-    done_u64(c, ra, r);
+    adapt(c, e_buddy_man_create)
+}
+
+fn e_buddy_man_create(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(buddy_man_create(c)?))
 }
 
 fn a_buddy_man_destroy(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if buddy_man_destroy(c).is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_buddy_man_destroy)
+}
+
+fn e_buddy_man_destroy(c: &mut Cpu, _: &Args) -> Done {
+    buddy_man_destroy(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_buddy_man_clear_messages(c: &mut Cpu) {

@@ -19,13 +19,13 @@
 //! out-of-range table word (halted with a diagnostic instead of resuming at an arbitrary pc),
 //! and stale argument lanes for callees that do not read them. Kernel services: none.
 
-use crate::abi::{arg, arg64, ret, set_ret};
+use crate::abi::{arg64, ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::replay::replay_state;
 use ssx3_game_base::section_cache::set_reader_throttled;
@@ -813,25 +813,29 @@ pub fn app_module_update(c: &mut Cpu, this_full: u64) -> R<u64> {
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_game_module_process_state_change(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if game_module_process_state_change(c, arg(c, 0)).is_ok() {
-        c.g[RA][0] = ra;
-        ret(c);
-    }
+    adapt(c, e_game_module_process_state_change)
+}
+
+fn e_game_module_process_state_change(c: &mut Cpu, a: &Args) -> Done {
+    game_module_process_state_change(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_app_module_try_exit(c: &mut Cpu) {
-    let done = app_module_try_exit(c, arg(c, 0));
-    set_ret(c, done as u32);
-    ret(c);
+    adapt(c, e_app_module_try_exit)
+}
+
+fn e_app_module_try_exit(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(app_module_try_exit(c, a.w(0)) as u32))
 }
 
 fn a_game_module_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if game_module_update(c, arg64(c, 0)).is_ok() {
-        c.g[RA][0] = ra;
-        ret(c);
-    }
+    adapt(c, e_game_module_update)
+}
+
+fn e_game_module_update(c: &mut Cpu, a: &Args) -> Done {
+    game_module_update(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_app_module_update(c: &mut Cpu) {

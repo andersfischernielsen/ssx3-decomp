@@ -21,13 +21,14 @@
 //! read, and event delivery at the loop back-edge (the 60 Hz boundary fixture never makes an
 //! event due). Kernel services: none.
 
-use crate::abi::{arg, ret};
+use crate::abi::ret;
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::GP;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::record;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 const COMPUTE_PROJECTION_ENTRY: u32 = 0x0037_4d00;
 
@@ -566,8 +567,12 @@ pub fn boader_shadow_compute_projection(
 // --- Adapter. ----------------------------------------------------------------------------------
 
 fn a_boader_shadow_compute_projection(c: &mut Cpu) {
-    boader_shadow_compute_projection(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
-    ret(c);
+    adapt(c, e_boader_shadow_compute_projection)
+}
+
+fn e_boader_shadow_compute_projection(c: &mut Cpu, a: &Args) -> Done {
+    boader_shadow_compute_projection(c, a.w(0), a.w(1), a.w(2), a.w(3), a.w(4));
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

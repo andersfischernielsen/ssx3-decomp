@@ -34,7 +34,7 @@
 //! side), and the `t3` of the UV refine call (no register is set for it; the callee does not read
 //! it).
 
-use crate::abi::{arg, arg64, farg, ret, set_fret, set_ret};
+use crate::abi::ret;
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use crate::riderspheretree_3::coll_segment_collide_triangle_value;
@@ -44,7 +44,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::float;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{
     FwdDiff, FwdInfo, IntHint, read_fwd_diff, read_hint, with_fwd_diff, with_hint,
 };
@@ -699,67 +699,60 @@ fn ai_fwd_diff_cache_collide_entry(c: &mut Cpu, a: EntryArgs) -> R<u32> {
 
 // --- Adapters. ---------------------------------------------------------------------------------------
 
-/// Finish a function that made calls: put the result and the caller's return address back
-/// (nothing if a callee unwound).
-fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-/// As `done`, for a result that keeps all 64 bits of `v0`.
-fn done64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_ai_fwd_diff_cache_collide_entry(c: &mut Cpu) {
-    let ra = c.g[RA][0];
+    adapt(c, e_ai_fwd_diff_cache_collide_entry)
+}
+
+fn e_ai_fwd_diff_cache_collide_entry(c: &mut Cpu, args: &Args) -> Done {
     let a = EntryArgs {
-        vol: arg(c, 0),
-        obj: arg(c, 1),
-        patch: arg(c, 2),
-        ext: [arg64(c, 3), arg64(c, 4), arg64(c, 5)],
-        uv_out: arg(c, 6),
-        cache: arg64(c, 7),
+        vol: args.w(0),
+        obj: args.w(1),
+        patch: args.w(2),
+        ext: [args.d(3), args.d(4), args.d(5)],
+        uv_out: args.w(6),
+        cache: args.d(7),
     };
-    let r = ai_fwd_diff_cache_collide_entry(c, a);
-    done(c, ra, r);
+    Ok(Out::word(ai_fwd_diff_cache_collide_entry(c, a)?))
 }
 
 fn a_sphere_tree_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sphere_tree_ctor(c, arg64(c, 0));
-    done64(c, ra, r);
+    adapt(c, e_sphere_tree_ctor)
+}
+
+fn e_sphere_tree_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(sphere_tree_ctor(c, a.d(0))?))
 }
 
 fn a_sphere_tree_reset_transform(c: &mut Cpu) {
-    sphere_tree_reset_transform(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_sphere_tree_reset_transform)
+}
+
+fn e_sphere_tree_reset_transform(c: &mut Cpu, a: &Args) -> Done {
+    sphere_tree_reset_transform(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_sphere_tree_get_half_leaf_radius(c: &mut Cpu) {
-    let v = sphere_tree_get_half_leaf_radius(c, arg(c, 0));
-    set_fret(c, v);
-    ret(c);
+    adapt(c, e_sphere_tree_get_half_leaf_radius)
+}
+
+fn e_sphere_tree_get_half_leaf_radius(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(sphere_tree_get_half_leaf_radius(c, a.w(0))))
 }
 
 fn a_sphere_tree_collide_sphere(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sphere_tree_collide_sphere(
+    adapt(c, e_sphere_tree_collide_sphere)
+}
+
+fn e_sphere_tree_collide_sphere(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(sphere_tree_collide_sphere(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        farg(c, 0),
-        arg64(c, 2),
-        arg64(c, 3),
-    );
-    done64(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.f(0),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

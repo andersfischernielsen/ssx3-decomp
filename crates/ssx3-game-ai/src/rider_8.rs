@@ -33,6 +33,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{BoneRecord, local_pose_entry, set_skel_bone, skel_bone};
 use ssx3_game_base::anim_model::read_model;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::rider::LegInfo;
 use ssx3_game_base::race::{read_rider, with_rider};
 use ssx3_game_base::scratch::lend;
@@ -701,10 +702,12 @@ pub fn rider_get_mass(c: &mut Cpu, r: u32) -> R<FpuF32> {
 }
 
 fn a_rider_get_mass(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = arg(c, 0);
-    let res = rider_get_mass(c, r);
-    done_float(c, ra, res);
+    adapt(c, e_rider_get_mass)
+}
+
+fn e_rider_get_mass(c: &mut Cpu, a: &Args) -> Done {
+    let r = a.w(0);
+    Ok(Out::fpu(rider_get_mass(c, r)?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

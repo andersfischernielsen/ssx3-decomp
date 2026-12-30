@@ -18,7 +18,7 @@ use ssx3_ee_rt::cpu::reg::{A0, T0};
 use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::GameModule;
 use ssx3_game_base::replay::{is_playback, replay_state};
 
@@ -1809,8 +1809,12 @@ flow_adapter!(reset_new_player_flag_a, reset_new_player_flag);
 value_adapter!(is_new_player_flag_clear_a, is_new_player_flag_clear);
 
 pub fn init_group_table_a(c: &mut Cpu) {
+    adapt(c, init_group_table_a_entry)
+}
+
+fn init_group_table_a_entry(c: &mut Cpu, _: &Args) -> Done {
     init_group_table(c);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 pub fn empty_trigger_a(c: &mut Cpu) {

@@ -13,13 +13,14 @@
 //! argument registers the old bodies leave behind for callees that do not read them, and the
 //! leftover values the old bodies leave in `v0`/`v1` and `s0`..`s5`.
 
-use crate::abi::{arg, arg64, ret, set_ret};
+use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SsxAudio, read_audio, read_volume_at, with_audio};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::{read_air_predictor, read_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -605,14 +606,22 @@ void_adapter!(
 );
 
 fn a_music_player_clear_loops_active(c: &mut Cpu) {
-    music_player_clear_loops_active(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_music_player_clear_loops_active)
+}
+
+fn e_music_player_clear_loops_active(c: &mut Cpu, a: &Args) -> Done {
+    music_player_clear_loops_active(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_is_track_id_group0(c: &mut Cpu) {
-    let v = ssx_audio_system_is_track_id_group0(arg64(c, 1));
+    adapt(c, e_ssx_audio_system_is_track_id_group0)
+}
+
+fn e_ssx_audio_system_is_track_id_group0(c: &mut Cpu, a: &Args) -> Done {
+    let v = ssx_audio_system_is_track_id_group0(a.d(1));
     set_ret(c, v as u32);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 macro_rules! track_id_adapter {

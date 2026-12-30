@@ -33,7 +33,7 @@ use crate::ps2f::{FpuF32, Vec4};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::obj_node::{
     BoundBox, MAGNET_BOX_AT, MODIFIER_BOX_AT, NODE_BOX_AT, node_sort_index, node_type,
     read_anim_node, read_anim_object, read_box, with_box,
@@ -949,14 +949,6 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     }
 }
 
-fn done_f0(c: &mut Cpu, ra: u64, r: R<FpuF32>) {
-    if let Ok(v) = r {
-        c.f[0] = v.0;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done_v0_f0(c: &mut Cpu, ra: u64, r: R<(u64, FpuF32)>) {
     if let Ok((v, f)) = r {
         c.g[V0][0] = v;
@@ -967,33 +959,45 @@ fn done_v0_f0(c: &mut Cpu, ra: u64, r: R<(u64, FpuF32)>) {
 }
 
 fn a_tex_flip_modifier_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = tex_flip_modifier_ctor_2(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_tex_flip_modifier_ctor_2)
+}
+
+fn e_tex_flip_modifier_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(tex_flip_modifier_ctor_2(c, a.d(0), a.d(1))?))
 }
 
 fn a_tex_flip_modifier_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = tex_flip_modifier_update(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_tex_flip_modifier_update)
+}
+
+fn e_tex_flip_modifier_update(c: &mut Cpu, a: &Args) -> Done {
+    tex_flip_modifier_update(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_tex_flip_modifier_save(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = tex_flip_modifier_save(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_tex_flip_modifier_save)
+}
+
+fn e_tex_flip_modifier_save(c: &mut Cpu, a: &Args) -> Done {
+    tex_flip_modifier_save(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_uv_scroll_modifier_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = uv_scroll_modifier_ctor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_uv_scroll_modifier_ctor)
+}
+
+fn e_uv_scroll_modifier_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(uv_scroll_modifier_ctor(c, a.d(0), a.d(1))))
 }
 
 fn a_uv_scroll_modifier_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = uv_scroll_modifier_ctor_2(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_uv_scroll_modifier_ctor_2)
+}
+
+fn e_uv_scroll_modifier_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(uv_scroll_modifier_ctor_2(c, a.d(0), a.d(1))?))
 }
 
 fn a_uv_scroll_modifier_update(c: &mut Cpu) {
@@ -1009,57 +1013,81 @@ fn a_game_process_v11(c: &mut Cpu) {
 }
 
 fn a_typed_process_is_type(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = typed_process_is_type(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_typed_process_is_type)
+}
+
+fn e_typed_process_is_type(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(typed_process_is_type(c, a.d(0), a.d(1))))
 }
 
 fn a_sync_process_id_less_equal(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sync_process_id_less_equal(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_sync_process_id_less_equal)
+}
+
+fn e_sync_process_id_less_equal(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(sync_process_id_less_equal(c, a.d(0), a.d(1))?))
 }
 
 fn a_world_obj_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_obj_update(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_world_obj_update)
+}
+
+fn e_world_obj_update(c: &mut Cpu, a: &Args) -> Done {
+    world_obj_update(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_roller_modifier_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = roller_modifier_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_roller_modifier_dtor)
+}
+
+fn e_roller_modifier_dtor(c: &mut Cpu, a: &Args) -> Done {
+    roller_modifier_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_boost_modifier_base_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = boost_modifier_base_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_boost_modifier_base_dtor)
+}
+
+fn e_boost_modifier_base_dtor(c: &mut Cpu, a: &Args) -> Done {
+    boost_modifier_base_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_modifier_list_node_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = modifier_list_node_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_modifier_list_node_dtor)
+}
+
+fn e_modifier_list_node_dtor(c: &mut Cpu, a: &Args) -> Done {
+    modifier_list_node_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_rail_modifier_list_node_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rail_modifier_list_node_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_rail_modifier_list_node_dtor)
+}
+
+fn e_rail_modifier_list_node_dtor(c: &mut Cpu, a: &Args) -> Done {
+    rail_modifier_list_node_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_mod_obj_v03(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_v03(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_mod_obj_v03)
+}
+
+fn e_mod_obj_v03(c: &mut Cpu, a: &Args) -> Done {
+    mod_obj_v03(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_anim_object_v30(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = anim_object_v30(c, arg64(c, 0));
-    done_f0(c, ra, Ok(v));
+    adapt(c, e_anim_object_v30)
+}
+
+fn e_anim_object_v30(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(anim_object_v30(c, a.d(0))))
 }
 
 fn a_anim_object_v53(c: &mut Cpu) {
@@ -1069,51 +1097,71 @@ fn a_anim_object_v53(c: &mut Cpu) {
 }
 
 fn a_anim_object_v31(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = anim_object_v31(c, arg64(c, 0));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_anim_object_v31)
+}
+
+fn e_anim_object_v31(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(anim_object_v31(c, a.d(0))))
 }
 
 fn a_intersect_info_dtor_3(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = intersect_info_dtor_3(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_intersect_info_dtor_3)
+}
+
+fn e_intersect_info_dtor_3(c: &mut Cpu, a: &Args) -> Done {
+    intersect_info_dtor_3(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_anim_teeter_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = anim_teeter_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_anim_teeter_dtor)
+}
+
+fn e_anim_teeter_dtor(c: &mut Cpu, a: &Args) -> Done {
+    anim_teeter_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_anim_teeter_v31(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = anim_teeter_v31(c, arg64(c, 0));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_anim_teeter_v31)
+}
+
+fn e_anim_teeter_v31(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(anim_teeter_v31(c, a.d(0))))
 }
 
 fn a_boost_modifier_v01(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = boost_modifier_v01(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_boost_modifier_v01)
+}
+
+fn e_boost_modifier_v01(c: &mut Cpu, a: &Args) -> Done {
+    boost_modifier_v01(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_float_rail_v49(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = float_rail_v49(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_float_rail_v49)
+}
+
+fn e_float_rail_v49(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(float_rail_v49(c, a.d(0), a.d(1))))
 }
 
 fn a_spring_rail_v49(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = spring_rail_v49(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_spring_rail_v49)
+}
+
+fn e_spring_rail_v49(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(spring_rail_v49(c, a.d(0), a.d(1))))
 }
 
 fn a_position_modifier_v01(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = position_modifier_v01(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_position_modifier_v01)
+}
+
+fn e_position_modifier_v01(c: &mut Cpu, a: &Args) -> Done {
+    position_modifier_v01(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_position_modifier_set_transform_bounds(c: &mut Cpu) {
@@ -1123,15 +1171,21 @@ fn a_position_modifier_set_transform_bounds(c: &mut Cpu) {
 }
 
 fn a_parent_modifier_v01(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = parent_modifier_v01(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_parent_modifier_v01)
+}
+
+fn e_parent_modifier_v01(c: &mut Cpu, a: &Args) -> Done {
+    parent_modifier_v01(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_magnet_modifier_v01(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = magnet_modifier_v01(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_magnet_modifier_v01)
+}
+
+fn e_magnet_modifier_v01(c: &mut Cpu, a: &Args) -> Done {
+    magnet_modifier_v01(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_magnet_modifier_set_transform_bounds(c: &mut Cpu) {
@@ -1141,9 +1195,12 @@ fn a_magnet_modifier_set_transform_bounds(c: &mut Cpu) {
 }
 
 fn a_ava_spline_modifier_v01(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ava_spline_modifier_v01(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ava_spline_modifier_v01)
+}
+
+fn e_ava_spline_modifier_v01(c: &mut Cpu, a: &Args) -> Done {
+    ava_spline_modifier_v01(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ava_spline_modifier_set_transform_bounds(c: &mut Cpu) {
@@ -1165,15 +1222,20 @@ fn a_multi_spline_modifier_set_transform_bounds(c: &mut Cpu) {
 }
 
 fn a_roller_modifier_v01(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = roller_modifier_v01(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_roller_modifier_v01)
+}
+
+fn e_roller_modifier_v01(c: &mut Cpu, a: &Args) -> Done {
+    roller_modifier_v01(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_roller_modifier_is_transform_finished(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = roller_modifier_is_transform_finished(c, arg64(c, 0));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_roller_modifier_is_transform_finished)
+}
+
+fn e_roller_modifier_is_transform_finished(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(roller_modifier_is_transform_finished(c, a.d(0))))
 }
 
 fn a_roller_modifier_set_transform_bounds(c: &mut Cpu) {
@@ -1189,15 +1251,20 @@ fn a_rail_man_v11(c: &mut Cpu) {
 }
 
 fn a_anim_combo_v31(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = anim_combo_v31(c, arg64(c, 0));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_anim_combo_v31)
+}
+
+fn e_anim_combo_v31(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(anim_combo_v31(c, a.d(0))))
 }
 
 fn a_anim_delta_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = anim_delta_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_anim_delta_dtor)
+}
+
+fn e_anim_delta_dtor(c: &mut Cpu, a: &Args) -> Done {
+    anim_delta_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

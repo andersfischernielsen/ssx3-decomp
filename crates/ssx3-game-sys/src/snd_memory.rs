@@ -16,12 +16,15 @@
 //! other than `v0`. Where a function without a result leaves a new value in `v0`, the typed
 //! function returns that value; where it leaves `v0` alone, so does its adapter.
 
-use crate::abi::{arg, arg64, ret, set_ret};
+use crate::abi::{arg, ret, set_ret};
 use crate::guest::Addr;
 use crate::ps2f::{Vec4, VuF32, vu0_scratch};
 use crate::snd::mem_clamp_block_value;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::funcs::GuestFn;
+#[cfg(test)]
+use ssx3_game_base::abi::arg64;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -471,54 +474,78 @@ pub fn dsp_insert_sorted(c: &mut Cpu, head: u32, node: u32) -> Option<bool> {
 // --- Register adapters. ------------------------------------------------------------------------
 
 fn a_mem_alloc(c: &mut Cpu) {
-    let v = mem_alloc(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_mem_alloc)
+}
+
+fn e_mem_alloc(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(mem_alloc(c, a.w(0))))
 }
 
 fn a_mem_free(c: &mut Cpu) {
-    let v = mem_free(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_mem_free)
+}
+
+fn e_mem_free(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(mem_free(c, a.w(0))))
 }
 
 fn a_save_vu0_context(c: &mut Cpu) {
-    save_vu0_context(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_save_vu0_context)
+}
+
+fn e_save_vu0_context(c: &mut Cpu, a: &Args) -> Done {
+    save_vu0_context(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_mem_copy(c: &mut Cpu) {
-    mem_copy(c, arg(c, 0), arg(c, 1), arg64(c, 2));
-    ret(c);
+    adapt(c, e_mem_copy)
+}
+
+fn e_mem_copy(c: &mut Cpu, a: &Args) -> Done {
+    mem_copy(c, a.w(0), a.w(1), a.d(2));
+    Ok(Out::VOID)
 }
 
 fn a_list_init(c: &mut Cpu) {
-    list_init(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_list_init)
+}
+
+fn e_list_init(c: &mut Cpu, a: &Args) -> Done {
+    list_init(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_list_push_front(c: &mut Cpu) {
-    let v = list_push_front(c, arg(c, 0), arg(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_list_push_front)
+}
+
+fn e_list_push_front(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(list_push_front(c, a.w(0), a.w(1))))
 }
 
 fn a_list_push_back(c: &mut Cpu) {
-    let v = list_push_back(c, arg(c, 0), arg(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_list_push_back)
+}
+
+fn e_list_push_back(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(list_push_back(c, a.w(0), a.w(1))))
 }
 
 fn a_list_pop_front(c: &mut Cpu) {
-    let v = list_pop_front(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_list_pop_front)
+}
+
+fn e_list_pop_front(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(list_pop_front(c, a.w(0))))
 }
 
 fn a_list_remove(c: &mut Cpu) {
-    let v = list_remove(c, arg(c, 0), arg64(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_list_remove)
+}
+
+fn e_list_remove(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(list_remove(c, a.w(0), a.d(1))))
 }
 
 fn a_dsp_insert_sorted(c: &mut Cpu) {

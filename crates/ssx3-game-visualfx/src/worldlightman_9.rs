@@ -22,12 +22,11 @@
 //! and FPU leftovers of void functions, and stale argument lanes for callees that ignore them.
 //! Kernel services: none.
 
-use crate::abi::{arg64, ret};
+use crate::abi::ret;
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -264,102 +263,128 @@ pub fn attached_emitter_type_data_static_init1(c: &mut Cpu, initialize: u64, pri
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_cboard_wake_fx_reset_thunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cboard_wake_fx_reset_thunk(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_cboard_wake_fx_reset_thunk)
+}
+
+fn e_cboard_wake_fx_reset_thunk(c: &mut Cpu, a: &Args) -> Done {
+    cboard_wake_fx_reset_thunk(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_cboard_spark_fx_reset_thunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cboard_spark_fx_reset_thunk(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_cboard_spark_fx_reset_thunk)
+}
+
+fn e_cboard_spark_fx_reset_thunk(c: &mut Cpu, a: &Args) -> Done {
+    cboard_spark_fx_reset_thunk(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_cboard_trail_fx_reset_thunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cboard_trail_fx_reset_thunk(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_cboard_trail_fx_reset_thunk)
+}
+
+fn e_cboard_trail_fx_reset_thunk(c: &mut Cpu, a: &Args) -> Done {
+    cboard_trail_fx_reset_thunk(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_cang_er_fx_reset_thunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cang_er_fx_reset_thunk(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_cang_er_fx_reset_thunk)
+}
+
+fn e_cang_er_fx_reset_thunk(c: &mut Cpu, a: &Args) -> Done {
+    cang_er_fx_reset_thunk(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_cplayer_pulse_fx_reset_thunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cplayer_pulse_fx_reset_thunk(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_cplayer_pulse_fx_reset_thunk)
+}
+
+fn e_cplayer_pulse_fx_reset_thunk(c: &mut Cpu, a: &Args) -> Done {
+    cplayer_pulse_fx_reset_thunk(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_cair_streamer_fx_reset_thunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cair_streamer_fx_reset_thunk(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_cair_streamer_fx_reset_thunk)
+}
+
+fn e_cair_streamer_fx_reset_thunk(c: &mut Cpu, a: &Args) -> Done {
+    cair_streamer_fx_reset_thunk(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_vfx_avalanche_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vfx_avalanche_ctor(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_vfx_avalanche_ctor)
+}
+
+fn e_vfx_avalanche_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(vfx_avalanche_ctor(c, a.d(0))?))
 }
 
 fn a_c_speed_boost_streamer_fx_reset_thunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_speed_boost_streamer_fx_reset_thunk(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_c_speed_boost_streamer_fx_reset_thunk)
+}
+
+fn e_c_speed_boost_streamer_fx_reset_thunk(c: &mut Cpu, a: &Args) -> Done {
+    c_speed_boost_streamer_fx_reset_thunk(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_transition_effect_fade_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = transition_effect_fade_ctor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_transition_effect_fade_ctor)
+}
+
+fn e_transition_effect_fade_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(transition_effect_fade_ctor(c, a.d(0), a.d(1))?))
 }
 
 fn a_c_cut_scene_transition_man_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_cut_scene_transition_man_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_c_cut_scene_transition_man_dtor)
+}
+
+fn e_c_cut_scene_transition_man_dtor(c: &mut Cpu, a: &Args) -> Done {
+    c_cut_scene_transition_man_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_visual_effects_man_global_ctors(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = visual_effects_man_global_ctors(c);
-    done_void(c, ra, r);
+    adapt(c, e_visual_effects_man_global_ctors)
+}
+
+fn e_visual_effects_man_global_ctors(c: &mut Cpu, _: &Args) -> Done {
+    visual_effects_man_global_ctors(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_visual_effects_man_global_dtors(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = visual_effects_man_global_dtors(c);
-    done_void(c, ra, r);
+    adapt(c, e_visual_effects_man_global_dtors)
+}
+
+fn e_visual_effects_man_global_dtors(c: &mut Cpu, _: &Args) -> Done {
+    visual_effects_man_global_dtors(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_attached_emitter_type_data_static_init1(c: &mut Cpu) {
-    attached_emitter_type_data_static_init1(c, arg64(c, 0), arg64(c, 1));
-    ret(c);
+    adapt(c, e_attached_emitter_type_data_static_init1)
+}
+
+fn e_attached_emitter_type_data_static_init1(c: &mut Cpu, a: &Args) -> Done {
+    attached_emitter_type_data_static_init1(c, a.d(0), a.d(1));
+    Ok(Out::VOID)
 }
 
 fn a_attached_emitter_type_data_global_ctors1(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = attached_emitter_type_data_global_ctors1(c);
-    done_void(c, ra, r);
+    adapt(c, e_attached_emitter_type_data_global_ctors1)
+}
+
+fn e_attached_emitter_type_data_global_ctors1(c: &mut Cpu, _: &Args) -> Done {
+    attached_emitter_type_data_global_ctors1(c)?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

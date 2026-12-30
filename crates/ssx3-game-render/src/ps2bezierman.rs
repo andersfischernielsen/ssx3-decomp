@@ -13,12 +13,11 @@
 //! generated twins'. Not reproduced on purpose: cycle charges, guest stack frames and saved
 //! registers, and scratch `v0`/`v1` left before the calls. Kernel services: none.
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -90,31 +89,21 @@ pub fn ps2_bezier_man_ctor(c: &mut Cpu, this_full: u64) -> R<u64> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_ps2_bezier_man_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_bezier_man_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ps2_bezier_man_dtor)
+}
+
+fn e_ps2_bezier_man_dtor(c: &mut Cpu, a: &Args) -> Done {
+    ps2_bezier_man_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ps2_bezier_man_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_bezier_man_ctor(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_ps2_bezier_man_ctor)
+}
+
+fn e_ps2_bezier_man_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_bezier_man_ctor(c, a.d(0))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

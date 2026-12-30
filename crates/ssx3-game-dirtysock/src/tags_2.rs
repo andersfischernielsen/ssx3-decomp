@@ -4,7 +4,7 @@
 //! for a single TagFieldSetRaw call. Native records use the same formatting methods.
 //! The packed and split date setters lend a complete broken-down time to ds_timetosecs.
 
-use crate::abi::{arg, arg64, set_ret};
+use crate::abi::{arg, arg64};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::tags::{TagRecord, append_text, find_in_text, store_field};
@@ -12,7 +12,9 @@ use crate::tags_3::string_in_text;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+#[cfg(test)]
+use ssx3_game_base::abi::set_ret;
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -622,14 +624,6 @@ impl TagRecord {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     if let Ok(v) = r {
         c.g[V0][0] = v;
@@ -702,29 +696,41 @@ fn a_tag_field_set_date_ymdhms(c: &mut Cpu) {
 }
 
 fn a_tag_field_set_date_packed(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = tag_field_set_date_packed(
+    adapt(c, e_tag_field_set_date_packed)
+}
+
+fn e_tag_field_set_date_packed(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(tag_field_set_date_packed(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-        arg(c, 5),
-    );
-    done_u64(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.w(3),
+        a.w(4),
+        a.w(5),
+    )?))
 }
 
 fn a_tag_field_copy_field(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = tag_field_copy_field(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_tag_field_copy_field)
+}
+
+fn e_tag_field_copy_field(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(tag_field_copy_field(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_tag_field_merge(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = tag_field_merge(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u32(c, ra, r);
+    adapt(c, e_tag_field_merge)
+}
+
+fn e_tag_field_merge(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(tag_field_merge(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

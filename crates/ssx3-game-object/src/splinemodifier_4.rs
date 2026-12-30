@@ -33,7 +33,7 @@
 //! back-edge (native code charges no cycles, so no event becomes due inside it), and incidental
 //! `v0` leftovers on this void path. Kernel services: none.
 
-use crate::abi::{arg, arg64};
+use crate::abi::arg64;
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32};
 use crate::splinemodifier_3::{
@@ -43,6 +43,7 @@ use crate::splinemodifier_3::{
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::obj_node::{adopt_mod_link, with_mod_link};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world_tables::{adopt_words, set_table_word, table_word};
@@ -438,8 +439,12 @@ pub fn rail_modifier_ctor_2(c: &mut Cpu, this_full: u64, stream_full: u64) -> R<
 // --- Adapter. ----------------------------------------------------------------------------------
 
 fn a_multi_spline_modifier_v22(c: &mut Cpu) {
-    multi_spline_modifier_v22(c, arg(c, 0), arg(c, 1));
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_multi_spline_modifier_v22)
+}
+
+fn e_multi_spline_modifier_v22(c: &mut Cpu, a: &Args) -> Done {
+    multi_spline_modifier_v22(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_multi_spline_modifier_ctor_2(c: &mut Cpu) {
@@ -452,11 +457,12 @@ fn a_multi_spline_modifier_ctor_2(c: &mut Cpu) {
 }
 
 fn a_multi_spline_modifier_remove_node_instances(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if multi_spline_modifier_remove_node_instances(c, arg(c, 0)).is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_multi_spline_modifier_remove_node_instances)
+}
+
+fn e_multi_spline_modifier_remove_node_instances(c: &mut Cpu, a: &Args) -> Done {
+    multi_spline_modifier_remove_node_instances(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_rail_modifier_ctor_2(c: &mut Cpu) {

@@ -6,10 +6,11 @@
 //! `RiderScriptObj_GetSelf`), `Player_ScorePathBranch` (a float zero) and
 //! the float-zero score stub. The focus walk is in `focus_update`.
 
-use crate::abi::{arg, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::read_rider;
 
 /// A slot with nothing to do (the empty interface slots, rumble stubs, `RaceStateRace_Exit`).
@@ -53,30 +54,46 @@ fn a_empty(c: &mut Cpu) {
 }
 
 fn a_get_position(c: &mut Cpu) {
-    set_ret(c, rider_get_position(arg(c, 0)));
-    ret(c);
+    adapt(c, e_get_position)
+}
+
+fn e_get_position(c: &mut Cpu, a: &Args) -> Done {
+    set_ret(c, rider_get_position(a.w(0)));
+    Ok(Out::VOID)
 }
 
 fn a_get_velocity(c: &mut Cpu) {
-    set_ret(c, rider_get_velocity(arg(c, 0)));
-    ret(c);
+    adapt(c, e_get_velocity)
+}
+
+fn e_get_velocity(c: &mut Cpu, a: &Args) -> Done {
+    set_ret(c, rider_get_velocity(a.w(0)));
+    Ok(Out::VOID)
 }
 
 fn a_get_index(c: &mut Cpu) {
-    let r = rider_get_index(c, arg(c, 0));
-    set_ret(c, r);
-    ret(c);
+    adapt(c, e_get_index)
+}
+
+fn e_get_index(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_get_index(c, a.w(0))))
 }
 
 fn a_is_human(c: &mut Cpu) {
-    let r = rider_is_human(c, arg(c, 0));
-    set_ret(c, r);
-    ret(c);
+    adapt(c, e_is_human)
+}
+
+fn e_is_human(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_is_human(c, a.w(0))))
 }
 
 fn a_get_self(c: &mut Cpu) {
-    set_ret(c, rider_script_obj_get_self(arg(c, 0)));
-    ret(c);
+    adapt(c, e_get_self)
+}
+
+fn e_get_self(c: &mut Cpu, a: &Args) -> Done {
+    set_ret(c, rider_script_obj_get_self(a.w(0)));
+    Ok(Out::VOID)
 }
 
 fn a_score_path_branch(c: &mut Cpu) {

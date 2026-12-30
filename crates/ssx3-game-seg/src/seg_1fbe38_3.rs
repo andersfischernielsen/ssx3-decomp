@@ -22,13 +22,12 @@
 //! the read-back of the template's trailing `WScriptNullType` byte through a stack copy. Kernel
 //! services: none.
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world::find_instance;
 use ssx3_game_base::wscript_state::wscript_inst;
@@ -615,48 +614,77 @@ pub fn wscript_fn_event_type_matches(c: &mut Cpu, i_full: u64) -> R<u64> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_wscript_fn_add_halo_modifier(c: &mut Cpu) {
+    adapt(c, e_wscript_fn_add_halo_modifier)
 }
 
-fn a_wscript_fn_add_halo_modifier(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_fn_add_halo_modifier(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+fn e_wscript_fn_add_halo_modifier(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(wscript_fn_add_halo_modifier(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_world_obj_factory_particle_node(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_obj_factory_particle_node(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_world_obj_factory_particle_node)
+}
+
+fn e_world_obj_factory_particle_node(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_obj_factory_particle_node(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_wscript_fn_get_object_slot30(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_fn_get_object_slot30(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_wscript_fn_get_object_slot30)
+}
+
+fn e_wscript_fn_get_object_slot30(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(wscript_fn_get_object_slot30(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_w_script_fn_create_flag(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = w_script_fn_create_flag(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_w_script_fn_create_flag)
+}
+
+fn e_w_script_fn_create_flag(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(w_script_fn_create_flag(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_w_script_fn_is_event_type(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = w_script_fn_is_event_type(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_w_script_fn_is_event_type)
+}
+
+fn e_w_script_fn_is_event_type(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(w_script_fn_is_event_type(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_wscript_fn_event_type_matches(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_fn_event_type_matches(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_wscript_fn_event_type_matches)
+}
+
+fn e_wscript_fn_event_type_matches(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(wscript_fn_event_type_matches(c, a.d(0))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

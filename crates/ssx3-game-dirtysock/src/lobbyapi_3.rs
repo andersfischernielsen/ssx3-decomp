@@ -30,7 +30,7 @@ use crate::tagsunk_2::call_wide;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -771,15 +771,19 @@ fn a_lobby_api_select_list(c: &mut Cpu) {
 }
 
 fn a_lobby_api_reset_server_ping(c: &mut Cpu) {
-    let v = lobby_api_reset_server_ping(c, arg(c, 0));
-    c.g[V0][0] = v;
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_lobby_api_reset_server_ping)
+}
+
+fn e_lobby_api_reset_server_ping(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_api_reset_server_ping(c, a.w(0))))
 }
 
 fn a_lobby_api_process_pings(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_api_process_pings(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_api_process_pings)
+}
+
+fn e_lobby_api_process_pings(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_api_process_pings(c, a.d(0))?))
 }
 
 fn a_lobby_api_connect(c: &mut Cpu) {
@@ -790,15 +794,19 @@ fn a_lobby_api_connect(c: &mut Cpu) {
 }
 
 fn a_lobby_api_terminate(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_api_terminate(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_api_terminate)
+}
+
+fn e_lobby_api_terminate(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_api_terminate(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_lobby_api_create(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_api_create(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_api_create)
+}
+
+fn e_lobby_api_create(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_api_create(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_lobby_api_reset(c: &mut Cpu) {
@@ -813,21 +821,39 @@ fn a_lobby_api_reset(c: &mut Cpu) {
 }
 
 fn a_lobby_api_destroy(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_api_destroy(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_api_destroy)
+}
+
+fn e_lobby_api_destroy(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_api_destroy(c, a.d(0))?))
 }
 
 fn a_lobby_api_set_callback(c: &mut Cpu) {
-    let base = lobby_api_set_callback(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    c.g[V0][0] = sx(base);
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_lobby_api_set_callback)
+}
+
+fn e_lobby_api_set_callback(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(lobby_api_set_callback(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )))
 }
 
 fn a_lobby_api_create_list(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_api_create_list(c, arg(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_api_create_list)
+}
+
+fn e_lobby_api_create_list(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_api_create_list(
+        c,
+        a.w(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_lobby_api_destroy_list(c: &mut Cpu) {

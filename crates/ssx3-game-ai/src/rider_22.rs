@@ -35,7 +35,6 @@
 //! VU0/FPU register leftovers, stale argument registers for callees that do not read them.
 //! Kernel services: none.
 
-use crate::abi::arg;
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, floats};
 use ssx3_ee_rt::Cpu;
@@ -44,7 +43,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{BoneRecord, skel_bone};
 use ssx3_game_base::anim::with_anim;
 use ssx3_game_base::anim_model::read_model;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{AirPredictor, Rider, RiderSphereTree, read_rider, with_rider};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_intersect::overlap_gather::overlap_list_gather_all_box;
@@ -789,11 +788,12 @@ fn load_build(c: &mut Cpu, rider: u32) -> R<()> {
 }
 
 fn a_rider_load_step(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if rider_load_step(c, arg(c, 0)).is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_rider_load_step)
+}
+
+fn e_rider_load_step(c: &mut Cpu, a: &Args) -> Done {
+    rider_load_step(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

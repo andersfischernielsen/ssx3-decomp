@@ -19,15 +19,17 @@
 //! their first check and are gone. The VSync wait stays (GS display state): a bounded scanline
 //! wait that delivers due events at the old loop head and halts after about a second.
 
-use crate::abi::{arg, arg64};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::particle_10::{dma_send_gif_normal, fixunssfdi};
 use crate::ps2f::FpuF32;
 use crate::waits::wait_round;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::RA, sx};
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::RA;
+use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
 
@@ -591,12 +593,12 @@ pub fn renderer_set_display_regs(c: &mut Cpu, this: u32, enable: u32, wait_vsync
 // --- Adapter and table. ------------------------------------------------------------------------
 
 fn a_renderer_set_display_regs(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = renderer_set_display_regs(c, arg(c, 0), arg(c, 1), arg64(c, 2) != 0);
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_renderer_set_display_regs)
+}
+
+fn e_renderer_set_display_regs(c: &mut Cpu, a: &Args) -> Done {
+    renderer_set_display_regs(c, a.w(0), a.w(1), a.d(2) != 0)?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

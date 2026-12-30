@@ -21,14 +21,13 @@
 //! direct callees here take at most two arguments), and the incidental `v0` of void paths (apart
 //! from `OnTransfer`, whose `v0 = 1` is preserved). Kernel services: none.
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use crate::effectlink::DynamicParticleModifier;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -223,30 +222,40 @@ pub fn dynamic_particle_modifier_on_transfer(c: &mut Cpu, this_full: u64) -> u64
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_flex_bridge_ctor(c: &mut Cpu) {
+    adapt(c, e_flex_bridge_ctor)
 }
 
-fn a_flex_bridge_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = flex_bridge_ctor(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+fn e_flex_bridge_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(flex_bridge_ctor(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_flex_bridge_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = flex_bridge_ctor_2(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_flex_bridge_ctor_2)
+}
+
+fn e_flex_bridge_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(flex_bridge_ctor_2(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_dynamic_particle_modifier_on_transfer(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = dynamic_particle_modifier_on_transfer(c, arg64(c, 0));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_dynamic_particle_modifier_on_transfer)
+}
+
+fn e_dynamic_particle_modifier_on_transfer(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(dynamic_particle_modifier_on_transfer(c, a.d(0))))
 }
 
 /// The replacements of this unit: (address, adapter, name).

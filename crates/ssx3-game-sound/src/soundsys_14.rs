@@ -25,7 +25,6 @@
 //! callees that ignore them, the `cfc2` copy of `Q` in `v1` and the VU0 MAC/status flags of
 //! `GetRiderSpeedVolume`, and the `v0` leftovers of void functions. Kernel services: none.
 
-use crate::abi::{arg, arg64, farg};
 use crate::board_loops::LoopOutput;
 use crate::call::{Unwound, gcall};
 use crate::guest::Addr;
@@ -36,7 +35,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SsxAudio, audio_vbase, read_audio, with_audio};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{Rider, read_rider, with_rider};
 use ssx3_game_base::scratch;
 use ssx3_game_base::vbase::vbase;
@@ -782,133 +781,175 @@ fn done_f(c: &mut Cpu, ra: u64, r: R<FpuF32>) {
 }
 
 fn a_crowd_audio_update_pitch_bend(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg(c, 0);
-    let a1 = arg(c, 1);
-    let f = farg(c, 0);
-    let r = crowd_audio_update_pitch_bend(c, a0, a1, f);
-    done_void(c, ra, r);
+    adapt(c, e_crowd_audio_update_pitch_bend)
+}
+
+fn e_crowd_audio_update_pitch_bend(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.w(0);
+    let a1 = a.w(1);
+    let f = a.f(0);
+    crowd_audio_update_pitch_bend(c, a0, a1, f)?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_get_rider_speed_volume(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a1 = arg(c, 1);
-    let r = ssx_audio_system_get_rider_speed_volume(c, a1);
-    done_u64(c, ra, r);
+    adapt(c, e_ssx_audio_system_get_rider_speed_volume)
+}
+
+fn e_ssx_audio_system_get_rider_speed_volume(c: &mut Cpu, a: &Args) -> Done {
+    let a1 = a.w(1);
+    Ok(Out::raw(ssx_audio_system_get_rider_speed_volume(c, a1)?))
 }
 
 fn a_ssx_audio_system_calc_surface_loop_remote_group1(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a = [arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3)];
-    let r = ssx_audio_system_calc_surface_loop_remote_group1(c, a);
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_calc_surface_loop_remote_group1)
+}
+
+fn e_ssx_audio_system_calc_surface_loop_remote_group1(c: &mut Cpu, args: &Args) -> Done {
+    let a = [args.d(0), args.d(1), args.d(2), args.d(3)];
+    ssx_audio_system_calc_surface_loop_remote_group1(c, a)?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_calc_edge_loop_group1(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg(c, 0);
-    let a1 = arg(c, 1);
-    let a2 = arg(c, 2);
-    let a3 = arg(c, 3);
-    let r = ssx_audio_system_calc_edge_loop_group1(c, a0, a1, a2, a3);
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_calc_edge_loop_group1)
+}
+
+fn e_ssx_audio_system_calc_edge_loop_group1(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.w(0);
+    let a1 = a.w(1);
+    let a2 = a.w(2);
+    let a3 = a.w(3);
+    ssx_audio_system_calc_edge_loop_group1(c, a0, a1, a2, a3)?;
+    Ok(Out::VOID)
 }
 
 fn a_ssxaudiosystem_play_wipeout_crowd_reaction(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg(c, 0);
-    let a1 = arg64(c, 1);
-    let f = farg(c, 0);
-    let r = ssxaudiosystem_play_wipeout_crowd_reaction(c, a0, a1, f);
-    done_void(c, ra, r);
+    adapt(c, e_ssxaudiosystem_play_wipeout_crowd_reaction)
+}
+
+fn e_ssxaudiosystem_play_wipeout_crowd_reaction(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.w(0);
+    let a1 = a.d(1);
+    let f = a.f(0);
+    ssxaudiosystem_play_wipeout_crowd_reaction(c, a0, a1, f)?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_reset_boost_tick_pitch(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg(c, 0);
-    let a1 = arg(c, 1);
-    let r = ssx_audio_system_reset_boost_tick_pitch(c, a0, a1);
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_reset_boost_tick_pitch)
+}
+
+fn e_ssx_audio_system_reset_boost_tick_pitch(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.w(0);
+    let a1 = a.w(1);
+    ssx_audio_system_reset_boost_tick_pitch(c, a0, a1)?;
+    Ok(Out::VOID)
 }
 
 fn a_ssxaudiosystem_get_speech_category(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg(c, 0);
-    let a1 = arg64(c, 1);
-    let a2 = arg(c, 2);
-    let r = ssxaudiosystem_get_speech_category(c, a0, a1, a2);
-    done_u64(c, ra, r);
+    adapt(c, e_ssxaudiosystem_get_speech_category)
+}
+
+fn e_ssxaudiosystem_get_speech_category(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.w(0);
+    let a1 = a.d(1);
+    let a2 = a.w(2);
+    Ok(Out::raw(ssxaudiosystem_get_speech_category(c, a0, a1, a2)?))
 }
 
 fn a_ssx_audio_system_get_grunt_voice(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a1 = arg(c, 1);
-    let r = ssx_audio_system_get_grunt_voice(c, a1);
-    done_u64(c, ra, r);
+    adapt(c, e_ssx_audio_system_get_grunt_voice)
+}
+
+fn e_ssx_audio_system_get_grunt_voice(c: &mut Cpu, a: &Args) -> Done {
+    let a1 = a.w(1);
+    Ok(Out::raw(ssx_audio_system_get_grunt_voice(c, a1)?))
 }
 
 fn a_ssx_audio_system_stop_character_speech(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg(c, 0);
-    let a1 = arg64(c, 1);
-    let r = ssx_audio_system_stop_character_speech(c, a0, a1);
-    done_u64(c, ra, r);
+    adapt(c, e_ssx_audio_system_stop_character_speech)
+}
+
+fn e_ssx_audio_system_stop_character_speech(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.w(0);
+    let a1 = a.d(1);
+    Ok(Out::raw(ssx_audio_system_stop_character_speech(c, a0, a1)?))
 }
 
 fn a_ssx_audio_system_is_character_speaking(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg(c, 0);
-    let a1 = arg64(c, 1);
-    let r = ssx_audio_system_is_character_speaking(c, a0, a1);
-    done_u64(c, ra, r);
+    adapt(c, e_ssx_audio_system_is_character_speaking)
+}
+
+fn e_ssx_audio_system_is_character_speaking(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.w(0);
+    let a1 = a.d(1);
+    Ok(Out::raw(ssx_audio_system_is_character_speaking(c, a0, a1)?))
 }
 
 fn a_audio_eval_curve_table(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg(c, 0);
-    let f = farg(c, 0);
-    let r = audio_eval_curve_table(c, a0, f);
-    done_f(c, ra, r);
+    adapt(c, e_audio_eval_curve_table)
+}
+
+fn e_audio_eval_curve_table(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.w(0);
+    let f = a.f(0);
+    Ok(Out::fpu(audio_eval_curve_table(c, a0, f)?))
 }
 
 fn a_ssx_audio_system_stop_wipeout_loop(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a1 = arg(c, 1);
-    let r = ssx_audio_system_stop_wipeout_loop(c, a1);
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_stop_wipeout_loop)
+}
+
+fn e_ssx_audio_system_stop_wipeout_loop(c: &mut Cpu, a: &Args) -> Done {
+    let a1 = a.w(1);
+    ssx_audio_system_stop_wipeout_loop(c, a1)?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_stop_wipeout_loop_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a1 = arg(c, 1);
-    let r = ssx_audio_system_stop_wipeout_loop_2(c, a1);
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_stop_wipeout_loop_2)
+}
+
+fn e_ssx_audio_system_stop_wipeout_loop_2(c: &mut Cpu, a: &Args) -> Done {
+    let a1 = a.w(1);
+    ssx_audio_system_stop_wipeout_loop_2(c, a1)?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_get_speech_category_volume(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg64(c, 0);
-    let a1 = arg64(c, 1);
-    let a2 = arg64(c, 2);
-    let a3 = arg64(c, 3);
-    let r = ssx_audio_system_get_speech_category_volume(c, a0, a1, a2, a3);
-    done_u64(c, ra, r);
+    adapt(c, e_ssx_audio_system_get_speech_category_volume)
+}
+
+fn e_ssx_audio_system_get_speech_category_volume(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(ssx_audio_system_get_speech_category_volume(
+        c, a0, a1, a2, a3,
+    )?))
 }
 
 fn a_ssx_audio_system_get_grunt_bank_id(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a1 = arg(c, 1);
-    let r = ssx_audio_system_get_grunt_bank_id(c, a1);
-    done_u64(c, ra, r);
+    adapt(c, e_ssx_audio_system_get_grunt_bank_id)
+}
+
+fn e_ssx_audio_system_get_grunt_bank_id(c: &mut Cpu, a: &Args) -> Done {
+    let a1 = a.w(1);
+    Ok(Out::raw(ssx_audio_system_get_grunt_bank_id(c, a1)?))
 }
 
 fn a_ssx_audio_system_rider_say_2077(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg(c, 0);
-    let a1 = arg64(c, 1);
-    let a2 = arg64(c, 2);
-    let r = ssx_audio_system_rider_say_2077(c, a0, a1, a2);
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_rider_say_2077)
+}
+
+fn e_ssx_audio_system_rider_say_2077(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.w(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    ssx_audio_system_rider_say_2077(c, a0, a1, a2)?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

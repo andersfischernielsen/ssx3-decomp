@@ -27,14 +27,14 @@
 //! calls). The old body's host layout hook around the fade's rectangle (`menu_layout::fade`,
 //! not guest state) is [`set_fade_cover`]. Kernel services: none. No function is held out of `TYPED`.
 
-use crate::abi::{arg, arg64, ret};
+use crate::abi::ret;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::input::read_input;
 use ssx3_game_base::race::{Ai, GameModule, read_rider, with_focus_man, with_rider};
 use ssx3_game_base::replay::read_replay;
@@ -927,108 +927,132 @@ pub fn game_module_save_state(c: &mut Cpu, this_full: u64, stream_full: u64) -> 
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_game_module_reset_scripts_and_world(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_module_reset_scripts_and_world(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_game_module_reset_scripts_and_world)
+}
+
+fn e_game_module_reset_scripts_and_world(c: &mut Cpu, a: &Args) -> Done {
+    game_module_reset_scripts_and_world(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_game_module_quick_restart(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_module_quick_restart(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_game_module_quick_restart)
+}
+
+fn e_game_module_quick_restart(c: &mut Cpu, a: &Args) -> Done {
+    game_module_quick_restart(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_game_module_invalidate_focus(c: &mut Cpu) {
-    game_module_invalidate_focus(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_game_module_invalidate_focus)
+}
+
+fn e_game_module_invalidate_focus(c: &mut Cpu, a: &Args) -> Done {
+    game_module_invalidate_focus(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_game_module_on_section_unload(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_module_on_section_unload(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_game_module_on_section_unload)
+}
+
+fn e_game_module_on_section_unload(c: &mut Cpu, a: &Args) -> Done {
+    game_module_on_section_unload(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_game_module_end_replay_playback(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_module_end_replay_playback(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_game_module_end_replay_playback)
+}
+
+fn e_game_module_end_replay_playback(c: &mut Cpu, a: &Args) -> Done {
+    game_module_end_replay_playback(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_game_module_get_transition_man(c: &mut Cpu) {
-    let v = game_module_get_transition_man(c, arg64(c, 0), arg64(c, 1));
-    c.g[V0][0] = v;
-    ret(c);
+    adapt(c, e_game_module_get_transition_man)
+}
+
+fn e_game_module_get_transition_man(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(game_module_get_transition_man(c, a.d(0), a.d(1))))
 }
 
 fn a_game_module_try_exit(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_module_try_exit(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_game_module_try_exit)
+}
+
+fn e_game_module_try_exit(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(game_module_try_exit(c, a.d(0))?))
 }
 
 fn a_game_module_advance_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_module_advance_state(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_game_module_advance_state)
+}
+
+fn e_game_module_advance_state(c: &mut Cpu, a: &Args) -> Done {
+    game_module_advance_state(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_game_module_check_pause_request(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_module_check_pause_request(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_game_module_check_pause_request)
+}
+
+fn e_game_module_check_pause_request(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(game_module_check_pause_request(c, a.d(0))?))
 }
 
 fn a_app_module_try_exit_when_loaded(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = app_module_try_exit_when_loaded(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_app_module_try_exit_when_loaded)
+}
+
+fn e_app_module_try_exit_when_loaded(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(app_module_try_exit_when_loaded(c, a.d(0))?))
 }
 
 fn a_app_module_ctor(c: &mut Cpu) {
-    let v = app_module_ctor(c, arg64(c, 0));
-    c.g[V0][0] = v;
-    ret(c);
+    adapt(c, e_app_module_ctor)
+}
+
+fn e_app_module_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(app_module_ctor(c, a.d(0))))
 }
 
 fn a_pre_start_screen_ctor(c: &mut Cpu) {
-    let v = pre_start_screen_ctor(c, arg64(c, 0));
-    c.g[V0][0] = v;
-    ret(c);
+    adapt(c, e_pre_start_screen_ctor)
+}
+
+fn e_pre_start_screen_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(pre_start_screen_ctor(c, a.d(0))))
 }
 
 fn a_game_mode_man_reset_mode(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_mode_man_reset_mode(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_game_mode_man_reset_mode)
+}
+
+fn e_game_mode_man_reset_mode(c: &mut Cpu, a: &Args) -> Done {
+    game_mode_man_reset_mode(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_app_module_render_fade(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = app_module_render_fade(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_app_module_render_fade)
+}
+
+fn e_app_module_render_fade(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(app_module_render_fade(c, a.d(0))?))
 }
 
 fn a_game_module_save_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_module_save_state(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_game_module_save_state)
+}
+
+fn e_game_module_save_state(c: &mut Cpu, a: &Args) -> Done {
+    game_module_save_state(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

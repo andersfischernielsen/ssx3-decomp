@@ -11,7 +11,7 @@ use ssx3_ee_rt::cpu::reg::A0;
 use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::GameModule;
 
 const VTABLE: u32 = 8;
@@ -646,9 +646,13 @@ fn on_activate_a(c: &mut Cpu) {
 }
 
 fn on_widget_notify_a(c: &mut Cpu) {
-    let result = on_widget_notify(abi::arg64(c, 2));
+    adapt(c, on_widget_notify_a_entry)
+}
+
+fn on_widget_notify_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let result = on_widget_notify(a.d(2));
     abi::set_ret(c, result);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 state_adapter!(init_mode1_a, init_mode, 1);
@@ -766,8 +770,12 @@ fn on_deactivate_a(c: &mut Cpu) {
 }
 
 fn handle_input_a(c: &mut Cpu) {
+    adapt(c, handle_input_a_entry)
+}
+
+fn handle_input_a_entry(c: &mut Cpu, _: &Args) -> Done {
     abi::set_ret(c, handle_input());
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[

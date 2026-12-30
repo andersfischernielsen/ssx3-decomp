@@ -28,13 +28,13 @@ const SPR_STREAM_BEGIN_BLOCK: u32 = 0x0038_f460;
 /// `SprStream_EndBlock(stream, mode, flags)` (0x0038f598).
 #[cfg(test)]
 const SPR_STREAM_END_BLOCK: u32 = 0x0038_f598;
-use crate::abi::{arg, arg64};
 use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::GP, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
 
@@ -536,29 +536,21 @@ pub fn ps2_graphics_man_emit_depth_fog_z_copy_value(
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_ps2_graphics_man_build_depth_fog_clut(c: &mut Cpu) {
-    let ra = c.g[ssx3_ee_rt::cpu::reg::RA][0];
-    let r = ps2_graphics_man_build_depth_fog_clut(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    if r.is_ok() {
-        c.g[ssx3_ee_rt::cpu::reg::RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_ps2_graphics_man_build_depth_fog_clut)
+}
+
+fn e_ps2_graphics_man_build_depth_fog_clut(c: &mut Cpu, a: &Args) -> Done {
+    ps2_graphics_man_build_depth_fog_clut(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_ps2_graphics_man_emit_depth_fog_z_copy(c: &mut Cpu) {
-    let ra = c.g[ssx3_ee_rt::cpu::reg::RA][0];
-    let r = ps2_graphics_man_emit_depth_fog_z_copy(
-        c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg64(c, 3),
-        arg(c, 4),
-        arg(c, 5),
-    );
-    if r.is_ok() {
-        c.g[ssx3_ee_rt::cpu::reg::RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_ps2_graphics_man_emit_depth_fog_z_copy)
+}
+
+fn e_ps2_graphics_man_emit_depth_fog_z_copy(c: &mut Cpu, a: &Args) -> Done {
+    ps2_graphics_man_emit_depth_fog_z_copy(c, a.w(0), a.w(1), a.w(2), a.d(3), a.w(4), a.w(5))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

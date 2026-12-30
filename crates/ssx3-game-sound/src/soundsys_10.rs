@@ -15,7 +15,7 @@
 //! do not read it, and the stale argument lanes the old inline push sequence leaves in `t1`
 //! (`0x18`) and `a3` (`0x64`). No kernel services are used (the sound calls are guest calls).
 
-use crate::abi::{arg, arg64, div};
+use crate::abi::div;
 use crate::call::Unwound;
 use crate::call::gcall;
 use crate::guest::Addr;
@@ -27,7 +27,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
     BANK_MANAGER, SsxAudio, read_audio, read_audio_base, with_audio, with_audio_base,
 };
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::vbase::vbase;
 
@@ -461,29 +461,30 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_ssx_audio_system_track_sound(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_track_sound(
-        c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-        arg(c, 5),
-    );
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_track_sound)
+}
+
+fn e_ssx_audio_system_track_sound(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_track_sound(c, a.w(0), a.w(1), a.w(2), a.w(3), a.w(4), a.w(5))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_start_boost_sound(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_start_boost_sound(c, arg(c, 0), arg(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_start_boost_sound)
+}
+
+fn e_ssx_audio_system_start_boost_sound(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_start_boost_sound(c, a.w(0), a.w(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_play_boost_empty_sound(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_play_boost_empty_sound(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_play_boost_empty_sound)
+}
+
+fn e_ssx_audio_system_play_boost_empty_sound(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_play_boost_empty_sound(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

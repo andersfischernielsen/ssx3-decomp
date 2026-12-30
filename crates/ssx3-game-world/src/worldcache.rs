@@ -18,7 +18,6 @@
 //! leftovers. Kernel services: none.
 
 use crate::abi::arg;
-use crate::abi::arg64;
 use crate::call::Unwound;
 use crate::call::gcall;
 use crate::guest::Addr;
@@ -34,6 +33,7 @@ use ssx3_game_base::section_cache::{
     streamer_mut, with_hull_slot,
 };
 
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::world_tables::{
     BLOCK_BYTES, BlockPool, SectionAllocator, SectionTable, TABLE_KINDS, WorldMemman, adopt_blocks,
     adopt_words, block, read_memman, read_table, reference, reference_address, set_table_word,
@@ -936,111 +936,158 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_world_block_pool_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_block_pool_init(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_u32(c, ra, r);
+    adapt(c, e_world_block_pool_init)
+}
+
+fn e_world_block_pool_init(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(world_block_pool_init(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 fn a_world_block_pool_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_block_pool_dtor(c, arg(c, 0), arg(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_world_block_pool_dtor)
+}
+
+fn e_world_block_pool_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(world_block_pool_dtor(c, a.w(0), a.w(1))?))
 }
 
 fn a_world_block_pool_alloc_block(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_block_pool_alloc_block(c, arg(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_world_block_pool_alloc_block)
+}
+
+fn e_world_block_pool_alloc_block(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(world_block_pool_alloc_block(c, a.w(0))?))
 }
 
 fn a_world_block_pool_free_block(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_block_pool_free_block(c, arg(c, 0), arg(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_world_block_pool_free_block)
+}
+
+fn e_world_block_pool_free_block(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(world_block_pool_free_block(c, a.w(0), a.w(1))?))
 }
 
 fn a_section_allocator_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = section_allocator_ctor(c, arg64(c, 0), arg(c, 1), arg(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_section_allocator_ctor)
+}
+
+fn e_section_allocator_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(section_allocator_ctor(c, a.d(0), a.w(1), a.w(2))?))
 }
 
 fn a_section_allocator_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = section_allocator_dtor(c, arg(c, 0), arg(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_section_allocator_dtor)
+}
+
+fn e_section_allocator_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(section_allocator_dtor(c, a.w(0), a.w(1))?))
 }
 
 fn a_world_memman_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_memman_ctor(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_world_memman_ctor)
+}
+
+fn e_world_memman_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_memman_ctor(c, a.d(0))?))
 }
 
 fn a_world_memman_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_memman_dtor(c, arg64(c, 0), arg(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_world_memman_dtor)
+}
+
+fn e_world_memman_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(world_memman_dtor(c, a.d(0), a.w(1))?))
 }
 
 fn a_worldmemman_create_section_allocator(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = worldmemman_create_section_allocator(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_u32(c, ra, r);
+    adapt(c, e_worldmemman_create_section_allocator)
+}
+
+fn e_worldmemman_create_section_allocator(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(worldmemman_create_section_allocator(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 
 fn a_world_memman_free_section_allocator(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_memman_free_section_allocator(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_world_memman_free_section_allocator)
+}
+
+fn e_world_memman_free_section_allocator(c: &mut Cpu, a: &Args) -> Done {
+    world_memman_free_section_allocator(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_hull_page_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_hull_page_ctor(c, arg64(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_c_hull_page_ctor)
+}
+
+fn e_c_hull_page_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_hull_page_ctor(c, a.d(0), a.w(1))?))
 }
 
 fn a_c_hull_page_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_hull_page_dtor(c, arg(c, 0), arg(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_c_hull_page_dtor)
+}
+
+fn e_c_hull_page_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(c_hull_page_dtor(c, a.w(0), a.w(1))?))
 }
 
 fn a_section_table_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = section_table_ctor(c, arg64(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_section_table_ctor)
+}
+
+fn e_section_table_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(section_table_ctor(c, a.d(0), a.w(1))?))
 }
 
 fn a_section_table_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = section_table_dtor(c, arg(c, 0), arg(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_section_table_dtor)
+}
+
+fn e_section_table_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(section_table_dtor(c, a.w(0), a.w(1))?))
 }
 
 fn a_world_cache_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_cache_dtor(c, arg(c, 0), arg(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_world_cache_dtor)
+}
+
+fn e_world_cache_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(world_cache_dtor(c, a.w(0), a.w(1))?))
 }
 
 fn a_c_world_cache_reset(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_world_cache_reset(c, arg(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_c_world_cache_reset)
+}
+
+fn e_c_world_cache_reset(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(c_world_cache_reset(c, a.w(0))?))
 }
 
 fn a_c_world_cache_create_section_table(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_world_cache_create_section_table(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_u32(c, ra, r);
+    adapt(c, e_c_world_cache_create_section_table)
+}
+
+fn e_c_world_cache_create_section_table(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(c_world_cache_create_section_table(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 
 fn a_c_world_cache_init_hull_slots(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_world_cache_init_hull_slots(c, arg(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_c_world_cache_init_hull_slots)
+}
+
+fn e_c_world_cache_init_hull_slots(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(c_world_cache_init_hull_slots(c, a.w(0))?))
 }
 
 fn a_c_world_cache_request_hull(c: &mut Cpu) {
@@ -1051,63 +1098,105 @@ fn a_c_world_cache_request_hull(c: &mut Cpu) {
 }
 
 fn a_c_world_cache_expire_hull(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_world_cache_expire_hull(c, arg(c, 0), arg(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_c_world_cache_expire_hull)
+}
+
+fn e_c_world_cache_expire_hull(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(c_world_cache_expire_hull(c, a.w(0), a.w(1))?))
 }
 
 fn a_c_world_cache_set_hull_pinned(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_world_cache_set_hull_pinned(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_u32(c, ra, r);
+    adapt(c, e_c_world_cache_set_hull_pinned)
+}
+
+fn e_c_world_cache_set_hull_pinned(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(c_world_cache_set_hull_pinned(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 
 fn a_cworldcache_free_hull_page(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cworldcache_free_hull_page(c, arg(c, 0), arg(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_cworldcache_free_hull_page)
+}
+
+fn e_cworldcache_free_hull_page(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(cworldcache_free_hull_page(c, a.w(0), a.w(1))?))
 }
 
 fn a_c_world_cache_is_hull_resident(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_world_cache_is_hull_resident(c, arg(c, 0), arg(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_c_world_cache_is_hull_resident)
+}
+
+fn e_c_world_cache_is_hull_resident(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(c_world_cache_is_hull_resident(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_c_world_cache_is_hull_free(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_world_cache_is_hull_free(c, arg(c, 0), arg(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_c_world_cache_is_hull_free)
+}
+
+fn e_c_world_cache_is_hull_free(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(c_world_cache_is_hull_free(c, a.w(0), a.w(1))?))
 }
 
 fn a_c_world_cache_set_hull_resident(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_world_cache_set_hull_resident(c, arg(c, 0), arg(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_c_world_cache_set_hull_resident)
+}
+
+fn e_c_world_cache_set_hull_resident(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(c_world_cache_set_hull_resident(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_c_world_cache_flag_section_objects(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_world_cache_flag_section_objects(c, arg(c, 0), arg(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_c_world_cache_flag_section_objects)
+}
+
+fn e_c_world_cache_flag_section_objects(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(c_world_cache_flag_section_objects(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_c_world_cache_streamer_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_world_cache_streamer_dtor(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_c_world_cache_streamer_dtor)
+}
+
+fn e_c_world_cache_streamer_dtor(c: &mut Cpu, a: &Args) -> Done {
+    c_world_cache_streamer_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_cworldcache_streamer_reset(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cworldcache_streamer_reset(c, arg(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_cworldcache_streamer_reset)
+}
+
+fn e_cworldcache_streamer_reset(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(cworldcache_streamer_reset(c, a.w(0))?))
 }
 
 fn a_c_world_cache_streamer_release_node_hulls(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_world_cache_streamer_release_node_hulls(c, arg(c, 0), arg(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_c_world_cache_streamer_release_node_hulls)
+}
+
+fn e_c_world_cache_streamer_release_node_hulls(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(c_world_cache_streamer_release_node_hulls(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

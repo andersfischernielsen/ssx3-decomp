@@ -38,7 +38,7 @@
 //! registers.
 //!
 
-use crate::abi::{arg, arg64, ret};
+use crate::abi::ret;
 use crate::call::Unwound;
 use crate::cameratriggerfactory::camera_trigger_get_bounds_value;
 use crate::ps2f::{FpuF32, VuF32};
@@ -46,7 +46,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::GameModule;
 use ssx3_game_base::scratch::lend;
 use ssx3_game_intersect::nash::{self, List};
@@ -536,9 +536,16 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_camera_bound_obj_get_world_point(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_bound_obj_get_world_point(c, arg64(c, 0), arg(c, 1), arg(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_camera_bound_obj_get_world_point)
+}
+
+fn e_camera_bound_obj_get_world_point(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(camera_bound_obj_get_world_point(
+        c,
+        a.d(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 
 fn a_camera_trigger_man_empty_hook(c: &mut Cpu) {
@@ -547,44 +554,66 @@ fn a_camera_trigger_man_empty_hook(c: &mut Cpu) {
 }
 
 fn a_camera_trigger_man_reload(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_trigger_man_reload(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_camera_trigger_man_reload)
+}
+
+fn e_camera_trigger_man_reload(c: &mut Cpu, a: &Args) -> Done {
+    camera_trigger_man_reload(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_camera_trigger_man_reload_if_global(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_trigger_man_reload_if_global(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_camera_trigger_man_reload_if_global)
+}
+
+fn e_camera_trigger_man_reload_if_global(c: &mut Cpu, a: &Args) -> Done {
+    camera_trigger_man_reload_if_global(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_camera_trigger_man_reload_if(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_trigger_man_reload_if(c, arg64(c, 0), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_camera_trigger_man_reload_if)
+}
+
+fn e_camera_trigger_man_reload_if(c: &mut Cpu, a: &Args) -> Done {
+    camera_trigger_man_reload_if(c, a.d(0), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_camera_trigger_man_update_triggers_mask2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_trigger_man_update_triggers_mask2(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_camera_trigger_man_update_triggers_mask2)
+}
+
+fn e_camera_trigger_man_update_triggers_mask2(c: &mut Cpu, a: &Args) -> Done {
+    camera_trigger_man_update_triggers_mask2(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_camera_trigger_man_update_triggers(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_trigger_man_update_triggers(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_camera_trigger_man_update_triggers)
+}
+
+fn e_camera_trigger_man_update_triggers(c: &mut Cpu, a: &Args) -> Done {
+    camera_trigger_man_update_triggers(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_camera_trigger_man_remove_all_triggers(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_trigger_man_remove_all_triggers(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_camera_trigger_man_remove_all_triggers)
+}
+
+fn e_camera_trigger_man_remove_all_triggers(c: &mut Cpu, a: &Args) -> Done {
+    camera_trigger_man_remove_all_triggers(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_camera_trigger_stack_clear(c: &mut Cpu) {
-    camera_trigger_stack_clear(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_camera_trigger_stack_clear)
+}
+
+fn e_camera_trigger_stack_clear(c: &mut Cpu, a: &Args) -> Done {
+    camera_trigger_stack_clear(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

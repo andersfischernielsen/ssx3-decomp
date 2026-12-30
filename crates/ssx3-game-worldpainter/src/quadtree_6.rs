@@ -24,7 +24,7 @@ use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -703,27 +703,24 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     }
 }
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_u_str_find(c: &mut Cpu) {
+    adapt(c, e_u_str_find)
 }
 
-fn a_u_str_find(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg64(c, 0);
-    let a1 = arg64(c, 1);
-    let r = u_str_find(c, a0, a1);
-    done_u64(c, ra, r);
+fn e_u_str_find(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    Ok(Out::raw(u_str_find(c, a0, a1)?))
 }
 
 fn a_u_str_cmp(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg64(c, 0);
-    let a1 = arg64(c, 1);
-    let r = u_str_cmp(c, a0, a1);
-    done_u64(c, ra, r);
+    adapt(c, e_u_str_cmp)
+}
+
+fn e_u_str_cmp(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    Ok(Out::raw(u_str_cmp(c, a0, a1)?))
 }
 
 fn a_u_str_n_cmp(c: &mut Cpu) {
@@ -745,11 +742,13 @@ fn a_u_str_n_cmp(c: &mut Cpu) {
 }
 
 fn a_u_str_cpy(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg64(c, 0);
-    let a1 = arg64(c, 1);
-    let r = u_str_cpy(c, a0, a1);
-    done_u64(c, ra, r);
+    adapt(c, e_u_str_cpy)
+}
+
+fn e_u_str_cpy(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    Ok(Out::raw(u_str_cpy(c, a0, a1)?))
 }
 
 fn a_u_str_n_cpy(c: &mut Cpu) {
@@ -770,22 +769,26 @@ fn a_u_str_from_ascii(c: &mut Cpu) {
 }
 
 fn a_u_str_substitute_args_wrapper(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg64(c, 0);
-    let a1 = arg64(c, 1);
-    let a2 = arg64(c, 2);
-    let r = u_str_substitute_args_wrapper(c, a0, a1, a2);
-    done_u64(c, ra, r);
+    adapt(c, e_u_str_substitute_args_wrapper)
+}
+
+fn e_u_str_substitute_args_wrapper(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    Ok(Out::raw(u_str_substitute_args_wrapper(c, a0, a1, a2)?))
 }
 
 fn a_u_str_substitute_args(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg64(c, 0);
-    let a1 = arg64(c, 1);
-    let a2 = arg64(c, 2);
-    let a3 = arg64(c, 3);
-    let r = u_str_substitute_args(c, a0, a1, a2, a3);
-    done_u64(c, ra, r);
+    adapt(c, e_u_str_substitute_args)
+}
+
+fn e_u_str_substitute_args(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(u_str_substitute_args(c, a0, a1, a2, a3)?))
 }
 
 fn a_u_str_format_u_int(c: &mut Cpu) {
@@ -799,13 +802,15 @@ fn a_u_str_format_u_int(c: &mut Cpu) {
 }
 
 fn a_u_str_format_int(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg64(c, 0);
-    let a1 = arg64(c, 1);
-    let a2 = arg64(c, 2);
-    let a3 = arg64(c, 3);
-    let r = u_str_format_int(c, a0, a1, a2, a3);
-    done_u64(c, ra, r);
+    adapt(c, e_u_str_format_int)
+}
+
+fn e_u_str_format_int(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(u_str_format_int(c, a0, a1, a2, a3)?))
 }
 
 fn a_u_str_from_escaped_ascii(c: &mut Cpu) {
@@ -817,89 +822,110 @@ fn a_u_str_from_escaped_ascii(c: &mut Cpu) {
 }
 
 fn a_u_str_to_escaped_ascii(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg64(c, 0);
-    let a1 = arg64(c, 1);
-    let r = u_str_to_escaped_ascii(c, a0, a1);
-    done_u64(c, ra, r);
+    adapt(c, e_u_str_to_escaped_ascii)
+}
+
+fn e_u_str_to_escaped_ascii(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    Ok(Out::raw(u_str_to_escaped_ascii(c, a0, a1)?))
 }
 
 fn a_game_link_get_ticks(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_link_get_ticks(c);
-    done_u64(c, ra, r);
+    adapt(c, e_game_link_get_ticks)
+}
+
+fn e_game_link_get_ticks(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(game_link_get_ticks(c)?))
 }
 
 fn a_game_link_alloc(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a1 = arg64(c, 1);
-    let a2 = arg64(c, 2);
-    let r = game_link_alloc(c, a1, a2);
-    done_u64(c, ra, r);
+    adapt(c, e_game_link_alloc)
+}
+
+fn e_game_link_alloc(c: &mut Cpu, a: &Args) -> Done {
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    Ok(Out::raw(game_link_alloc(c, a1, a2)?))
 }
 
 fn a_game_link_free(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg64(c, 0);
-    let r = game_link_free(c, a0);
-    done_u64(c, ra, r);
+    adapt(c, e_game_link_free)
+}
+
+fn e_game_link_free(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    Ok(Out::raw(game_link_free(c, a0)?))
 }
 
 fn a_game_link_mem_copy(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg64(c, 0);
-    let a1 = arg64(c, 1);
-    let a2 = arg64(c, 2);
-    let r = game_link_mem_copy(c, a0, a1, a2);
-    done_u64(c, ra, r);
+    adapt(c, e_game_link_mem_copy)
+}
+
+fn e_game_link_mem_copy(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    Ok(Out::raw(game_link_mem_copy(c, a0, a1, a2)?))
 }
 
 fn a_game_link_realloc(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg64(c, 0);
-    let a1 = arg64(c, 1);
-    let a2 = arg64(c, 2);
-    let a3 = arg64(c, 3);
-    let r = game_link_realloc(c, a0, a1, a2, a3);
-    done_u64(c, ra, r);
+    adapt(c, e_game_link_realloc)
+}
+
+fn e_game_link_realloc(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(game_link_realloc(c, a0, a1, a2, a3)?))
 }
 
 fn a_game_link_create_thread(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg64(c, 0);
-    let a1 = arg64(c, 1);
-    let a2 = arg64(c, 2);
-    let r = game_link_create_thread(c, a0, a1, a2);
-    done_u64(c, ra, r);
+    adapt(c, e_game_link_create_thread)
+}
+
+fn e_game_link_create_thread(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    Ok(Out::raw(game_link_create_thread(c, a0, a1, a2)?))
 }
 
 fn a_game_link_destroy_thread(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg64(c, 0);
-    let r = game_link_destroy_thread(c, a0);
-    done_void(c, ra, r);
+    adapt(c, e_game_link_destroy_thread)
+}
+
+fn e_game_link_destroy_thread(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    game_link_destroy_thread(c, a0)?;
+    Ok(Out::VOID)
 }
 
 fn a_game_link_yield(c: &mut Cpu) {
-    let ra = c.g[RA][0];
+    adapt(c, e_game_link_yield)
+}
+
+fn e_game_link_yield(c: &mut Cpu, a: &Args) -> Done {
     let lanes = [
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-        arg64(c, 5),
-        arg64(c, 6),
-        arg64(c, 7),
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+        a.d(5),
+        a.d(6),
+        a.d(7),
     ];
-    let r = game_link_yield(c, lanes);
-    done_u64(c, ra, r);
+    Ok(Out::raw(game_link_yield(c, lanes)?))
 }
 
 fn a_game_link_create_mutex(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_link_create_mutex(c);
-    done_u64(c, ra, r);
+    adapt(c, e_game_link_create_mutex)
+}
+
+fn e_game_link_create_mutex(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(game_link_create_mutex(c)?))
 }
 
 /// Return to the incoming `ra` (leaf adapters whose functions never change `ra`).

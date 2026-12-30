@@ -36,7 +36,7 @@ use crate::tagsunk_2::call_wide;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -782,13 +782,6 @@ pub fn lobby_api_sort_lists(c: &mut Cpu, api: u32) -> R<()> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     if let Ok(v) = r {
         c.g[V0][0] = v;
@@ -798,76 +791,125 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_proto_ping_response(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = proto_ping_response(c, arg(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_proto_ping_response)
+}
+
+fn e_proto_ping_response(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(proto_ping_response(
+        c,
+        a.w(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_lobby_api_add_request(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_api_add_request(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_api_add_request)
+}
+
+fn e_lobby_api_add_request(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_api_add_request(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_lobby_api_pop_request(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_api_pop_request(c, arg(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_api_pop_request)
+}
+
+fn e_lobby_api_pop_request(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_api_pop_request(c, a.w(0), a.d(1), a.d(2))?))
 }
 
 fn a_lobby_api_pop_ping_request(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_api_pop_ping_request(
+    adapt(c, e_lobby_api_pop_ping_request)
+}
+
+fn e_lobby_api_pop_ping_request(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_api_pop_ping_request(
         c,
-        arg(c, 0),
-        arg(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-    );
-    done_u64(c, ra, r);
+        a.w(0),
+        a.w(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+    )?))
 }
 
 fn a_lobby_api_flush_requests(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_api_flush_requests(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_lobby_api_flush_requests)
+}
+
+fn e_lobby_api_flush_requests(c: &mut Cpu, a: &Args) -> Done {
+    lobby_api_flush_requests(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_lobby_api_update_room_count(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_api_update_room_count(c, arg(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_lobby_api_update_room_count)
+}
+
+fn e_lobby_api_update_room_count(c: &mut Cpu, a: &Args) -> Done {
+    lobby_api_update_room_count(c, a.w(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_lobby_api_sort_lists(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_api_sort_lists(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_lobby_api_sort_lists)
+}
+
+fn e_lobby_api_sort_lists(c: &mut Cpu, a: &Args) -> Done {
+    lobby_api_sort_lists(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_net_game_util_query(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = net_game_util_query(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_net_game_util_query)
+}
+
+fn e_net_game_util_query(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(net_game_util_query(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_proto_ping_create(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = proto_ping_create(c);
-    done_u64(c, ra, r);
+    adapt(c, e_proto_ping_create)
+}
+
+fn e_proto_ping_create(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(proto_ping_create(c)?))
 }
 
 fn a_proto_ping_destroy(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = proto_ping_destroy(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_proto_ping_destroy)
+}
+
+fn e_proto_ping_destroy(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(proto_ping_destroy(c, a.d(0))?))
 }
 
 fn a_proto_ping_request(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = proto_ping_request(c, arg(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_proto_ping_request)
+}
+
+fn e_proto_ping_request(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(proto_ping_request(
+        c,
+        a.w(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_lobby_api_debug_printf(c: &mut Cpu) {

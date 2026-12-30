@@ -24,13 +24,12 @@
 //! back-edge delivery timing (native code charges no cycles, so the 60 Hz boundary fixtures never
 //! make an event due). Kernel services: none.
 
-use crate::abi::{arg, arg64};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -410,31 +409,31 @@ pub fn ps2_bezier_man_begin_pass(c: &mut Cpu, this: u32) {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_debug_draw_grid(c: &mut Cpu) {
+    adapt(c, e_debug_draw_grid)
 }
 
-fn a_debug_draw_grid(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_bezier_man_debug_draw_grid(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+fn e_debug_draw_grid(c: &mut Cpu, a: &Args) -> Done {
+    ps2_bezier_man_debug_draw_grid(c, a.d(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_emit_patch_projector_passes(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    ps2_bezier_man_emit_patch_projector_passes(c, arg(c, 2), arg(c, 3), arg(c, 4), arg(c, 5));
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_emit_patch_projector_passes)
+}
+
+fn e_emit_patch_projector_passes(c: &mut Cpu, a: &Args) -> Done {
+    ps2_bezier_man_emit_patch_projector_passes(c, a.w(2), a.w(3), a.w(4), a.w(5));
+    Ok(Out::VOID)
 }
 
 fn a_begin_pass(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    ps2_bezier_man_begin_pass(c, arg(c, 0));
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_begin_pass)
+}
+
+fn e_begin_pass(c: &mut Cpu, a: &Args) -> Done {
+    ps2_bezier_man_begin_pass(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

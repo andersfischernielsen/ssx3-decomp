@@ -47,13 +47,13 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::nash::{NashCell, NashHash, read_hash, with_cell, with_hash};
 use ssx3_game_base::race::{FwdDiff, read_fwd_diff_cache, with_fwd_diff, with_fwd_diff_cache};
 use ssx3_game_base::scratch::lend;
 
 use crate::aifwddiff::{Key, root_holds};
 use crate::aifwddiff_2::{push_item, spatial_hash_insert_at_key_key};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -652,9 +652,12 @@ fn done_value(c: &mut Cpu, ra: u64, r: R<u32>) {
 }
 
 fn a_spatial_hash_insert(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = spatial_hash_insert(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_spatial_hash_insert)
+}
+
+fn e_spatial_hash_insert(c: &mut Cpu, a: &Args) -> Done {
+    spatial_hash_insert(c, a.w(0), a.w(1), a.w(2), a.w(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_chunk_resolve_parse_header(c: &mut Cpu) {
@@ -664,9 +667,12 @@ fn a_chunk_resolve_parse_header(c: &mut Cpu) {
 }
 
 fn a_cache_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cache_init(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_cache_init)
+}
+
+fn e_cache_init(c: &mut Cpu, a: &Args) -> Done {
+    cache_init(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_sphere_tree_collide(c: &mut Cpu) {
@@ -676,22 +682,21 @@ fn a_rider_sphere_tree_collide(c: &mut Cpu) {
 }
 
 fn a_sphere_tree_walk_levels(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sphere_tree_walk_levels(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_sphere_tree_walk_levels)
+}
+
+fn e_sphere_tree_walk_levels(c: &mut Cpu, a: &Args) -> Done {
+    sphere_tree_walk_levels(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_sphere_tree_walk_levels_recursive(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sphere_tree_walk_levels_recursive(
-        c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg(c, 4),
-    );
-    done_void(c, ra, r);
+    adapt(c, e_sphere_tree_walk_levels_recursive)
+}
+
+fn e_sphere_tree_walk_levels_recursive(c: &mut Cpu, a: &Args) -> Done {
+    sphere_tree_walk_levels_recursive(c, a.d(0), a.d(1), a.d(2), a.d(3), a.w(4))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

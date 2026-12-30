@@ -23,15 +23,14 @@
 //! the `v0` leftovers of void functions, and stale argument registers left for callees that
 //! do not read them. Kernel services: none (all calls are guest calls).
 
-use crate::abi::arg;
 use crate::call::Unwound;
 use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::RA;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SsxAudio, audio_vbase, read_audio};
 
 use crate::soundsys_10::{bm, bm_mut, set_position as set_slot_position};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
 
@@ -275,29 +274,31 @@ pub fn audio_play_sound_volume(
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_audio_push_params_bank_sound(c: &mut Cpu) {
+    adapt(c, e_audio_push_params_bank_sound)
 }
 
-fn a_audio_push_params_bank_sound(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = audio_push_params_bank_sound(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+fn e_audio_push_params_bank_sound(c: &mut Cpu, a: &Args) -> Done {
+    audio_push_params_bank_sound(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_audio_play_sound(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = audio_play_sound(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_audio_play_sound)
+}
+
+fn e_audio_play_sound(c: &mut Cpu, a: &Args) -> Done {
+    audio_play_sound(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_audio_play_sound_volume(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = audio_play_sound_volume(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_audio_play_sound_volume)
+}
+
+fn e_audio_play_sound_volume(c: &mut Cpu, a: &Args) -> Done {
+    audio_play_sound_volume(c, a.w(0), a.w(1), a.w(2), a.w(3))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

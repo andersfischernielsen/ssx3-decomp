@@ -56,7 +56,7 @@ const LIST_GET_ENTRY_TYPE: u32 = 0x0027_9148;
 /// `ScriptEngine_ListSkip(list, 1, kind, 1)`.
 #[cfg(test)]
 const LIST_SKIP: u32 = 0x0027_9070;
-use crate::abi::{arg, farg, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
@@ -64,6 +64,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{BANK_MANAGER, SsxAudio, read_audio, read_audio_base, with_audio_base};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::inseq_state::{read_event_entry, read_object_entry, read_script_player_entity};
 use ssx3_game_base::race::GameModule;
 use ssx3_game_base::scratch::lend;
@@ -94,14 +95,6 @@ fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
 fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
     if let Ok(v) = r {
         set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-/// As [`done`], for a function with no result (`v0` is not touched).
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
         c.g[RA][0] = ra;
         c.pc = ra as u32;
     }
@@ -928,66 +921,100 @@ pub fn script_audio_obj_apply(
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_skip_finish_script(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_skip_finish_script(c, arg(c, 0), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_skip_finish_script)
+}
+
+fn e_skip_finish_script(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_engine_skip_finish_script(
+        c,
+        a.w(0),
+        a.w(3),
+    )?))
 }
 
 fn a_get_rider_pose(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_get_rider_pose(
-        c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-        arg(c, 5),
-    );
-    done_void(c, ra, r);
+    adapt(c, e_get_rider_pose)
+}
+
+fn e_get_rider_pose(c: &mut Cpu, a: &Args) -> Done {
+    script_engine_get_rider_pose(c, a.w(0), a.w(1), a.w(2), a.w(3), a.w(4), a.w(5))?;
+    Ok(Out::VOID)
 }
 
 fn a_get_key_block(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_get_key_block(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_get_key_block)
+}
+
+fn e_get_key_block(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_get_key_block(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_get_track_block(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_get_track_block(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_get_track_block)
+}
+
+fn e_get_track_block(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_get_track_block(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_cam_get_params(c: &mut Cpu) {
-    let v = script_cam_get_params(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_cam_get_params)
+}
+
+fn e_cam_get_params(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_cam_get_params(c, a.w(0))))
 }
 
 fn a_obj_cam_set_weight(c: &mut Cpu) {
-    let weight = farg(c, 0);
-    script_obj_cam_set_weight(c, arg(c, 0), weight);
-    ret(c);
+    adapt(c, e_obj_cam_set_weight)
+}
+
+fn e_obj_cam_set_weight(c: &mut Cpu, a: &Args) -> Done {
+    let weight = a.f(0);
+    script_obj_cam_set_weight(c, a.w(0), weight);
+    Ok(Out::VOID)
 }
 
 fn a_rider_sound_bank_entry(c: &mut Cpu) {
-    let entry = rd32(c, arg(c, 0).wrapping_add(RIDER_BANK_ENTRY));
-    script_get_sound_bank_entry(c, entry, arg(c, 1), arg(c, 2), arg(c, 3));
-    ret(c);
+    adapt(c, e_rider_sound_bank_entry)
+}
+
+fn e_rider_sound_bank_entry(c: &mut Cpu, a: &Args) -> Done {
+    let entry = rd32(c, a.w(0).wrapping_add(RIDER_BANK_ENTRY));
+    script_get_sound_bank_entry(c, entry, a.w(1), a.w(2), a.w(3));
+    Ok(Out::VOID)
 }
 
 fn a_audio_sound_bank_entry(c: &mut Cpu) {
-    let entry = read_obj_event(c, arg(c, 0), |e| e.sound_bank_info);
-    script_get_sound_bank_entry(c, entry, arg(c, 1), arg(c, 2), arg(c, 3));
-    ret(c);
+    adapt(c, e_audio_sound_bank_entry)
+}
+
+fn e_audio_sound_bank_entry(c: &mut Cpu, a: &Args) -> Done {
+    let entry = read_obj_event(c, a.w(0), |e| e.sound_bank_info);
+    script_get_sound_bank_entry(c, entry, a.w(1), a.w(2), a.w(3));
+    Ok(Out::VOID)
 }
 
 fn a_audio_apply(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let when = farg(c, 0);
-    let r = script_audio_obj_apply(c, arg(c, 0), arg(c, 1), arg(c, 2), when, arg(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_audio_apply)
+}
+
+fn e_audio_apply(c: &mut Cpu, a: &Args) -> Done {
+    let when = a.f(0);
+    script_audio_obj_apply(c, a.w(0), a.w(1), a.w(2), when, a.w(3))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

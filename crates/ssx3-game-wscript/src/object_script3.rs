@@ -26,6 +26,7 @@ use crate::object_script::run_obj_script;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::wscript_state::read_wscript_man;
 
 type R<T> = Result<T, Unwound>;
@@ -57,11 +58,12 @@ fn a_has_obj_script3(c: &mut Cpu) {
 }
 
 fn a_run_obj_script3(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if wscript_man_run_obj_script3(c, arg(c, 0), arg(c, 1)).is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_run_obj_script3)
+}
+
+fn e_run_obj_script3(c: &mut Cpu, a: &Args) -> Done {
+    wscript_man_run_obj_script3(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, register adapter, name).

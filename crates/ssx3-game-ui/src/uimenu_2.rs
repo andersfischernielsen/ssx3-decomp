@@ -29,7 +29,7 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -443,13 +443,6 @@ pub fn ui_menu_find_last_selectable(c: &mut Cpu, this_full: u64, idx_arg: u64) -
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     if let Ok(v) = r {
         c.g[V0][0] = v;
@@ -459,27 +452,37 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_ui_menu_set_current_item(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_menu_set_current_item(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_ui_menu_set_current_item)
+}
+
+fn e_ui_menu_set_current_item(c: &mut Cpu, a: &Args) -> Done {
+    ui_menu_set_current_item(c, a.d(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_ui_pair_load(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_pair_load(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_ui_pair_load)
+}
+
+fn e_ui_pair_load(c: &mut Cpu, a: &Args) -> Done {
+    ui_pair_load(c, a.d(0), a.d(1), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_ui_pair_handle_input(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_pair_handle_input(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_pair_handle_input)
+}
+
+fn e_ui_pair_handle_input(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_pair_handle_input(c, a.d(0), a.d(1))?))
 }
 
 fn a_ui_menu_select_index(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_menu_select_index(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_menu_select_index)
+}
+
+fn e_ui_menu_select_index(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_menu_select_index(c, a.d(0), a.d(1))?))
 }
 
 fn a_ui_menu_find_last_selectable(c: &mut Cpu) {

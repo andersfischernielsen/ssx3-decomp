@@ -13,10 +13,11 @@
 //! Neither function has a result, and `v0` stays as it is. The originals leave what the kernel
 //! answered there.
 
-use crate::abi::{arg, ret};
+use crate::abi::ret;
 use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 /// The id of the thread that holds the mutex, 0 when it is free.
 const OWNER: u32 = 0x4;
@@ -58,15 +59,23 @@ fn unlock(c: &mut Cpu, mutex: Addr) {
 }
 
 fn a_lock(c: &mut Cpu) {
-    let mutex = Addr(arg(c, 0));
+    adapt(c, e_lock)
+}
+
+fn e_lock(c: &mut Cpu, a: &Args) -> Done {
+    let mutex = Addr(a.w(0));
     lock(c, mutex);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_unlock(c: &mut Cpu) {
-    let mutex = Addr(arg(c, 0));
+    adapt(c, e_unlock)
+}
+
+fn e_unlock(c: &mut Cpu, a: &Args) -> Done {
+    let mutex = Addr(a.w(0));
     unlock(c, mutex);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, register adapter, name).

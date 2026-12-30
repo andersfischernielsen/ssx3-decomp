@@ -11,13 +11,14 @@
 //! Not reproduced on purpose: cycle charges, stack frames and saved registers, the argument
 //! registers the old bodies left stale and the `LO` / `HI` of the index multiplies.
 
-use crate::abi::{arg, farg, set_ret};
+use crate::abi::set_ret;
 use crate::call::Unwound;
 use crate::ps2f::{FpuF32, Vec4};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::{read_anim, with_anim};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
 
@@ -112,22 +113,30 @@ fn done_word(c: &mut Cpu, ra: u64, r: R<u32>) {
 }
 
 fn a_anim_get_layer_sequence(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = anim_get_layer_sequence(c, arg(c, 0), arg(c, 1));
-    done_word(c, ra, r);
+    adapt(c, e_anim_get_layer_sequence)
+}
+
+fn e_anim_get_layer_sequence(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(anim_get_layer_sequence(c, a.w(0), a.w(1))?))
 }
 
 fn a_anim_reset(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = anim_reset(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_anim_reset)
+}
+
+fn e_anim_reset(c: &mut Cpu, a: &Args) -> Done {
+    anim_reset(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_anim_fade_out_layer(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let fade = farg(c, 0);
-    let r = anim_fade_out_layer(c, arg(c, 0), arg(c, 1), fade);
-    done_void(c, ra, r);
+    adapt(c, e_anim_fade_out_layer)
+}
+
+fn e_anim_fade_out_layer(c: &mut Cpu, a: &Args) -> Done {
+    let fade = a.f(0);
+    anim_fade_out_layer(c, a.w(0), a.w(1), fade)?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

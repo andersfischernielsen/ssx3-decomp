@@ -12,7 +12,7 @@
 //! purpose: stack frames, saved registers, the float registers the originals leave behind, and
 //! cycle charges.
 
-use crate::abi::{arg, arg64};
+use crate::abi::arg64;
 use crate::call::Unwound;
 use crate::guest_call::call_words;
 use crate::ps2f::FpuF32;
@@ -21,7 +21,10 @@ use crate::{soundsys_9, soundsys_14, soundsys_20, soundsys_21};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+#[cfg(test)]
+use ssx3_game_base::abi::arg;
 use ssx3_game_base::audio::{read_audio, with_audio};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::{GameModule, Rider, read_rider, with_rider};
 use ssx3_game_base::scratch::lend;
 
@@ -757,14 +760,6 @@ pub fn update_board_edge_loop(c: &mut Cpu, this: u64, inst: u64) -> R<u64> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-/// Return to the caller unless the call unwound; `v0` stays as the last call left it.
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     if let Ok(v) = r {
         c.g[V0][0] = v;
@@ -774,33 +769,48 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_update_board_base_loop(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = update_board_base_loop(c, arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_update_board_base_loop)
+}
+
+fn e_update_board_base_loop(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(update_board_base_loop(c, a.d(1))?))
 }
 
 fn a_update_board_surface_loop(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = update_board_surface_loop(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_update_board_surface_loop)
+}
+
+fn e_update_board_surface_loop(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(update_board_surface_loop(c, a.d(0), a.d(1))?))
 }
 
 fn a_update_board_surface_loop_remote(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = update_board_surface_loop_remote(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_update_board_surface_loop_remote)
+}
+
+fn e_update_board_surface_loop_remote(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(update_board_surface_loop_remote(
+        c,
+        a.d(0),
+        a.d(1),
+    )?))
 }
 
 fn a_update_board_edge_loop(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = update_board_edge_loop(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_update_board_edge_loop)
+}
+
+fn e_update_board_edge_loop(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(update_board_edge_loop(c, a.d(0), a.d(1))?))
 }
 
 fn a_calc_board_base_loop_params(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = calc_board_base_loop_params(c, arg(c, 1), arg(c, 2), arg(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_calc_board_base_loop_params)
+}
+
+fn e_calc_board_base_loop_params(c: &mut Cpu, a: &Args) -> Done {
+    calc_board_base_loop_params(c, a.w(1), a.w(2), a.w(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_calc_surface_loop_params(c: &mut Cpu) {
@@ -825,15 +835,21 @@ fn a_calc_edge_loop_params(c: &mut Cpu) {
 }
 
 fn a_calc_surface_loop_group0(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = calc_surface_loop_group0(c, arg(c, 0), arg(c, 1), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_calc_surface_loop_group0)
+}
+
+fn e_calc_surface_loop_group0(c: &mut Cpu, a: &Args) -> Done {
+    calc_surface_loop_group0(c, a.w(0), a.w(1), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_calc_edge_loop_group0(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = calc_edge_loop_group0(c, arg(c, 0), arg(c, 1), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_calc_edge_loop_group0)
+}
+
+fn e_calc_edge_loop_group0(c: &mut Cpu, a: &Args) -> Done {
+    calc_edge_loop_group0(c, a.w(0), a.w(1), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

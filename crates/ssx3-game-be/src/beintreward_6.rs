@@ -26,13 +26,12 @@
 //! fixtures (the checks stay at the old loop heads; native code charges no cycles). Kernel
 //! services: none. No function here is held.
 
-use crate::abi::{arg64, ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -487,50 +486,49 @@ pub fn oc1600_is_peak_fully_completed(c: &mut Cpu, this: u64, context: u64, arg2
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, value: u64) {
-    c.g[V0][0] = value;
-    c.g[RA][0] = ra;
-    ret(c);
-}
-
-fn done_u64_result(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(value) = r {
-        done_u64(c, ra, value);
-    }
-}
-
 fn a_be_reward_int_unlock_reward(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_unlock_reward(
+    adapt(c, e_be_reward_int_unlock_reward)
+}
+
+fn e_be_reward_int_unlock_reward(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_reward_int_unlock_reward(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-        arg64(c, 5),
-    );
-    done_u64_result(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+        a.d(5),
+    )?))
 }
 
 fn a_beint_reward_on_event_result(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = beint_reward_on_event_result(
+    adapt(c, e_beint_reward_on_event_result)
+}
+
+fn e_beint_reward_on_event_result(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(beint_reward_on_event_result(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-        arg64(c, 5),
-    );
-    done_u64_result(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+        a.d(5),
+    )?))
 }
 
 fn a_oc1600_is_peak_fully_completed(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = oc1600_is_peak_fully_completed(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64_result(c, ra, r);
+    adapt(c, e_oc1600_is_peak_fully_completed)
+}
+
+fn e_oc1600_is_peak_fully_completed(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(oc1600_is_peak_fully_completed(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

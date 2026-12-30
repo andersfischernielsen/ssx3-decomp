@@ -42,7 +42,7 @@
 //! object's vptr fields during construction; their addresses are reproduced at the old frame's
 //! offset below `sp` (the content is written as the old body wrote it). Kernel services: none.
 
-use crate::abi::{arg, arg64, set_ret};
+use crate::abi::set_ret;
 use crate::call::{Unwound, gcall};
 use crate::guest_call;
 use crate::ps2f::FpuF32;
@@ -56,6 +56,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{STREAM_SYS, read_audio_base, with_audio, with_audio_base};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch;
 use ssx3_game_base::vbase::{set_vbase, vbase};
 use ssx3_game_sys::ealib::big_find_entry_value;
@@ -784,121 +785,177 @@ fn done_float(c: &mut Cpu, ra: u64, r: R<FpuF32>) {
 }
 
 fn a_stream_array_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = stream_array_ctor(c, arg64(c, 0), arg64(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
-    done_whole(c, ra, r);
+    adapt(c, e_stream_array_ctor)
+}
+
+fn e_stream_array_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(stream_array_ctor(
+        c,
+        a.d(0),
+        a.d(1),
+        a.w(2),
+        a.w(3),
+        a.w(4),
+    )?))
 }
 
 fn a_stream_array_create_stream_default_params(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = stream_array_create_stream_default_params(
+    adapt(c, e_stream_array_create_stream_default_params)
+}
+
+fn e_stream_array_create_stream_default_params(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(stream_array_create_stream_default_params(
         c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-    );
-    done_u32(c, ra, r);
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+        a.w(4),
+    )?))
 }
 
 fn a_ssx_audio_system_base_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r =
-        ssx_audio_system_base_ctor(c, arg64(c, 0), arg64(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
-    done_whole(c, ra, r);
+    adapt(c, e_ssx_audio_system_base_ctor)
+}
+
+fn e_ssx_audio_system_base_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ssx_audio_system_base_ctor(
+        c,
+        a.d(0),
+        a.d(1),
+        a.w(2),
+        a.w(3),
+        a.w(4),
+    )?))
 }
 
 fn a_stream_buffer_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = stream_buffer_ctor_2(
+    adapt(c, e_stream_buffer_ctor_2)
+}
+
+fn e_stream_buffer_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(stream_buffer_ctor_2(
         c,
-        arg64(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-        arg(c, 5),
-    );
-    done_whole(c, ra, r);
+        a.d(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+        a.w(4),
+        a.w(5),
+    )?))
 }
 
 fn a_stream_buffer_get_request_position(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = stream_buffer_get_request_position(c, arg(c, 0));
-    done_float(c, ra, r);
+    adapt(c, e_stream_buffer_get_request_position)
+}
+
+fn e_stream_buffer_get_request_position(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(stream_buffer_get_request_position(c, a.w(0))?))
 }
 
 fn a_stream_buffer_has_buffered(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = stream_buffer_has_buffered(c, arg(c, 0), arg64(c, 1));
-    done_u32(c, ra, r.map(u32::from));
+    adapt(c, e_stream_buffer_has_buffered)
+}
+
+fn e_stream_buffer_has_buffered(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        stream_buffer_has_buffered(c, a.w(0), a.d(1)).map(u32::from)?,
+    ))
 }
 
 fn a_stream_buffer_is_request_pending(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = stream_buffer_is_request_pending(c, arg(c, 0));
-    done_u32(c, ra, r.map(u32::from));
+    adapt(c, e_stream_buffer_is_request_pending)
+}
+
+fn e_stream_buffer_is_request_pending(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        stream_buffer_is_request_pending(c, a.w(0)).map(u32::from)?,
+    ))
 }
 
 fn a_stream_buffer_clear_prebuffer(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = stream_buffer_clear_prebuffer(c, arg(c, 0));
-    done_whole(c, ra, r);
+    adapt(c, e_stream_buffer_clear_prebuffer)
+}
+
+fn e_stream_buffer_clear_prebuffer(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(stream_buffer_clear_prebuffer(c, a.w(0))?))
 }
 
 fn a_stream_buffer_clear_prebuffer_handle(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let handle = arg(c, 1);
-    let r = stream_buffer_clear_prebuffer_handle(c, handle);
-    done(c, ra, r);
+    adapt(c, e_stream_buffer_clear_prebuffer_handle)
+}
+
+fn e_stream_buffer_clear_prebuffer_handle(c: &mut Cpu, a: &Args) -> Done {
+    let handle = a.w(1);
+    stream_buffer_clear_prebuffer_handle(c, handle)?;
+    Ok(Out::VOID)
 }
 
 fn a_stream_buffer_get_request_length(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = stream_buffer_get_request_length(c, arg(c, 0));
-    done_float(c, ra, r);
+    adapt(c, e_stream_buffer_get_request_length)
+}
+
+fn e_stream_buffer_get_request_length(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(stream_buffer_get_request_length(c, a.w(0))?))
 }
 
 fn a_stream_buffer_pause(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = stream_buffer_pause(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_stream_buffer_pause)
+}
+
+fn e_stream_buffer_pause(c: &mut Cpu, a: &Args) -> Done {
+    stream_buffer_pause(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_stream_buffer_resume(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = stream_buffer_resume(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_stream_buffer_resume)
+}
+
+fn e_stream_buffer_resume(c: &mut Cpu, a: &Args) -> Done {
+    stream_buffer_resume(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_stream_buffer_queue_from_big(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = stream_buffer_queue_from_big(c, arg(c, 0), arg64(c, 1), arg(c, 2), arg(c, 3));
-    done_whole(c, ra, r);
+    adapt(c, e_stream_buffer_queue_from_big)
+}
+
+fn e_stream_buffer_queue_from_big(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(stream_buffer_queue_from_big(
+        c,
+        a.w(0),
+        a.d(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_stream_buffer_set_stream_param(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg(c, 0);
-    let a1 = arg(c, 1);
-    let r = stream_buffer_set_stream_param(c, a0, a1);
-    done_whole(c, ra, r);
+    adapt(c, e_stream_buffer_set_stream_param)
+}
+
+fn e_stream_buffer_set_stream_param(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.w(0);
+    let a1 = a.w(1);
+    Ok(Out::raw(stream_buffer_set_stream_param(c, a0, a1)?))
 }
 
 fn a_stream_array_create_stream_ex(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = stream_array_create_stream_ex(
+    adapt(c, e_stream_array_create_stream_ex)
+}
+
+fn e_stream_array_create_stream_ex(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(stream_array_create_stream_ex(
         c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-        arg(c, 5),
-        arg(c, 6),
-    );
-    done_whole(c, ra, r);
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+        a.w(4),
+        a.w(5),
+        a.w(6),
+    )?))
 }
 
 /// The replacements of this unit: (address, register adapter, name).

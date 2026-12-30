@@ -19,12 +19,13 @@
 //! (the buffers `get_view`'s callees fill or read are lent guest memory, `scratch::lend`), VU0 register and accumulator leftovers, FCC leftovers
 //! and the scratch values the old bodies left in registers.
 
-use crate::abi::{arg, set_ret};
+use crate::abi::set_ret;
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::{GameCamera, GameModule};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::script_engine::read_script_obj_camera;
@@ -655,81 +656,123 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_script_cam_controller_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_cam_controller_ctor(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_script_cam_controller_ctor)
+}
+
+fn e_script_cam_controller_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_cam_controller_ctor(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 
 fn a_script_cam_controller_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_cam_controller_dtor(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_script_cam_controller_dtor)
+}
+
+fn e_script_cam_controller_dtor(c: &mut Cpu, a: &Args) -> Done {
+    script_cam_controller_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_script_cam_controller_stop_script_camera(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_cam_controller_stop_script_camera(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_script_cam_controller_stop_script_camera)
+}
+
+fn e_script_cam_controller_stop_script_camera(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_cam_controller_stop_script_camera(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_script_cam_controller_push_algorithm(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_cam_controller_push_algorithm(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_script_cam_controller_push_algorithm)
+}
+
+fn e_script_cam_controller_push_algorithm(c: &mut Cpu, a: &Args) -> Done {
+    script_cam_controller_push_algorithm(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_script_camera_algo_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_camera_algo_ctor(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_script_camera_algo_ctor)
+}
+
+fn e_script_camera_algo_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_camera_algo_ctor(c, a.w(0))?))
 }
 
 fn a_manual_script_camera_algo_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = manual_script_camera_algo_ctor(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_manual_script_camera_algo_ctor)
+}
+
+fn e_manual_script_camera_algo_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(manual_script_camera_algo_ctor(c, a.w(0))?))
 }
 
 fn a_manual_script_camera_algo_reset_for_rider(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = manual_script_camera_algo_reset_for_rider(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_manual_script_camera_algo_reset_for_rider)
+}
+
+fn e_manual_script_camera_algo_reset_for_rider(c: &mut Cpu, a: &Args) -> Done {
+    manual_script_camera_algo_reset_for_rider(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_manual_script_camera_algo_reset(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = manual_script_camera_algo_reset(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_manual_script_camera_algo_reset)
+}
+
+fn e_manual_script_camera_algo_reset(c: &mut Cpu, a: &Args) -> Done {
+    manual_script_camera_algo_reset(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_manual_script_camera_algo_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = manual_script_camera_algo_update(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_manual_script_camera_algo_update)
+}
+
+fn e_manual_script_camera_algo_update(c: &mut Cpu, a: &Args) -> Done {
+    manual_script_camera_algo_update(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_manual_script_camera_get_view(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = manual_script_camera_get_view(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_manual_script_camera_get_view)
+}
+
+fn e_manual_script_camera_get_view(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(manual_script_camera_get_view(c, a.w(0), a.w(1))?))
 }
 
 fn a_target_script_camera_algo_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = target_script_camera_algo_ctor(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_target_script_camera_algo_ctor)
+}
+
+fn e_target_script_camera_algo_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(target_script_camera_algo_ctor(c, a.w(0))?))
 }
 
 fn a_target_script_camera_algo_reset_for_rider(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = target_script_camera_algo_reset_for_rider(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_target_script_camera_algo_reset_for_rider)
+}
+
+fn e_target_script_camera_algo_reset_for_rider(c: &mut Cpu, a: &Args) -> Done {
+    target_script_camera_algo_reset_for_rider(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_target_script_camera_algo_reset(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = target_script_camera_algo_reset(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_target_script_camera_algo_reset)
+}
+
+fn e_target_script_camera_algo_reset(c: &mut Cpu, a: &Args) -> Done {
+    target_script_camera_algo_reset(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -8,12 +8,13 @@
 //! No event can become due during the walk. Of VU0's registers only VI1
 //! is kept: it carries the last answer from pass to pass.
 
-use crate::abi::{arg, arg64, ret};
+use crate::abi::{arg, ret};
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, vu0_scratch};
 use crate::ssxapp::NASH_INSTANCE_SPHERE;
 use crate::ssxapp_2::{NASH_SECTION_HOLDER, PAIR_CLIP, PAIR_NODE, PAIR_SIZE};
 use ssx3_ee_rt::{Cpu, cpu::reg::GP, float::value, funcs::GuestFn};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::nash::{NashRoot, read_cell};
 use ssx3_game_base::race::OcclusionMan;
 use ssx3_game_base::world::{instance_loaded, world_cache};
@@ -461,8 +462,12 @@ fn nash_collect_instances(c: &mut Cpu, world: u32, mut pair: u32, mut count: i64
 }
 
 fn collect_instances(c: &mut Cpu) {
-    nash_collect_instances(c, arg(c, 0), arg(c, 1), arg64(c, 2) as i64);
-    ret(c);
+    adapt(c, collect_instances_entry)
+}
+
+fn collect_instances_entry(c: &mut Cpu, a: &Args) -> Done {
+    nash_collect_instances(c, a.w(0), a.w(1), a.d(2) as i64);
+    Ok(Out::VOID)
 }
 
 /// What the tests of the walk, the collectors and the classifiers share: the

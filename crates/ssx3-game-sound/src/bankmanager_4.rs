@@ -37,6 +37,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
     BANK_MANAGER, SsxAudio, audio_vbase, read_audio, read_audio_base, with_audio, with_audio_base,
 };
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::GameModule;
 use ssx3_game_base::vbase::vbase;
 
@@ -749,21 +750,34 @@ void_adapter!(
 );
 
 fn a_ssx_audio_system_get_track_music_group(c: &mut Cpu) {
-    let ra = c.g[ssx3_ee_rt::cpu::reg::RA][0];
-    let r = ssx_audio_system_get_track_music_group(c, arg(c, 0));
-    done_value(c, ra, r);
+    adapt(c, e_ssx_audio_system_get_track_music_group)
+}
+
+fn e_ssx_audio_system_get_track_music_group(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ssx_audio_system_get_track_music_group(
+        c,
+        a.w(0),
+    )?))
 }
 
 fn a_ssx_audio_system_reset_music_fade_in(c: &mut Cpu) {
-    let ra = c.g[ssx3_ee_rt::cpu::reg::RA][0];
-    let r = ssx_audio_system_reset_music_fade_in(c, arg(c, 0), arg(c, 1));
-    done_value(c, ra, r);
+    adapt(c, e_ssx_audio_system_reset_music_fade_in)
+}
+
+fn e_ssx_audio_system_reset_music_fade_in(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ssx_audio_system_reset_music_fade_in(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_snd_bank_get_buffer_size(c: &mut Cpu) {
-    let v = snd_bank_get_buffer_size(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_snd_bank_get_buffer_size)
+}
+
+fn e_snd_bank_get_buffer_size(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(snd_bank_get_buffer_size(c, a.w(0))))
 }
 
 /// The replacements of this unit: (address, adapter, name).

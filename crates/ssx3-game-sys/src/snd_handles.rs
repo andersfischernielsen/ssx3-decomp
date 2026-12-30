@@ -22,6 +22,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
 
@@ -558,9 +559,11 @@ fn done(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_is_initialized(c: &mut Cpu) {
-    let v = is_initialized(c);
-    set_ret(c, v as u32);
-    ret(c);
+    adapt(c, e_is_initialized)
+}
+
+fn e_is_initialized(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(is_initialized(c) as u32))
 }
 
 fn a_service(c: &mut Cpu) {
@@ -570,27 +573,35 @@ fn a_service(c: &mut Cpu) {
 }
 
 fn a_default_lock(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = default_lock(c);
-    done(c, ra, r);
+    adapt(c, e_default_lock)
+}
+
+fn e_default_lock(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(default_lock(c)?))
 }
 
 fn a_default_unlock(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = default_unlock(c);
-    done(c, ra, r);
+    adapt(c, e_default_unlock)
+}
+
+fn e_default_unlock(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(default_unlock(c)?))
 }
 
 fn a_set_pitch(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = set_pitch(c, arg64(c, 0), arg64(c, 1));
-    done(c, ra, r);
+    adapt(c, e_set_pitch)
+}
+
+fn e_set_pitch(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(set_pitch(c, a.d(0), a.d(1))?))
 }
 
 fn a_stop(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = stop(c, arg64(c, 0));
-    done(c, ra, r);
+    adapt(c, e_stop)
+}
+
+fn e_stop(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(stop(c, a.d(0))?))
 }
 
 fn a_is_handle_done(c: &mut Cpu) {
@@ -600,27 +611,35 @@ fn a_is_handle_done(c: &mut Cpu) {
 }
 
 fn a_set_pan(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = set_pan(c, arg64(c, 0), arg(c, 1), arg64(c, 2));
-    done(c, ra, r);
+    adapt(c, e_set_pan)
+}
+
+fn e_set_pan(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(set_pan(c, a.d(0), a.w(1), a.d(2))?))
 }
 
 fn a_init_play_params(c: &mut Cpu) {
-    let v = init_play_params(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_init_play_params)
+}
+
+fn e_init_play_params(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(init_play_params(c, a.w(0))))
 }
 
 fn a_channel_release(c: &mut Cpu) {
-    let v = channel_release(c, arg64(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_channel_release)
+}
+
+fn e_channel_release(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(channel_release(c, a.d(0))))
 }
 
 fn a_handle_to_channel(c: &mut Cpu) {
-    let v = handle_to_channel(c, arg64(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_handle_to_channel)
+}
+
+fn e_handle_to_channel(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(handle_to_channel(c, a.d(0))))
 }
 
 /// Besides the volume in `f0`, the master volume stays behind in `v0` and, as a float, in `f1`.
@@ -639,9 +658,11 @@ fn a_channel_calc_pitch(c: &mut Cpu) {
 }
 
 fn a_next_handle_channel(c: &mut Cpu) {
-    let v = next_handle_channel(c, arg(c, 0), arg(c, 1));
-    set_ret(c, v as u32);
-    ret(c);
+    adapt(c, e_next_handle_channel)
+}
+
+fn e_next_handle_channel(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(next_handle_channel(c, a.w(0), a.w(1)) as u32))
 }
 
 /// The installed functions of this file: (address, adapter, name).

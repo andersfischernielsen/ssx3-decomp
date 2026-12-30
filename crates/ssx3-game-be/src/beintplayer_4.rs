@@ -27,13 +27,12 @@
 //! returned by the typed bodies and placed in `v0` by the adapters. Kernel
 //! services: none.
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -420,57 +419,100 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_be_new_player_int_get_char_pair_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_new_player_int_get_char_pair_a(c, arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_be_new_player_int_get_char_pair_a)
+}
+
+fn e_be_new_player_int_get_char_pair_a(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_new_player_int_get_char_pair_a(
+        c,
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_be_new_player_int_get_char_pair_b(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_new_player_int_get_char_pair_b(c, arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_be_new_player_int_get_char_pair_b)
+}
+
+fn e_be_new_player_int_get_char_pair_b(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_new_player_int_get_char_pair_b(
+        c,
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_be_new_player_int_set_difficulty(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_new_player_int_set_difficulty(c, arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_be_new_player_int_set_difficulty)
+}
+
+fn e_be_new_player_int_set_difficulty(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_new_player_int_set_difficulty(
+        c,
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_be_new_player_int_get_difficulty_counter(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_new_player_int_get_difficulty_counter(c, arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_be_new_player_int_get_difficulty_counter)
+}
+
+fn e_be_new_player_int_get_difficulty_counter(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_new_player_int_get_difficulty_counter(
+        c,
+        a.d(1),
+    )?))
 }
 
 fn a_be_char_int_get_char_data(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_char_int_get_char_data(c, arg64(c, 0), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_be_char_int_get_char_data)
+}
+
+fn e_be_char_int_get_char_data(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_char_int_get_char_data(c, a.d(0), a.d(2))?))
 }
 
 fn a_bne_player_int_set_rider_state_flag(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bne_player_int_set_rider_state_flag(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_bne_player_int_set_rider_state_flag)
+}
+
+fn e_bne_player_int_set_rider_state_flag(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(bne_player_int_set_rider_state_flag(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_bne_player_int_get_peak_flag(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bne_player_int_get_peak_flag(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_bne_player_int_get_peak_flag)
+}
+
+fn e_bne_player_int_get_peak_flag(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(bne_player_int_get_peak_flag(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_be_new_player_int_get_display_name(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_new_player_int_get_display_name(c, arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_be_new_player_int_get_display_name)
+}
+
+fn e_be_new_player_int_get_display_name(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_new_player_int_get_display_name(c, a.d(1))?))
 }
 
 fn a_be_char_int_get_saved_attrib(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_char_int_get_saved_attrib(c, arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_be_char_int_get_saved_attrib)
+}
+
+fn e_be_char_int_get_saved_attrib(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_char_int_get_saved_attrib(c, a.d(1), a.d(2))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

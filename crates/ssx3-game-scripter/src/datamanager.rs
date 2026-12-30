@@ -90,7 +90,7 @@ const QUEUE_CTOR: u32 = 0x0028_3c30;
 const QUEUE_CLEAR: u32 = 0x0028_3c20;
 #[cfg(test)]
 const LIST_PREPARE: u32 = 0x0027_6270;
-use crate::abi::{arg, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -107,6 +107,7 @@ use ssx3_game_base::script_engine::{
 use ssx3_game_base::tick;
 
 use crate::ps2f::FpuF32;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
 
@@ -2545,361 +2546,610 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_data_instance_man_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = data_instance_man_ctor(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_data_instance_man_ctor)
+}
+
+fn e_data_instance_man_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(data_instance_man_ctor(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 
 fn a_data_instance_man_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = data_instance_man_dtor(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_data_instance_man_dtor)
+}
+
+fn e_data_instance_man_dtor(c: &mut Cpu, a: &Args) -> Done {
+    data_instance_man_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_data_instance_man_remove_all(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = data_instance_man_remove_all(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_data_instance_man_remove_all)
+}
+
+fn e_data_instance_man_remove_all(c: &mut Cpu, a: &Args) -> Done {
+    data_instance_man_remove_all(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_data_instance_man_add_big_entries(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = data_instance_man_add_big_entries(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_data_instance_man_add_big_entries)
+}
+
+fn e_data_instance_man_add_big_entries(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(data_instance_man_add_big_entries(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 
 fn a_data_instance_man_free_info(c: &mut Cpu) {
-    data_instance_man_free_info(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_data_instance_man_free_info)
+}
+
+fn e_data_instance_man_free_info(c: &mut Cpu, a: &Args) -> Done {
+    data_instance_man_free_info(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_data_instance_man_alloc_info(c: &mut Cpu) {
-    let info = data_instance_man_alloc_info(c, arg(c, 0));
-    set_ret(c, info);
-    ret(c);
+    adapt(c, e_data_instance_man_alloc_info)
+}
+
+fn e_data_instance_man_alloc_info(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(data_instance_man_alloc_info(c, a.w(0))))
 }
 
 fn a_script_list_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_list_ctor(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_script_list_ctor)
+}
+
+fn e_script_list_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_list_ctor(c, a.w(0))?))
 }
 
 fn a_script_list_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_list_dtor(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_script_list_dtor)
+}
+
+fn e_script_list_dtor(c: &mut Cpu, a: &Args) -> Done {
+    script_list_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_scriptlist_add(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_list_add(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_scriptlist_add)
+}
+
+fn e_scriptlist_add(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_list_add(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 fn a_script_list_get_entry_type(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_list_get_entry_type(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_script_list_get_entry_type)
+}
+
+fn e_script_list_get_entry_type(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_list_get_entry_type(c, a.w(0), a.w(1))?))
 }
 
 fn a_script_list_get_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_list_get_state(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_script_list_get_state)
+}
+
+fn e_script_list_get_state(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_list_get_state(c, a.w(0))?))
 }
 
 fn a_script_list_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_list_update(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_script_list_update)
+}
+
+fn e_script_list_update(c: &mut Cpu, a: &Args) -> Done {
+    script_list_update(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_script_list_can_skip(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_list_can_skip(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_script_list_can_skip)
+}
+
+fn e_script_list_can_skip(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_list_can_skip(c, a.w(0))?))
 }
 
 fn a_script_list_is_current_skippable(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_list_is_current_skippable(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_script_list_is_current_skippable)
+}
+
+fn e_script_list_is_current_skippable(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_list_is_current_skippable(c, a.w(0))?))
 }
 
 fn a_scriptlist_is_playing_script(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = scriptlist_is_playing_script(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_scriptlist_is_playing_script)
+}
+
+fn e_scriptlist_is_playing_script(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(scriptlist_is_playing_script(c, a.w(0), a.w(1))?))
 }
 
 fn a_script_list_is_paused(c: &mut Cpu) {
-    let paused = script_list_is_paused(c, arg(c, 0));
-    set_ret(c, paused);
-    ret(c);
+    adapt(c, e_script_list_is_paused)
+}
+
+fn e_script_list_is_paused(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_list_is_paused(c, a.w(0))))
 }
 
 fn a_script_list_on_seq_start(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_list_on_seq_start(c, arg(c, 0), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_script_list_on_seq_start)
+}
+
+fn e_script_list_on_seq_start(c: &mut Cpu, a: &Args) -> Done {
+    script_list_on_seq_start(c, a.w(0), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_script_list_on_seq_advance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_list_on_seq_advance(c, arg(c, 0), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_script_list_on_seq_advance)
+}
+
+fn e_script_list_on_seq_advance(c: &mut Cpu, a: &Args) -> Done {
+    script_list_on_seq_advance(c, a.w(0), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_script_list_on_seq_end(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_list_on_seq_end(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_script_list_on_seq_end)
+}
+
+fn e_script_list_on_seq_end(c: &mut Cpu, a: &Args) -> Done {
+    script_list_on_seq_end(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_script_list_on_seq_stopped(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_list_on_seq_stopped(c, arg(c, 0), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_script_list_on_seq_stopped)
+}
+
+fn e_script_list_on_seq_stopped(c: &mut Cpu, a: &Args) -> Done {
+    script_list_on_seq_stopped(c, a.w(0), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 // --- List 2 adapters. ---------------------------------------------------------------------------
 
 fn a_script_list_check_next_ready(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_list_check_next_ready(c, arg(c, 0), arg(c, 2), arg(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_script_list_check_next_ready)
+}
+
+fn e_script_list_check_next_ready(c: &mut Cpu, a: &Args) -> Done {
+    script_list_check_next_ready(c, a.w(0), a.w(2), a.w(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_script_list_poll_loading(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_list_poll_loading(c, arg(c, 0), arg(c, 2), arg(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_script_list_poll_loading)
+}
+
+fn e_script_list_poll_loading(c: &mut Cpu, a: &Args) -> Done {
+    script_list_poll_loading(c, a.w(0), a.w(2), a.w(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_script_list_is_movie_entry(c: &mut Cpu) {
-    let movie = script_list_is_movie_entry(c, arg(c, 1));
-    set_ret(c, movie);
-    ret(c);
+    adapt(c, e_script_list_is_movie_entry)
+}
+
+fn e_script_list_is_movie_entry(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_list_is_movie_entry(c, a.w(1))))
 }
 
 fn a_script_bank_slot_clear(c: &mut Cpu) {
-    script_bank_slot_clear(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_script_bank_slot_clear)
+}
+
+fn e_script_bank_slot_clear(c: &mut Cpu, a: &Args) -> Done {
+    script_bank_slot_clear(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_script_engine_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_dtor(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_script_engine_dtor)
+}
+
+fn e_script_engine_dtor(c: &mut Cpu, a: &Args) -> Done {
+    script_engine_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_script_engine_unload_master(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_unload_master(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_script_engine_unload_master)
+}
+
+fn e_script_engine_unload_master(c: &mut Cpu, a: &Args) -> Done {
+    script_engine_unload_master(c, a.w(0), a.w(1), a.w(2), a.w(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_script_movie_stop(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_movie_stop(c, arg(c, 0), arg(c, 2), arg(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_script_movie_stop)
+}
+
+fn e_script_movie_stop(c: &mut Cpu, a: &Args) -> Done {
+    script_movie_stop(c, a.w(0), a.w(2), a.w(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_script_list_get_play_status(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_list_get_play_status(c, arg(c, 0), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_script_list_get_play_status)
+}
+
+fn e_script_list_get_play_status(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_list_get_play_status(
+        c,
+        a.w(0),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_script_list_start(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_list_start(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_script_list_start)
+}
+
+fn e_script_list_start(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_list_start(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_script_list_prepare_entry(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_list_prepare_entry(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_script_list_prepare_entry)
+}
+
+fn e_script_list_prepare_entry(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_list_prepare_entry(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_script_list_pop_entries(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_list_pop_entries(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_script_list_pop_entries)
+}
+
+fn e_script_list_pop_entries(c: &mut Cpu, a: &Args) -> Done {
+    script_list_pop_entries(c, a.w(0), a.w(1), a.w(2), a.w(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_data_instance_man_add_data(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = data_instance_man_add_data(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_data_instance_man_add_data)
+}
+
+fn e_data_instance_man_add_data(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(data_instance_man_add_data(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_script_list_add_choice(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_list_add_choice(
+    adapt(c, e_script_list_add_choice)
+}
+
+fn e_script_list_add_choice(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_list_add_choice(
         c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-        arg(c, 5),
-        arg(c, 6),
-    );
-    done(c, ra, r);
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+        a.w(4),
+        a.w(5),
+        a.w(6),
+    )?))
 }
 
 fn a_script_list_stop(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_list_stop(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_script_list_stop)
+}
+
+fn e_script_list_stop(c: &mut Cpu, a: &Args) -> Done {
+    script_list_stop(c, a.w(0), a.w(1), a.w(2), a.w(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_script_engine_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_ctor(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_script_engine_ctor)
+}
+
+fn e_script_engine_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_engine_ctor(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_data_instance_man_remove_data(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = data_instance_man_remove_data(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_data_instance_man_remove_data)
+}
+
+fn e_data_instance_man_remove_data(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(data_instance_man_remove_data(c, a.w(0), a.w(1))?))
 }
 
 fn a_script_list_prepare(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_list_prepare(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_script_list_prepare)
+}
+
+fn e_script_list_prepare(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_list_prepare(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_script_list_skip_current(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_list_skip_current(c, arg(c, 0), arg(c, 2), arg(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_script_list_skip_current)
+}
+
+fn e_script_list_skip_current(c: &mut Cpu, a: &Args) -> Done {
+    script_list_skip_current(c, a.w(0), a.w(2), a.w(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_script_list_next_entry(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_list_next_entry(c, arg(c, 0), arg(c, 2), arg(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_script_list_next_entry)
+}
+
+fn e_script_list_next_entry(c: &mut Cpu, a: &Args) -> Done {
+    script_list_next_entry(c, a.w(0), a.w(2), a.w(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_script_engine_load_master(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_load_master(c, arg(c, 0), arg(c, 2), arg(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_script_engine_load_master)
+}
+
+fn e_script_engine_load_master(c: &mut Cpu, a: &Args) -> Done {
+    script_engine_load_master(c, a.w(0), a.w(2), a.w(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_script_list_get_field_b0(c: &mut Cpu) {
-    let v = script_list_get_field_b0(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_script_list_get_field_b0)
+}
+
+fn e_script_list_get_field_b0(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_list_get_field_b0(c, a.w(0))))
 }
 
 fn a_script_list_try_advance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_list_try_advance(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_script_list_try_advance)
+}
+
+fn e_script_list_try_advance(c: &mut Cpu, a: &Args) -> Done {
+    script_list_try_advance(c, a.w(0), a.w(1), a.w(2), a.w(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_script_list_add_movie(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_list_add_movie(
+    adapt(c, e_script_list_add_movie)
+}
+
+fn e_script_list_add_movie(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_list_add_movie(
         c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-        arg(c, 5),
-    );
-    done(c, ra, r);
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+        a.w(4),
+        a.w(5),
+    )?))
 }
 
 fn a_script_list_take_from(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_list_take_from(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_script_list_take_from)
+}
+
+fn e_script_list_take_from(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_list_take_from(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_script_list_set_paused_nested(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_list_set_paused_nested(c, arg(c, 0), arg(c, 1), arg(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_script_list_set_paused_nested)
+}
+
+fn e_script_list_set_paused_nested(c: &mut Cpu, a: &Args) -> Done {
+    script_list_set_paused_nested(c, a.w(0), a.w(1), a.w(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_script_list_get_entry_ext_type(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_list_get_entry_ext_type(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_script_list_get_entry_ext_type)
+}
+
+fn e_script_list_get_entry_ext_type(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_list_get_entry_ext_type(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_script_list_get_entry_script_index(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_list_get_entry_script_index(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_script_list_get_entry_script_index)
+}
+
+fn e_script_list_get_entry_script_index(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_list_get_entry_script_index(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_script_list_get_entry_script(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_list_get_entry_script(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_script_list_get_entry_script)
+}
+
+fn e_script_list_get_entry_script(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_list_get_entry_script(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_script_list_count(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_list_count(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_script_list_count)
+}
+
+fn e_script_list_count(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_list_count(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_script_list_is_next_ready(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_list_is_next_ready(c, arg(c, 0), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_script_list_is_next_ready)
+}
+
+fn e_script_list_is_next_ready(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_list_is_next_ready(
+        c,
+        a.w(0),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_script_list_is_full(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_list_is_full(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_script_list_is_full)
+}
+
+fn e_script_list_is_full(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_list_is_full(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_script_list_is_playing_movie(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_list_is_playing_movie(c, arg(c, 0), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_script_list_is_playing_movie)
+}
+
+fn e_script_list_is_playing_movie(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_list_is_playing_movie(
+        c,
+        a.w(0),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_script_list_start_transition(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_list_start_transition(c, arg(c, 0), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_script_list_start_transition)
+}
+
+fn e_script_list_start_transition(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_list_start_transition(
+        c,
+        a.w(0),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_script_list_set_paused(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_list_set_paused(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_script_list_set_paused)
+}
+
+fn e_script_list_set_paused(c: &mut Cpu, a: &Args) -> Done {
+    script_list_set_paused(c, a.w(0), a.w(1), a.w(2), a.w(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_script_list_get_movie_info(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_list_get_movie_info(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_script_list_get_movie_info)
+}
+
+fn e_script_list_get_movie_info(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_list_get_movie_info(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_script_list_skip_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_list_skip_2(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_script_list_skip_2)
+}
+
+fn e_script_list_skip_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_list_skip_2(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_data_instance_man_nop(c: &mut Cpu) {
+    adapt(c, e_data_instance_man_nop)
+}
+
+fn e_data_instance_man_nop(c: &mut Cpu, _: &Args) -> Done {
     data_instance_man_nop(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

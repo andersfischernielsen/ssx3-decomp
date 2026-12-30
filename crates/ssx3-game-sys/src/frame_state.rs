@@ -5,6 +5,7 @@ use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::V1;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 const PKT_FLIP: u32 = 0x5a10;
 const SWAP_STATE: u32 = 0x5a8c;
@@ -38,10 +39,14 @@ fn is_render_idle(c: &mut Cpu, manager: Addr) -> bool {
 }
 
 fn a_is_render_idle(c: &mut Cpu) {
-    let manager = Addr(abi::arg(c, 0));
+    adapt(c, e_is_render_idle)
+}
+
+fn e_is_render_idle(c: &mut Cpu, a: &Args) -> Done {
+    let manager = Addr(a.w(0));
     let idle = is_render_idle(c, manager);
     abi::set_ret(c, u32::from(idle));
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 /// The SDK returns the address of the shared display parameters.
@@ -50,8 +55,12 @@ fn graph_parameters() -> Addr {
 }
 
 fn a_get_gparam(c: &mut Cpu) {
+    adapt(c, e_get_gparam)
+}
+
+fn e_get_gparam(c: &mut Cpu, _: &Args) -> Done {
     abi::set_ret(c, graph_parameters().0);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 /// sceGsGetGParam called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or

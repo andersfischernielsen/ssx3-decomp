@@ -29,6 +29,7 @@ use crate::abi::{arg, ret, set_ret};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_printf::wide::{WideFault, WideSource, format_wide};
 
 /// Longest guest string read without a bound (a format, a `%s` argument).
@@ -241,9 +242,11 @@ fn reg_slots(c: &Cpu) -> [u64; 6] {
 }
 
 fn a_ustr_vsprintf(c: &mut Cpu) {
-    let r = ustr_vsprintf_entry(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    set_ret(c, r);
-    ret(c);
+    adapt(c, e_ustr_vsprintf)
+}
+
+fn e_ustr_vsprintf(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ustr_vsprintf_entry(c, a.w(0), a.w(1), a.w(2))))
 }
 
 fn a_ustr_sprintf(c: &mut Cpu) {

@@ -26,6 +26,7 @@ use crate::waits::{At, pass};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::{Cpu, Time};
+use ssx3_game_base::icall::{self, Args, Done, Out};
 use ssx3_game_base::scratch::lend;
 
 /// `PS2GraphicsMan` fields (the manager is the object at `*0x4a5b80`). The names are the
@@ -539,21 +540,33 @@ fn shutdown_adapter(c: &mut Cpu) {
 }
 
 fn on_vblank_start_adapter(c: &mut Cpu) {
-    let gm = abi::arg(c, 0);
+    icall::adapt(c, on_vblank_start_adapter_entry)
+}
+
+fn on_vblank_start_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let gm = a.w(0);
     on_vblank_start(c, gm);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 fn on_vif1_dma_end_adapter(c: &mut Cpu) {
-    let gm = abi::arg(c, 0);
+    icall::adapt(c, on_vif1_dma_end_adapter_entry)
+}
+
+fn on_vif1_dma_end_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let gm = a.w(0);
     on_vif1_dma_end(c, gm);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 fn remove_interrupt_handlers_adapter(c: &mut Cpu) {
-    let gm = abi::arg(c, 0);
+    icall::adapt(c, remove_interrupt_handlers_adapter_entry)
+}
+
+fn remove_interrupt_handlers_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let gm = a.w(0);
     remove_interrupt_handlers(c, gm);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 /// `GraphicsMan_RemoveInterruptHandlers` (0x3946e8): the base class's empty method.

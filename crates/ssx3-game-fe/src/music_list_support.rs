@@ -7,7 +7,7 @@ use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{MUSIC_SYS, read_audio, read_audio_base, with_audio};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::ui::{TextureElement, read_texture_element};
 
 const SONG_ORDER: u32 = 0x4c;
@@ -416,18 +416,23 @@ pub fn set_playlist_mask(c: &mut Cpu, player: u64, mask: u64) -> Flow {
 }
 
 fn sort_adapter(c: &mut Cpu) {
-    let this = abi::arg64(c, 0);
+    adapt(c, sort_adapter_entry)
+}
+
+fn sort_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
     sort_song_list(c, this);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 fn icons_adapter(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = abi::arg64(c, 0);
-    if update_song_icons(c, this).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, icons_adapter_entry)
+}
+
+fn icons_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    update_song_icons(c, this)?;
+    Ok(Out::VOID)
 }
 
 fn texture_adapter(c: &mut Cpu) {
@@ -438,13 +443,14 @@ fn texture_adapter(c: &mut Cpu) {
 }
 
 fn scroll_adapter(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = abi::arg64(c, 0);
-    let visible_items = abi::arg64(c, 1);
-    if reset_scroll(c, this, visible_items).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, scroll_adapter_entry)
+}
+
+fn scroll_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let visible_items = a.d(1);
+    reset_scroll(c, this, visible_items)?;
+    Ok(Out::VOID)
 }
 
 macro_rules! adapter {

@@ -25,13 +25,13 @@
 //! the start of the texture-name substitution (with a real `strchr` the loop only
 //! continues when `d` still points at `$`). Kernel services: none.
 
-use crate::abi::{arg, arg64, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::profile_bolts::bolt_slot;
 
 type R<T> = Result<T, Unwound>;
@@ -326,46 +326,63 @@ fn done_u32(c: &mut Cpu, ra: u64, v: u32) {
     ret(c);
 }
 
-fn done_result(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        done_u32(c, ra, v);
-    }
+fn a_bolts_find_first_child(c: &mut Cpu) {
+    adapt(c, e_bolts_find_first_child)
 }
 
-fn a_bolts_find_first_child(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = bolts_find_first_child(c, arg(c, 0), arg(c, 1), arg64(c, 2));
-    done_u32(c, ra, v);
+fn e_bolts_find_first_child(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(bolts_find_first_child(c, a.w(0), a.w(1), a.d(2))))
 }
 
 fn a_bolts_is_descendant_of(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bolts_is_descendant_of(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_result(c, ra, r);
+    adapt(c, e_bolts_is_descendant_of)
+}
+
+fn e_bolts_is_descendant_of(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(bolts_is_descendant_of(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_bolts_get_char_bolt_count(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = bolts_get_char_bolt_count(c, arg(c, 0), arg(c, 1));
-    done_u32(c, ra, v);
+    adapt(c, e_bolts_get_char_bolt_count)
+}
+
+fn e_bolts_get_char_bolt_count(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(bolts_get_char_bolt_count(c, a.w(0), a.w(1))))
 }
 
 fn a_bolts_get_char_bolts_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = bolts_get_char_bolts_2(c, arg(c, 0), arg(c, 1));
-    done_u32(c, ra, v);
+    adapt(c, e_bolts_get_char_bolts_2)
+}
+
+fn e_bolts_get_char_bolts_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(bolts_get_char_bolts_2(c, a.w(0), a.w(1))))
 }
 
 fn a_be_get_rider_alt_character(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = be_get_rider_alt_character(c, arg(c, 0));
-    done_u32(c, ra, v);
+    adapt(c, e_be_get_rider_alt_character)
+}
+
+fn e_be_get_rider_alt_character(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_get_rider_alt_character(c, a.w(0))))
 }
 
 fn a_beb_bolt_int_get_bolt_texture_name(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = beb_bolt_int_get_bolt_texture_name(c, arg64(c, 1), arg64(c, 2), arg(c, 3), arg64(c, 4));
-    done_result(c, ra, r);
+    adapt(c, e_beb_bolt_int_get_bolt_texture_name)
+}
+
+fn e_beb_bolt_int_get_bolt_texture_name(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(beb_bolt_int_get_bolt_texture_name(
+        c,
+        a.d(1),
+        a.d(2),
+        a.w(3),
+        a.d(4),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

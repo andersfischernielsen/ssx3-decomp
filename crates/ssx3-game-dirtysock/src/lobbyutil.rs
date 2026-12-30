@@ -15,13 +15,13 @@
 //! no cycles, so the 60 Hz fixtures never make an event due), stale argument registers for callees
 //! that ignore them. Kernel services: none.
 
-use crate::abi::{arg, arg64, set_ret};
+use crate::abi::set_ret;
 use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -931,183 +931,223 @@ fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
     }
 }
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_lobby_list_grow(c: &mut Cpu) {
+    adapt(c, e_lobby_list_grow)
 }
 
-fn a_lobby_list_grow(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_list_grow(c, arg(c, 0));
-    done_u32(c, ra, r);
+fn e_lobby_list_grow(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(lobby_list_grow(c, a.w(0))?))
 }
 
 fn a_lobby_list_compare_thunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_list_compare_thunk(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_list_compare_thunk)
+}
+
+fn e_lobby_list_compare_thunk(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_list_compare_thunk(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 
 fn a_lobby_list_create(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_list_create(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_list_create)
+}
+
+fn e_lobby_list_create(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_list_create(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 fn a_lobby_list_destroy(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_list_destroy(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_lobby_list_destroy)
+}
+
+fn e_lobby_list_destroy(c: &mut Cpu, a: &Args) -> Done {
+    lobby_list_destroy(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_lobby_list_add(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_list_add(c, arg(c, 0), arg(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_lobby_list_add)
+}
+
+fn e_lobby_list_add(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(lobby_list_add(c, a.w(0), a.w(1))?))
 }
 
 fn a_lobby_list_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_list_update(c, arg(c, 0), arg(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_list_update)
+}
+
+fn e_lobby_list_update(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_list_update(c, a.w(0), a.w(1), a.d(2))?))
 }
 
 fn a_lobby_list_get_data(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = lobby_list_get_data(c, arg64(c, 1));
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_lobby_list_get_data)
+}
+
+fn e_lobby_list_get_data(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(lobby_list_get_data(c, a.d(1))))
 }
 
 fn a_lobby_list_remove(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = lobby_list_remove(c, arg(c, 0), arg64(c, 1));
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_lobby_list_remove)
+}
+
+fn e_lobby_list_remove(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(lobby_list_remove(c, a.w(0), a.d(1))))
 }
 
 fn a_lobby_list_get_count(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = lobby_list_get_count(c, arg(c, 0));
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_lobby_list_get_count)
+}
+
+fn e_lobby_list_get_count(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(lobby_list_get_count(c, a.w(0))))
 }
 
 fn a_lobby_list_get_visible_count(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = lobby_list_get_visible_count(c, arg(c, 0));
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_lobby_list_get_visible_count)
+}
+
+fn e_lobby_list_get_visible_count(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(lobby_list_get_visible_count(c, a.w(0))))
 }
 
 fn a_lobby_list_get_at(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = lobby_list_get_at(c, arg64(c, 0), arg64(c, 1));
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_lobby_list_get_at)
+}
+
+fn e_lobby_list_get_at(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(lobby_list_get_at(c, a.d(0), a.d(1))))
 }
 
 fn a_lobby_list_set_sort(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = lobby_list_set_sort(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_lobby_list_set_sort)
+}
+
+fn e_lobby_list_set_sort(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(lobby_list_set_sort(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )))
 }
 
 fn a_lobby_list_mark_dirty(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = lobby_list_mark_dirty(c, arg(c, 0), arg64(c, 1));
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_lobby_list_mark_dirty)
+}
+
+fn e_lobby_list_mark_dirty(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(lobby_list_mark_dirty(c, a.w(0), a.d(1))))
 }
 
 fn a_lobby_list_sort(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_list_sort(c, arg(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_lobby_list_sort)
+}
+
+fn e_lobby_list_sort(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(lobby_list_sort(c, a.w(0))?))
 }
 
 fn a_lobby_list_set_hash(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    lobby_list_set_hash(c, arg(c, 0), arg(c, 1));
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_lobby_list_set_hash)
+}
+
+fn e_lobby_list_set_hash(c: &mut Cpu, a: &Args) -> Done {
+    lobby_list_set_hash(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_lobby_list_get_hash(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = lobby_list_get_hash(c, arg(c, 0));
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_lobby_list_get_hash)
+}
+
+fn e_lobby_list_get_hash(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(lobby_list_get_hash(c, a.w(0))))
 }
 
 fn a_lobby_hash_create(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_hash_create(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_hash_create)
+}
+
+fn e_lobby_hash_create(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_hash_create(c, a.d(0), a.d(1))?))
 }
 
 fn a_lobby_hash_destroy(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_hash_destroy(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_lobby_hash_destroy)
+}
+
+fn e_lobby_hash_destroy(c: &mut Cpu, a: &Args) -> Done {
+    lobby_hash_destroy(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_lobby_hash_grow_pool(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_hash_grow_pool(c, arg(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_hash_grow_pool)
+}
+
+fn e_lobby_hash_grow_pool(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_hash_grow_pool(c, a.w(0), a.d(1))?))
 }
 
 fn a_lobby_hash_pop_any(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = lobby_hash_pop_any(c, arg(c, 0));
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_lobby_hash_pop_any)
+}
+
+fn e_lobby_hash_pop_any(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(lobby_hash_pop_any(c, a.w(0))))
 }
 
 fn a_lobby_hash_string(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = lobby_hash_string(c, arg(c, 0), arg(c, 1));
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_lobby_hash_string)
+}
+
+fn e_lobby_hash_string(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(lobby_hash_string(c, a.w(0), a.w(1))))
 }
 
 fn a_lobby_hash_add_str(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_hash_add_str(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_hash_add_str)
+}
+
+fn e_lobby_hash_add_str(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_hash_add_str(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 fn a_lobby_hash_replace_str(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_hash_replace_str(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_u32(c, ra, r);
+    adapt(c, e_lobby_hash_replace_str)
+}
+
+fn e_lobby_hash_replace_str(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(lobby_hash_replace_str(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 
 fn a_lobby_hash_find_str(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_hash_find_str(c, arg(c, 0), arg(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_lobby_hash_find_str)
+}
+
+fn e_lobby_hash_find_str(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(lobby_hash_find_str(c, a.w(0), a.w(1))?))
 }
 
 fn a_lobby_hash_del_str(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_hash_del_str(c, arg(c, 0), arg(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_lobby_hash_del_str)
+}
+
+fn e_lobby_hash_del_str(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(lobby_hash_del_str(c, a.w(0), a.w(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

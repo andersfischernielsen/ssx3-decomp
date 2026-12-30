@@ -30,15 +30,19 @@
 //! the vector results the old body bounces through its stack, the VU0 registers, accumulator and
 //! `Q`, the FPU leftovers and condition bit, and the stale argument, `v1` and `t0` registers.
 
-use crate::abi::{arg, arg64, set_ret};
 use crate::call::Unwound;
 use crate::ps2f::{FpuF32, VuF32};
 use crate::riderspheretree::vu0_triangle_intersect_value;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::*;
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+#[cfg(test)]
+use ssx3_game_base::abi::arg;
+#[cfg(test)]
+use ssx3_game_base::abi::set_ret;
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::ps2f::lanes;
 use ssx3_game_base::race::read_sphere_tree;
 use ssx3_game_base::scratch::lend;
@@ -398,29 +402,24 @@ fn collide_triangle(
 
 // --- Adapter. ----------------------------------------------------------------------------------
 
-/// Finish a function that made calls: put the result and the caller's return address back
-/// (nothing if a callee unwound).
-fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_rider_sphere_tree_collide_triangle(c: &mut Cpu) {
+    adapt(c, e_rider_sphere_tree_collide_triangle)
 }
 
-fn a_rider_sphere_tree_collide_triangle(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_sphere_tree_collide_triangle(
-        c,
-        arg(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg(c, 4),
-        arg(c, 5),
-        arg(c, 6),
-    );
-    done(c, ra, r.map(u32::from));
+fn e_rider_sphere_tree_collide_triangle(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        rider_sphere_tree_collide_triangle(
+            c,
+            a.w(0),
+            a.d(1),
+            a.d(2),
+            a.d(3),
+            a.w(4),
+            a.w(5),
+            a.w(6),
+        )
+        .map(u32::from)?,
+    ))
 }
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[(
@@ -857,5 +856,14 @@ mod tests {
     #[test]
     fn rider_sphere_tree_collide_triangle_alias_boundary() {
         run(&|c, r, seed| scene(c, r, seed, seed % 3 == 0, true));
+    }
+}
+
+#[cfg(test)]
+fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
+    if let Ok(v) = r {
+        set_ret(c, v);
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
     }
 }

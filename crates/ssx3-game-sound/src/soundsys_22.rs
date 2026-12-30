@@ -29,6 +29,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SsxAudio, audio_vbase, read_audio, with_audio};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::scratch;
 use ssx3_game_base::vbase::{set_vbase, vbase};
@@ -767,21 +768,30 @@ fn a_midi_banks_base_ctor(c: &mut Cpu) {
 }
 
 fn a_ssx_audio_system_set_tracked_sound_expiry(c: &mut Cpu) {
-    ssx_audio_system_set_tracked_sound_expiry(c, arg(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    ret(c);
+    adapt(c, e_ssx_audio_system_set_tracked_sound_expiry)
+}
+
+fn e_ssx_audio_system_set_tracked_sound_expiry(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_set_tracked_sound_expiry(c, a.w(0), a.d(1), a.d(2), a.d(3));
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_clear_object_loops(c: &mut Cpu) {
-    ssx_audio_system_clear_object_loops(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_ssx_audio_system_clear_object_loops)
+}
+
+fn e_ssx_audio_system_clear_object_loops(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_clear_object_loops(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_play_rider_bump_sound(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if ssx_audio_system_play_rider_bump_sound(c, arg(c, 0), arg(c, 1), arg(c, 2)).is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_ssx_audio_system_play_rider_bump_sound)
+}
+
+fn e_ssx_audio_system_play_rider_bump_sound(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_play_rider_bump_sound(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

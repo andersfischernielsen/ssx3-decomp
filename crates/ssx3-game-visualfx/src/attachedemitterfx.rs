@@ -23,7 +23,6 @@
 //! event back-edge delivery timing (native code charges no cycles, so the 60 Hz boundary fixtures
 //! never make an event due). Kernel services: none. Held out of `TYPED`: none.
 
-use crate::abi::{arg, arg64};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, Vec4, VuF32};
 use ssx3_ee_rt::Cpu;
@@ -31,7 +30,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{BoneMatrix, MODEL_SKEL, skel_matrix};
 use ssx3_game_base::anim_model::read_model;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{AttachedEmitterFx, read_attached_fx, read_rider, with_attached_fx};
 use ssx3_game_base::scratch::lend;
 
@@ -702,13 +701,6 @@ pub fn attached_emitter_fx_find_bones(c: &mut Cpu, this: u32) -> R<u64> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     if let Ok(v) = r {
         c.g[V0][0] = v;
@@ -718,71 +710,99 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_attached_emitter_fx_free_type_data(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = attached_emitter_fx_free_type_data(c);
-    done_void(c, ra, r);
+    adapt(c, e_attached_emitter_fx_free_type_data)
+}
+
+fn e_attached_emitter_fx_free_type_data(c: &mut Cpu, _: &Args) -> Done {
+    attached_emitter_fx_free_type_data(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_attached_emitter_fx_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = attached_emitter_fx_ctor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_attached_emitter_fx_ctor)
+}
+
+fn e_attached_emitter_fx_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(attached_emitter_fx_ctor(c, a.d(0), a.d(1))?))
 }
 
 fn a_attached_emitter_fx_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = attached_emitter_fx_ctor_2(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_attached_emitter_fx_ctor_2)
+}
+
+fn e_attached_emitter_fx_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(attached_emitter_fx_ctor_2(c, a.d(0), a.d(1))?))
 }
 
 fn a_attached_emitter_fx_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = attached_emitter_fx_init(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_attached_emitter_fx_init)
+}
+
+fn e_attached_emitter_fx_init(c: &mut Cpu, a: &Args) -> Done {
+    attached_emitter_fx_init(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_attached_emitter_fx_set_model(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    attached_emitter_fx_set_model(c, arg(c, 0), arg(c, 1));
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_attached_emitter_fx_set_model)
+}
+
+fn e_attached_emitter_fx_set_model(c: &mut Cpu, a: &Args) -> Done {
+    attached_emitter_fx_set_model(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_attached_emitter_fx_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = attached_emitter_fx_update(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_attached_emitter_fx_update)
+}
+
+fn e_attached_emitter_fx_update(c: &mut Cpu, a: &Args) -> Done {
+    attached_emitter_fx_update(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_attached_emitter_fx_destroy_emitter(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = attached_emitter_fx_destroy_emitter(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_attached_emitter_fx_destroy_emitter)
+}
+
+fn e_attached_emitter_fx_destroy_emitter(c: &mut Cpu, a: &Args) -> Done {
+    attached_emitter_fx_destroy_emitter(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_attached_emitter_fx_render(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = attached_emitter_fx_render(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_attached_emitter_fx_render)
+}
+
+fn e_attached_emitter_fx_render(c: &mut Cpu, a: &Args) -> Done {
+    attached_emitter_fx_render(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_attached_emitter_fx_load_type_data(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = attached_emitter_fx_load_type_data(c);
-    done_void(c, ra, r);
+    adapt(c, e_attached_emitter_fx_load_type_data)
+}
+
+fn e_attached_emitter_fx_load_type_data(c: &mut Cpu, _: &Args) -> Done {
+    attached_emitter_fx_load_type_data(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_attached_emitter_fx_reset(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    attached_emitter_fx_reset(c, arg(c, 0));
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_attached_emitter_fx_reset)
+}
+
+fn e_attached_emitter_fx_reset(c: &mut Cpu, a: &Args) -> Done {
+    attached_emitter_fx_reset(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_attached_emitter_fx_find_bones(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = attached_emitter_fx_find_bones(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_attached_emitter_fx_find_bones)
+}
+
+fn e_attached_emitter_fx_find_bones(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(attached_emitter_fx_find_bones(c, a.w(0))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

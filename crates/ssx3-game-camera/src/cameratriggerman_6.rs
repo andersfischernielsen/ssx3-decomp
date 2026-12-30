@@ -16,12 +16,14 @@
 //! Not reproduced on purpose: cycle charges, guest stack frames, callee-saved spills, VU0 register/accumulator leftovers and FCC leftovers.
 //! Kernel services: none.
 
-use crate::abi::{arg, ret};
+use crate::abi::ret;
 use crate::call::Unwound;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::*;
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -310,18 +312,13 @@ pub fn camera_ellipse_bound_obj_clamp_point(c: &mut Cpu, src: u32, point: u32) -
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-/// Finish a void function, leaving the last callee's `v0` intact.
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_camera_trigger_man_remove_trigger_regions_wrapper(c: &mut Cpu) {
+    adapt(c, e_camera_trigger_man_remove_trigger_regions_wrapper)
 }
 
-fn a_camera_trigger_man_remove_trigger_regions_wrapper(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_trigger_man_remove_trigger_regions_wrapper(c, arg(c, 0));
-    done_void(c, ra, r);
+fn e_camera_trigger_man_remove_trigger_regions_wrapper(c: &mut Cpu, a: &Args) -> Done {
+    camera_trigger_man_remove_trigger_regions_wrapper(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_camera_trigger_man_empty_stub(c: &mut Cpu) {
@@ -330,15 +327,21 @@ fn a_camera_trigger_man_empty_stub(c: &mut Cpu) {
 }
 
 fn a_camera_trigger_man_update_triggers_mask1(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_trigger_man_update_triggers_mask1(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_camera_trigger_man_update_triggers_mask1)
+}
+
+fn e_camera_trigger_man_update_triggers_mask1(c: &mut Cpu, a: &Args) -> Done {
+    camera_trigger_man_update_triggers_mask1(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_camera_ellipse_bound_obj_clamp_point(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_ellipse_bound_obj_clamp_point(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_camera_ellipse_bound_obj_clamp_point)
+}
+
+fn e_camera_ellipse_bound_obj_clamp_point(c: &mut Cpu, a: &Args) -> Done {
+    camera_ellipse_bound_obj_clamp_point(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

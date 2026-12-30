@@ -22,13 +22,13 @@
 //! stub's register save area below `sp`, and stale argument lanes the write-slot callee does
 //! not take (`a3`). Kernel services: none.
 
-use crate::abi::{arg, arg64, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -609,41 +609,49 @@ pub fn t_wpigd_danger_get10_002c1680(this: u32) -> u32 {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_light_glow_save_state(c: &mut Cpu) {
+    adapt(c, e_light_glow_save_state)
 }
 
-fn a_light_glow_save_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = light_glow_save_state(c, arg64(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+fn e_light_glow_save_state(c: &mut Cpu, a: &Args) -> Done {
+    light_glow_save_state(c, a.d(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_screen_tint_save_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = screen_tint_save_state(c, arg64(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_screen_tint_save_state)
+}
+
+fn e_screen_tint_save_state(c: &mut Cpu, a: &Args) -> Done {
+    screen_tint_save_state(c, a.d(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_twpigd_sun_save_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = twpigd_sun_save_state(c, arg64(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_twpigd_sun_save_state)
+}
+
+fn e_twpigd_sun_save_state(c: &mut Cpu, a: &Args) -> Done {
+    twpigd_sun_save_state(c, a.d(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_lighting_save_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lighting_save_state(c, arg64(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_lighting_save_state)
+}
+
+fn e_lighting_save_state(c: &mut Cpu, a: &Args) -> Done {
+    lighting_save_state(c, a.d(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_danger_save_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = danger_save_state(c, arg64(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_danger_save_state)
+}
+
+fn e_danger_save_state(c: &mut Cpu, a: &Args) -> Done {
+    danger_save_state(c, a.d(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_world_painter_query_debug_printf(c: &mut Cpu) {
@@ -658,369 +666,613 @@ fn a_t_wpigd_base_v67_002c1458(c: &mut Cpu) {
 }
 
 fn a_t_wpigd_music_trigger_get08_002c1490(c: &mut Cpu) {
-    let v = t_wpigd_music_trigger_get08_002c1490(arg(c, 0));
+    adapt(c, e_t_wpigd_music_trigger_get08_002c1490)
+}
+
+fn e_t_wpigd_music_trigger_get08_002c1490(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_music_trigger_get08_002c1490(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_music_trigger_get10_002c1498(c: &mut Cpu) {
-    let v = t_wpigd_music_trigger_get10_002c1498(arg(c, 0));
+    adapt(c, e_t_wpigd_music_trigger_get10_002c1498)
+}
+
+fn e_t_wpigd_music_trigger_get10_002c1498(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_music_trigger_get10_002c1498(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_mix_get08_002c14a0(c: &mut Cpu) {
-    let v = t_wpigd_mix_get08_002c14a0(arg(c, 0));
+    adapt(c, e_t_wpigd_mix_get08_002c14a0)
+}
+
+fn e_t_wpigd_mix_get08_002c14a0(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_mix_get08_002c14a0(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_ambience_get08_002c14a8(c: &mut Cpu) {
-    let v = t_wpigd_ambience_get08_002c14a8(arg(c, 0));
+    adapt(c, e_t_wpigd_ambience_get08_002c14a8)
+}
+
+fn e_t_wpigd_ambience_get08_002c14a8(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_ambience_get08_002c14a8(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_speech_get08_002c14b0(c: &mut Cpu) {
-    let v = t_wpigd_speech_get08_002c14b0(arg(c, 0));
+    adapt(c, e_t_wpigd_speech_get08_002c14b0)
+}
+
+fn e_t_wpigd_speech_get08_002c14b0(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_speech_get08_002c14b0(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_camera_get08_002c14b8(c: &mut Cpu) {
-    let v = t_wpigd_camera_get08_002c14b8(arg(c, 0));
+    adapt(c, e_t_wpigd_camera_get08_002c14b8)
+}
+
+fn e_t_wpigd_camera_get08_002c14b8(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_camera_get08_002c14b8(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_fog_get08_002c14c0(c: &mut Cpu) {
-    let v = t_wpigd_fog_get08_002c14c0(arg(c, 0));
+    adapt(c, e_t_wpigd_fog_get08_002c14c0)
+}
+
+fn e_t_wpigd_fog_get08_002c14c0(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_fog_get08_002c14c0(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_fog_get10_002c14c8(c: &mut Cpu) {
-    let v = t_wpigd_fog_get10_002c14c8(arg(c, 0));
+    adapt(c, e_t_wpigd_fog_get10_002c14c8)
+}
+
+fn e_t_wpigd_fog_get10_002c14c8(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_fog_get10_002c14c8(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_fog_get18_002c14d0(c: &mut Cpu) {
-    let v = t_wpigd_fog_get18_002c14d0(arg(c, 0));
+    adapt(c, e_t_wpigd_fog_get18_002c14d0)
+}
+
+fn e_t_wpigd_fog_get18_002c14d0(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_fog_get18_002c14d0(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_fog_get20_002c14d8(c: &mut Cpu) {
-    let v = t_wpigd_fog_get20_002c14d8(arg(c, 0));
+    adapt(c, e_t_wpigd_fog_get20_002c14d8)
+}
+
+fn e_t_wpigd_fog_get20_002c14d8(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_fog_get20_002c14d8(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_fog_get28_002c14e0(c: &mut Cpu) {
-    let v = t_wpigd_fog_get28_002c14e0(arg(c, 0));
+    adapt(c, e_t_wpigd_fog_get28_002c14e0)
+}
+
+fn e_t_wpigd_fog_get28_002c14e0(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_fog_get28_002c14e0(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_fog_get30_002c14e8(c: &mut Cpu) {
-    let v = t_wpigd_fog_get30_002c14e8(arg(c, 0));
+    adapt(c, e_t_wpigd_fog_get30_002c14e8)
+}
+
+fn e_t_wpigd_fog_get30_002c14e8(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_fog_get30_002c14e8(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_light_glow_get08_002c14f0(c: &mut Cpu) {
-    let v = t_wpigd_light_glow_get08_002c14f0(arg(c, 0));
+    adapt(c, e_t_wpigd_light_glow_get08_002c14f0)
+}
+
+fn e_t_wpigd_light_glow_get08_002c14f0(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_light_glow_get08_002c14f0(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_light_glow_get10_002c14f8(c: &mut Cpu) {
-    let v = t_wpigd_light_glow_get10_002c14f8(arg(c, 0));
+    adapt(c, e_t_wpigd_light_glow_get10_002c14f8)
+}
+
+fn e_t_wpigd_light_glow_get10_002c14f8(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_light_glow_get10_002c14f8(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_light_glow_get18_002c1500(c: &mut Cpu) {
-    let v = t_wpigd_light_glow_get18_002c1500(arg(c, 0));
+    adapt(c, e_t_wpigd_light_glow_get18_002c1500)
+}
+
+fn e_t_wpigd_light_glow_get18_002c1500(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_light_glow_get18_002c1500(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_light_glow_get20_002c1508(c: &mut Cpu) {
-    let v = t_wpigd_light_glow_get20_002c1508(arg(c, 0));
+    adapt(c, e_t_wpigd_light_glow_get20_002c1508)
+}
+
+fn e_t_wpigd_light_glow_get20_002c1508(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_light_glow_get20_002c1508(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_light_glow_get28_002c1510(c: &mut Cpu) {
-    let v = t_wpigd_light_glow_get28_002c1510(arg(c, 0));
+    adapt(c, e_t_wpigd_light_glow_get28_002c1510)
+}
+
+fn e_t_wpigd_light_glow_get28_002c1510(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_light_glow_get28_002c1510(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_light_glow_get30_002c1518(c: &mut Cpu) {
-    let v = t_wpigd_light_glow_get30_002c1518(arg(c, 0));
+    adapt(c, e_t_wpigd_light_glow_get30_002c1518)
+}
+
+fn e_t_wpigd_light_glow_get30_002c1518(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_light_glow_get30_002c1518(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_light_glow_get38_002c1520(c: &mut Cpu) {
-    let v = t_wpigd_light_glow_get38_002c1520(arg(c, 0));
+    adapt(c, e_t_wpigd_light_glow_get38_002c1520)
+}
+
+fn e_t_wpigd_light_glow_get38_002c1520(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_light_glow_get38_002c1520(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_screen_tint_get_tint_red_002c1528(c: &mut Cpu) {
-    let v = t_wpigd_screen_tint_get_tint_red_002c1528(arg(c, 0));
+    adapt(c, e_t_wpigd_screen_tint_get_tint_red_002c1528)
+}
+
+fn e_t_wpigd_screen_tint_get_tint_red_002c1528(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_screen_tint_get_tint_red_002c1528(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_screen_tint_get_tint_green_002c1530(c: &mut Cpu) {
-    let v = t_wpigd_screen_tint_get_tint_green_002c1530(arg(c, 0));
+    adapt(c, e_t_wpigd_screen_tint_get_tint_green_002c1530)
+}
+
+fn e_t_wpigd_screen_tint_get_tint_green_002c1530(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_screen_tint_get_tint_green_002c1530(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_screen_tint_get_tint_blue_002c1538(c: &mut Cpu) {
-    let v = t_wpigd_screen_tint_get_tint_blue_002c1538(arg(c, 0));
+    adapt(c, e_t_wpigd_screen_tint_get_tint_blue_002c1538)
+}
+
+fn e_t_wpigd_screen_tint_get_tint_blue_002c1538(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_screen_tint_get_tint_blue_002c1538(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_screen_tint_get_fill_red_002c1540(c: &mut Cpu) {
-    let v = t_wpigd_screen_tint_get_fill_red_002c1540(arg(c, 0));
+    adapt(c, e_t_wpigd_screen_tint_get_fill_red_002c1540)
+}
+
+fn e_t_wpigd_screen_tint_get_fill_red_002c1540(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_screen_tint_get_fill_red_002c1540(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_screen_tint_get_fill_green_002c1548(c: &mut Cpu) {
-    let v = t_wpigd_screen_tint_get_fill_green_002c1548(arg(c, 0));
+    adapt(c, e_t_wpigd_screen_tint_get_fill_green_002c1548)
+}
+
+fn e_t_wpigd_screen_tint_get_fill_green_002c1548(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_screen_tint_get_fill_green_002c1548(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_screen_tint_get_fill_blue_002c1550(c: &mut Cpu) {
-    let v = t_wpigd_screen_tint_get_fill_blue_002c1550(arg(c, 0));
+    adapt(c, e_t_wpigd_screen_tint_get_fill_blue_002c1550)
+}
+
+fn e_t_wpigd_screen_tint_get_fill_blue_002c1550(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_screen_tint_get_fill_blue_002c1550(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_sky_box_get08_002c1558(c: &mut Cpu) {
-    let v = t_wpigd_sky_box_get08_002c1558(arg(c, 0));
+    adapt(c, e_t_wpigd_sky_box_get08_002c1558)
+}
+
+fn e_t_wpigd_sky_box_get08_002c1558(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_sky_box_get08_002c1558(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_sun_get_red_002c1570(c: &mut Cpu) {
-    let v = t_wpigd_sun_get_red_002c1570(arg(c, 0));
+    adapt(c, e_t_wpigd_sun_get_red_002c1570)
+}
+
+fn e_t_wpigd_sun_get_red_002c1570(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_sun_get_red_002c1570(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_sun_get_green_002c1578(c: &mut Cpu) {
-    let v = t_wpigd_sun_get_green_002c1578(arg(c, 0));
+    adapt(c, e_t_wpigd_sun_get_green_002c1578)
+}
+
+fn e_t_wpigd_sun_get_green_002c1578(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_sun_get_green_002c1578(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_sun_get_blue_002c1580(c: &mut Cpu) {
-    let v = t_wpigd_sun_get_blue_002c1580(arg(c, 0));
+    adapt(c, e_t_wpigd_sun_get_blue_002c1580)
+}
+
+fn e_t_wpigd_sun_get_blue_002c1580(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_sun_get_blue_002c1580(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_sun_get_intensity_002c1588(c: &mut Cpu) {
-    let v = t_wpigd_sun_get_intensity_002c1588(arg(c, 0));
+    adapt(c, e_t_wpigd_sun_get_intensity_002c1588)
+}
+
+fn e_t_wpigd_sun_get_intensity_002c1588(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_sun_get_intensity_002c1588(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_sun_get_texture_002c1590(c: &mut Cpu) {
-    let v = t_wpigd_sun_get_texture_002c1590(arg(c, 0));
+    adapt(c, e_t_wpigd_sun_get_texture_002c1590)
+}
+
+fn e_t_wpigd_sun_get_texture_002c1590(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_sun_get_texture_002c1590(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_sun_get_flare_intensity_002c1598(c: &mut Cpu) {
-    let v = t_wpigd_sun_get_flare_intensity_002c1598(arg(c, 0));
+    adapt(c, e_t_wpigd_sun_get_flare_intensity_002c1598)
+}
+
+fn e_t_wpigd_sun_get_flare_intensity_002c1598(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_sun_get_flare_intensity_002c1598(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_sun_get_size_002c15a0(c: &mut Cpu) {
-    let v = t_wpigd_sun_get_size_002c15a0(arg(c, 0));
+    adapt(c, e_t_wpigd_sun_get_size_002c15a0)
+}
+
+fn e_t_wpigd_sun_get_size_002c15a0(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_sun_get_size_002c15a0(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_surface_get08_002c15a8(c: &mut Cpu) {
-    let v = t_wpigd_surface_get08_002c15a8(arg(c, 0));
+    adapt(c, e_t_wpigd_surface_get08_002c15a8)
+}
+
+fn e_t_wpigd_surface_get08_002c15a8(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_surface_get08_002c15a8(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_lighting_get_irradiance_name0_002c15b0(c: &mut Cpu) {
-    let v = t_wpigd_lighting_get_irradiance_name0_002c15b0(arg(c, 0));
+    adapt(c, e_t_wpigd_lighting_get_irradiance_name0_002c15b0)
+}
+
+fn e_t_wpigd_lighting_get_irradiance_name0_002c15b0(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_lighting_get_irradiance_name0_002c15b0(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_lighting_get_irradiance_name1_002c15b8(c: &mut Cpu) {
-    let v = t_wpigd_lighting_get_irradiance_name1_002c15b8(arg(c, 0));
+    adapt(c, e_t_wpigd_lighting_get_irradiance_name1_002c15b8)
+}
+
+fn e_t_wpigd_lighting_get_irradiance_name1_002c15b8(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_lighting_get_irradiance_name1_002c15b8(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_lighting_get28_002c15c0(c: &mut Cpu) {
-    let v = t_wpigd_lighting_get28_002c15c0(arg(c, 0));
+    adapt(c, e_t_wpigd_lighting_get28_002c15c0)
+}
+
+fn e_t_wpigd_lighting_get28_002c15c0(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_lighting_get28_002c15c0(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_lighting_get38_002c15c8(c: &mut Cpu) {
-    let v = t_wpigd_lighting_get38_002c15c8(arg(c, 0));
+    adapt(c, e_t_wpigd_lighting_get38_002c15c8)
+}
+
+fn e_t_wpigd_lighting_get38_002c15c8(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_lighting_get38_002c15c8(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_lighting_get48_002c15d0(c: &mut Cpu) {
-    let v = t_wpigd_lighting_get48_002c15d0(arg(c, 0));
+    adapt(c, e_t_wpigd_lighting_get48_002c15d0)
+}
+
+fn e_t_wpigd_lighting_get48_002c15d0(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_lighting_get48_002c15d0(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_lighting_get50_002c15d8(c: &mut Cpu) {
-    let v = t_wpigd_lighting_get50_002c15d8(arg(c, 0));
+    adapt(c, e_t_wpigd_lighting_get50_002c15d8)
+}
+
+fn e_t_wpigd_lighting_get50_002c15d8(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_lighting_get50_002c15d8(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_weather_get08_002c15e0(c: &mut Cpu) {
-    let v = t_wpigd_weather_get08_002c15e0(arg(c, 0));
+    adapt(c, e_t_wpigd_weather_get08_002c15e0)
+}
+
+fn e_t_wpigd_weather_get08_002c15e0(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_weather_get08_002c15e0(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_weather_get10_002c15e8(c: &mut Cpu) {
-    let v = t_wpigd_weather_get10_002c15e8(arg(c, 0));
+    adapt(c, e_t_wpigd_weather_get10_002c15e8)
+}
+
+fn e_t_wpigd_weather_get10_002c15e8(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_weather_get10_002c15e8(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_weather_get18_002c15f0(c: &mut Cpu) {
-    let v = t_wpigd_weather_get18_002c15f0(arg(c, 0));
+    adapt(c, e_t_wpigd_weather_get18_002c15f0)
+}
+
+fn e_t_wpigd_weather_get18_002c15f0(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_weather_get18_002c15f0(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_weather_get20_002c15f8(c: &mut Cpu) {
-    let v = t_wpigd_weather_get20_002c15f8(arg(c, 0));
+    adapt(c, e_t_wpigd_weather_get20_002c15f8)
+}
+
+fn e_t_wpigd_weather_get20_002c15f8(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_weather_get20_002c15f8(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_weather_get28_002c1600(c: &mut Cpu) {
-    let v = t_wpigd_weather_get28_002c1600(arg(c, 0));
+    adapt(c, e_t_wpigd_weather_get28_002c1600)
+}
+
+fn e_t_wpigd_weather_get28_002c1600(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_weather_get28_002c1600(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_weather_get30_002c1608(c: &mut Cpu) {
-    let v = t_wpigd_weather_get30_002c1608(arg(c, 0));
+    adapt(c, e_t_wpigd_weather_get30_002c1608)
+}
+
+fn e_t_wpigd_weather_get30_002c1608(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_weather_get30_002c1608(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_weather_get38_002c1610(c: &mut Cpu) {
-    let v = t_wpigd_weather_get38_002c1610(arg(c, 0));
+    adapt(c, e_t_wpigd_weather_get38_002c1610)
+}
+
+fn e_t_wpigd_weather_get38_002c1610(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_weather_get38_002c1610(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_weather_get40_002c1618(c: &mut Cpu) {
-    let v = t_wpigd_weather_get40_002c1618(arg(c, 0));
+    adapt(c, e_t_wpigd_weather_get40_002c1618)
+}
+
+fn e_t_wpigd_weather_get40_002c1618(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_weather_get40_002c1618(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_weather_get48_002c1620(c: &mut Cpu) {
-    let v = t_wpigd_weather_get48_002c1620(arg(c, 0));
+    adapt(c, e_t_wpigd_weather_get48_002c1620)
+}
+
+fn e_t_wpigd_weather_get48_002c1620(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_weather_get48_002c1620(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_weather_get50_002c1628(c: &mut Cpu) {
-    let v = t_wpigd_weather_get50_002c1628(arg(c, 0));
+    adapt(c, e_t_wpigd_weather_get50_002c1628)
+}
+
+fn e_t_wpigd_weather_get50_002c1628(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_weather_get50_002c1628(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_weather_get58_002c1630(c: &mut Cpu) {
-    let v = t_wpigd_weather_get58_002c1630(arg(c, 0));
+    adapt(c, e_t_wpigd_weather_get58_002c1630)
+}
+
+fn e_t_wpigd_weather_get58_002c1630(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_weather_get58_002c1630(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_weather_get60_002c1638(c: &mut Cpu) {
-    let v = t_wpigd_weather_get60_002c1638(arg(c, 0));
+    adapt(c, e_t_wpigd_weather_get60_002c1638)
+}
+
+fn e_t_wpigd_weather_get60_002c1638(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_weather_get60_002c1638(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_weather_get68_002c1640(c: &mut Cpu) {
-    let v = t_wpigd_weather_get68_002c1640(arg(c, 0));
+    adapt(c, e_t_wpigd_weather_get68_002c1640)
+}
+
+fn e_t_wpigd_weather_get68_002c1640(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_weather_get68_002c1640(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_weather_get70_002c1648(c: &mut Cpu) {
-    let v = t_wpigd_weather_get70_002c1648(arg(c, 0));
+    adapt(c, e_t_wpigd_weather_get70_002c1648)
+}
+
+fn e_t_wpigd_weather_get70_002c1648(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_weather_get70_002c1648(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_weather_get78_002c1650(c: &mut Cpu) {
-    let v = t_wpigd_weather_get78_002c1650(arg(c, 0));
+    adapt(c, e_t_wpigd_weather_get78_002c1650)
+}
+
+fn e_t_wpigd_weather_get78_002c1650(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_weather_get78_002c1650(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_weather_get80_002c1658(c: &mut Cpu) {
-    let v = t_wpigd_weather_get80_002c1658(arg(c, 0));
+    adapt(c, e_t_wpigd_weather_get80_002c1658)
+}
+
+fn e_t_wpigd_weather_get80_002c1658(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_weather_get80_002c1658(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_weather_get88_002c1660(c: &mut Cpu) {
-    let v = t_wpigd_weather_get88_002c1660(arg(c, 0));
+    adapt(c, e_t_wpigd_weather_get88_002c1660)
+}
+
+fn e_t_wpigd_weather_get88_002c1660(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_weather_get88_002c1660(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_weather_get90_002c1668(c: &mut Cpu) {
-    let v = t_wpigd_weather_get90_002c1668(arg(c, 0));
+    adapt(c, e_t_wpigd_weather_get90_002c1668)
+}
+
+fn e_t_wpigd_weather_get90_002c1668(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_weather_get90_002c1668(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_weather_get98_002c1670(c: &mut Cpu) {
-    let v = t_wpigd_weather_get98_002c1670(arg(c, 0));
+    adapt(c, e_t_wpigd_weather_get98_002c1670)
+}
+
+fn e_t_wpigd_weather_get98_002c1670(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_weather_get98_002c1670(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_danger_get08_002c1678(c: &mut Cpu) {
-    let v = t_wpigd_danger_get08_002c1678(arg(c, 0));
+    adapt(c, e_t_wpigd_danger_get08_002c1678)
+}
+
+fn e_t_wpigd_danger_get08_002c1678(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_danger_get08_002c1678(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_danger_get10_002c1680(c: &mut Cpu) {
-    let v = t_wpigd_danger_get10_002c1680(arg(c, 0));
+    adapt(c, e_t_wpigd_danger_get10_002c1680)
+}
+
+fn e_t_wpigd_danger_get10_002c1680(c: &mut Cpu, a: &Args) -> Done {
+    let v = t_wpigd_danger_get10_002c1680(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

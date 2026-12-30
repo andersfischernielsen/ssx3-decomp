@@ -27,13 +27,13 @@
 //! registers for callees that ignore them, and incidental `v0` leftovers on void paths. Kernel
 //! services: none.
 
-use crate::abi::{arg, arg64, ret, set_ret};
+use crate::abi::ret;
 use crate::call::Unwound;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::obj_node::{
     BLOCK_EFFECTS, BLOCK_RAILS, adopt_mod_link, mod_link_next, with_links, with_mod_link,
 };
@@ -928,177 +928,223 @@ pub fn sky_box_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<()> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_f0(c: &mut Cpu, ra: u64, r: R<FpuF32>) {
-    if let Ok(v) = r {
-        c.f[0] = v.0;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_world_get_camera_eye(c: &mut Cpu) {
-    let v = world_get_camera_eye(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_world_get_camera_eye)
+}
+
+fn e_world_get_camera_eye(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(world_get_camera_eye(c, a.w(0))))
 }
 
 fn a_world_get_current_view_index(c: &mut Cpu) {
-    let v = world_get_current_view_index(c);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_world_get_current_view_index)
+}
+
+fn e_world_get_current_view_index(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(world_get_current_view_index(c)))
 }
 
 fn a_modifier_block_ctor(c: &mut Cpu) {
-    let v = modifier_block_ctor(c, arg64(c, 0));
-    c.g[V0][0] = v;
-    ret(c);
+    adapt(c, e_modifier_block_ctor)
+}
+
+fn e_modifier_block_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(modifier_block_ctor(c, a.d(0))))
 }
 
 fn a_modifier_block_get_transform_radius(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = modifier_block_get_transform_radius(c, arg64(c, 0));
-    done_f0(c, ra, r);
+    adapt(c, e_modifier_block_get_transform_radius)
+}
+
+fn e_modifier_block_get_transform_radius(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(modifier_block_get_transform_radius(c, a.d(0))?))
 }
 
 fn a_modifier_block_has_transform_changed(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = modifier_block_has_transform_changed(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_modifier_block_has_transform_changed)
+}
+
+fn e_modifier_block_has_transform_changed(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(modifier_block_has_transform_changed(c, a.d(0))?))
 }
 
 fn a_modifier_block_is_transform_finished(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = modifier_block_is_transform_finished(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_modifier_block_is_transform_finished)
+}
+
+fn e_modifier_block_is_transform_finished(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(modifier_block_is_transform_finished(c, a.d(0))?))
 }
 
 fn a_modifier_block_forward_v43(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = modifier_block_forward_v43(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_modifier_block_forward_v43)
+}
+
+fn e_modifier_block_forward_v43(c: &mut Cpu, a: &Args) -> Done {
+    modifier_block_forward_v43(c, a.d(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_modifier_block_forward_v42(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = modifier_block_forward_v42(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_modifier_block_forward_v42)
+}
+
+fn e_modifier_block_forward_v42(c: &mut Cpu, a: &Args) -> Done {
+    modifier_block_forward_v42(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_modifier_block_reset_particles(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = modifier_block_reset_particles(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_modifier_block_reset_particles)
+}
+
+fn e_modifier_block_reset_particles(c: &mut Cpu, a: &Args) -> Done {
+    modifier_block_reset_particles(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_modifier_block_remove_dead_particles(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = modifier_block_remove_dead_particles(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_modifier_block_remove_dead_particles)
+}
+
+fn e_modifier_block_remove_dead_particles(c: &mut Cpu, a: &Args) -> Done {
+    modifier_block_remove_dead_particles(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_modifier_block_has_rail_modifier(c: &mut Cpu) {
-    let v = modifier_block_has_rail_modifier(c, arg64(c, 0), arg64(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_modifier_block_has_rail_modifier)
+}
+
+fn e_modifier_block_has_rail_modifier(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(modifier_block_has_rail_modifier(
+        c,
+        a.d(0),
+        a.d(1),
+    )))
 }
 
 fn a_sky_box_ctor(c: &mut Cpu) {
-    let v = sky_box_ctor(c, arg64(c, 0));
-    c.g[V0][0] = v;
-    ret(c);
+    adapt(c, e_sky_box_ctor)
+}
+
+fn e_sky_box_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(sky_box_ctor(c, a.d(0))))
 }
 
 fn a_flex_bridge_springs_ctor(c: &mut Cpu) {
-    let v = flex_bridge_springs_ctor(c, arg64(c, 0));
-    c.g[V0][0] = v;
-    ret(c);
+    adapt(c, e_flex_bridge_springs_ctor)
+}
+
+fn e_flex_bridge_springs_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(flex_bridge_springs_ctor(c, a.d(0))))
 }
 
 fn a_flex_bridge_springs_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = flex_bridge_springs_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_flex_bridge_springs_dtor)
+}
+
+fn e_flex_bridge_springs_dtor(c: &mut Cpu, a: &Args) -> Done {
+    flex_bridge_springs_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_flex_bridge_springs_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = flex_bridge_springs_init(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_flex_bridge_springs_init)
+}
+
+fn e_flex_bridge_springs_init(c: &mut Cpu, a: &Args) -> Done {
+    flex_bridge_springs_init(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_flex_bridge_springs_load(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = flex_bridge_springs_load(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_flex_bridge_springs_load)
+}
+
+fn e_flex_bridge_springs_load(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(flex_bridge_springs_load(c, a.d(0), a.d(1))?))
 }
 
 fn a_modifier_block_save(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = modifier_block_save(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_modifier_block_save)
+}
+
+fn e_modifier_block_save(c: &mut Cpu, a: &Args) -> Done {
+    modifier_block_save(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_skybox_render(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = skybox_render(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_skybox_render)
+}
+
+fn e_skybox_render(c: &mut Cpu, a: &Args) -> Done {
+    skybox_render(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_modifier_block_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = modifier_block_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_modifier_block_dtor)
+}
+
+fn e_modifier_block_dtor(c: &mut Cpu, a: &Args) -> Done {
+    modifier_block_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_modifier_block_set_transform_radius(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = modifier_block_set_transform_radius(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_modifier_block_set_transform_radius)
+}
+
+fn e_modifier_block_set_transform_radius(c: &mut Cpu, a: &Args) -> Done {
+    modifier_block_set_transform_radius(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_modifier_block_take_particle_list(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = modifier_block_take_particle_list(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_modifier_block_take_particle_list)
+}
+
+fn e_modifier_block_take_particle_list(c: &mut Cpu, a: &Args) -> Done {
+    modifier_block_take_particle_list(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_modifier_block_clear_transform_finished(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = modifier_block_clear_transform_finished(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_modifier_block_clear_transform_finished)
+}
+
+fn e_modifier_block_clear_transform_finished(c: &mut Cpu, a: &Args) -> Done {
+    modifier_block_clear_transform_finished(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_sky_box_set_section(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sky_box_set_section(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_sky_box_set_section)
+}
+
+fn e_sky_box_set_section(c: &mut Cpu, a: &Args) -> Done {
+    sky_box_set_section(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_modifier_block_update_transform(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = modifier_block_update_transform(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_modifier_block_update_transform)
+}
+
+fn e_modifier_block_update_transform(c: &mut Cpu, a: &Args) -> Done {
+    modifier_block_update_transform(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_sky_box_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sky_box_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_sky_box_dtor)
+}
+
+fn e_sky_box_dtor(c: &mut Cpu, a: &Args) -> Done {
+    sky_box_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

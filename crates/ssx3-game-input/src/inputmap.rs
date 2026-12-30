@@ -246,6 +246,7 @@ impl GuestText {
     }
 }
 
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::tick::ticks_from_frames60;
 
 // --- The input map. ----------------------------------------------------------------------------
@@ -709,33 +710,48 @@ fn done_f(c: &mut Cpu, ra: u64, r: R<FpuF32>) {
 }
 
 fn a_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = init(c, arg(c, 0), arg(c, 1));
-    finish(c, ra, r);
+    adapt(c, e_init)
+}
+
+fn e_init(c: &mut Cpu, a: &Args) -> Done {
+    init(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_finalize_opcodes(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = finalize_opcodes(c, arg(c, 0));
-    finish(c, ra, r);
+    adapt(c, e_finalize_opcodes)
+}
+
+fn e_finalize_opcodes(c: &mut Cpu, a: &Args) -> Done {
+    finalize_opcodes(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_eval_float(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = eval_float(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_f(c, ra, r);
+    adapt(c, e_eval_float)
+}
+
+fn e_eval_float(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(eval_float(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 fn a_eval_bool(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = eval_bool(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r.map(|b| b as u32));
+    adapt(c, e_eval_bool)
+}
+
+fn e_eval_bool(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        eval_bool(c, a.w(0), a.w(1), a.w(2)).map(|b| b as u32)?,
+    ))
 }
 
 fn a_pad_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = pad_update(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    finish(c, ra, r);
+    adapt(c, e_pad_update)
+}
+
+fn e_pad_update(c: &mut Cpu, a: &Args) -> Done {
+    pad_update(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_parser_error(c: &mut Cpu) {
@@ -754,45 +770,65 @@ fn a_parser_error(c: &mut Cpu) {
 }
 
 fn a_alloc_node(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = alloc_node(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_alloc_node)
+}
+
+fn e_alloc_node(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(alloc_node(c, a.w(0))?))
 }
 
 fn a_lookup_button(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lookup_button(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r.map(|v| v as u32));
+    adapt(c, e_lookup_button)
+}
+
+fn e_lookup_button(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        lookup_button(c, a.w(0), a.w(1)).map(|v| v as u32)?,
+    ))
 }
 
 fn a_compile_entry(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = compile_entry(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    finish(c, ra, r);
+    adapt(c, e_compile_entry)
+}
+
+fn e_compile_entry(c: &mut Cpu, a: &Args) -> Done {
+    compile_entry(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_parser_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = parser_ctor(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_parser_ctor)
+}
+
+fn e_parser_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(parser_ctor(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 fn a_create_parser(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = create_parser(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    finish(c, ra, r);
+    adapt(c, e_create_parser)
+}
+
+fn e_create_parser(c: &mut Cpu, a: &Args) -> Done {
+    create_parser(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_free(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = free(c, arg(c, 0));
-    finish(c, ra, r);
+    adapt(c, e_free)
+}
+
+fn e_free(c: &mut Cpu, a: &Args) -> Done {
+    free(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_parse_file(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = parse_file(c, arg(c, 0), arg(c, 1));
-    finish(c, ra, r);
+    adapt(c, e_parse_file)
+}
+
+fn e_parse_file(c: &mut Cpu, a: &Args) -> Done {
+    parse_file(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 /// The eight config values of the `1` variants (`f12..f19`).
@@ -801,29 +837,48 @@ fn config_args(c: &Cpu) -> [u32; 8] {
 }
 
 fn a_eval_float_args(c: &mut Cpu) {
-    let ra = c.g[RA][0];
+    adapt(c, e_eval_float_args)
+}
+
+fn e_eval_float_args(c: &mut Cpu, a: &Args) -> Done {
     let config = config_args(c);
-    let r = eval_float_args(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), config);
-    done_f(c, ra, r);
+    Ok(Out::fpu(eval_float_args(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+        config,
+    )?))
 }
 
 fn a_eval_bool_args(c: &mut Cpu) {
-    let ra = c.g[RA][0];
+    adapt(c, e_eval_bool_args)
+}
+
+fn e_eval_bool_args(c: &mut Cpu, a: &Args) -> Done {
     let config = config_args(c);
-    let r = eval_bool_args(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), config);
-    done(c, ra, r.map(|b| b as u32));
+    Ok(Out::word(
+        eval_bool_args(c, a.w(0), a.w(1), a.w(2), a.w(3), config).map(|b| b as u32)?,
+    ))
 }
 
 fn a_skip_statement(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = skip_statement(c, arg(c, 0));
-    finish(c, ra, r);
+    adapt(c, e_skip_statement)
+}
+
+fn e_skip_statement(c: &mut Cpu, a: &Args) -> Done {
+    skip_statement(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_free_node(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = free_node(c, arg(c, 0), arg(c, 1));
-    finish(c, ra, r);
+    adapt(c, e_free_node)
+}
+
+fn e_free_node(c: &mut Cpu, a: &Args) -> Done {
+    free_node(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

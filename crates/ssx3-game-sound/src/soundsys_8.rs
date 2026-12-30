@@ -29,7 +29,7 @@
 //! `v0` leftovers of void functions. Kernel services: none (the sound-lock/SPU calls are guest
 //! calls).
 
-use crate::abi::{arg, arg64, ret, set_ret};
+use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
@@ -39,6 +39,7 @@ use ssx3_game_base::audio::{
     BANK_MANAGER, BANK_MONITOR, MIDI_SYS, Ps2SoundManager, SsxAudio, audio_vbase, read_audio,
     read_audio_base, read_ps2_sound_manager, with_audio, with_audio_base, with_ps2_sound_manager,
 };
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::{Ai, read_rider};
 use ssx3_game_base::vbase::vbase;
 
@@ -808,29 +809,39 @@ macro_rules! void_adapter {
 }
 
 fn a_midi_banks_push_play_params(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = midi_banks_push_play_params(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_midi_banks_push_play_params)
+}
+
+fn e_midi_banks_push_play_params(c: &mut Cpu, a: &Args) -> Done {
+    midi_banks_push_play_params(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_ps2_sound_manager_ctor(c: &mut Cpu) {
-    let v = ps2_sound_manager_ctor(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_ps2_sound_manager_ctor)
+}
+
+fn e_ps2_sound_manager_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ps2_sound_manager_ctor(c, a.w(0))))
 }
 
 fn a_ps2_sound_manager_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_sound_manager_dtor(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ps2_sound_manager_dtor)
+}
+
+fn e_ps2_sound_manager_dtor(c: &mut Cpu, a: &Args) -> Done {
+    ps2_sound_manager_dtor(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 void_adapter!(a_ps2_sound_manager_shutdown, ps2_sound_manager_shutdown, 0);
 
 fn a_ps2_sound_manager_create(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_sound_manager_create(c);
-    done_u64(c, ra, r);
+    adapt(c, e_ps2_sound_manager_create)
+}
+
+fn e_ps2_sound_manager_create(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(ps2_sound_manager_create(c)?))
 }
 
 void_adapter!(
@@ -842,9 +853,11 @@ void_adapter!(
 void_adapter!(a_ps2_sound_manager_v07, ps2_sound_manager_v07, 0);
 
 fn a_ps2_sound_manager_pop_free_spu_block(c: &mut Cpu) {
-    let v = ps2_sound_manager_pop_free_spu_block(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_ps2_sound_manager_pop_free_spu_block)
+}
+
+fn e_ps2_sound_manager_pop_free_spu_block(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ps2_sound_manager_pop_free_spu_block(c, a.w(0))))
 }
 
 void_adapter!(

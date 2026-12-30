@@ -27,6 +27,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::{read_rider, with_rider};
 use ssx3_game_base::scratch::lend;
 
@@ -258,9 +259,12 @@ fn a_rider_get_heading(c: &mut Cpu) {
 }
 
 fn a_rider_set_boost_mode(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_set_boost_mode(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_rider_set_boost_mode)
+}
+
+fn e_rider_set_boost_mode(c: &mut Cpu, a: &Args) -> Done {
+    rider_set_boost_mode(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 macro_rules! dtor_adapter {

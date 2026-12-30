@@ -42,6 +42,7 @@ use ssx3_game_base::anim::{
 use ssx3_game_base::anim_model::{
     LodRef, ModelPart, part_slot, read_model, read_record, with_model, with_record,
 };
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -1445,9 +1446,11 @@ pub fn rider_model_render_shadow(c: &mut Cpu, model: u32, lod: u32, x: u32, y: u
 // --- Register adapters. --------------------------------------------------------------------------
 
 fn a_compare_int(c: &mut Cpu) {
-    let r = rider_model_compare_int(c, arg(c, 0), arg(c, 1));
-    set_ret(c, r);
-    ret(c);
+    adapt(c, e_compare_int)
+}
+
+fn e_compare_int(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_model_compare_int(c, a.w(0), a.w(1))))
 }
 
 fn a_set_color_scale(c: &mut Cpu) {
@@ -1457,34 +1460,61 @@ fn a_set_color_scale(c: &mut Cpu) {
 }
 
 fn a_show_part(c: &mut Cpu) {
-    rider_model_show_part(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    ret(c);
+    adapt(c, e_show_part)
+}
+
+fn e_show_part(c: &mut Cpu, a: &Args) -> Done {
+    rider_model_show_part(c, a.w(0), a.w(1), a.w(2));
+    Ok(Out::VOID)
 }
 
 fn a_hide_part(c: &mut Cpu) {
-    rider_model_hide_part(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    ret(c);
+    adapt(c, e_hide_part)
+}
+
+fn e_hide_part(c: &mut Cpu, a: &Args) -> Done {
+    rider_model_hide_part(c, a.w(0), a.w(1), a.w(2));
+    Ok(Out::VOID)
 }
 
 fn a_hide_all_parts(c: &mut Cpu) {
-    rider_model_hide_all_parts(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_hide_all_parts)
+}
+
+fn e_hide_all_parts(c: &mut Cpu, a: &Args) -> Done {
+    rider_model_hide_all_parts(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_is_part_visible(c: &mut Cpu) {
-    let r = rider_model_is_part_visible(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    set_ret(c, r);
-    ret(c);
+    adapt(c, e_is_part_visible)
+}
+
+fn e_is_part_visible(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_model_is_part_visible(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )))
 }
 
 fn a_show_part_variant(c: &mut Cpu) {
-    rider_model_show_part_variant(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    ret(c);
+    adapt(c, e_show_part_variant)
+}
+
+fn e_show_part_variant(c: &mut Cpu, a: &Args) -> Done {
+    rider_model_show_part_variant(c, a.w(0), a.w(1), a.w(2));
+    Ok(Out::VOID)
 }
 
 fn a_lock_part(c: &mut Cpu) {
-    rider_model_lock_part(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_lock_part)
+}
+
+fn e_lock_part(c: &mut Cpu, a: &Args) -> Done {
+    rider_model_lock_part(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_load_state(c: &mut Cpu) {
@@ -1524,13 +1554,21 @@ fn a_dtor(c: &mut Cpu) {
 }
 
 fn a_reset_chan_cache_table(c: &mut Cpu) {
+    adapt(c, e_reset_chan_cache_table)
+}
+
+fn e_reset_chan_cache_table(c: &mut Cpu, _: &Args) -> Done {
     anim_data_base_reset_chan_cache_table(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_adf_set_data(c: &mut Cpu) {
-    adf_data_source_set_data(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_adf_set_data)
+}
+
+fn e_adf_set_data(c: &mut Cpu, a: &Args) -> Done {
+    adf_data_source_set_data(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_adf_dtor(c: &mut Cpu) {
@@ -1951,8 +1989,12 @@ pub fn rider_model_get_part_point_world(
 }
 
 fn a_add_model_ref(c: &mut Cpu) {
-    rider_model_add_model_ref(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_add_model_ref)
+}
+
+fn e_add_model_ref(c: &mut Cpu, a: &Args) -> Done {
+    rider_model_add_model_ref(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_load_variant(c: &mut Cpu) {
@@ -2001,9 +2043,17 @@ fn a_adf_ctor(c: &mut Cpu) {
 }
 
 fn a_get_part_point_world(c: &mut Cpu) {
-    let r = rider_model_get_part_point_world(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    set_ret(c, r);
-    ret(c);
+    adapt(c, e_get_part_point_world)
+}
+
+fn e_get_part_point_world(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_model_get_part_point_world(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )))
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -14,12 +14,12 @@
 //! that do not read them (`a1`..`a3` at the stop-sound/remove-sources/delete calls; the callees
 //! read `a0` only, and `f12` for remove-all-sources). Kernel services: none.
 
-use crate::abi::{arg, arg64};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
 
@@ -92,15 +92,21 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_crowd_audio_free_sample_list(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_audio_free_sample_list(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_crowd_audio_free_sample_list)
+}
+
+fn e_crowd_audio_free_sample_list(c: &mut Cpu, a: &Args) -> Done {
+    crowd_audio_free_sample_list(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_crowd_audio_destroy_instance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_audio_destroy_instance(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_crowd_audio_destroy_instance)
+}
+
+fn e_crowd_audio_destroy_instance(c: &mut Cpu, a: &Args) -> Done {
+    crowd_audio_destroy_instance(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

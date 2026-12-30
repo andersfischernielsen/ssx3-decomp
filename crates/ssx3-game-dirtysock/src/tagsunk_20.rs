@@ -21,7 +21,6 @@
 //! argument registers for callees that ignore them. Kernel services: none (all calls are guest
 //! functions).
 
-use crate::abi::{arg, arg64};
 use crate::call::{Unwound, gcall};
 use crate::tags::{TagRecord, write_text};
 use crate::tags_3::string_value;
@@ -33,7 +32,7 @@ use crate::tagsunk_17::{
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -475,54 +474,66 @@ pub fn lobby_man_query_user_stats(c: &mut Cpu, this: u64, name: u64) -> R<u64> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_lobby_man_request_stats_page(c: &mut Cpu) {
+    adapt(c, e_lobby_man_request_stats_page)
 }
 
-fn a_lobby_man_request_stats_page(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_request_stats_page(c, arg64(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+fn e_lobby_man_request_stats_page(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_request_stats_page(c, a.d(0), a.w(1))?))
 }
 
 fn a_lobby_man_on_snapshot_reply(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_on_snapshot_reply(c, arg(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_on_snapshot_reply)
+}
+
+fn e_lobby_man_on_snapshot_reply(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_on_snapshot_reply(c, a.w(0), a.w(1))?))
 }
 
 fn a_lobby_man_send_snapshot(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_send_snapshot(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_send_snapshot)
+}
+
+fn e_lobby_man_send_snapshot(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_send_snapshot(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.w(3),
+    )?))
 }
 
 fn a_lobby_man_lookup_user(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_lookup_user(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_lookup_user)
+}
+
+fn e_lobby_man_lookup_user(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_lookup_user(c, a.d(0), a.d(1))?))
 }
 
 fn a_lobby_man_query_user_stats(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_query_user_stats(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_query_user_stats)
+}
+
+fn e_lobby_man_query_user_stats(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_query_user_stats(c, a.d(0), a.d(1))?))
 }
 
 fn a_lobby_man_on_news_reply(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_on_news_reply(c, arg(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_on_news_reply)
+}
+
+fn e_lobby_man_on_news_reply(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_on_news_reply(c, a.w(0), a.w(1))?))
 }
 
 fn a_lobby_man_on_lookup_user_reply(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_on_lookup_user_reply(c, arg(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_on_lookup_user_reply)
+}
+
+fn e_lobby_man_on_lookup_user_reply(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_on_lookup_user_reply(c, a.w(0), a.w(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

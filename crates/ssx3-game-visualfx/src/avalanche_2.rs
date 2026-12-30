@@ -24,14 +24,13 @@
 //! code charges no cycles, so the 60 Hz boundary fixtures never make an event due). Kernel
 //! services: none.
 
-use crate::abi::arg;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{Ai, GameCamera, GameModule};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::view_man::{RECT_STRIDE, VIEW_RECT, current_camera, current_view};
@@ -669,33 +668,48 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_vfx_avalanche_render(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vfx_avalanche_render(c);
-    done_void(c, ra, r);
+    adapt(c, e_vfx_avalanche_render)
+}
+
+fn e_vfx_avalanche_render(c: &mut Cpu, _: &Args) -> Done {
+    vfx_avalanche_render(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_avalanche_apply_history_data(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = avalanche_apply_history_data(c);
-    done_void(c, ra, r);
+    adapt(c, e_avalanche_apply_history_data)
+}
+
+fn e_avalanche_apply_history_data(c: &mut Cpu, _: &Args) -> Done {
+    avalanche_apply_history_data(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_vfx_avalanche_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vfx_avalanche_update(c);
-    done_void(c, ra, r);
+    adapt(c, e_vfx_avalanche_update)
+}
+
+fn e_vfx_avalanche_update(c: &mut Cpu, _: &Args) -> Done {
+    vfx_avalanche_update(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_avalanche_save_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = avalanche_save_state(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_avalanche_save_state)
+}
+
+fn e_avalanche_save_state(c: &mut Cpu, a: &Args) -> Done {
+    avalanche_save_state(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_avalanche_render_active(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = avalanche_render_active(c, arg(c, 0) as u64);
-    done_void(c, ra, r);
+    adapt(c, e_avalanche_render_active)
+}
+
+fn e_avalanche_render_active(c: &mut Cpu, a: &Args) -> Done {
+    avalanche_render_active(c, a.w(0) as u64)?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

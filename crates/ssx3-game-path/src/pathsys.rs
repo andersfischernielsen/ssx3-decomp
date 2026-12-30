@@ -27,8 +27,10 @@ use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::*;
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::{AiPath, GameModule, TrackPath};
 use ssx3_game_base::scratch::lend;
 
@@ -518,87 +520,103 @@ pub fn global_ctors(c: &mut Cpu) -> R<u32> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-/// Finish a function that made calls: put the result and the caller's return address back
-/// (nothing if a callee unwound).
-fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_has_marker(c: &mut Cpu) {
+    adapt(c, e_has_marker)
 }
 
-fn a_has_marker(c: &mut Cpu) {
-    let r = has_marker(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    set_ret(c, r as u32);
-    ret(c);
+fn e_has_marker(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(has_marker(c, a.w(0), a.w(1), a.w(2)) as u32))
 }
 
 fn a_find_marker(c: &mut Cpu) {
-    let r = find_marker(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    set_ret(c, r);
-    ret(c);
+    adapt(c, e_find_marker)
+}
+
+fn e_find_marker(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(find_marker(c, a.w(0), a.w(1), a.w(2))))
 }
 
 fn a_read_float_int_pairs(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = read_float_int_pairs(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_read_float_int_pairs)
+}
+
+fn e_read_float_int_pairs(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(read_float_int_pairs(c, a.w(0), a.w(1))?))
 }
 
 fn a_get_track_path_index(c: &mut Cpu) {
-    let r = get_track_path_index(c, arg(c, 0), arg(c, 1));
-    set_ret(c, r as u32);
-    ret(c);
+    adapt(c, e_get_track_path_index)
+}
+
+fn e_get_track_path_index(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(get_track_path_index(c, a.w(0), a.w(1)) as u32))
 }
 
 fn a_get_ai_path_index(c: &mut Cpu) {
-    let r = get_ai_path_index(c, arg(c, 0), arg(c, 1));
-    set_ret(c, r as u32);
-    ret(c);
+    adapt(c, e_get_ai_path_index)
+}
+
+fn e_get_ai_path_index(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(get_ai_path_index(c, a.w(0), a.w(1)) as u32))
 }
 
 fn a_read_markers(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = read_markers(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_read_markers)
+}
+
+fn e_read_markers(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(read_markers(c, a.w(0), a.w(1))?))
 }
 
 fn a_read_track_paths(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = read_track_paths(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_read_track_paths)
+}
+
+fn e_read_track_paths(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(read_track_paths(c, a.w(0), a.w(1))?))
 }
 
 fn a_read_ai_paths(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = read_ai_paths(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_read_ai_paths)
+}
+
+fn e_read_ai_paths(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(read_ai_paths(c, a.w(0), a.w(1))?))
 }
 
 fn a_find_nearest_marker(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = find_nearest_marker(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_find_nearest_marker)
+}
+
+fn e_find_nearest_marker(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(find_nearest_marker(c, a.w(0), a.w(1))?))
 }
 
 /// `PathData_DebugPrintfStub` (0x26baa8): a variadic do-nothing that returns its first argument
 /// (the old body only spilled the other argument registers to its own frame).
 fn a_debug_printf_stub(c: &mut Cpu) {
-    let v = arg(c, 0);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_debug_printf_stub)
+}
+
+fn e_debug_printf_stub(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(arg(c, 0)))
 }
 
 fn a_static_init(c: &mut Cpu) {
-    static_init(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_static_init)
+}
+
+fn e_static_init(c: &mut Cpu, a: &Args) -> Done {
+    static_init(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_global_ctors(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = global_ctors(c);
-    done(c, ra, r);
+    adapt(c, e_global_ctors)
+}
+
+fn e_global_ctors(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(global_ctors(c)?))
 }
 
 /// `Path_InitFields` (0x26c410) and `Path_ReadField` (0x26c418): empty methods.

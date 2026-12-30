@@ -29,13 +29,13 @@ const EA_MEM_FREE: u32 = 0x0031_7e98;
 const LINE_STRIP_CLOSE: u32 = 0x0038_4dc0;
 #[cfg(test)]
 const LINE_STRIP_ADD_VERTEX: u32 = 0x0038_4fd0;
-use crate::abi::{arg, arg64, ret, set_ret};
+use crate::abi::ret;
 use crate::call::Unwound;
 use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -512,21 +512,21 @@ pub fn draw_sprite3d(
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_line_strip_begin(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = line_strip_begin(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_line_strip_begin)
+}
+
+fn e_line_strip_begin(c: &mut Cpu, a: &Args) -> Done {
+    line_strip_begin(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_bezier_patch_cache_free(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bezier_patch_cache_free(c, arg(c, 0));
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_bezier_patch_cache_free)
+}
+
+fn e_bezier_patch_cache_free(c: &mut Cpu, a: &Args) -> Done {
+    bezier_patch_cache_free(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_detail_system_update(c: &mut Cpu) {
@@ -535,21 +535,19 @@ fn a_detail_system_update(c: &mut Cpu) {
 }
 
 fn a_draw_sprite3d(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = draw_sprite3d(
+    adapt(c, e_draw_sprite3d)
+}
+
+fn e_draw_sprite3d(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(draw_sprite3d(
         c,
-        arg64(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-        arg(c, 5),
-    );
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+        a.d(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+        a.w(4),
+        a.w(5),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -21,14 +21,14 @@
 //! ignore them, and the incidental `v0` of `cDynamicSprayFX_UpdateEmitterEnables`.
 //! Kernel services: none.
 
-use crate::abi::{arg, arg64, ret};
+use crate::abi::ret;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::emitter::{SPRAY_STRIDE, with_dyn_emitter};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::{read_dynamic_spray_fx, with_dynamic_spray_fx};
 use ssx3_game_base::vbase::vbase;
@@ -194,38 +194,30 @@ pub fn dynamic_spray_fx_update_emitter_enables(c: &mut Cpu, this: u32) {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        ret(c);
-    }
-}
-
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        ret(c);
-    }
-}
-
 fn a_lens_fx_add_sources(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lens_fx_add_sources(c, arg64(c, 0), arg(c, 1), arg(c, 2) as i32, arg64(c, 4));
-    done_void(c, ra, r);
+    adapt(c, e_lens_fx_add_sources)
+}
+
+fn e_lens_fx_add_sources(c: &mut Cpu, a: &Args) -> Done {
+    lens_fx_add_sources(c, a.d(0), a.w(1), a.w(2) as i32, a.d(4))?;
+    Ok(Out::VOID)
 }
 
 fn a_lens_fx_update_callback(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lens_fx_update_callback(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_lens_fx_update_callback)
+}
+
+fn e_lens_fx_update_callback(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lens_fx_update_callback(c, a.d(0))?))
 }
 
 fn a_dynamic_spray_fx_update_emitter_enables(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    dynamic_spray_fx_update_emitter_enables(c, arg(c, 0));
-    c.g[RA][0] = ra;
-    ret(c);
+    adapt(c, e_dynamic_spray_fx_update_emitter_enables)
+}
+
+fn e_dynamic_spray_fx_update_emitter_enables(c: &mut Cpu, a: &Args) -> Done {
+    dynamic_spray_fx_update_emitter_enables(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

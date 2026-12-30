@@ -28,13 +28,13 @@
 //! scratch quadwords on the old frames that no callee reads, and the argument registers the old
 //! bodies leave stale for callees that do not read them. Kernel services: none.
 
-use crate::abi::{arg, farg};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::rider_handler::{
     BOARD_PRESS_CONTROL, CHEAT_FX, HANDPLANT_CONTROL, HANDPLANT_MOTION, WIPEOUT_MOTION,
     read_handplant_motion, read_wipeout_motion,
@@ -373,13 +373,11 @@ pub fn rider_try_start_handplant(c: &mut Cpu, r: u32) -> R<u32> {
 }
 
 fn a_rider_try_start_handplant(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_try_start_handplant(c, arg(c, 0));
-    if let Ok(v) = r {
-        crate::abi::set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_rider_try_start_handplant)
+}
+
+fn e_rider_try_start_handplant(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_try_start_handplant(c, a.w(0))?))
 }
 
 // --- Rider_ResolveRiderCollision. ---------------------------------------------------------------
@@ -563,13 +561,13 @@ pub fn rider_resolve_rider_collision(
 }
 
 fn a_rider_resolve_rider_collision(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let speed = farg(c, 0);
-    let r = rider_resolve_rider_collision(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), speed);
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_rider_resolve_rider_collision)
+}
+
+fn e_rider_resolve_rider_collision(c: &mut Cpu, a: &Args) -> Done {
+    let speed = a.f(0);
+    rider_resolve_rider_collision(c, a.w(0), a.w(1), a.w(2), a.w(3), speed)?;
+    Ok(Out::VOID)
 }
 
 // --- Rider_PlayBumpAnim. ------------------------------------------------------------------------
@@ -677,12 +675,12 @@ pub fn rider_play_bump_anim(c: &mut Cpu, me: u32, info: u32, speak: u32) -> R<()
 }
 
 fn a_rider_play_bump_anim(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_play_bump_anim(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_rider_play_bump_anim)
+}
+
+fn e_rider_play_bump_anim(c: &mut Cpu, a: &Args) -> Done {
+    rider_play_bump_anim(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

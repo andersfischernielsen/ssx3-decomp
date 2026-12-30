@@ -33,14 +33,14 @@
 //! argument lanes for callees that ignore them, FPU/VU0 scratch leftovers, and event back-edge
 //! delivery timing. Kernel services: none.
 
-use crate::abi::{self, arg, arg64};
+use crate::abi::{self};
 use crate::call::Unwound;
 use crate::ps2f::FpuF32;
 use crate::railmodifier_3::{gs_pkt_finish, lend_cursor};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::obj_node::{AnimFrame, FrameMatrix};
 use ssx3_game_base::scratch::lend;
 
@@ -559,88 +559,101 @@ pub fn defer_man_emit_state_change(
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_defer_man_emit_state_change(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let pp_full = arg64(c, 3);
+    adapt(c, e_defer_man_emit_state_change)
+}
+
+fn e_defer_man_emit_state_change(c: &mut Cpu, a: &Args) -> Done {
+    let pp_full = a.d(3);
     let mut pkt = c.lw(pp_full as u32) as u32;
-    let r =
-        defer_man_emit_state_change(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), &mut pkt, pp_full);
-    done_void(c, ra, r);
+    defer_man_emit_state_change(c, a.d(0), a.d(1), a.d(2), &mut pkt, pp_full)?;
+    Ok(Out::VOID)
 }
 
 fn a_intersect_info_ctor_5(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = intersect_info_ctor_5(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_intersect_info_ctor_5)
+}
+
+fn e_intersect_info_ctor_5(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(intersect_info_ctor_5(c, a.d(0))?))
 }
 
 fn a_intersect_info_ctor_6(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = intersect_info_ctor_6(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_intersect_info_ctor_6)
+}
+
+fn e_intersect_info_ctor_6(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(intersect_info_ctor_6(c, a.d(0))?))
 }
 
 fn a_conveyor_node_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = conveyor_node_ctor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_conveyor_node_ctor)
+}
+
+fn e_conveyor_node_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(conveyor_node_ctor(c, a.d(0), a.d(1))?))
 }
 
 fn a_counter_node_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = counter_node_ctor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_counter_node_ctor)
+}
+
+fn e_counter_node_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(counter_node_ctor(c, a.d(0), a.d(1))?))
 }
 
 fn a_roller_modifier_v10(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = roller_modifier_v10(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_roller_modifier_v10)
+}
+
+fn e_roller_modifier_v10(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(roller_modifier_v10(c, a.d(0), a.d(1))?))
 }
 
 fn a_world_objects_global_ctors(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_objects_global_ctors(c);
-    done_u64(c, ra, r);
+    adapt(c, e_world_objects_global_ctors)
+}
+
+fn e_world_objects_global_ctors(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(world_objects_global_ctors(c)?))
 }
 
 fn a_intc_table_shutdown(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = intc_table_shutdown(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_intc_table_shutdown)
+}
+
+fn e_intc_table_shutdown(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(intc_table_shutdown(c, a.d(0))?))
 }
 
 fn a_intc_handler_save_regs(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = intc_handler_save_regs(c, arg(c, 0));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_intc_handler_save_regs)
+}
+
+fn e_intc_handler_save_regs(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(intc_handler_save_regs(c, a.w(0))))
 }
 
 fn a_intc_handler_restore_regs(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = intc_handler_restore_regs(c, arg(c, 0));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_intc_handler_restore_regs)
+}
+
+fn e_intc_handler_restore_regs(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(intc_handler_restore_regs(c, a.w(0))))
 }
 
 fn a_gs_pkt_add_alpha(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = gs_pkt_add_alpha(c, arg(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_gs_pkt_add_alpha)
+}
+
+fn e_gs_pkt_add_alpha(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(gs_pkt_add_alpha(
+        c,
+        a.w(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )))
 }
 
 /// The replacements of this unit: (address, adapter, name).

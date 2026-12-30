@@ -26,14 +26,13 @@
 //! `v0` of void paths, and event back-edge delivery timing (native code charges no cycles; the
 //! 60 Hz boundary fixtures never make an event due). Kernel services: none.
 
-use crate::abi::{arg, arg64, ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -760,13 +759,6 @@ pub fn ps2_bezier_man_free_caches_2(c: &mut Cpu, this_full: u64) -> R<()> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     if let Ok(v) = r {
         c.g[V0][0] = v;
@@ -776,69 +768,89 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_ps2_bezier_man_v22(c: &mut Cpu) {
-    ps2_bezier_man_v22(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 4));
-    ret(c);
+    adapt(c, e_ps2_bezier_man_v22)
+}
+
+fn e_ps2_bezier_man_v22(c: &mut Cpu, a: &Args) -> Done {
+    ps2_bezier_man_v22(c, a.w(0), a.w(1), a.w(2), a.w(4));
+    Ok(Out::VOID)
 }
 
 fn a_ps2bezier_man_v21(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2bezier_man_v21(
-        c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-        arg64(c, 7),
-    );
-    done_void(c, ra, r);
+    adapt(c, e_ps2bezier_man_v21)
+}
+
+fn e_ps2bezier_man_v21(c: &mut Cpu, a: &Args) -> Done {
+    ps2bezier_man_v21(c, a.d(0), a.d(1), a.d(2), a.d(3), a.d(4), a.d(7))?;
+    Ok(Out::VOID)
 }
 
 fn a_ps2_bezier_man_test_patch_bounds(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_bezier_man_test_patch_bounds(c, arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_ps2_bezier_man_test_patch_bounds)
+}
+
+fn e_ps2_bezier_man_test_patch_bounds(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_bezier_man_test_patch_bounds(c, a.w(1))?))
 }
 
 fn a_ps2_bezier_man_call_v17(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_bezier_man_call_v17(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_ps2_bezier_man_call_v17)
+}
+
+fn e_ps2_bezier_man_call_v17(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_bezier_man_call_v17(c, a.w(0))?))
 }
 
 fn a_ps2_bezier_man_build_patch_packet(c: &mut Cpu) {
-    ps2_bezier_man_build_patch_packet(c, arg(c, 0), arg64(c, 1), arg(c, 2));
-    ret(c);
+    adapt(c, e_ps2_bezier_man_build_patch_packet)
+}
+
+fn e_ps2_bezier_man_build_patch_packet(c: &mut Cpu, a: &Args) -> Done {
+    ps2_bezier_man_build_patch_packet(c, a.w(0), a.d(1), a.w(2));
+    Ok(Out::VOID)
 }
 
 fn a_ps2_bezier_man_render_patch_fx(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_bezier_man_render_patch_fx(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ps2_bezier_man_render_patch_fx)
+}
+
+fn e_ps2_bezier_man_render_patch_fx(c: &mut Cpu, a: &Args) -> Done {
+    ps2_bezier_man_render_patch_fx(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ps2_bezier_man_create(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_bezier_man_create(c);
-    done_u64(c, ra, r);
+    adapt(c, e_ps2_bezier_man_create)
+}
+
+fn e_ps2_bezier_man_create(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(ps2_bezier_man_create(c)?))
 }
 
 fn a_cps2_bezier_man_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cps2_bezier_man_init(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_cps2_bezier_man_init)
+}
+
+fn e_cps2_bezier_man_init(c: &mut Cpu, a: &Args) -> Done {
+    cps2_bezier_man_init(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_ps2_bezier_man_v04(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_bezier_man_v04(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_ps2_bezier_man_v04)
+}
+
+fn e_ps2_bezier_man_v04(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_bezier_man_v04(c, a.w(0))?))
 }
 
 fn a_ps2_bezier_man_free_caches_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_bezier_man_free_caches_2(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ps2_bezier_man_free_caches_2)
+}
+
+fn e_ps2_bezier_man_free_caches_2(c: &mut Cpu, a: &Args) -> Done {
+    ps2_bezier_man_free_caches_2(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -15,14 +15,15 @@
 //! callee reads, the spark size pair, is lent guest memory: `scratch::lend`) and the argument registers the
 //! old bodies left stale.
 
-use crate::abi::arg;
 use crate::call::{Unwound, gvcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::*;
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::guest_struct::GuestField;
 use ssx3_game_base::emitter::read_dyn_emitter;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::{DrawState, read_board_spark_fx, read_dynamic_spray_fx};
 use ssx3_game_base::scratch::lend;
@@ -220,25 +221,22 @@ pub fn board_spark_render(c: &mut Cpu, this: u32) -> R<()> {
 
 // --- Adapters. -----------------------------------------------------------------------------------
 
-/// Finish a function that made calls: put the caller's return address back (nothing if a callee
-/// unwound).
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_spray_render(c: &mut Cpu) {
+    adapt(c, e_spray_render)
 }
 
-fn a_spray_render(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = spray_render(c, arg(c, 0));
-    done_void(c, ra, r);
+fn e_spray_render(c: &mut Cpu, a: &Args) -> Done {
+    spray_render(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_board_spark_render(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = board_spark_render(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_board_spark_render)
+}
+
+fn e_board_spark_render(c: &mut Cpu, a: &Args) -> Done {
+    board_spark_render(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -23,7 +23,7 @@ use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 // --- Guest functions still called by address. --------------------------------------------------
 
@@ -448,9 +448,13 @@ fn heap_arg(c: &Cpu) -> VramHeap {
 }
 
 fn a_pop_spare_node(c: &mut Cpu) {
+    adapt(c, e_pop_spare_node)
+}
+
+fn e_pop_spare_node(c: &mut Cpu, _: &Args) -> Done {
     let index = heap_arg(c).pop_spare_node(c);
     set_ret(c, index as u32);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_remove_node(c: &mut Cpu) {
@@ -479,9 +483,13 @@ fn a_free_block(c: &mut Cpu) {
 }
 
 fn a_find_free_block(c: &mut Cpu) {
-    let index = heap_arg(c).find_free_block(c, arg64(c, 1) as i64);
+    adapt(c, e_find_free_block)
+}
+
+fn e_find_free_block(c: &mut Cpu, a: &Args) -> Done {
+    let index = heap_arg(c).find_free_block(c, a.d(1) as i64);
     set_ret(c, index as u32);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_evict_cheapest_block(c: &mut Cpu) {

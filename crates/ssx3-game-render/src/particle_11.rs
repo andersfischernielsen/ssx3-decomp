@@ -23,7 +23,6 @@
 //! incidental `v0` of void paths, and event back-edge delivery timing (native code charges no
 //! cycles; the 60 Hz boundary fixtures never make an event due). Kernel services: none.
 
-use crate::abi::{arg, arg64, farg, ret};
 use crate::call::Unwound;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
@@ -33,7 +32,7 @@ use ssx3_game_base::emitter::{
     PARTICLE_IN_DYNAMIC, read_dyn_emitter, read_particle_emitter, with_dyn_emitter,
 };
 use ssx3_game_base::emitter_rings::{adopt_quad_ring, write_quad};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -840,13 +839,6 @@ pub fn gs_calc_buffer_size_in_pages(
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done_ret(c: &mut Cpu, ra: u64, r: R<u64>) {
     if let Ok(v) = r {
         c.g[V0][0] = v;
@@ -856,101 +848,125 @@ fn done_ret(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_ps2_graphics_man_v46(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_graphics_man_v46(
+    adapt(c, e_ps2_graphics_man_v46)
+}
+
+fn e_ps2_graphics_man_v46(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_graphics_man_v46(
         c,
-        arg(c, 0),
-        arg(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-        arg64(c, 5),
-    );
-    done_ret(c, ra, r);
+        a.w(0),
+        a.w(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+        a.d(5),
+    )?))
 }
 
 fn a_dynamic_emitter_setup(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dynamic_emitter_setup(c, arg(c, 0), arg(c, 1), farg(c, 0));
-    done_ret(c, ra, r);
+    adapt(c, e_dynamic_emitter_setup)
+}
+
+fn e_dynamic_emitter_setup(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(dynamic_emitter_setup(c, a.w(0), a.w(1), a.f(0))?))
 }
 
 fn a_dynamic_emitter_save(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dynamic_emitter_save(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_dynamic_emitter_save)
+}
+
+fn e_dynamic_emitter_save(c: &mut Cpu, a: &Args) -> Done {
+    dynamic_emitter_save(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_dynamic_emitter_alloc_data(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dynamic_emitter_alloc_data(c, arg(c, 0));
-    done_ret(c, ra, r);
+    adapt(c, e_dynamic_emitter_alloc_data)
+}
+
+fn e_dynamic_emitter_alloc_data(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(dynamic_emitter_alloc_data(c, a.w(0))?))
 }
 
 fn a_dynamic_emitter_free_data(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dynamic_emitter_free_data(c, arg(c, 0), arg64(c, 1));
-    done_ret(c, ra, r);
+    adapt(c, e_dynamic_emitter_free_data)
+}
+
+fn e_dynamic_emitter_free_data(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(dynamic_emitter_free_data(c, a.w(0), a.d(1))?))
 }
 
 fn a_dynamic_emitter_reset_particles(c: &mut Cpu) {
-    let v = dynamic_emitter_reset_particles(c, arg(c, 0));
-    c.g[V0][0] = v;
-    ret(c);
+    adapt(c, e_dynamic_emitter_reset_particles)
+}
+
+fn e_dynamic_emitter_reset_particles(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(dynamic_emitter_reset_particles(c, a.w(0))))
 }
 
 fn a_ps2_graphics_man_set_texture_filter(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_graphics_man_set_texture_filter(
+    adapt(c, e_ps2_graphics_man_set_texture_filter)
+}
+
+fn e_ps2_graphics_man_set_texture_filter(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_graphics_man_set_texture_filter(
         c,
-        arg(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-        arg64(c, 5),
-        arg64(c, 6),
-        arg64(c, 7),
-    );
-    done_ret(c, ra, r);
+        a.w(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+        a.d(5),
+        a.d(6),
+        a.d(7),
+    )?))
 }
 
 fn a_grid_mesh_base_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = grid_mesh_base_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_ret(c, ra, r);
+    adapt(c, e_grid_mesh_base_dtor)
+}
+
+fn e_grid_mesh_base_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(grid_mesh_base_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_cps2_grid_mesh_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cps2_grid_mesh_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_cps2_grid_mesh_dtor)
+}
+
+fn e_cps2_grid_mesh_dtor(c: &mut Cpu, a: &Args) -> Done {
+    cps2_grid_mesh_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_bezier_patch_cache_tessellate_patch(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bezier_patch_cache_tessellate_patch(
+    adapt(c, e_bezier_patch_cache_tessellate_patch)
+}
+
+fn e_bezier_patch_cache_tessellate_patch(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(bezier_patch_cache_tessellate_patch(
         c,
-        arg(c, 0),
-        arg(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-    );
-    done_ret(c, ra, r);
+        a.w(0),
+        a.w(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+    )?))
 }
 
 fn a_gs_calc_buffer_size_in_pages(c: &mut Cpu) {
-    let v = gs_calc_buffer_size_in_pages(
+    adapt(c, e_gs_calc_buffer_size_in_pages)
+}
+
+fn e_gs_calc_buffer_size_in_pages(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(gs_calc_buffer_size_in_pages(
         c,
-        arg(c, 1),
-        arg(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-        arg64(c, 5),
-    );
-    c.g[V0][0] = v;
-    ret(c);
+        a.w(1),
+        a.w(2),
+        a.d(3),
+        a.d(4),
+        a.d(5),
+    )))
 }
 
 /// The replacements of this unit: (address, adapter, name).

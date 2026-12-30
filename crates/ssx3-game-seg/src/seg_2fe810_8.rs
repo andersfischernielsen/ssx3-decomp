@@ -35,7 +35,7 @@ use crate::seg_2fe810_5::{MbVectors, read_words, write_words};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -400,22 +400,20 @@ pub fn libmpeg_decode_macroblock_value(c: &mut Cpu, dec_full: u64, io: &mut MbHe
 }
 
 fn a_libmpeg_decode_macroblock(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = libmpeg_decode_macroblock(
+    adapt(c, e_libmpeg_decode_macroblock)
+}
+
+fn e_libmpeg_decode_macroblock(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(libmpeg_decode_macroblock(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-        arg64(c, 5),
-        arg64(c, 6),
-    );
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+        a.d(5),
+        a.d(6),
+    )?))
 }
 
 // --- 2. libmpeg_DecodeMotionVector (0x406a78). -------------------------------------------------
@@ -503,18 +501,18 @@ pub fn decode_motion_vector_value(
 }
 
 fn a_libmpeg_decode_motion_vector(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let out = libmpeg_decode_motion_vector(
+    adapt(c, e_libmpeg_decode_motion_vector)
+}
+
+fn e_libmpeg_decode_motion_vector(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(libmpeg_decode_motion_vector(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-    );
-    c.g[V0][0] = out;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+    )))
 }
 
 // --- 3. libmpeg_MotionVectors (0x406b00). ------------------------------------------------------
@@ -805,22 +803,22 @@ pub fn motion_vector_value(
 }
 
 fn a_libmpeg_motion_vector(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = libmpeg_motion_vector(
+    adapt(c, e_libmpeg_motion_vector)
+}
+
+fn e_libmpeg_motion_vector(c: &mut Cpu, a: &Args) -> Done {
+    libmpeg_motion_vector(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-        arg64(c, 5),
-        arg64(c, 6),
-        arg64(c, 7),
-    );
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+        a.d(5),
+        a.d(6),
+        a.d(7),
+    )?;
+    Ok(Out::VOID)
 }
 
 // --- 5. libmpeg_IpuWaitCmd (0x406ec8). ---------------------------------------------------------
@@ -869,13 +867,11 @@ pub fn libmpeg_ipu_wait_cmd(c: &mut Cpu, dec: u32) -> R<u64> {
 }
 
 fn a_libmpeg_ipu_wait_cmd(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = libmpeg_ipu_wait_cmd(c, arg(c, 0));
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_libmpeg_ipu_wait_cmd)
+}
+
+fn e_libmpeg_ipu_wait_cmd(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(libmpeg_ipu_wait_cmd(c, a.w(0))?))
 }
 
 // --- 6. libmpeg_NextStartCode (0x407438). ------------------------------------------------------
@@ -948,13 +944,11 @@ pub fn libmpeg_slice_header_tail(c: &mut Cpu, mpeg_full: u64) -> R<u64> {
 }
 
 fn a_libmpeg_slice_header_tail(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = libmpeg_slice_header_tail(c, arg64(c, 0));
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_libmpeg_slice_header_tail)
+}
+
+fn e_libmpeg_slice_header_tail(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(libmpeg_slice_header_tail(c, a.d(0))?))
 }
 
 // --- 8. libmpeg_PictureHeader (0x407630). ------------------------------------------------------
@@ -996,12 +990,12 @@ pub fn libmpeg_picture_header(c: &mut Cpu, mpeg_full: u64) -> R<()> {
 }
 
 fn a_libmpeg_picture_header(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = libmpeg_picture_header(c, arg64(c, 0));
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_libmpeg_picture_header)
+}
+
+fn e_libmpeg_picture_header(c: &mut Cpu, a: &Args) -> Done {
+    libmpeg_picture_header(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

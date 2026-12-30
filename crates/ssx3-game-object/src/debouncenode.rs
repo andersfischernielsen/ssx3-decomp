@@ -22,14 +22,13 @@
 //! behaviour through `ssx3_game_base::tick::frame60_due`/`frame60_ran` (a no-op at 60 Hz).
 //! Kernel services: none.
 
-use crate::abi::{arg, arg64, ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::world::{Resource, world_resource};
 
 type R<T> = Result<T, Unwound>;
@@ -940,14 +939,6 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     }
 }
 
-fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v as u64;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     if r.is_ok() {
         c.g[RA][0] = ra;
@@ -956,132 +947,195 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_debounce_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = debounce_ctor(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_debounce_ctor)
+}
+
+fn e_debounce_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(debounce_ctor(c, a.d(0), a.d(1), a.d(2), a.d(3))?))
 }
 
 fn a_debounce_v15(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = debounce_v15(c, arg(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_debounce_v15)
+}
+
+fn e_debounce_v15(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(debounce_v15(c, a.w(0))? as u64))
 }
 
 fn a_debounce_kill(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = debounce_kill(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_debounce_kill)
+}
+
+fn e_debounce_kill(c: &mut Cpu, a: &Args) -> Done {
+    debounce_kill(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_conveyor_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = conveyor_ctor(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_conveyor_ctor)
+}
+
+fn e_conveyor_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(conveyor_ctor(c, a.d(0), a.d(1), a.d(2), a.d(3))?))
 }
 
 fn a_conveyor_update(c: &mut Cpu) {
-    conveyor_update(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_conveyor_update)
+}
+
+fn e_conveyor_update(c: &mut Cpu, a: &Args) -> Done {
+    conveyor_update(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_conveyor_save(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = conveyor_save(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_conveyor_save)
+}
+
+fn e_conveyor_save(c: &mut Cpu, a: &Args) -> Done {
+    conveyor_save(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_counter_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = counter_ctor(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_counter_ctor)
+}
+
+fn e_counter_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(counter_ctor(c, a.d(0), a.d(1), a.d(2), a.d(3))?))
 }
 
 fn a_counter_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = counter_ctor_2(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_counter_ctor_2)
+}
+
+fn e_counter_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(counter_ctor_2(c, a.d(0), a.d(1), a.d(2), a.d(3))?))
 }
 
 fn a_counter_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = counter_update(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_counter_update)
+}
+
+fn e_counter_update(c: &mut Cpu, a: &Args) -> Done {
+    counter_update(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_counter_handle_event(c: &mut Cpu) {
-    counter_handle_event(c, arg(c, 0), arg64(c, 1));
-    ret(c);
+    adapt(c, e_counter_handle_event)
+}
+
+fn e_counter_handle_event(c: &mut Cpu, a: &Args) -> Done {
+    counter_handle_event(c, a.w(0), a.d(1));
+    Ok(Out::VOID)
 }
 
 fn a_counter_save(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = counter_save(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_counter_save)
+}
+
+fn e_counter_save(c: &mut Cpu, a: &Args) -> Done {
+    counter_save(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_crowd_man3d_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_man3d_ctor(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_crowd_man3d_ctor)
+}
+
+fn e_crowd_man3d_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(crowd_man3d_ctor(c, a.d(0))?))
 }
 
 fn a_crowd_man3d_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_man3d_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_crowd_man3d_dtor)
+}
+
+fn e_crowd_man3d_dtor(c: &mut Cpu, a: &Args) -> Done {
+    crowd_man3d_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_crowd_man3d_reset(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_man3d_reset(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_crowd_man3d_reset)
+}
+
+fn e_crowd_man3d_reset(c: &mut Cpu, a: &Args) -> Done {
+    crowd_man3d_reset(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_crowd_man3d_remove_section(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_man3d_remove_section(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_crowd_man3d_remove_section)
+}
+
+fn e_crowd_man3d_remove_section(c: &mut Cpu, a: &Args) -> Done {
+    crowd_man3d_remove_section(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_crowd_man3d_load_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_man3d_load_state(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_crowd_man3d_load_state)
+}
+
+fn e_crowd_man3d_load_state(c: &mut Cpu, a: &Args) -> Done {
+    crowd_man3d_load_state(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_crowd_man3d_group_reset(c: &mut Cpu) {
-    crowd_man3d_group_reset(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_crowd_man3d_group_reset)
+}
+
+fn e_crowd_man3d_group_reset(c: &mut Cpu, a: &Args) -> Done {
+    crowd_man3d_group_reset(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_crowd_man3d_group_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_man3d_group_init(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_crowd_man3d_group_init)
+}
+
+fn e_crowd_man3d_group_init(c: &mut Cpu, a: &Args) -> Done {
+    crowd_man3d_group_init(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_crowd_man3d_group_set_mesh_frame(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_man3d_group_set_mesh_frame(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_crowd_man3d_group_set_mesh_frame)
+}
+
+fn e_crowd_man3d_group_set_mesh_frame(c: &mut Cpu, a: &Args) -> Done {
+    crowd_man3d_group_set_mesh_frame(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_crowd_man3d_group_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_man3d_group_update(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_crowd_man3d_group_update)
+}
+
+fn e_crowd_man3d_group_update(c: &mut Cpu, a: &Args) -> Done {
+    crowd_man3d_group_update(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_crowd_man3d_group_save(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_man3d_group_save(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_crowd_man3d_group_save)
+}
+
+fn e_crowd_man3d_group_save(c: &mut Cpu, a: &Args) -> Done {
+    crowd_man3d_group_save(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_crowd_man3d_group_load(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_man3d_group_load(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_crowd_man3d_group_load)
+}
+
+fn e_crowd_man3d_group_load(c: &mut Cpu, a: &Args) -> Done {
+    crowd_man3d_group_load(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

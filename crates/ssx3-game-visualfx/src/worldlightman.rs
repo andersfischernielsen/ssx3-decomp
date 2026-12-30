@@ -21,7 +21,6 @@
 /// `operator new(size, type, flags, alignment)` at `0x0031_7d70`.
 #[cfg(test)]
 const OPERATOR_NEW: u32 = 0x0031_7d70;
-use crate::abi::{arg, arg64, ret};
 use crate::call::Unwound;
 use crate::ps2f::{FpuF32, Vec4};
 use crate::worldlightman_2::light_contribution_at;
@@ -29,8 +28,12 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::guest_struct::GuestField;
+#[cfg(test)]
+use ssx3_game_base::abi::arg;
+#[cfg(test)]
+use ssx3_game_base::abi::arg64;
 use ssx3_game_base::fog::with_fog_man;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::lighting::{
     ENTRIES, NODES, entry_addr, hash_slot, node_addr, read_light_entry, read_overlap_node,
     read_world_light_man, with_light_entry, with_overlap_node, with_world_light_man,
@@ -588,73 +591,102 @@ fn strongest_lights(
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_world_light_man_alloc_overlap_list(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_light_man_alloc_overlap_list(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_world_light_man_alloc_overlap_list)
+}
+
+fn e_world_light_man_alloc_overlap_list(c: &mut Cpu, a: &Args) -> Done {
+    world_light_man_alloc_overlap_list(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_base_get_main_state_name(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = rider_base_get_main_state_name(c, arg(c, 0));
-    done_u32(c, ra, v);
+    adapt(c, e_rider_base_get_main_state_name)
+}
+
+fn e_rider_base_get_main_state_name(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_base_get_main_state_name(c, a.w(0))))
 }
 
 fn a_rider_base_get_sub_state_name(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = rider_base_get_sub_state_name(c, arg(c, 0));
-    done_u32(c, ra, v);
+    adapt(c, e_rider_base_get_sub_state_name)
+}
+
+fn e_rider_base_get_sub_state_name(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_base_get_sub_state_name(c, a.w(0))))
 }
 
 fn a_avalanche_destroy_all(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = avalanche_destroy_all(c);
-    done_void(c, ra, r);
+    adapt(c, e_avalanche_destroy_all)
+}
+
+fn e_avalanche_destroy_all(c: &mut Cpu, _: &Args) -> Done {
+    avalanche_destroy_all(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_c_board_spark_fx_reset(c: &mut Cpu) {
-    c_board_spark_fx_reset(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_c_board_spark_fx_reset)
+}
+
+fn e_c_board_spark_fx_reset(c: &mut Cpu, a: &Args) -> Done {
+    c_board_spark_fx_reset(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_c_ps2_fog_particle_man_base_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = c_ps2_fog_particle_man_base_ctor(c, arg64(c, 0));
-    done_u64(c, ra, v);
+    adapt(c, e_c_ps2_fog_particle_man_base_ctor)
+}
+
+fn e_c_ps2_fog_particle_man_base_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_ps2_fog_particle_man_base_ctor(c, a.d(0))))
 }
 
 fn a_c_board_trail_fx_reset(c: &mut Cpu) {
-    c_board_trail_fx_reset(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_c_board_trail_fx_reset)
+}
+
+fn e_c_board_trail_fx_reset(c: &mut Cpu, a: &Args) -> Done {
+    c_board_trail_fx_reset(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_world_light_man_free_overlap_lists(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_light_man_free_overlap_lists(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_world_light_man_free_overlap_lists)
+}
+
+fn e_world_light_man_free_overlap_lists(c: &mut Cpu, a: &Args) -> Done {
+    world_light_man_free_overlap_lists(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_world_light_man_reset_regions(c: &mut Cpu) {
-    world_light_man_reset_regions(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_world_light_man_reset_regions)
+}
+
+fn e_world_light_man_reset_regions(c: &mut Cpu, a: &Args) -> Done {
+    world_light_man_reset_regions(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_world_light_man_evict_oldest_instance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = world_light_man_evict_oldest_instance(c, arg(c, 0), arg(c, 1));
-    done_u64(c, ra, v);
+    adapt(c, e_world_light_man_evict_oldest_instance)
+}
+
+fn e_world_light_man_evict_oldest_instance(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_light_man_evict_oldest_instance(
+        c,
+        a.w(0),
+        a.w(1),
+    )))
 }
 
 fn a_world_light_man_find_strongest_lights(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_light_man_find_strongest_lights(
-        c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg64(c, 4) as i64,
-    );
-    done_void(c, ra, r);
+    adapt(c, e_world_light_man_find_strongest_lights)
+}
+
+fn e_world_light_man_find_strongest_lights(c: &mut Cpu, a: &Args) -> Done {
+    world_light_man_find_strongest_lights(c, a.d(0), a.d(1), a.w(2), a.w(3), a.d(4) as i64)?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

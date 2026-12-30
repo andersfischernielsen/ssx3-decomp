@@ -20,12 +20,12 @@
 //! Not reproduced on purpose: cycle charges, the stack frame and the saved `ra`, and the void
 //! functions' `v0` (the v-table word, or the delete's).
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
+#[cfg(test)]
 use ssx3_ee_rt::cpu::reg::RA;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -69,25 +69,22 @@ pub fn intersect_info_dtor_2(c: &mut Cpu, item: u64, delete: bool) -> R<()> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-/// Finish a function that made calls: the caller's return address back (nothing if a callee
-/// unwound).
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_intersect_info_dtor(c: &mut Cpu) {
+    adapt(c, e_intersect_info_dtor)
 }
 
-fn a_intersect_info_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = intersect_info_dtor(c, arg64(c, 0), arg64(c, 1) & 1 != 0);
-    done_void(c, ra, r);
+fn e_intersect_info_dtor(c: &mut Cpu, a: &Args) -> Done {
+    intersect_info_dtor(c, a.d(0), a.d(1) & 1 != 0)?;
+    Ok(Out::VOID)
 }
 
 fn a_intersect_info_dtor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = intersect_info_dtor_2(c, arg64(c, 0), arg64(c, 1) & 1 != 0);
-    done_void(c, ra, r);
+    adapt(c, e_intersect_info_dtor_2)
+}
+
+fn e_intersect_info_dtor_2(c: &mut Cpu, a: &Args) -> Done {
+    intersect_info_dtor_2(c, a.d(0), a.d(1) & 1 != 0)?;
+    Ok(Out::VOID)
 }
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[

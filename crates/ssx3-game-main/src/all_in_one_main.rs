@@ -13,13 +13,13 @@
 //! and the incidental `v0` of void paths), and stale argument lanes for callees that ignore
 //! them. Floats: none. Kernel services: none. No function is held out of `TYPED`.
 
-use crate::abi::{arg64, ret, set_ret};
+use crate::abi::set_ret;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -731,138 +731,173 @@ pub fn c_fe_popup_option_reset_v23(c: &mut Cpu, this_full: u64) -> i32 {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_ui_screen_flags_ctor(c: &mut Cpu) {
-    let v = ui_screen_flags_ctor(c, arg64(c, 0));
-    c.g[V0][0] = v;
-    ret(c);
+    adapt(c, e_ui_screen_flags_ctor)
+}
+
+fn e_ui_screen_flags_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_screen_flags_ctor(c, a.d(0))))
 }
 
 fn a_module_base_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = module_base_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_module_base_dtor)
+}
+
+fn e_module_base_dtor(c: &mut Cpu, a: &Args) -> Done {
+    module_base_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_lobby_menu_base_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_menu_base_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_lobby_menu_base_dtor)
+}
+
+fn e_lobby_menu_base_dtor(c: &mut Cpu, a: &Args) -> Done {
+    lobby_menu_base_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_fe_module_camera_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = fe_module_camera_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_fe_module_camera_dtor)
+}
+
+fn e_fe_module_camera_dtor(c: &mut Cpu, a: &Args) -> Done {
+    fe_module_camera_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_private_message_dtor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_private_message_dtor_2(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_c_private_message_dtor_2)
+}
+
+fn e_c_private_message_dtor_2(c: &mut Cpu, a: &Args) -> Done {
+    c_private_message_dtor_2(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_lobby_menu_message_page_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_menu_message_page_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_lobby_menu_message_page_dtor)
+}
+
+fn e_lobby_menu_message_page_dtor(c: &mut Cpu, a: &Args) -> Done {
+    lobby_menu_message_page_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ui_screen_vt46d1a0_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_screen_vt46d1a0_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ui_screen_vt46d1a0_dtor)
+}
+
+fn e_ui_screen_vt46d1a0_dtor(c: &mut Cpu, a: &Args) -> Done {
+    ui_screen_vt46d1a0_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ui_screen_vt46d1a0_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_screen_vt46d1a0_ctor(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_screen_vt46d1a0_ctor)
+}
+
+fn e_ui_screen_vt46d1a0_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_screen_vt46d1a0_ctor(c, a.d(0))?))
 }
 
 fn a_ui_input_mask_rebuild(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_input_mask_rebuild(c, arg64(c, 0) as u32, arg64(c, 1) as u32);
-    done_void(c, ra, r);
+    adapt(c, e_ui_input_mask_rebuild)
+}
+
+fn e_ui_input_mask_rebuild(c: &mut Cpu, a: &Args) -> Done {
+    ui_input_mask_rebuild(c, a.d(0) as u32, a.d(1) as u32)?;
+    Ok(Out::VOID)
 }
 
 fn a_ui_input_mask_set_bit(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_input_mask_set_bit(
-        c,
-        arg64(c, 0) as u32,
-        arg64(c, 1) as u32,
-        arg64(c, 2) as u32,
-    );
-    done_void(c, ra, r);
+    adapt(c, e_ui_input_mask_set_bit)
+}
+
+fn e_ui_input_mask_set_bit(c: &mut Cpu, a: &Args) -> Done {
+    ui_input_mask_set_bit(c, a.d(0) as u32, a.d(1) as u32, a.d(2) as u32)?;
+    Ok(Out::VOID)
 }
 
 fn a_c_fe_popup_option_reset_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_fe_popup_option_reset_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_c_fe_popup_option_reset_dtor)
+}
+
+fn e_c_fe_popup_option_reset_dtor(c: &mut Cpu, a: &Args) -> Done {
+    c_fe_popup_option_reset_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_cfe_popup_option_reset_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cfe_popup_option_reset_init(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_cfe_popup_option_reset_init)
+}
+
+fn e_cfe_popup_option_reset_init(c: &mut Cpu, a: &Args) -> Done {
+    cfe_popup_option_reset_init(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_cfe_popup_option_reset_on_widget_action(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cfe_popup_option_reset_on_widget_action(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_cfe_popup_option_reset_on_widget_action)
+}
+
+fn e_cfe_popup_option_reset_on_widget_action(c: &mut Cpu, a: &Args) -> Done {
+    cfe_popup_option_reset_on_widget_action(c, a.d(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_cfe_popup_video_calibration_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cfe_popup_video_calibration_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_cfe_popup_video_calibration_dtor)
+}
+
+fn e_cfe_popup_video_calibration_dtor(c: &mut Cpu, a: &Args) -> Done {
+    cfe_popup_video_calibration_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_std_list_clear(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = std_list_clear(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_std_list_clear)
+}
+
+fn e_std_list_clear(c: &mut Cpu, a: &Args) -> Done {
+    std_list_clear(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_std_vector_insert_aux(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = std_vector_insert_aux(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_std_vector_insert_aux)
+}
+
+fn e_std_vector_insert_aux(c: &mut Cpu, a: &Args) -> Done {
+    std_vector_insert_aux(c, a.d(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_std_vector_insert_aux_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = std_vector_insert_aux_2(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_std_vector_insert_aux_2)
+}
+
+fn e_std_vector_insert_aux_2(c: &mut Cpu, a: &Args) -> Done {
+    std_vector_insert_aux_2(c, a.d(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_cfe_popup_option_reset_on_widget_menu(c: &mut Cpu) {
-    let v = cfe_popup_option_reset_on_widget_menu(arg64(c, 2));
+    adapt(c, e_cfe_popup_option_reset_on_widget_menu)
+}
+
+fn e_cfe_popup_option_reset_on_widget_menu(c: &mut Cpu, a: &Args) -> Done {
+    let v = cfe_popup_option_reset_on_widget_menu(a.d(2));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_c_fe_popup_option_reset_v23(c: &mut Cpu) {
-    let v = c_fe_popup_option_reset_v23(c, arg64(c, 0));
-    set_ret(c, v as u32);
-    ret(c);
+    adapt(c, e_c_fe_popup_option_reset_v23)
+}
+
+fn e_c_fe_popup_option_reset_v23(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(c_fe_popup_option_reset_v23(c, a.d(0)) as u32))
 }
 
 /// The replacements of this unit: (address, adapter, name).

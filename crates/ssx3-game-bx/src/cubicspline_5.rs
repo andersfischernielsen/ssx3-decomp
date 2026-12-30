@@ -18,13 +18,13 @@
 //! Kernel services: none.
 #![allow(unused_assignments)]
 
-use crate::abi::{arg64, ret};
+use crate::abi::arg64;
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -700,171 +700,217 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     }
 }
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_mem_get_heap_info(c: &mut Cpu) {
+    adapt(c, e_mem_get_heap_info)
 }
 
-fn a_mem_get_heap_info(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mem_get_heap_info(c);
-    done_u64(c, ra, r);
+fn e_mem_get_heap_info(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(mem_get_heap_info(c)?))
 }
 
 fn a_mem_heap_free_block(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let mem = arg64(c, 0);
-    let r = mem_heap_free_block(c, mem);
-    done_u64(c, ra, r);
+    adapt(c, e_mem_heap_free_block)
+}
+
+fn e_mem_heap_free_block(c: &mut Cpu, a: &Args) -> Done {
+    let mem = a.d(0);
+    Ok(Out::raw(mem_heap_free_block(c, mem)?))
 }
 
 fn a_mem_get_block_size_locked(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let mem = arg64(c, 0);
-    let r = mem_get_block_size_locked(c, mem);
-    done_u64(c, ra, r);
+    adapt(c, e_mem_get_block_size_locked)
+}
+
+fn e_mem_get_block_size_locked(c: &mut Cpu, a: &Args) -> Done {
+    let mem = a.d(0);
+    Ok(Out::raw(mem_get_block_size_locked(c, mem)?))
 }
 
 fn a_mem_get_block_name(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let data = arg64(c, 0);
-    let v = mem_get_block_name(c, data);
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_mem_get_block_name)
+}
+
+fn e_mem_get_block_name(c: &mut Cpu, a: &Args) -> Done {
+    let data = a.d(0);
+    Ok(Out::raw(mem_get_block_name(c, data)))
 }
 
 fn a_mem_heap_shrink_block(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let mem = arg64(c, 0);
-    let size = arg64(c, 1);
-    let r = mem_heap_shrink_block(c, mem, size);
-    done_u64(c, ra, r);
+    adapt(c, e_mem_heap_shrink_block)
+}
+
+fn e_mem_heap_shrink_block(c: &mut Cpu, a: &Args) -> Done {
+    let mem = a.d(0);
+    let size = a.d(1);
+    Ok(Out::raw(mem_heap_shrink_block(c, mem, size)?))
 }
 
 fn a_mem_alloc_named_aligned(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let name = arg64(c, 0);
-    let size = arg64(c, 1);
-    let align = arg64(c, 2);
-    let a3 = arg64(c, 3);
-    let t0 = arg64(c, 4);
-    let r = mem_alloc_named_aligned(c, name, size, align, a3, t0);
-    done_u64(c, ra, r);
+    adapt(c, e_mem_alloc_named_aligned)
+}
+
+fn e_mem_alloc_named_aligned(c: &mut Cpu, a: &Args) -> Done {
+    let name = a.d(0);
+    let size = a.d(1);
+    let align = a.d(2);
+    let a3 = a.d(3);
+    let t0 = a.d(4);
+    Ok(Out::raw(mem_alloc_named_aligned(
+        c, name, size, align, a3, t0,
+    )?))
 }
 
 fn a_mem_alloc_named_aligned_hook(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let name = arg64(c, 0);
-    let size = arg64(c, 1);
-    let align = arg64(c, 2);
-    let a3 = arg64(c, 3);
-    let t0 = arg64(c, 4);
-    let r = mem_alloc_named_aligned_hook(c, name, size, align, a3, t0);
-    done_u64(c, ra, r);
+    adapt(c, e_mem_alloc_named_aligned_hook)
+}
+
+fn e_mem_alloc_named_aligned_hook(c: &mut Cpu, a: &Args) -> Done {
+    let name = a.d(0);
+    let size = a.d(1);
+    let align = a.d(2);
+    let a3 = a.d(3);
+    let t0 = a.d(4);
+    Ok(Out::raw(mem_alloc_named_aligned_hook(
+        c, name, size, align, a3, t0,
+    )?))
 }
 
 fn a_mem_heap_alloc_aligned_thunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let name = arg64(c, 0);
-    let size = arg64(c, 1);
-    let align = arg64(c, 2);
-    let a3 = arg64(c, 3);
-    let t0 = arg64(c, 4);
-    let r = mem_heap_alloc_aligned_thunk(c, name, size, align, a3, t0);
-    done_u64(c, ra, r);
+    adapt(c, e_mem_heap_alloc_aligned_thunk)
+}
+
+fn e_mem_heap_alloc_aligned_thunk(c: &mut Cpu, a: &Args) -> Done {
+    let name = a.d(0);
+    let size = a.d(1);
+    let align = a.d(2);
+    let a3 = a.d(3);
+    let t0 = a.d(4);
+    Ok(Out::raw(mem_heap_alloc_aligned_thunk(
+        c, name, size, align, a3, t0,
+    )?))
 }
 
 fn a_mem_heap_alloc_named128(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let name = arg64(c, 0);
-    let size = arg64(c, 1);
-    let heap = arg64(c, 2);
-    let r = mem_heap_alloc_named128(c, name, size, heap);
-    done_u64(c, ra, r);
+    adapt(c, e_mem_heap_alloc_named128)
+}
+
+fn e_mem_heap_alloc_named128(c: &mut Cpu, a: &Args) -> Done {
+    let name = a.d(0);
+    let size = a.d(1);
+    let heap = a.d(2);
+    Ok(Out::raw(mem_heap_alloc_named128(c, name, size, heap)?))
 }
 
 fn a_mem_alloc_named_unaligned(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let name = arg64(c, 0);
-    let size = arg64(c, 1);
-    let heap = arg64(c, 2);
-    let r = mem_alloc_named_unaligned(c, name, size, heap);
-    done_u64(c, ra, r);
+    adapt(c, e_mem_alloc_named_unaligned)
+}
+
+fn e_mem_alloc_named_unaligned(c: &mut Cpu, a: &Args) -> Done {
+    let name = a.d(0);
+    let size = a.d(1);
+    let heap = a.d(2);
+    Ok(Out::raw(mem_alloc_named_unaligned(c, name, size, heap)?))
 }
 
 fn a_mem_heap_alloc_named_unaligned(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let name = arg64(c, 0);
-    let size = arg64(c, 1);
-    let heap = arg64(c, 2);
-    let r = mem_heap_alloc_named_unaligned(c, name, size, heap);
-    done_u64(c, ra, r);
+    adapt(c, e_mem_heap_alloc_named_unaligned)
+}
+
+fn e_mem_heap_alloc_named_unaligned(c: &mut Cpu, a: &Args) -> Done {
+    let name = a.d(0);
+    let size = a.d(1);
+    let heap = a.d(2);
+    Ok(Out::raw(mem_heap_alloc_named_unaligned(
+        c, name, size, heap,
+    )?))
 }
 
 fn a_mem_alloc_anon_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let size = arg64(c, 0);
-    let r = mem_alloc_anon_2(c, size);
-    done_u64(c, ra, r);
+    adapt(c, e_mem_alloc_anon_2)
+}
+
+fn e_mem_alloc_anon_2(c: &mut Cpu, a: &Args) -> Done {
+    let size = a.d(0);
+    Ok(Out::raw(mem_alloc_anon_2(c, size)?))
 }
 
 fn a_mem_heap_alloc_anon_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let size = arg64(c, 0);
-    let r = mem_heap_alloc_anon_2(c, size);
-    done_u64(c, ra, r);
+    adapt(c, e_mem_heap_alloc_anon_2)
+}
+
+fn e_mem_heap_alloc_anon_2(c: &mut Cpu, a: &Args) -> Done {
+    let size = a.d(0);
+    Ok(Out::raw(mem_heap_alloc_anon_2(c, size)?))
 }
 
 fn a_mem_alloc_anon(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let size = arg64(c, 0);
-    let r = mem_alloc_anon(c, size);
-    done_u64(c, ra, r);
+    adapt(c, e_mem_alloc_anon)
+}
+
+fn e_mem_alloc_anon(c: &mut Cpu, a: &Args) -> Done {
+    let size = a.d(0);
+    Ok(Out::raw(mem_alloc_anon(c, size)?))
 }
 
 fn a_mem_heap_alloc_anon(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let size = arg64(c, 0);
-    let r = mem_heap_alloc_anon(c, size);
-    done_u64(c, ra, r);
+    adapt(c, e_mem_heap_alloc_anon)
+}
+
+fn e_mem_heap_alloc_anon(c: &mut Cpu, a: &Args) -> Done {
+    let size = a.d(0);
+    Ok(Out::raw(mem_heap_alloc_anon(c, size)?))
 }
 
 fn a_mem_resize_block(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let old = arg64(c, 0);
-    let size = arg64(c, 1);
-    let r = mem_resize_block(c, old, size);
-    done_u64(c, ra, r);
+    adapt(c, e_mem_resize_block)
+}
+
+fn e_mem_resize_block(c: &mut Cpu, a: &Args) -> Done {
+    let old = a.d(0);
+    let size = a.d(1);
+    Ok(Out::raw(mem_resize_block(c, old, size)?))
 }
 
 fn a_mem_frame_begin_stub(c: &mut Cpu) {
-    let mem = arg64(c, 0);
+    adapt(c, e_mem_frame_begin_stub)
+}
+
+fn e_mem_frame_begin_stub(c: &mut Cpu, a: &Args) -> Done {
+    let mem = a.d(0);
     mem_frame_begin_stub(c, mem);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_mem_frame_check_stub(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let mem = arg64(c, 0);
-    let v = mem_frame_check_stub(c, mem);
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_mem_frame_check_stub)
+}
+
+fn e_mem_frame_check_stub(c: &mut Cpu, a: &Args) -> Done {
+    let mem = a.d(0);
+    Ok(Out::raw(mem_frame_check_stub(c, mem)))
 }
 
 fn a_mem_init_small_block_pools(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mem_init_small_block_pools(c);
-    done_void(c, ra, r);
+    adapt(c, e_mem_init_small_block_pools)
+}
+
+fn e_mem_init_small_block_pools(c: &mut Cpu, _: &Args) -> Done {
+    mem_init_small_block_pools(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_mem_heap_memalign_offset(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let heap = arg64(c, 0);
-    let align = arg64(c, 1);
-    let size = arg64(c, 2);
-    let offset = arg64(c, 3);
-    let r = mem_heap_memalign_offset(c, heap, align, size, offset);
-    done_u64(c, ra, r);
+    adapt(c, e_mem_heap_memalign_offset)
+}
+
+fn e_mem_heap_memalign_offset(c: &mut Cpu, a: &Args) -> Done {
+    let heap = a.d(0);
+    let align = a.d(1);
+    let size = a.d(2);
+    let offset = a.d(3);
+    Ok(Out::raw(mem_heap_memalign_offset(
+        c, heap, align, size, offset,
+    )?))
 }
 
 macro_rules! pool_adapter {
@@ -887,16 +933,22 @@ pool_adapter!(a_mem_init_pool256, mem_init_pool256);
 pool_adapter!(a_mem_init_pool512, mem_init_pool512);
 
 fn a_mem_pool8_alloc(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let pool = arg64(c, 0);
-    let a1 = arg64(c, 1);
-    let r = mem_pool8_alloc(c, pool, a1);
-    done_u64(c, ra, r);
+    adapt(c, e_mem_pool8_alloc)
+}
+
+fn e_mem_pool8_alloc(c: &mut Cpu, a: &Args) -> Done {
+    let pool = a.d(0);
+    let a1 = a.d(1);
+    Ok(Out::raw(mem_pool8_alloc(c, pool, a1)?))
 }
 
 fn a_mem_report_pool_stat(c: &mut Cpu) {
+    adapt(c, e_mem_report_pool_stat)
+}
+
+fn e_mem_report_pool_stat(c: &mut Cpu, _: &Args) -> Done {
     mem_report_pool_stat(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

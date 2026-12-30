@@ -16,13 +16,13 @@
 //! leftovers (including `f0 = -1.0f` in `ShowDelayed`), and stale caller-saved argument registers
 //! for callees that ignore them. Kernel services: none. No function is held out of `TYPED`.
 
-use crate::abi::{arg64, farg, ret};
+use crate::abi::ret;
 use crate::call::Unwound;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{HudFx, with_hud_fx};
 
 type R<T> = Result<T, Unwound>;
@@ -133,43 +133,30 @@ pub fn chudfx_show_delayed_00117138(
 
 // --- Adapters (thin register layer). -----------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_chudfx_ctor(c: &mut Cpu) {
+    adapt(c, e_chudfx_ctor)
 }
 
-fn a_chudfx_ctor(c: &mut Cpu) {
-    let v = chudfx_ctor(c, arg64(c, 0));
-    c.g[V0][0] = v;
-    ret(c);
+fn e_chudfx_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(chudfx_ctor(c, a.d(0))))
 }
 
 fn a_chudfx_show_number(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = chudfx_show_number(
-        c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        farg(c, 0),
-        arg64(c, 3),
-    );
-    done_void(c, ra, r);
+    adapt(c, e_chudfx_show_number)
+}
+
+fn e_chudfx_show_number(c: &mut Cpu, a: &Args) -> Done {
+    chudfx_show_number(c, a.d(0), a.d(1), a.d(2), a.f(0), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_chudfx_show_delayed_00117138(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = chudfx_show_delayed_00117138(
-        c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        farg(c, 0),
-    );
-    done_void(c, ra, r);
+    adapt(c, e_chudfx_show_delayed_00117138)
+}
+
+fn e_chudfx_show_delayed_00117138(c: &mut Cpu, a: &Args) -> Done {
+    chudfx_show_delayed_00117138(c, a.d(0), a.d(1), a.d(2), a.d(3), a.f(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

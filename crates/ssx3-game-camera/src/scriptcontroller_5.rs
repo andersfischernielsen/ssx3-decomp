@@ -21,13 +21,13 @@
 //! accumulator / FPU register leftovers, the intermediate stack writes of the folded wrap
 //! callees, and stale argument registers for callees that ignore them. Kernel services: none.
 
-use crate::abi::{arg, ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim_model::read_model;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
 use ssx3_game_base::script_engine::read_script_obj_camera;
 
@@ -467,27 +467,31 @@ pub fn math_wrap_angle_clamp_deg(c: &mut Cpu, angle: u32) {
 
 // --- Thin adapters. ---------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_algorithmic_script_camera_algo_reset_for_rider(c: &mut Cpu) {
+    adapt(c, e_algorithmic_script_camera_algo_reset_for_rider)
 }
 
-fn a_algorithmic_script_camera_algo_reset_for_rider(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = algorithmic_script_camera_algo_reset_for_rider(c, arg(c, 0));
-    done_void(c, ra, r);
+fn e_algorithmic_script_camera_algo_reset_for_rider(c: &mut Cpu, a: &Args) -> Done {
+    algorithmic_script_camera_algo_reset_for_rider(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_math_wrap_angle_deg(c: &mut Cpu) {
-    math_wrap_angle_deg(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_math_wrap_angle_deg)
+}
+
+fn e_math_wrap_angle_deg(c: &mut Cpu, a: &Args) -> Done {
+    math_wrap_angle_deg(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_math_wrap_angle_clamp_deg(c: &mut Cpu) {
-    math_wrap_angle_clamp_deg(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_math_wrap_angle_clamp_deg)
+}
+
+fn e_math_wrap_angle_clamp_deg(c: &mut Cpu, a: &Args) -> Done {
+    math_wrap_angle_clamp_deg(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

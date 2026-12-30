@@ -15,12 +15,11 @@
 //! register leftovers (the masked `flags` word, the stale `a1`..`a3` lanes, `v1`) and the
 //! callee-unwind bookkeeping `ra` (typed calls use `JOB_RA`). Kernel services: none.
 
-use crate::abi::{arg, arg64, ret};
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -181,48 +180,52 @@ pub fn rcmp_system_dtor(c: &mut Cpu, self_full: u64, flags_full: u64) -> R<u64> 
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_rcmp_global_ctors(c: &mut Cpu) {
+    adapt(c, e_rcmp_global_ctors)
 }
 
-fn a_rcmp_global_ctors(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rcmp_global_ctors(c);
-    done_u64(c, ra, r);
+fn e_rcmp_global_ctors(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(rcmp_global_ctors(c)?))
 }
 
 fn a_rcmp_global_dtors(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rcmp_global_dtors(c);
-    done_u64(c, ra, r);
+    adapt(c, e_rcmp_global_dtors)
+}
+
+fn e_rcmp_global_dtors(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(rcmp_global_dtors(c)?))
 }
 
 fn a_ps2_sony_codec_internal_v05_003b0fa0(c: &mut Cpu) {
-    let v = ps2_sony_codec_internal_v05_003b0fa0(c, arg(c, 0));
-    c.g[V0][0] = v;
-    ret(c);
+    adapt(c, e_ps2_sony_codec_internal_v05_003b0fa0)
+}
+
+fn e_ps2_sony_codec_internal_v05_003b0fa0(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_sony_codec_internal_v05_003b0fa0(c, a.w(0))))
 }
 
 fn a_mpeg2_group_of_pictures_header_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mpeg2_group_of_pictures_header_2(c);
-    done_u64(c, ra, r);
+    adapt(c, e_mpeg2_group_of_pictures_header_2)
+}
+
+fn e_mpeg2_group_of_pictures_header_2(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(mpeg2_group_of_pictures_header_2(c)?))
 }
 
 fn a_rcmp_codec_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rcmp_codec_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_rcmp_codec_dtor)
+}
+
+fn e_rcmp_codec_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(rcmp_codec_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_rcmp_system_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rcmp_system_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_rcmp_system_dtor)
+}
+
+fn e_rcmp_system_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(rcmp_system_dtor(c, a.d(0), a.d(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

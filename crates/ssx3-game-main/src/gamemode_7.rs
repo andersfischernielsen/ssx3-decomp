@@ -29,7 +29,7 @@
 //! the last callee result untouched). Kernel services: none. No function is held out of
 //! `TYPED`.
 
-use crate::abi::{arg64, ret};
+use crate::abi::ret;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::gamemode_4::{raw_word, set_raw_word};
@@ -40,7 +40,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::gamemode::{
     read_game_mode_man, read_race_handler, with_game_mode_man, with_race_handler,
 };
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{Ai, GameModule, read_metrix, read_rider, with_rider};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::vbase;
@@ -780,41 +780,49 @@ pub fn gm_handler1_v07_0023ac10(c: &mut Cpu) {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_gm_handler7_on_rider_finished(c: &mut Cpu) {
+    adapt(c, e_gm_handler7_on_rider_finished)
 }
 
-fn a_gm_handler7_on_rider_finished(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = gm_handler7_on_rider_finished(c, arg64(c, 1));
-    done_void(c, ra, r);
+fn e_gm_handler7_on_rider_finished(c: &mut Cpu, a: &Args) -> Done {
+    gm_handler7_on_rider_finished(c, a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_gm_handler_unused_reset(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = gm_handler_unused_reset(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_gm_handler_unused_reset)
+}
+
+fn e_gm_handler_unused_reset(c: &mut Cpu, a: &Args) -> Done {
+    gm_handler_unused_reset(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_gm_handler0_pick_opponents(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = gm_handler0_pick_opponents(c);
-    done_void(c, ra, r);
+    adapt(c, e_gm_handler0_pick_opponents)
+}
+
+fn e_gm_handler0_pick_opponents(c: &mut Cpu, _: &Args) -> Done {
+    gm_handler0_pick_opponents(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_gm_handler1_on_rider_finished(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = gm_handler1_on_rider_finished(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_gm_handler1_on_rider_finished)
+}
+
+fn e_gm_handler1_on_rider_finished(c: &mut Cpu, a: &Args) -> Done {
+    gm_handler1_on_rider_finished(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_gm_handler8_pick_opponents(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = gm_handler8_pick_opponents(c);
-    done_void(c, ra, r);
+    adapt(c, e_gm_handler8_pick_opponents)
+}
+
+fn e_gm_handler8_pick_opponents(c: &mut Cpu, _: &Args) -> Done {
+    gm_handler8_pick_opponents(c)?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

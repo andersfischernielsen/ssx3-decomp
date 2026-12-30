@@ -23,14 +23,14 @@
 //! syscall (removed, halts) and the DMAC handler/interrupt-mask syscalls (hooks). No function
 //! is held out of `TYPED`.
 
-use crate::abi::{arg, arg64, ret, set_ret};
+use crate::abi::{arg64, set_ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -875,25 +875,13 @@ pub fn dma_chain_patch_ref_tags(
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_huff_pack(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = huff_pack(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_huff_pack)
+}
+
+fn e_huff_pack(c: &mut Cpu, a: &Args) -> Done {
+    huff_pack(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_huff_encode_block(c: &mut Cpu) {
@@ -911,21 +899,27 @@ fn a_huff_encode_block(c: &mut Cpu) {
 }
 
 fn a_huff_encode(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = huff_encode(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_huff_encode)
+}
+
+fn e_huff_encode(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(huff_encode(c, a.d(0), a.d(1), a.d(2), a.d(3))?))
 }
 
 fn a_refpack_get_unpacked_size(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = refpack_get_unpacked_size(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_refpack_get_unpacked_size)
+}
+
+fn e_refpack_get_unpacked_size(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(refpack_get_unpacked_size(c, a.d(0))?))
 }
 
 fn a_refpack_get_sizes(c: &mut Cpu) {
-    let v = refpack_get_sizes(c, arg64(c, 0), arg64(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_refpack_get_sizes)
+}
+
+fn e_refpack_get_sizes(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(refpack_get_sizes(c, a.d(0), a.d(1))))
 }
 
 fn a_exit_thread(c: &mut Cpu) {
@@ -933,20 +927,35 @@ fn a_exit_thread(c: &mut Cpu) {
 }
 
 fn a_dmac_table_add_handler(c: &mut Cpu) {
-    let r = dmac_table_add_handler(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    set_ret(c, r);
-    ret(c);
+    adapt(c, e_dmac_table_add_handler)
+}
+
+fn e_dmac_table_add_handler(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(dmac_table_add_handler(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )))
 }
 
 fn a_dmac_table_remove_handler(c: &mut Cpu) {
-    dmac_table_remove_handler(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_dmac_table_remove_handler)
+}
+
+fn e_dmac_table_remove_handler(c: &mut Cpu, a: &Args) -> Done {
+    dmac_table_remove_handler(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_dma_chain_patch_ref_tags(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dma_chain_patch_ref_tags(c, arg(c, 0), arg(c, 1), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_dma_chain_patch_ref_tags)
+}
+
+fn e_dma_chain_patch_ref_tags(c: &mut Cpu, a: &Args) -> Done {
+    dma_chain_patch_ref_tags(c, a.w(0), a.w(1), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

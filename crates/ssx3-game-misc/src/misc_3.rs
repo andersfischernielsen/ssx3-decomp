@@ -40,7 +40,7 @@
 //! scratch), the manager's mutex calls stay `gcall`s by address, and the ring walk reads the
 //! guest ring at its real layout. Its boundary test folds the old side's `StreamFile_Validate`.
 
-use crate::abi::{arg, arg64, ret, set_ret};
+use crate::abi::{arg64, ret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
@@ -51,6 +51,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
 use ssx3_game_base::hud::read_hud;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::pathfinder::{read_track, with_track};
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::scratch::lend;
@@ -575,12 +576,12 @@ pub fn stream_file_get_chunk(c: &mut Cpu, handle: u64) -> R<u32> {
 // --- Register adapters. ------------------------------------------------------------------------
 
 fn a_lens_fx_draw_sun(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lens_fx_draw_sun(c, arg(c, 0), arg(c, 1), arg64(c, 2));
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        ret(c);
-    }
+    adapt(c, e_lens_fx_draw_sun)
+}
+
+fn e_lens_fx_draw_sun(c: &mut Cpu, a: &Args) -> Done {
+    lens_fx_draw_sun(c, a.w(0), a.w(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_path_update_tracks(c: &mut Cpu) {
@@ -593,11 +594,11 @@ fn a_path_update_tracks(c: &mut Cpu) {
 }
 
 fn a_d_intr(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = d_intr(c);
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    ret(c);
+    adapt(c, e_d_intr)
+}
+
+fn e_d_intr(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(d_intr(c)))
 }
 
 fn a_stream_file_get_chunk(c: &mut Cpu) {
@@ -797,12 +798,12 @@ pub fn hud_draw_speedometer(c: &mut Cpu, hud: u32, elems: u32, rider: u32, x: u3
 }
 
 fn a_hud_draw_speedometer(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = hud_draw_speedometer(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        ret(c);
-    }
+    adapt(c, e_hud_draw_speedometer)
+}
+
+fn e_hud_draw_speedometer(c: &mut Cpu, a: &Args) -> Done {
+    hud_draw_speedometer(c, a.w(0), a.w(1), a.w(2), a.w(3))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

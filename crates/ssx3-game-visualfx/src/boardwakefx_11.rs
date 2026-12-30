@@ -55,7 +55,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{MODEL_SKEL, skel_matrix};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::lens::lens_vptr;
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::{
@@ -844,32 +844,40 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_board_wake_fx_advance_ring(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let fx = arg64(c, 0);
-    let r = board_wake_fx_advance_ring(c, fx);
-    done_u64(c, ra, r);
+    adapt(c, e_board_wake_fx_advance_ring)
+}
+
+fn e_board_wake_fx_advance_ring(c: &mut Cpu, a: &Args) -> Done {
+    let fx = a.d(0);
+    Ok(Out::raw(board_wake_fx_advance_ring(c, fx)?))
 }
 
 fn a_dynamic_spray_fx_update_emitter9(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let fx = arg64(c, 0);
-    let r = dynamic_spray_fx_update_emitter9(c, fx);
-    done_u64(c, ra, r);
+    adapt(c, e_dynamic_spray_fx_update_emitter9)
+}
+
+fn e_dynamic_spray_fx_update_emitter9(c: &mut Cpu, a: &Args) -> Done {
+    let fx = a.d(0);
+    Ok(Out::raw(dynamic_spray_fx_update_emitter9(c, fx)?))
 }
 
 fn a_lens_fx_draw_flares(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let fx = arg64(c, 0);
-    let view = arg64(c, 1);
-    let r = lens_fx_draw_flares(c, fx, view);
-    done_u64(c, ra, r);
+    adapt(c, e_lens_fx_draw_flares)
+}
+
+fn e_lens_fx_draw_flares(c: &mut Cpu, a: &Args) -> Done {
+    let fx = a.d(0);
+    let view = a.d(1);
+    Ok(Out::raw(lens_fx_draw_flares(c, fx, view)?))
 }
 
 fn a_lens_fx_draw_flare_set(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let fx = arg(c, 0);
-    let r = lens_fx_draw_flare_set(c, fx);
-    done_u64(c, ra, r);
+    adapt(c, e_lens_fx_draw_flare_set)
+}
+
+fn e_lens_fx_draw_flare_set(c: &mut Cpu, a: &Args) -> Done {
+    let fx = a.w(0);
+    Ok(Out::raw(lens_fx_draw_flare_set(c, fx)?))
 }
 
 fn a_dynamic_spray_queue_burst(c: &mut Cpu) {
@@ -885,19 +893,24 @@ fn a_dynamic_spray_queue_burst(c: &mut Cpu) {
 }
 
 fn a_lens_fx_prepare_view(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let fx = arg64(c, 0);
-    let view = arg64(c, 1);
-    let r = lens_fx_prepare_view(c, fx, view);
-    done_void(c, ra, r);
+    adapt(c, e_lens_fx_prepare_view)
+}
+
+fn e_lens_fx_prepare_view(c: &mut Cpu, a: &Args) -> Done {
+    let fx = a.d(0);
+    let view = a.d(1);
+    lens_fx_prepare_view(c, fx, view)?;
+    Ok(Out::VOID)
 }
 
 fn a_lens_fx_render(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let fx = arg64(c, 0);
-    let view = arg64(c, 1);
-    let r = lens_fx_render(c, fx, view);
-    done_u64(c, ra, r);
+    adapt(c, e_lens_fx_render)
+}
+
+fn e_lens_fx_render(c: &mut Cpu, a: &Args) -> Done {
+    let fx = a.d(0);
+    let view = a.d(1);
+    Ok(Out::raw(lens_fx_render(c, fx, view)?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -16,7 +16,7 @@
 //! loop checks remain). Kernel services: none (the USB/SIF driver calls remain guest calls by
 //! address).
 
-use crate::abi::{arg, arg64, set_ret};
+use crate::abi::{arg64, set_ret};
 use crate::buddyapi::guest_text;
 use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
@@ -25,7 +25,7 @@ use crate::tagsunk_2::call_wide;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -875,70 +875,90 @@ fn done_opt_u64(c: &mut Cpu, ra: u64, r: R<Option<u64>>) {
 }
 
 fn a_usb_kb_load_modules(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = usb_kb_load_modules(c, arg64(c, 0), arg64(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_usb_kb_load_modules)
+}
+
+fn e_usb_kb_load_modules(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(usb_kb_load_modules(c, a.d(0), a.d(1))?))
 }
 
 fn a_usb_kb_unload_module(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = usb_kb_unload_module(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_usb_kb_unload_module)
+}
+
+fn e_usb_kb_unload_module(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(usb_kb_unload_module(c, a.d(0), a.d(1))?))
 }
 
 fn a_usb_kb_request_info(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = usb_kb_request_info(c);
-    done_u64(c, ra, r);
+    adapt(c, e_usb_kb_request_info)
+}
+
+fn e_usb_kb_request_info(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(usb_kb_request_info(c)?))
 }
 
 fn a_usb_kb_sync_info(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = usb_kb_sync_info(c);
-    done_u64(c, ra, r);
+    adapt(c, e_usb_kb_sync_info)
+}
+
+fn e_usb_kb_sync_info(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(usb_kb_sync_info(c)?))
 }
 
 fn a_usb_kb_find_next_ready(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = usb_kb_find_next_ready(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_usb_kb_find_next_ready)
+}
+
+fn e_usb_kb_find_next_ready(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(usb_kb_find_next_ready(c, a.d(0))?))
 }
 
 fn a_usb_kb_request_read(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = usb_kb_request_read(c);
-    done_u64(c, ra, r);
+    adapt(c, e_usb_kb_request_read)
+}
+
+fn e_usb_kb_request_read(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(usb_kb_request_read(c)?))
 }
 
 fn a_usb_kb_sync_read(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = usb_kb_sync_read(c);
-    done_u64(c, ra, r);
+    adapt(c, e_usb_kb_sync_read)
+}
+
+fn e_usb_kb_sync_read(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(usb_kb_sync_read(c)?))
 }
 
 fn a_usb_kb_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = usb_kb_init(
+    adapt(c, e_usb_kb_init)
+}
+
+fn e_usb_kb_init(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(usb_kb_init(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-    );
-    done_u32(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+    )?))
 }
 
 fn a_usb_kb_shutdown(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = usb_kb_shutdown(c);
-    done_u64(c, ra, r);
+    adapt(c, e_usb_kb_shutdown)
+}
+
+fn e_usb_kb_shutdown(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(usb_kb_shutdown(c)?))
 }
 
 fn a_usb_kb_get_max_keyboards(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = usb_kb_get_max_keyboards(c);
-    done_u32(c, ra, r);
+    adapt(c, e_usb_kb_get_max_keyboards)
+}
+
+fn e_usb_kb_get_max_keyboards(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(usb_kb_get_max_keyboards(c)?))
 }
 
 fn a_usb_kb_default_connect_cb(c: &mut Cpu) {
@@ -948,21 +968,27 @@ fn a_usb_kb_default_connect_cb(c: &mut Cpu) {
 }
 
 fn a_usb_kb_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = usb_kb_update(c);
-    done_u64(c, ra, r);
+    adapt(c, e_usb_kb_update)
+}
+
+fn e_usb_kb_update(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(usb_kb_update(c)?))
 }
 
 fn a_usb_kb_get_data(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = usb_kb_get_data(c, arg(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_usb_kb_get_data)
+}
+
+fn e_usb_kb_get_data(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(usb_kb_get_data(c, a.w(0))?))
 }
 
 fn a_usb_kb_is_connected(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = usb_kb_is_connected(c, arg(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_usb_kb_is_connected)
+}
+
+fn e_usb_kb_is_connected(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(usb_kb_is_connected(c, a.w(0))?))
 }
 
 fn a_usb_kb_any_connected(c: &mut Cpu) {
@@ -977,45 +1003,82 @@ fn a_usb_kb_any_connected(c: &mut Cpu) {
 }
 
 fn a_usb_kb_get_keypad_entry(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = usb_kb_get_keypad_entry(c, arg(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_usb_kb_get_keypad_entry)
+}
+
+fn e_usb_kb_get_keypad_entry(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(usb_kb_get_keypad_entry(c, a.w(0))?))
 }
 
 fn a_usb_kb_lookup_key_char(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = usb_kb_lookup_key_char(c, arg(c, 0), arg(c, 1), arg64(c, 2), arg(c, 3));
-    done_u32(c, ra, r);
+    adapt(c, e_usb_kb_lookup_key_char)
+}
+
+fn e_usb_kb_lookup_key_char(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(usb_kb_lookup_key_char(
+        c,
+        a.w(0),
+        a.w(1),
+        a.d(2),
+        a.w(3),
+    )?))
 }
 
 fn a_usb_kb_convert_raw_code(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = usb_kb_convert_raw_code(c, arg(c, 0), arg(c, 1), arg(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_usb_kb_convert_raw_code)
+}
+
+fn e_usb_kb_convert_raw_code(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(usb_kb_convert_raw_code(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.d(3),
+    )?))
 }
 
 fn a_usb_kb_check_modifier_key(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = usb_kb_check_modifier_key(c, arg64(c, 0), arg64(c, 1), arg(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_usb_kb_check_modifier_key)
+}
+
+fn e_usb_kb_check_modifier_key(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(usb_kb_check_modifier_key(
+        c,
+        a.d(0),
+        a.d(1),
+        a.w(2),
+    )?))
 }
 
 fn a_usb_kb_check_led_key(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = usb_kb_check_led_key(c, arg64(c, 0), arg64(c, 1), arg(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_usb_kb_check_led_key)
+}
+
+fn e_usb_kb_check_led_key(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(usb_kb_check_led_key(c, a.d(0), a.d(1), a.w(2))?))
 }
 
 fn a_usb_kb_is_key_down(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = usb_kb_is_key_down(c, arg(c, 0), arg64(c, 1), arg(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_usb_kb_is_key_down)
+}
+
+fn e_usb_kb_is_key_down(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(usb_kb_is_key_down(
+        c,
+        a.w(0),
+        a.d(1),
+        a.w(2),
+        a.d(3),
+    )?))
 }
 
 fn a_usb_kb_translate_key(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = usb_kb_translate_key(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_u32(c, ra, r);
+    adapt(c, e_usb_kb_translate_key)
+}
+
+fn e_usb_kb_translate_key(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(usb_kb_translate_key(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

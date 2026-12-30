@@ -3,7 +3,6 @@
 //! Only the phase transition is installed. The other cores' passing boundaries omit unresolved
 //! downstream argument lanes, so those cores remain prototypes with test-only adapters.
 
-use crate::abi;
 use crate::call::{Flow, Unwound};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
@@ -14,7 +13,7 @@ use ssx3_ee_rt::cpu::reg::{A0, V0};
 use ssx3_ee_rt::cpu::reg::{GP, RA};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 const BE_LIBRARY_GP: i32 = -0x1ef8;
 const BE_PHASE_GP: i32 = -0x1efc;
@@ -609,12 +608,13 @@ adapter!(
 );
 
 fn phase_adapter(c: &mut Cpu) {
-    let return_address = c.g[RA][0];
-    let phase = abi::arg64(c, 0);
-    if be_library_set_phase(c, phase).is_ok() {
-        c.g[RA][0] = return_address;
-        c.pc = return_address as u32;
-    }
+    adapt(c, phase_adapter_entry)
+}
+
+fn phase_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let phase = a.d(0);
+    be_library_set_phase(c, phase)?;
+    Ok(Out::VOID)
 }
 
 #[cfg(test)]

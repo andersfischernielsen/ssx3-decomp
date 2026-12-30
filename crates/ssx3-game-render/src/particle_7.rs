@@ -31,13 +31,13 @@
 //! delivery timing (native code charges no cycles, so the 60 Hz boundary fixtures never make an
 //! event due); stale argument registers for callees that ignore them. Kernel services: none.
 
-use crate::abi::{arg, arg64, ret};
+use crate::abi::{arg, arg64};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::cpu::{Cpu, reg::*};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::lighting;
 use ssx3_game_base::scratch::lend;
 
@@ -867,13 +867,11 @@ pub fn bezier_patch_cache_tess_positions_alt(
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_irradiance_get_entry_by_name(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = irradiance_get_entry_by_name(c, arg64(c, 0), arg64(c, 1));
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_irradiance_get_entry_by_name)
+}
+
+fn e_irradiance_get_entry_by_name(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(irradiance_get_entry_by_name(c, a.d(0), a.d(1))?))
 }
 
 fn a_irradiance_add_dynamic_light(c: &mut Cpu) {
@@ -898,13 +896,21 @@ fn a_irradiance_add_camera_relative_light(c: &mut Cpu) {
 }
 
 fn a_bezier_patch_cache_tess_positions(c: &mut Cpu) {
-    bezier_patch_cache_tess_positions(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    ret(c);
+    adapt(c, e_bezier_patch_cache_tess_positions)
+}
+
+fn e_bezier_patch_cache_tess_positions(c: &mut Cpu, a: &Args) -> Done {
+    bezier_patch_cache_tess_positions(c, a.w(0), a.w(1), a.w(2), a.w(3));
+    Ok(Out::VOID)
 }
 
 fn a_bezier_patch_cache_tess_positions_alt(c: &mut Cpu) {
-    bezier_patch_cache_tess_positions_alt(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    ret(c);
+    adapt(c, e_bezier_patch_cache_tess_positions_alt)
+}
+
+fn e_bezier_patch_cache_tess_positions_alt(c: &mut Cpu, a: &Args) -> Done {
+    bezier_patch_cache_tess_positions_alt(c, a.w(0), a.w(1), a.w(2), a.w(3));
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

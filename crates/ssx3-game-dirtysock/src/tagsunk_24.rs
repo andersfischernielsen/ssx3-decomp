@@ -18,7 +18,7 @@
 //! (the challenger vector's insert gets its slot word lent, `scratch::lend`, at the old frame
 //! offset), and stale argument registers for callees that ignore them. Kernel services: none.
 
-use crate::abi::{arg64, ret, set_ret};
+use crate::abi::{arg64, ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::tags_2::poll;
@@ -27,7 +27,7 @@ use crate::tagsunk_23::{add_temporary_entry, lobby_manager, post_buddy_event, pu
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_bx::bxstring as bx;
 
@@ -596,23 +596,36 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_buddy_man_remove_temp_entry_at(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if buddy_man_remove_temp_entry_at(c, arg64(c, 0), arg64(c, 1)).is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_buddy_man_remove_temp_entry_at)
+}
+
+fn e_buddy_man_remove_temp_entry_at(c: &mut Cpu, a: &Args) -> Done {
+    buddy_man_remove_temp_entry_at(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_buddy_man_count_messages_from_at(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_man_count_messages_from_at(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_buddy_man_count_messages_from_at)
+}
+
+fn e_buddy_man_count_messages_from_at(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(buddy_man_count_messages_from_at(
+        c,
+        a.d(0),
+        a.d(1),
+    )?))
 }
 
 fn a_buddy_man_has_pending_challenge_from(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_man_has_pending_challenge_from(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_buddy_man_has_pending_challenge_from)
+}
+
+fn e_buddy_man_has_pending_challenge_from(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(buddy_man_has_pending_challenge_from(
+        c,
+        a.d(0),
+        a.d(1),
+    )?))
 }
 
 fn a_buddy_man_on_challenge_received(c: &mut Cpu) {
@@ -627,15 +640,24 @@ fn a_buddy_man_on_challenge_received(c: &mut Cpu) {
 }
 
 fn a_lobby_man_setup_net_race(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_setup_net_race(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_setup_net_race)
+}
+
+fn e_lobby_man_setup_net_race(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_setup_net_race(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_lobby_man_forward_event_to_ui(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_forward_event_to_ui(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_forward_event_to_ui)
+}
+
+fn e_lobby_man_forward_event_to_ui(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_forward_event_to_ui(c, a.d(0))?))
 }
 
 fn a_lobby_man_null_lobby_callback(c: &mut Cpu) {
@@ -644,35 +666,47 @@ fn a_lobby_man_null_lobby_callback(c: &mut Cpu) {
 }
 
 fn a_lobby_man_init_string_fields(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = lobby_man_init_string_fields(c, arg64(c, 0));
-    c.g[V0][0] = v;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_lobby_man_init_string_fields)
+}
+
+fn e_lobby_man_init_string_fields(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_init_string_fields(c, a.d(0))))
 }
 
 fn a_buddy_man_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_man_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_buddy_man_dtor)
+}
+
+fn e_buddy_man_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(buddy_man_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_lobby_man_on_user_stats_reply_thunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_on_user_stats_reply_thunk(c, arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_on_user_stats_reply_thunk)
+}
+
+fn e_lobby_man_on_user_stats_reply_thunk(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_on_user_stats_reply_thunk(
+        c,
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_lobby_man_global_ctors(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_global_ctors(c);
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_global_ctors)
+}
+
+fn e_lobby_man_global_ctors(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(lobby_man_global_ctors(c)?))
 }
 
 fn a_net_rpc_alloc(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = net_rpc_alloc(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_net_rpc_alloc)
+}
+
+fn e_net_rpc_alloc(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(net_rpc_alloc(c, a.d(0))?))
 }
 
 fn a_net_rpc_free(c: &mut Cpu) {
@@ -692,15 +726,19 @@ fn a_net_rpc_free(c: &mut Cpu) {
 }
 
 fn a_net_get_conn_manager(c: &mut Cpu) {
-    let v = net_get_conn_manager(c);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_net_get_conn_manager)
+}
+
+fn e_net_get_conn_manager(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(net_get_conn_manager(c)))
 }
 
 fn a_net_get_game_setup(c: &mut Cpu) {
-    let v = net_get_game_setup(c);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_net_get_game_setup)
+}
+
+fn e_net_get_game_setup(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(net_get_game_setup(c)))
 }
 
 /// The replacements of this unit: (address, adapter, name).

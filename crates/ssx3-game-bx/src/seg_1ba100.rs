@@ -259,6 +259,7 @@ enum CompareField {
 }
 
 use CompareField::{Float, Word};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 const MUSIC_TRIGGER_FIELDS: [CompareField; 2] = [
     Word(DATA_MUSIC_TRIGGER_TYPE),
@@ -719,15 +720,19 @@ fn a_speech_host_base_get_speech_category_volume_002bacf8(c: &mut Cpu) {
 }
 
 fn a_wp_data_relocate(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wp_data_relocate(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_wp_data_relocate)
+}
+
+fn e_wp_data_relocate(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(wp_data_relocate(c, a.w(0))?))
 }
 
 fn a_wp_file_relocate(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wp_file_relocate(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_wp_file_relocate)
+}
+
+fn e_wp_file_relocate(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(wp_file_relocate(c, a.w(0))?))
 }
 
 macro_rules! equal_adapter {
@@ -760,8 +765,12 @@ fn a_tw_ingame_lighting_set_defaults(c: &mut Cpu) {
 }
 
 fn a_wp_in_game_weather_set_defaults(c: &mut Cpu) {
-    wp_in_game_weather_set_defaults(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_wp_in_game_weather_set_defaults)
+}
+
+fn e_wp_in_game_weather_set_defaults(c: &mut Cpu, a: &Args) -> Done {
+    wp_in_game_weather_set_defaults(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -8,14 +8,13 @@
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, stale
 //! argument lanes for callees that ignore them. Kernel services: none.
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -185,18 +184,12 @@ pub fn ui_text_scroll_set_string(c: &mut Cpu, this_full: u64, str_full: u64) -> 
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_ui_text_scroll_set_string(c: &mut Cpu) {
+    adapt(c, e_ui_text_scroll_set_string)
 }
 
-fn a_ui_text_scroll_set_string(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_text_scroll_set_string(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+fn e_ui_text_scroll_set_string(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_text_scroll_set_string(c, a.d(0), a.d(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

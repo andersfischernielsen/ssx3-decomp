@@ -23,7 +23,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -230,13 +230,21 @@ pub fn malloc_unlock(c: &mut Cpu) {
 }
 
 fn a_malloc_lock(c: &mut Cpu) {
+    adapt(c, e_malloc_lock)
+}
+
+fn e_malloc_lock(c: &mut Cpu, _: &Args) -> Done {
     malloc_lock(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_malloc_unlock(c: &mut Cpu) {
+    adapt(c, e_malloc_unlock)
+}
+
+fn e_malloc_unlock(c: &mut Cpu, _: &Args) -> Done {
     malloc_unlock(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 /// `libkernl_InitMallocSema` (0x42c0d8) created the heap and malloc semaphores and published
@@ -296,9 +304,11 @@ pub fn get_fd(fd: u64) -> u32 {
 }
 
 fn a_alloc_fd(c: &mut Cpu) {
-    let slot = alloc_fd(c);
-    c.g[V0][0] = sx(slot);
-    ret(c);
+    adapt(c, e_alloc_fd)
+}
+
+fn e_alloc_fd(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(alloc_fd(c)))
 }
 
 fn a_get_fd(c: &mut Cpu) {
@@ -358,9 +368,11 @@ pub fn sce_fs_init(c: &mut Cpu) -> R<i32> {
 }
 
 fn a_sce_fs_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sce_fs_init(c);
-    fin(c, ra, r);
+    adapt(c, e_sce_fs_init)
+}
+
+fn e_sce_fs_init(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(sce_fs_init(c)? as u32))
 }
 
 // ---------------------------------------------------------------------------
@@ -873,12 +885,13 @@ pub fn sce_fs_call_func_cmd_handler(c: &mut Cpu, cb: u32) -> R<()> {
 }
 
 fn a_sce_fs_call_func_cmd_handler(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let cb = arg(c, 1);
-    if sce_fs_call_func_cmd_handler(c, cb).is_ok() {
-        c.g[RA][0] = ra;
-        ret(c);
-    }
+    adapt(c, e_sce_fs_call_func_cmd_handler)
+}
+
+fn e_sce_fs_call_func_cmd_handler(c: &mut Cpu, a: &Args) -> Done {
+    let cb = a.w(1);
+    sce_fs_call_func_cmd_handler(c, cb)?;
+    Ok(Out::VOID)
 }
 
 /// `void sceFs_RcvIntrHandler(int *packet)` (0x427590, `fileio_onCompletionCmd`): the IOP's
@@ -954,12 +967,13 @@ pub fn sce_fs_rcv_intr_handler(c: &mut Cpu, packet: u32) -> R<()> {
 }
 
 fn a_sce_fs_rcv_intr_handler(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let packet = arg(c, 0);
-    if sce_fs_rcv_intr_handler(c, packet).is_ok() {
-        c.g[RA][0] = ra;
-        ret(c);
-    }
+    adapt(c, e_sce_fs_rcv_intr_handler)
+}
+
+fn e_sce_fs_rcv_intr_handler(c: &mut Cpu, a: &Args) -> Done {
+    let packet = a.w(0);
+    sce_fs_rcv_intr_handler(c, packet)?;
+    Ok(Out::VOID)
 }
 
 // ---------------------------------------------------------------------------
@@ -973,10 +987,12 @@ fn a_sce_open(c: &mut Cpu) {
 }
 
 fn a_sce_close(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg(c, 0);
-    let r = sce_close(c, a0);
-    fin(c, ra, r);
+    adapt(c, e_sce_close)
+}
+
+fn e_sce_close(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.w(0);
+    Ok(Out::word(sce_close(c, a0)? as u32))
 }
 
 fn a_sce_lseek(c: &mut Cpu) {
@@ -1039,17 +1055,21 @@ fn a_sce_fs_path_cmd(c: &mut Cpu) {
 }
 
 fn a_sce_dopen(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg(c, 0);
-    let r = sce_dopen(c, a0);
-    fin(c, ra, r);
+    adapt(c, e_sce_dopen)
+}
+
+fn e_sce_dopen(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.w(0);
+    Ok(Out::word(sce_dopen(c, a0)? as u32))
 }
 
 fn a_sce_dclose(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg(c, 0);
-    let r = sce_dclose(c, a0);
-    fin(c, ra, r);
+    adapt(c, e_sce_dclose)
+}
+
+fn e_sce_dclose(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.w(0);
+    Ok(Out::word(sce_dclose(c, a0)? as u32))
 }
 
 fn a_sce_dread(c: &mut Cpu) {
@@ -1102,10 +1122,12 @@ fn a_sce_mkdir(c: &mut Cpu) {
 }
 
 fn a_sce_add_drv(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg(c, 0);
-    let r = sce_add_drv(c, a0);
-    fin(c, ra, r);
+    adapt(c, e_sce_add_drv)
+}
+
+fn e_sce_add_drv(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.w(0);
+    Ok(Out::word(sce_add_drv(c, a0)? as u32))
 }
 
 fn a_sce_mount(c: &mut Cpu) {
@@ -1116,10 +1138,12 @@ fn a_sce_mount(c: &mut Cpu) {
 }
 
 fn a_sce_umount(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg(c, 0);
-    let r = sce_umount(c, a0);
-    fin(c, ra, r);
+    adapt(c, e_sce_umount)
+}
+
+fn e_sce_umount(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.w(0);
+    Ok(Out::word(sce_umount(c, a0)? as u32))
 }
 
 fn a_sce_devctl(c: &mut Cpu) {

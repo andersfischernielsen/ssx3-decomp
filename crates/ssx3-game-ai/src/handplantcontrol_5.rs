@@ -41,13 +41,14 @@
 //! register/accumulator, FCC and HI/LO leftovers, the VU spill scratch, and stale argument
 //! registers the callees do not read. Kernel services: none.
 
-use crate::abi::arg;
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::*;
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim_model::read_model;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::rider_handler::{read_ground_motion, with_ground_motion};
 use ssx3_game_base::race::surf_prop::SurfData;
 use ssx3_game_base::race::{GameModule, read_rider, read_surf_prop, with_rider};
@@ -1013,19 +1014,13 @@ pub fn rider_ground_state_update(c: &mut Cpu, gs: u32) -> R<()> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-/// Finish a function that made calls: put the caller's return address back (nothing if a callee
-/// unwound).
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_rider_ground_state_update(c: &mut Cpu) {
+    adapt(c, e_rider_ground_state_update)
 }
 
-fn a_rider_ground_state_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_ground_state_update(c, arg(c, 0));
-    done_void(c, ra, r);
+fn e_rider_ground_state_update(c: &mut Cpu, a: &Args) -> Done {
+    rider_ground_state_update(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

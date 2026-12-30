@@ -20,11 +20,12 @@
 //! Not reproduced on purpose: cycle charges, event delivery inside the list walks, frames and
 //! callee-saved spills, the scratch register values.
 
-use crate::abi::{arg, set_ret};
+use crate::abi::set_ret;
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
 
@@ -303,69 +304,99 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_cam_controller_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cam_controller_ctor(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_cam_controller_ctor)
+}
+
+fn e_cam_controller_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(cam_controller_ctor(c, a.w(0), a.w(1))?))
 }
 
 fn a_cam_controller_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cam_controller_dtor(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_cam_controller_dtor)
+}
+
+fn e_cam_controller_dtor(c: &mut Cpu, a: &Args) -> Done {
+    cam_controller_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_cam_controller_reset(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cam_controller_reset(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_cam_controller_reset)
+}
+
+fn e_cam_controller_reset(c: &mut Cpu, a: &Args) -> Done {
+    cam_controller_reset(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_manual_cam_controller_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = manual_cam_controller_ctor(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_manual_cam_controller_ctor)
+}
+
+fn e_manual_cam_controller_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(manual_cam_controller_ctor(c, a.w(0), a.w(1))?))
 }
 
 fn a_manual_cam_controller_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = manual_cam_controller_dtor(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_manual_cam_controller_dtor)
+}
+
+fn e_manual_cam_controller_dtor(c: &mut Cpu, a: &Args) -> Done {
+    manual_cam_controller_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_manual_cam_controller_reset_for_rider(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = manual_cam_controller_reset_for_rider(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_manual_cam_controller_reset_for_rider)
+}
+
+fn e_manual_cam_controller_reset_for_rider(c: &mut Cpu, a: &Args) -> Done {
+    manual_cam_controller_reset_for_rider(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_manual_cam_controller_reset(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = manual_cam_controller_reset(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_manual_cam_controller_reset)
+}
+
+fn e_manual_cam_controller_reset(c: &mut Cpu, a: &Args) -> Done {
+    manual_cam_controller_reset(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_cam_controller_set_algorithm(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cam_controller_set_algorithm(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_cam_controller_set_algorithm)
+}
+
+fn e_cam_controller_set_algorithm(c: &mut Cpu, a: &Args) -> Done {
+    cam_controller_set_algorithm(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_chase_cam_controller_set_algorithm_immediate(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = chase_cam_controller_set_algorithm_immediate(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_chase_cam_controller_set_algorithm_immediate)
+}
+
+fn e_chase_cam_controller_set_algorithm_immediate(c: &mut Cpu, a: &Args) -> Done {
+    chase_cam_controller_set_algorithm_immediate(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_cam_controller_reset_for_rider(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cam_controller_reset_for_rider(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_cam_controller_reset_for_rider)
+}
+
+fn e_cam_controller_reset_for_rider(c: &mut Cpu, a: &Args) -> Done {
+    cam_controller_reset_for_rider(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_cam_controller_clear_algorithms(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cam_controller_clear_algorithms(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_cam_controller_clear_algorithms)
+}
+
+fn e_cam_controller_clear_algorithms(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(cam_controller_clear_algorithms(c, a.w(0))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

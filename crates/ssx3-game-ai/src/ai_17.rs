@@ -29,6 +29,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::gamemode::read_game_mode_man;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::rider_handler::{read_board_press_control, with_board_press_control};
 use ssx3_game_base::race::{Ai, read_rider, with_rider};
 
@@ -506,10 +507,12 @@ value_adapter!(
 
 /// A leaf with a result: `v0`, then back to the caller.
 fn a_ai_is_rider_in_special_list(c: &mut Cpu) {
-    let idx = arg(c, 1);
-    let v = ai_is_rider_in_special_list(c, idx);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_ai_is_rider_in_special_list)
+}
+
+fn e_ai_is_rider_in_special_list(c: &mut Cpu, a: &Args) -> Done {
+    let idx = a.w(1);
+    Ok(Out::word(ai_is_rider_in_special_list(c, idx)))
 }
 
 /// The replacements of this unit: (address, adapter, name).

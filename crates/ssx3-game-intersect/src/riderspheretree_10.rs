@@ -36,14 +36,14 @@
 //! arithmetic where its `mult`/`addiu`/`addu` have it. The other functions take their arguments
 //! as the low words callers always pass sign-extended.
 
-use crate::abi::{arg, arg64, farg, ret, set_fret, set_reg, set_ret};
+use crate::abi::{ret, set_fret, set_reg, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -427,16 +427,6 @@ pub fn coll_segment_collide_sphere_tree() -> u32 {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-/// Finish a function that made calls: put the result and the caller's return address back
-/// (nothing if a callee unwound).
-fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     if r.is_ok() {
         c.g[RA][0] = ra;
@@ -445,68 +435,94 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_coll_sphere_collide_triangle_2sided(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = coll_sphere_collide_triangle_2sided(
-        c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-        arg(c, 5),
-        arg(c, 6),
-        arg(c, 7),
-    );
-    done(c, ra, r.map(u32::from));
+    adapt(c, e_coll_sphere_collide_triangle_2sided)
+}
+
+fn e_coll_sphere_collide_triangle_2sided(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        coll_sphere_collide_triangle_2sided(
+            c,
+            a.w(0),
+            a.w(1),
+            a.w(2),
+            a.w(3),
+            a.w(4),
+            a.w(5),
+            a.w(6),
+            a.w(7),
+        )
+        .map(u32::from)?,
+    ))
 }
 
 fn a_vec3_neg_dot(c: &mut Cpu) {
-    let v = vec3_neg_dot(c, arg(c, 0), arg(c, 1));
-    set_fret(c, v);
-    ret(c);
+    adapt(c, e_vec3_neg_dot)
+}
+
+fn e_vec3_neg_dot(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(vec3_neg_dot(c, a.w(0), a.w(1))))
 }
 
 fn a_closest_point_on_segment(c: &mut Cpu) {
-    let v = closest_point_on_segment(c, arg64(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    set_reg(c, V0, v);
-    ret(c);
+    adapt(c, e_closest_point_on_segment)
+}
+
+fn e_closest_point_on_segment(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(closest_point_on_segment(
+        c,
+        a.d(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )))
 }
 
 fn a_sphere_tree_collide_tree_node(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sphere_tree_collide_tree_node(
-        c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg(c, 2),
-        arg64(c, 3),
-        arg(c, 4),
-        arg64(c, 5),
-        arg64(c, 6),
-    );
-    done(c, ra, r.map(u32::from));
+    adapt(c, e_sphere_tree_collide_tree_node)
+}
+
+fn e_sphere_tree_collide_tree_node(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        sphere_tree_collide_tree_node(c, a.d(0), a.d(1), a.w(2), a.d(3), a.w(4), a.d(5), a.d(6))
+            .map(u32::from)?,
+    ))
 }
 
 fn a_sphere_tree_sort_child_order(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sphere_tree_sort_child_order(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_sphere_tree_sort_child_order)
+}
+
+fn e_sphere_tree_sort_child_order(c: &mut Cpu, a: &Args) -> Done {
+    sphere_tree_sort_child_order(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_sphere_tree_collide_plane(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sphere_tree_collide_plane(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r.map(u32::from));
+    adapt(c, e_sphere_tree_collide_plane)
+}
+
+fn e_sphere_tree_collide_plane(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        sphere_tree_collide_plane(c, a.w(0), a.w(1), a.w(2), a.w(3)).map(u32::from)?,
+    ))
 }
 
 fn a_cworldline_transform(c: &mut Cpu) {
-    cworldline_transform(c, arg(c, 0), arg(c, 1), farg(c, 0));
-    ret(c);
+    adapt(c, e_cworldline_transform)
+}
+
+fn e_cworldline_transform(c: &mut Cpu, a: &Args) -> Done {
+    cworldline_transform(c, a.w(0), a.w(1), a.f(0));
+    Ok(Out::VOID)
 }
 
 fn a_coll_segment_collide_sphere_tree(c: &mut Cpu) {
+    adapt(c, e_coll_segment_collide_sphere_tree)
+}
+
+fn e_coll_segment_collide_sphere_tree(c: &mut Cpu, _: &Args) -> Done {
     set_ret(c, coll_segment_collide_sphere_tree());
-    ret(c);
+    Ok(Out::VOID)
 }
 
 /// SphereTree_SortChildOrder called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or

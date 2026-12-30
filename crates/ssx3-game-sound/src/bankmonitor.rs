@@ -17,7 +17,7 @@
 //! Not reproduced on purpose: cycle charges, stack frames and saved registers, event delivery at
 //! loop back edges, and stale caller-saved argument registers a callee does not read.
 
-use crate::abi::{self, arg, arg64, farg, set_ret};
+use crate::abi::{self, arg, set_ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::guest_call;
@@ -30,6 +30,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::pathfinder::{
     PathPlayer, read_player, read_request, with_player, with_request,
 };
@@ -857,13 +858,14 @@ fn a_bank_monitor_stop_all(c: &mut Cpu) {
 }
 
 fn a_bank_monitor_stop_by_callback(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg(c, 0);
-    let key = arg64(c, 1);
-    if bank_monitor_stop_by_callback(c, this, key).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, e_bank_monitor_stop_by_callback)
+}
+
+fn e_bank_monitor_stop_by_callback(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    let key = a.d(1);
+    bank_monitor_stop_by_callback(c, this, key)?;
+    Ok(Out::VOID)
 }
 
 fn a_bank_monitor_stop_by_owner(c: &mut Cpu) {
@@ -876,21 +878,24 @@ fn a_bank_monitor_stop_by_owner(c: &mut Cpu) {
 }
 
 fn a_bank_monitor_stop_by_bank(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg(c, 0);
-    let id = arg(c, 1);
-    let fade = farg(c, 0);
-    if bank_monitor_stop_by_bank(c, this, id, fade).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, e_bank_monitor_stop_by_bank)
+}
+
+fn e_bank_monitor_stop_by_bank(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    let id = a.w(1);
+    let fade = a.f(0);
+    bank_monitor_stop_by_bank(c, this, id, fade)?;
+    Ok(Out::VOID)
 }
 
 fn a_bank_monitor_timer_init(c: &mut Cpu) {
-    let this = arg(c, 0);
-    let v = bank_monitor_timer_init(c, this);
-    set_ret(c, v);
-    abi::ret(c);
+    adapt(c, e_bank_monitor_timer_init)
+}
+
+fn e_bank_monitor_timer_init(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    Ok(Out::word(bank_monitor_timer_init(c, this)))
 }
 
 fn a_bank_monitor_timer_dtor(c: &mut Cpu) {
@@ -903,10 +908,12 @@ fn a_bank_monitor_timer_dtor(c: &mut Cpu) {
 }
 
 fn a_bank_monitor_timer_is_free(c: &mut Cpu) {
-    let this = arg(c, 0);
-    let v = bank_monitor_timer_is_free(c, this);
-    set_ret(c, v);
-    abi::ret(c);
+    adapt(c, e_bank_monitor_timer_is_free)
+}
+
+fn e_bank_monitor_timer_is_free(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    Ok(Out::word(bank_monitor_timer_is_free(c, this)))
 }
 
 fn a_bank_monitor_timer_set_period(c: &mut Cpu) {
@@ -916,46 +923,58 @@ fn a_bank_monitor_timer_set_period(c: &mut Cpu) {
 }
 
 fn a_bank_monitor_timer_enable(c: &mut Cpu) {
-    let this = arg(c, 0);
-    let v = bank_monitor_timer_enable(c, this);
-    set_ret(c, v);
-    abi::ret(c);
+    adapt(c, e_bank_monitor_timer_enable)
+}
+
+fn e_bank_monitor_timer_enable(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    Ok(Out::word(bank_monitor_timer_enable(c, this)))
 }
 
 fn a_bank_monitor_timer_disable(c: &mut Cpu) {
-    let this = arg(c, 0);
+    adapt(c, e_bank_monitor_timer_disable)
+}
+
+fn e_bank_monitor_timer_disable(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
     bank_monitor_timer_disable(c, this);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_bank_monitor_tick(c: &mut Cpu) {
-    let this = arg(c, 0);
-    let v = bank_monitor_tick(c, this);
-    set_ret(c, v);
-    abi::ret(c);
+    adapt(c, e_bank_monitor_tick)
+}
+
+fn e_bank_monitor_tick(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    Ok(Out::word(bank_monitor_tick(c, this)))
 }
 
 fn a_audio_rand(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if audio_rand(c).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, e_audio_rand)
+}
+
+fn e_audio_rand(c: &mut Cpu, _: &Args) -> Done {
+    audio_rand(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_path_get_track_data(c: &mut Cpu) {
-    let slot = arg(c, 0);
-    let v = path_get_track_data(c, slot);
-    set_ret(c, v);
-    abi::ret(c);
+    adapt(c, e_path_get_track_data)
+}
+
+fn e_path_get_track_data(c: &mut Cpu, a: &Args) -> Done {
+    let slot = a.w(0);
+    Ok(Out::word(path_get_track_data(c, slot)))
 }
 
 fn a_path_plat_shutdown(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if path_plat_shutdown(c).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, e_path_plat_shutdown)
+}
+
+fn e_path_plat_shutdown(c: &mut Cpu, _: &Args) -> Done {
+    path_plat_shutdown(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_path_plat_track_init(c: &mut Cpu) {
@@ -969,32 +988,41 @@ fn a_path_plat_track_init(c: &mut Cpu) {
 }
 
 fn a_path_plat_remove_track_slot(c: &mut Cpu) {
-    let player = arg(c, 0);
+    adapt(c, e_path_plat_remove_track_slot)
+}
+
+fn e_path_plat_remove_track_slot(c: &mut Cpu, a: &Args) -> Done {
+    let player = a.w(0);
     path_plat_remove_track_slot(c, player);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_path_plat_find_free_track_slot(c: &mut Cpu) {
-    let v = path_plat_find_free_track_slot(c);
-    set_ret(c, v);
-    abi::ret(c);
+    adapt(c, e_path_plat_find_free_track_slot)
+}
+
+fn e_path_plat_find_free_track_slot(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(path_plat_find_free_track_slot(c)))
 }
 
 fn a_path_plat_bank_slot_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg(c, 0);
-    if path_plat_bank_slot_init(c, this).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, e_path_plat_bank_slot_init)
+}
+
+fn e_path_plat_bank_slot_init(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    path_plat_bank_slot_init(c, this)?;
+    Ok(Out::VOID)
 }
 
 fn a_path_plat_find_bank_slot(c: &mut Cpu) {
-    let bank = arg(c, 0) as i32;
-    let id = arg(c, 1) as i32;
-    let v = path_plat_find_bank_slot(c, bank, id);
-    set_ret(c, v);
-    abi::ret(c);
+    adapt(c, e_path_plat_find_bank_slot)
+}
+
+fn e_path_plat_find_bank_slot(c: &mut Cpu, a: &Args) -> Done {
+    let bank = a.w(0) as i32;
+    let id = a.w(1) as i32;
+    Ok(Out::word(path_plat_find_bank_slot(c, bank, id)))
 }
 
 fn a_path_plat_add_bank(c: &mut Cpu) {
@@ -1041,12 +1069,14 @@ fn a_path_plat_calc_track_mem_size(c: &mut Cpu) {
 }
 
 fn a_path_plat_set_track_file(c: &mut Cpu) {
-    let idx = arg(c, 0);
-    let data = arg(c, 1);
-    let size = arg(c, 2);
-    let v = path_plat_set_track_file(c, idx, data, size);
-    set_ret(c, v);
-    abi::ret(c);
+    adapt(c, e_path_plat_set_track_file)
+}
+
+fn e_path_plat_set_track_file(c: &mut Cpu, a: &Args) -> Done {
+    let idx = a.w(0);
+    let data = a.w(1);
+    let size = a.w(2);
+    Ok(Out::word(path_plat_set_track_file(c, idx, data, size)))
 }
 
 fn a_path_plat_clear_prebuffer(c: &mut Cpu) {
@@ -1059,10 +1089,12 @@ fn a_path_plat_clear_prebuffer(c: &mut Cpu) {
 }
 
 fn a_path_plat_mark_track_dirty(c: &mut Cpu) {
-    let idx = arg(c, 0);
-    let v = path_plat_mark_track_dirty(c, idx);
-    set_ret(c, v);
-    abi::ret(c);
+    adapt(c, e_path_plat_mark_track_dirty)
+}
+
+fn e_path_plat_mark_track_dirty(c: &mut Cpu, a: &Args) -> Done {
+    let idx = a.w(0);
+    Ok(Out::word(path_plat_mark_track_dirty(c, idx)))
 }
 
 fn a_path_plat_refresh_status(c: &mut Cpu) {

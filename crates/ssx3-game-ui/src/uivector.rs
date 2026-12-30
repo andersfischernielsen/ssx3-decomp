@@ -35,7 +35,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -744,35 +744,37 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     }
 }
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_ui_vector_update_anim(c: &mut Cpu) {
+    adapt(c, e_ui_vector_update_anim)
 }
 
-fn a_ui_vector_update_anim(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_vector_update_anim(c, arg64(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+fn e_ui_vector_update_anim(c: &mut Cpu, a: &Args) -> Done {
+    ui_vector_update_anim(c, a.d(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ui_visitor_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_visitor_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_visitor_dtor)
+}
+
+fn e_ui_visitor_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_visitor_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_ui_list_node_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_list_node_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_list_node_dtor)
+}
+
+fn e_ui_list_node_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_list_node_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_ui_list_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_list_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_list_dtor)
+}
+
+fn e_ui_list_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_list_dtor(c, a.d(0), a.d(1))?))
 }
 
 macro_rules! flag_adapter {
@@ -798,75 +800,99 @@ flag_adapter!(a_c_ui_text_scroll_v23, c_ui_text_scroll_v23);
 flag_adapter!(a_c_ui_text_scroll_v24, c_ui_text_scroll_v24);
 
 fn a_ui_input_visitor_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_input_visitor_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_input_visitor_dtor)
+}
+
+fn e_ui_input_visitor_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_input_visitor_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_ui_focus_visitor_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_focus_visitor_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_focus_visitor_dtor)
+}
+
+fn e_ui_focus_visitor_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_focus_visitor_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_ui_focus_visitor_visit(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_focus_visitor_visit(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_focus_visitor_visit)
+}
+
+fn e_ui_focus_visitor_visit(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_focus_visitor_visit(c, a.d(0), a.d(1))?))
 }
 
 fn a_c_ui_group_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ui_group_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_c_ui_group_dtor)
+}
+
+fn e_c_ui_group_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_ui_group_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_ui_group_v03(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_group_v03(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_group_v03)
+}
+
+fn e_ui_group_v03(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_group_v03(c, a.d(0), a.d(1))?))
 }
 
 fn a_ui_menu_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_menu_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_menu_dtor)
+}
+
+fn e_ui_menu_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_menu_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_ui_pair_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_pair_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_pair_dtor)
+}
+
+fn e_ui_pair_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_pair_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_ui_list_box_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_list_box_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_list_box_dtor)
+}
+
+fn e_ui_list_box_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_list_box_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_ui_thread_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_thread_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_thread_dtor)
+}
+
+fn e_ui_thread_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_thread_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_ui_text_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_text_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_text_dtor)
+}
+
+fn e_ui_text_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_text_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_c_ui_text_scroll_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ui_text_scroll_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_c_ui_text_scroll_dtor)
+}
+
+fn e_c_ui_text_scroll_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_ui_text_scroll_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_ui_vector_set_anim_param(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_vector_set_anim_param(c, arg64(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_vector_set_anim_param)
+}
+
+fn e_ui_vector_set_anim_param(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_vector_set_anim_param(c, a.d(0), a.w(1))?))
 }
 
 fn a_ui_vector_render(c: &mut Cpu) {
@@ -876,9 +902,11 @@ fn a_ui_vector_render(c: &mut Cpu) {
 }
 
 fn a_ui_object_set_vec3_at_9c(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = ui_object_set_vec3_at_9c(c, arg(c, 0), arg(c, 1));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_ui_object_set_vec3_at_9c)
+}
+
+fn e_ui_object_set_vec3_at_9c(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_object_set_vec3_at_9c(c, a.w(0), a.w(1))))
 }
 
 /// The replacements of this unit: (address, adapter, name).

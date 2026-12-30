@@ -3,7 +3,7 @@ use crate::call::{Flow, Unwound};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 const PLAYER_PAD_MASKS: u32 = 0x08;
 const INPUT_BINDING: u32 = 0x18;
@@ -178,11 +178,15 @@ fn eval_input(c: &mut Cpu, input: u32, action: u64) -> Result<u64, Unwound> {
 }
 
 fn fe_module_get_player_pad_mask_a(c: &mut Cpu) {
-    let module = abi::arg(c, 0);
-    let player = abi::arg64(c, 1);
-    let mask = fe_module_get_player_pad_mask(c, module, player);
-    abi::set_ret(c, mask as u32);
-    abi::ret(c);
+    adapt(c, fe_module_get_player_pad_mask_a_entry)
+}
+
+fn fe_module_get_player_pad_mask_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let module = a.w(0);
+    let player = a.d(1);
+    Ok(Out::word(
+        fe_module_get_player_pad_mask(c, module, player) as u32
+    ))
 }
 
 fn keyboard_screen_set_text_a(c: &mut Cpu) {
@@ -196,9 +200,13 @@ fn keyboard_screen_set_text_a(c: &mut Cpu) {
 }
 
 fn keyboard_screen_cursor_left_a(c: &mut Cpu) {
-    let screen = abi::arg(c, 0);
+    adapt(c, keyboard_screen_cursor_left_a_entry)
+}
+
+fn keyboard_screen_cursor_left_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let screen = a.w(0);
     keyboard_screen_cursor_left(c, screen);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 fn keyboard_screen_type_key_a(c: &mut Cpu) {
@@ -211,17 +219,25 @@ fn keyboard_screen_type_key_a(c: &mut Cpu) {
 }
 
 fn keyboardscreen_get_key_object_name_a(c: &mut Cpu) {
-    let key = abi::arg64(c, 1);
-    let output = abi::arg(c, 2);
+    adapt(c, keyboardscreen_get_key_object_name_a_entry)
+}
+
+fn keyboardscreen_get_key_object_name_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let key = a.d(1);
+    let output = a.w(2);
     write_name(c, output, &keyboard_key_name(key));
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 fn keyboard_screen_get_cursor_object_name_a(c: &mut Cpu) {
-    let key = abi::arg64(c, 1);
-    let output = abi::arg(c, 2);
+    adapt(c, keyboard_screen_get_cursor_object_name_a_entry)
+}
+
+fn keyboard_screen_get_cursor_object_name_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let key = a.d(1);
+    let output = a.w(2);
     write_name(c, output, &keyboard_cursor_name(key));
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 macro_rules! input_query {

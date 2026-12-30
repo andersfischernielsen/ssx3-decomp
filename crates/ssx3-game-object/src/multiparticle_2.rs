@@ -24,7 +24,6 @@
 //! velocity path is converted as in the old body but cannot be reached from the entry guard.
 //! Kernel services: none.
 
-use crate::abi::{arg, arg64};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::multiparticle::{rail_node_box, rail_ref_part};
@@ -33,7 +32,7 @@ use crate::ps2f::{FpuF32, Vec4};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::obj_node::{
     MODIFIER_BOX_AT, adopt_box, node_flags, read_anim_node, read_anim_object, set_node_flags,
     with_anim_node, with_anim_object,
@@ -760,73 +759,83 @@ pub fn anim_delta_v15(c: &mut Cpu, this_full: u64) -> R<u64> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_spline_modifier_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = spline_modifier_ctor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_spline_modifier_ctor)
+}
+
+fn e_spline_modifier_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(spline_modifier_ctor(c, a.d(0), a.d(1))?))
 }
 
 fn a_multi_particle_create_emitter(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = multi_particle_create_emitter(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_multi_particle_create_emitter)
+}
+
+fn e_multi_particle_create_emitter(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(multi_particle_create_emitter(c, a.d(0))?))
 }
 
 fn a_boost_modifier_base_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = boost_modifier_base_ctor_2(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_boost_modifier_base_ctor_2)
+}
+
+fn e_boost_modifier_base_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(boost_modifier_base_ctor_2(c, a.d(0), a.d(1))?))
 }
 
 fn a_rail_man_disable_rail(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rail_man_disable_rail(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_rail_man_disable_rail)
+}
+
+fn e_rail_man_disable_rail(c: &mut Cpu, a: &Args) -> Done {
+    rail_man_disable_rail(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_rail_man_set_rail_enabled(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rail_man_set_rail_enabled(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_rail_man_set_rail_enabled)
+}
+
+fn e_rail_man_set_rail_enabled(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(rail_man_set_rail_enabled(c, a.d(0), a.d(1))?))
 }
 
 fn a_anim_combo_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = anim_combo_ctor(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_anim_combo_ctor)
+}
+
+fn e_anim_combo_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(anim_combo_ctor(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_anim_combo_v15(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = anim_combo_v15(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_anim_combo_v15)
+}
+
+fn e_anim_combo_v15(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(anim_combo_v15(c, a.w(0))?))
 }
 
 fn a_anim_delta_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = anim_delta_ctor_2(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_anim_delta_ctor_2)
+}
+
+fn e_anim_delta_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(anim_delta_ctor_2(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_anim_delta_v15(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = anim_delta_v15(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_anim_delta_v15)
+}
+
+fn e_anim_delta_v15(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(anim_delta_v15(c, a.d(0))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

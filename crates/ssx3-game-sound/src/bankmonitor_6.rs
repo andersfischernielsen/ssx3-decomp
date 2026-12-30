@@ -19,7 +19,7 @@
 //! No floats are computed here. Not reproduced on purpose: cycle charges, register saves, and
 //! stale argument registers for callees that ignore them. Kernel services: none.
 
-use crate::abi::{arg, arg64, ret, set_ret};
+use crate::abi::{arg64, ret, set_ret};
 use crate::bankmonitor_12::{restore_voice, snapshot_voice};
 use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
@@ -28,6 +28,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::pathfinder::{PathTrack, read_track, with_track};
 use ssx3_game_base::scratch::lend;
 
@@ -330,9 +331,12 @@ fn a_path_track_queue_node(c: &mut Cpu) {
 }
 
 fn a_path_track_advance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_track_advance(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_path_track_advance)
+}
+
+fn e_path_track_advance(c: &mut Cpu, a: &Args) -> Done {
+    path_track_advance(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

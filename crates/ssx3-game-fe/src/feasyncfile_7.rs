@@ -17,7 +17,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 // --- Shared guest layouts -----------------------------------------------------------------
@@ -2957,14 +2957,22 @@ pub fn rmp_on_widget_created_a(c: &mut Cpu) {
 
 /// The challenge popup's notify answer depends on the notification (`a2`) only.
 pub fn chal_on_widget_notify_a(c: &mut Cpu) {
-    abi::set_ret(c, chal_on_widget_notify(abi::arg64(c, 2)));
-    abi::ret(c);
+    adapt(c, chal_on_widget_notify_a_entry)
+}
+
+fn chal_on_widget_notify_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    abi::set_ret(c, chal_on_widget_notify(a.d(2)));
+    Ok(Out::VOID)
 }
 
 /// The news state's notify answer depends on the notification (`a2`) only.
 pub fn news_on_widget_notify_a(c: &mut Cpu) {
-    abi::set_ret(c, news_on_widget_notify(abi::arg64(c, 2)));
-    abi::ret(c);
+    adapt(c, news_on_widget_notify_a_entry)
+}
+
+fn news_on_widget_notify_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    abi::set_ret(c, news_on_widget_notify(a.d(2)));
+    Ok(Out::VOID)
 }
 
 /// A leap-year test on `a1` (a leaf; the receiver is not read).

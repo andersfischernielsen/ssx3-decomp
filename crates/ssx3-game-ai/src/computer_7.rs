@@ -28,7 +28,7 @@
 //! applies: the `5.0` of the wipeout's animation speed scales an impact speed, the `60.0` of the
 //! uber timer is a duration in seconds.
 
-use crate::abi::{arg, farg, set_fret};
+use crate::abi::set_fret;
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
@@ -122,6 +122,7 @@ mod rider_off {
 }
 #[cfg(test)]
 use rider_off::*;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 /// `RiderMetrix::totals`, the statistics block the replay is handed.
 const M_LAND_BLOCK: u32 = 0xfc;
@@ -672,40 +673,42 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_rider_report_rider_hit0(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_report_rider_hit0(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_rider_report_rider_hit0)
+}
+
+fn e_rider_report_rider_hit0(c: &mut Cpu, a: &Args) -> Done {
+    rider_report_rider_hit0(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_bank_trick_boost(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let amount = farg(c, 0);
-    let r = rider_bank_trick_boost(
-        c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-        amount,
-    );
-    done_void(c, ra, r);
+    adapt(c, e_rider_bank_trick_boost)
+}
+
+fn e_rider_bank_trick_boost(c: &mut Cpu, a: &Args) -> Done {
+    let amount = a.f(0);
+    rider_bank_trick_boost(c, a.w(0), a.w(1), a.w(2), a.w(3), a.w(4), amount)?;
+    Ok(Out::VOID)
 }
 
 fn a_computer_actor_rider_compute_rubber_band(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = computer_actor_rider_compute_rubber_band(c, arg(c, 0));
-    if let Ok(v) = r {
-        set_fret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_computer_actor_rider_compute_rubber_band)
+}
+
+fn e_computer_actor_rider_compute_rubber_band(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(computer_actor_rider_compute_rubber_band(
+        c,
+        a.w(0),
+    )?))
 }
 
 fn a_rider_start_wipeout(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_start_wipeout(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
-    done_void(c, ra, r);
+    adapt(c, e_rider_start_wipeout)
+}
+
+fn e_rider_start_wipeout(c: &mut Cpu, a: &Args) -> Done {
+    rider_start_wipeout(c, a.w(0), a.w(1), a.w(2), a.w(3), a.w(4))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

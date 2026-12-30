@@ -33,13 +33,15 @@ const TEST_PATCH_BOUNDS: u32 = 0x0038_ca08;
 const EMIT_PATCH_MATRIX_PASS: u32 = 0x0038_d168;
 /// `PS2BezierMan_EmitPatchProjectorPasses(self, kind, tbl, patch, mask, handle)` (0x38d448).
 const EMIT_PATCH_PROJECTOR_PASSES: u32 = 0x0038_d448;
-use crate::abi::{arg, ret};
+use crate::abi::ret;
 use crate::call::Unwound;
 use crate::call::gcall;
 use crate::ps2f::{Vec4, vu0_scratch};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::*;
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
 
@@ -559,44 +561,49 @@ pub fn ps2_bezier_man_free_caches_stub(_c: &mut Cpu) {}
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_ps2_bezier_man_emit_patch_type1(c: &mut Cpu) {
+    adapt(c, e_ps2_bezier_man_emit_patch_type1)
 }
 
-fn a_ps2_bezier_man_emit_patch_type1(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r =
-        ps2_bezier_man_emit_patch_type1(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
-    done_void(c, ra, r);
+fn e_ps2_bezier_man_emit_patch_type1(c: &mut Cpu, a: &Args) -> Done {
+    ps2_bezier_man_emit_patch_type1(c, a.w(0), a.w(1), a.w(2), a.w(3), a.w(4))?;
+    Ok(Out::VOID)
 }
 
 fn a_ps2_bezier_man_emit_patch_type2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r =
-        ps2_bezier_man_emit_patch_type2(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
-    done_void(c, ra, r);
+    adapt(c, e_ps2_bezier_man_emit_patch_type2)
+}
+
+fn e_ps2_bezier_man_emit_patch_type2(c: &mut Cpu, a: &Args) -> Done {
+    ps2_bezier_man_emit_patch_type2(c, a.w(0), a.w(1), a.w(2), a.w(3), a.w(4))?;
+    Ok(Out::VOID)
 }
 
 fn a_ps2_bezier_man_emit_patch_matrix_pass(c: &mut Cpu) {
+    adapt(c, e_ps2_bezier_man_emit_patch_matrix_pass)
+}
+
+fn e_ps2_bezier_man_emit_patch_matrix_pass(c: &mut Cpu, a: &Args) -> Done {
     ps2_bezier_man_emit_patch_matrix_pass(
         c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-        arg(c, 5),
-        arg(c, 6),
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+        a.w(4),
+        a.w(5),
+        a.w(6),
     );
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_ps2_bezier_man_free_caches_stub(c: &mut Cpu) {
+    adapt(c, e_ps2_bezier_man_free_caches_stub)
+}
+
+fn e_ps2_bezier_man_free_caches_stub(c: &mut Cpu, _: &Args) -> Done {
     ps2_bezier_man_free_caches_stub(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

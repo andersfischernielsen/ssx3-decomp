@@ -22,6 +22,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::with_anim;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -208,8 +209,12 @@ dtor_adapters! {
 }
 
 fn a_release_danger(c: &mut Cpu) {
-    danger_man_release_danger(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_release_danger)
+}
+
+fn e_release_danger(c: &mut Cpu, a: &Args) -> Done {
+    danger_man_release_danger(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_rider_anim_ctor(c: &mut Cpu) {

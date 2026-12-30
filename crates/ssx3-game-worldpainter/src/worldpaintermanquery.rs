@@ -23,12 +23,12 @@
 //! the quad-tree helpers' temporary registers), and stale argument lanes for callees that ignore
 //! them. Kernel services: none.
 
-use crate::abi::{arg, arg64, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{RA, V0};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -865,83 +865,106 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     }
 }
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if let Ok(()) = r {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_world_painter_query_base_dtor(c: &mut Cpu) {
+    adapt(c, e_world_painter_query_base_dtor)
 }
 
-fn a_world_painter_query_base_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_query_base_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+fn e_world_painter_query_base_dtor(c: &mut Cpu, a: &Args) -> Done {
+    world_painter_query_base_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_quad_tree_node_set_leaf(c: &mut Cpu) {
-    quad_tree_node_set_leaf(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    ret(c);
+    adapt(c, e_quad_tree_node_set_leaf)
+}
+
+fn e_quad_tree_node_set_leaf(c: &mut Cpu, a: &Args) -> Done {
+    quad_tree_node_set_leaf(c, a.w(0), a.w(1), a.w(2));
+    Ok(Out::VOID)
 }
 
 fn a_quad_tree_node_set_children(c: &mut Cpu) {
-    let v = quad_tree_node_set_children(
+    adapt(c, e_quad_tree_node_set_children)
+}
+
+fn e_quad_tree_node_set_children(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(quad_tree_node_set_children(
         c,
-        arg(c, 0),
-        arg(c, 1) as u16,
-        arg(c, 2) as u16,
-        arg(c, 3) as u16,
-        arg(c, 4) as u16,
-    );
-    set_ret(c, v);
-    ret(c);
+        a.w(0),
+        a.w(1) as u16,
+        a.w(2) as u16,
+        a.w(3) as u16,
+        a.w(4) as u16,
+    )))
 }
 
 fn a_quad_tree_init_free_list(c: &mut Cpu) {
-    let v = quad_tree_init_free_list(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_quad_tree_init_free_list)
+}
+
+fn e_quad_tree_init_free_list(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(quad_tree_init_free_list(c, a.w(0))))
 }
 
 fn a_quad_tree_free_children(c: &mut Cpu) {
-    let v = quad_tree_free_children(
+    adapt(c, e_quad_tree_free_children)
+}
+
+fn e_quad_tree_free_children(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(quad_tree_free_children(
         c,
-        arg(c, 0),
-        arg(c, 1) as u16,
-        arg(c, 2) as u16,
-        arg(c, 3) as u16,
-        arg(c, 4) as u16,
-    );
-    set_ret(c, v);
-    ret(c);
+        a.w(0),
+        a.w(1) as u16,
+        a.w(2) as u16,
+        a.w(3) as u16,
+        a.w(4) as u16,
+    )))
 }
 
 fn a_twpigd_sun_get_elevation(c: &mut Cpu) {
-    let v = twpigd_sun_get_elevation(arg(c, 0));
+    adapt(c, e_twpigd_sun_get_elevation)
+}
+
+fn e_twpigd_sun_get_elevation(c: &mut Cpu, a: &Args) -> Done {
+    let v = twpigd_sun_get_elevation(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_twpigd_sun_get_azimuth(c: &mut Cpu) {
-    let v = twpigd_sun_get_azimuth(arg(c, 0));
+    adapt(c, e_twpigd_sun_get_azimuth)
+}
+
+fn e_twpigd_sun_get_azimuth(c: &mut Cpu, a: &Args) -> Done {
+    let v = twpigd_sun_get_azimuth(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_world_painter_query_create(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_query_create(c, arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_world_painter_query_create)
+}
+
+fn e_world_painter_query_create(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_painter_query_create(c, a.w(1))?))
 }
 
 fn a_world_painter_query_static_init_destroy(c: &mut Cpu) {
-    world_painter_query_static_init_destroy(c, arg64(c, 0), arg64(c, 1));
-    ret(c);
+    adapt(c, e_world_painter_query_static_init_destroy)
+}
+
+fn e_world_painter_query_static_init_destroy(c: &mut Cpu, a: &Args) -> Done {
+    world_painter_query_static_init_destroy(c, a.d(0), a.d(1));
+    Ok(Out::VOID)
 }
 
 fn a_world_painter_query_global_ctors(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_query_global_ctors(c);
-    done_void(c, ra, r);
+    adapt(c, e_world_painter_query_global_ctors)
+}
+
+fn e_world_painter_query_global_ctors(c: &mut Cpu, _: &Args) -> Done {
+    world_painter_query_global_ctors(c)?;
+    Ok(Out::VOID)
 }
 
 macro_rules! zero_leaf_adapters {

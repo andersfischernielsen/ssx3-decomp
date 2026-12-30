@@ -27,7 +27,7 @@
 //! kept, native code charges no cycles), stale argument registers left for callees that ignore
 //! them, and `v0` leftovers of void functions. Kernel services: none (all calls are guest calls).
 
-use crate::abi::{arg, arg64, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
@@ -36,7 +36,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SsxAudio, audio_vbase, read_audio, with_audio};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{Ai, read_rider};
 use ssx3_game_base::scratch;
 use ssx3_game_base::vbase::{set_vbase, vbase};
@@ -616,70 +616,104 @@ fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
 }
 
 fn a_ssx_audio_system_get_speech_context_mask(c: &mut Cpu) {
-    let v = ssx_audio_system_get_speech_context_mask(arg64(c, 1), arg64(c, 2));
+    adapt(c, e_ssx_audio_system_get_speech_context_mask)
+}
+
+fn e_ssx_audio_system_get_speech_context_mask(c: &mut Cpu, a: &Args) -> Done {
+    let v = ssx_audio_system_get_speech_context_mask(a.d(1), a.d(2));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_track_to_category(c: &mut Cpu) {
-    let v = ssx_audio_system_track_to_category(arg64(c, 1));
+    adapt(c, e_ssx_audio_system_track_to_category)
+}
+
+fn e_ssx_audio_system_track_to_category(c: &mut Cpu, a: &Args) -> Done {
+    let v = ssx_audio_system_track_to_category(a.d(1));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_pa_say_race_intro(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_pa_say_race_intro(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_pa_say_race_intro)
+}
+
+fn e_ssx_audio_system_pa_say_race_intro(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_pa_say_race_intro(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_pa_say_20bb(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_pa_say_20bb(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_pa_say_20bb)
+}
+
+fn e_ssx_audio_system_pa_say_20bb(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_pa_say_20bb(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_arcade_say_2145(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_arcade_say_2145(c, arg(c, 0), arg64(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_arcade_say_2145)
+}
+
+fn e_ssx_audio_system_arcade_say_2145(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_arcade_say_2145(c, a.w(0), a.d(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_schedule_intro_music(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_schedule_intro_music(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_schedule_intro_music)
+}
+
+fn e_ssx_audio_system_schedule_intro_music(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_schedule_intro_music(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_crowd_audio_add_sample_file(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_audio_add_sample_file(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_u32(c, ra, r);
+    adapt(c, e_crowd_audio_add_sample_file)
+}
+
+fn e_crowd_audio_add_sample_file(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(crowd_audio_add_sample_file(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 
 fn a_crowd_audio_init_instance(c: &mut Cpu) {
-    let v = crowd_audio_init_instance(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_crowd_audio_init_instance)
+}
+
+fn e_crowd_audio_init_instance(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(crowd_audio_init_instance(c, a.w(0))))
 }
 
 fn a_crowd_audio_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_audio_ctor(
+    adapt(c, e_crowd_audio_ctor)
+}
+
+fn e_crowd_audio_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(crowd_audio_ctor(
         c,
-        arg(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-    );
-    done_u32(c, ra, r);
+        a.w(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+    )?))
 }
 
 fn a_ssx_audio_system_load_grunt_bank(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_load_grunt_bank(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_load_grunt_bank)
+}
+
+fn e_ssx_audio_system_load_grunt_bank(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_load_grunt_bank(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

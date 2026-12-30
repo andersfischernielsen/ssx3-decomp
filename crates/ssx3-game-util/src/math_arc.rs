@@ -9,12 +9,13 @@
 //! Left out on purpose: cycle charges and the scratch registers (no caller reads anything but
 //! `f0`).
 
-use crate::abi::{farg, ret, set_fret};
+use crate::abi::{ret, set_fret};
 use crate::guest::Addr;
 use crate::math_sincos::HALF_PI;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 /// The four series coefficients, lowest power first.
 const COEFFICIENTS: Addr = Addr(0x004a_3ee0);
@@ -65,17 +66,25 @@ fn atan(k: &Coefficients, x: FpuF32) -> FpuF32 {
 }
 
 fn a_asin(c: &mut Cpu) {
+    adapt(c, e_asin)
+}
+
+fn e_asin(c: &mut Cpu, a: &Args) -> Done {
     let k = coefficients(c);
-    let angle = asin(&k, farg(c, 0));
+    let angle = asin(&k, a.f(0));
     set_fret(c, angle);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_atan(c: &mut Cpu) {
+    adapt(c, e_atan)
+}
+
+fn e_atan(c: &mut Cpu, a: &Args) -> Done {
     let k = coefficients(c);
-    let angle = atan(&k, farg(c, 0));
+    let angle = atan(&k, a.f(0));
     set_fret(c, angle);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, register adapter, name).

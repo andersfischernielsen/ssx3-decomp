@@ -19,13 +19,13 @@
 /// `ActiveCameraTriggerList_Clear(list)` (`cActiveTriggerList::purge`).
 #[cfg(test)]
 const ACTIVE_TRIGGER_LIST_CLEAR: u32 = 0x0016_c628;
-use crate::abi::{arg, arg64, ret, set_reg, set_ret};
+use crate::abi::{ret, set_reg, set_ret};
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -229,33 +229,55 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_camera_trigger_man_unload(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_trigger_man_unload(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_camera_trigger_man_unload)
+}
+
+fn e_camera_trigger_man_unload(c: &mut Cpu, a: &Args) -> Done {
+    camera_trigger_man_unload(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_camera_trigger_man_empty_global_call(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_trigger_man_empty_global_call(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_camera_trigger_man_empty_global_call)
+}
+
+fn e_camera_trigger_man_empty_global_call(c: &mut Cpu, a: &Args) -> Done {
+    camera_trigger_man_empty_global_call(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_camera_trigger_stack_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_trigger_stack_ctor(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_camera_trigger_stack_ctor)
+}
+
+fn e_camera_trigger_stack_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(camera_trigger_stack_ctor(c, a.d(0))?))
 }
 
 fn a_camera_trigger_man_push_trigger_stack(c: &mut Cpu) {
-    let v = camera_trigger_man_push_trigger_stack(c, arg(c, 0), arg(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_camera_trigger_man_push_trigger_stack)
+}
+
+fn e_camera_trigger_man_push_trigger_stack(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(camera_trigger_man_push_trigger_stack(
+        c,
+        a.w(0),
+        a.w(1),
+    )))
 }
 
 fn a_camera_trigger_man_pop_trigger_stack(c: &mut Cpu) {
-    let v = camera_trigger_man_pop_trigger_stack(c, arg(c, 0), arg64(c, 1), arg(c, 2), arg(c, 3));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_camera_trigger_man_pop_trigger_stack)
+}
+
+fn e_camera_trigger_man_pop_trigger_stack(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(camera_trigger_man_pop_trigger_stack(
+        c,
+        a.w(0),
+        a.d(1),
+        a.w(2),
+        a.w(3),
+    )))
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -59,7 +59,7 @@
 //! key through the frame in `SpatialKey_FromAABB` and its double store of a level below the
 //! lowest one.
 
-use crate::abi::{arg, arg64, ret, set_ret};
+use crate::abi::{arg, arg64, ret};
 use crate::aifwddiff_2::spatial_hash_move_key;
 use crate::call::Unwound;
 use crate::guest::Addr;
@@ -69,7 +69,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::nash::{NashCell, NashHash, NashRoot, read_cell, read_hash, with_hash};
 use ssx3_game_base::obj_node::read_box;
 use ssx3_game_base::race::{
@@ -795,13 +795,21 @@ fn a_ai_fwd_diff_cache_touch(c: &mut Cpu) {
 }
 
 fn a_ai_fwd_diff_cache_hash_remove(c: &mut Cpu) {
-    ai_fwd_diff_cache_hash_remove(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_ai_fwd_diff_cache_hash_remove)
+}
+
+fn e_ai_fwd_diff_cache_hash_remove(c: &mut Cpu, a: &Args) -> Done {
+    ai_fwd_diff_cache_hash_remove(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_ai_fwd_diff_cache_hash_insert(c: &mut Cpu) {
-    ai_fwd_diff_cache_hash_insert(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_ai_fwd_diff_cache_hash_insert)
+}
+
+fn e_ai_fwd_diff_cache_hash_insert(c: &mut Cpu, a: &Args) -> Done {
+    ai_fwd_diff_cache_hash_insert(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_roller_modifier_copy_matrix_block(c: &mut Cpu) {
@@ -819,9 +827,11 @@ fn a_sphere_tree_collide_triangle2_sided(c: &mut Cpu) {
 }
 
 fn a_spatial_key_classify_aabb(c: &mut Cpu) {
-    let v = spatial_key_classify_aabb(c, arg(c, 0), arg(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_spatial_key_classify_aabb)
+}
+
+fn e_spatial_key_classify_aabb(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(spatial_key_classify_aabb(c, a.w(0), a.w(1))))
 }
 
 fn a_spatial_key_from_aabb(c: &mut Cpu) {

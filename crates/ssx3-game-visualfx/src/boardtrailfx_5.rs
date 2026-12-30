@@ -26,14 +26,13 @@
 //! `ra`, and stale argument lanes for callees that ignore them. Kernel
 //! services: none.
 
-use crate::abi::{arg, arg64, farg};
 use crate::call::Unwound;
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::{read_board_trail_fx, with_board_trail_fx};
 use ssx3_game_base::scratch::lend;
@@ -679,14 +678,6 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     }
 }
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
     if let Ok(v) = r {
         c.g[V0][0] = sx(v);
@@ -696,53 +687,71 @@ fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
 }
 
 fn a_c_board_trail_fx_should_emit(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = c_board_trail_fx_should_emit(c, arg(c, 0), farg(c, 0));
-    c.g[V0][0] = sx(v);
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_c_board_trail_fx_should_emit)
+}
+
+fn e_c_board_trail_fx_should_emit(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(c_board_trail_fx_should_emit(c, a.w(0), a.f(0))))
 }
 
 fn a_cboard_trail_fx_render_batch(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cboard_trail_fx_render_batch(c, arg(c, 0), arg64(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_cboard_trail_fx_render_batch)
+}
+
+fn e_cboard_trail_fx_render_batch(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(cboard_trail_fx_render_batch(c, a.w(0), a.d(1))?))
 }
 
 fn a_ccut_scene_transition_man_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ccut_scene_transition_man_update(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ccut_scene_transition_man_update)
+}
+
+fn e_ccut_scene_transition_man_update(c: &mut Cpu, a: &Args) -> Done {
+    ccut_scene_transition_man_update(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_transition_effect_update_screen_rect(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = transition_effect_update_screen_rect(c);
-    done_void(c, ra, r);
+    adapt(c, e_transition_effect_update_screen_rect)
+}
+
+fn e_transition_effect_update_screen_rect(c: &mut Cpu, _: &Args) -> Done {
+    transition_effect_update_screen_rect(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_transition_effect_draw_rect(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = transition_effect_draw_rect(c, arg(c, 0), arg(c, 1), arg(c, 2), farg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_transition_effect_draw_rect)
+}
+
+fn e_transition_effect_draw_rect(c: &mut Cpu, a: &Args) -> Done {
+    transition_effect_draw_rect(c, a.w(0), a.w(1), a.w(2), a.f(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_cboard_trail_fx_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cboard_trail_fx_ctor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_cboard_trail_fx_ctor)
+}
+
+fn e_cboard_trail_fx_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(cboard_trail_fx_ctor(c, a.d(0), a.d(1))?))
 }
 
 fn a_rider_base_ctor_power_up_trail(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_base_ctor_power_up_trail(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_rider_base_ctor_power_up_trail)
+}
+
+fn e_rider_base_ctor_power_up_trail(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(rider_base_ctor_power_up_trail(c, a.d(0), a.d(1))?))
 }
 
 fn a_c_board_trail_fx_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_board_trail_fx_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_c_board_trail_fx_dtor)
+}
+
+fn e_c_board_trail_fx_dtor(c: &mut Cpu, a: &Args) -> Done {
+    c_board_trail_fx_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

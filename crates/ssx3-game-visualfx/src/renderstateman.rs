@@ -26,7 +26,7 @@
 //! the scroll-length conversion at other tick rates (all no-ops at 60 Hz), and keeps the
 //! original store order of the ribbon points and the ring-copy reads/writes.
 
-use crate::abi::{arg, arg64, ret, set_fret};
+use crate::abi::{arg, ret};
 use crate::call::Unwound;
 use crate::fx_buffers::{AIR_STREAMER_SEGS, with_air_streamer_segs};
 use crate::ps2f::{FpuF32, VuF32, add4, mul4, sub4};
@@ -35,7 +35,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{MODEL_SKEL, MODEL_SKEL_SCALED, skel_matrix};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::{read_air_streamer_fx, with_air_streamer_fx};
 use ssx3_game_base::vbase::vbase;
@@ -97,14 +97,6 @@ const UPDATE_ENTRY: u32 = 0x002e_f6d0;
 /// whole 64-bit `v0`.
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(icall(c, target, &Args::whole(&regs))?.v0)
-}
-
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
 }
 
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
@@ -442,69 +434,91 @@ pub fn c_air_streamer_fx_update(c: &mut Cpu, this: u32) -> R<u64> {
 // --- Adapters (thin register layer). -----------------------------------------------------------
 
 fn a_world_painter_get_fog18(c: &mut Cpu) {
-    let value = world_painter_get_fog18(c, arg(c, 0));
-    set_fret(c, value);
-    ret(c);
+    adapt(c, e_world_painter_get_fog18)
+}
+
+fn e_world_painter_get_fog18(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(world_painter_get_fog18(c, a.w(0))))
 }
 
 fn a_world_painter_get_fog20(c: &mut Cpu) {
-    let value = world_painter_get_fog20(c, arg(c, 0));
-    set_fret(c, value);
-    ret(c);
+    adapt(c, e_world_painter_get_fog20)
+}
+
+fn e_world_painter_get_fog20(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(world_painter_get_fog20(c, a.w(0))))
 }
 
 fn a_world_painter_get_fog28(c: &mut Cpu) {
-    let value = world_painter_get_fog28(c, arg(c, 0));
-    set_fret(c, value);
-    ret(c);
+    adapt(c, e_world_painter_get_fog28)
+}
+
+fn e_world_painter_get_fog28(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(world_painter_get_fog28(c, a.w(0))))
 }
 
 fn a_world_painter_get_fog30(c: &mut Cpu) {
-    let value = world_painter_get_fog30(c, arg(c, 0));
-    set_fret(c, value);
-    ret(c);
+    adapt(c, e_world_painter_get_fog30)
+}
+
+fn e_world_painter_get_fog30(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(world_painter_get_fog30(c, a.w(0))))
 }
 
 fn a_world_painter_get_screen_tint_red(c: &mut Cpu) {
-    let value = world_painter_get_screen_tint_red(c, arg(c, 0));
-    set_fret(c, value);
-    ret(c);
+    adapt(c, e_world_painter_get_screen_tint_red)
+}
+
+fn e_world_painter_get_screen_tint_red(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(world_painter_get_screen_tint_red(c, a.w(0))))
 }
 
 fn a_world_painter_get_screen_tint_green(c: &mut Cpu) {
-    let value = world_painter_get_screen_tint_green(c, arg(c, 0));
-    set_fret(c, value);
-    ret(c);
+    adapt(c, e_world_painter_get_screen_tint_green)
+}
+
+fn e_world_painter_get_screen_tint_green(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(world_painter_get_screen_tint_green(c, a.w(0))))
 }
 
 fn a_world_painter_get_screen_tint_blue(c: &mut Cpu) {
-    let value = world_painter_get_screen_tint_blue(c, arg(c, 0));
-    set_fret(c, value);
-    ret(c);
+    adapt(c, e_world_painter_get_screen_tint_blue)
+}
+
+fn e_world_painter_get_screen_tint_blue(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(world_painter_get_screen_tint_blue(c, a.w(0))))
 }
 
 fn a_world_painter_get_screen_fill_red(c: &mut Cpu) {
-    let value = world_painter_get_screen_fill_red(c, arg(c, 0));
-    set_fret(c, value);
-    ret(c);
+    adapt(c, e_world_painter_get_screen_fill_red)
+}
+
+fn e_world_painter_get_screen_fill_red(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(world_painter_get_screen_fill_red(c, a.w(0))))
 }
 
 fn a_world_painter_get_screen_fill_green(c: &mut Cpu) {
-    let value = world_painter_get_screen_fill_green(c, arg(c, 0));
-    set_fret(c, value);
-    ret(c);
+    adapt(c, e_world_painter_get_screen_fill_green)
+}
+
+fn e_world_painter_get_screen_fill_green(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(world_painter_get_screen_fill_green(c, a.w(0))))
 }
 
 fn a_world_painter_get_screen_fill_blue(c: &mut Cpu) {
-    let value = world_painter_get_screen_fill_blue(c, arg(c, 0));
-    set_fret(c, value);
-    ret(c);
+    adapt(c, e_world_painter_get_screen_fill_blue)
+}
+
+fn e_world_painter_get_screen_fill_blue(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(world_painter_get_screen_fill_blue(c, a.w(0))))
 }
 
 fn a_world_painter_get_lighting28(c: &mut Cpu) {
-    let value = world_painter_get_lighting28(c, arg(c, 0));
-    set_fret(c, value);
-    ret(c);
+    adapt(c, e_world_painter_get_lighting28)
+}
+
+fn e_world_painter_get_lighting28(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(world_painter_get_lighting28(c, a.w(0))))
 }
 
 fn a_world_painter_get_irradiance_name0(c: &mut Cpu) {
@@ -523,31 +537,38 @@ fn a_world_painter_get_irradiance_name2(c: &mut Cpu) {
 }
 
 fn a_world_painter_set_script_surface_mode(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let enabled = world_painter_set_script_surface_mode(c, arg64(c, 0));
-    c.g[V0][0] = enabled as u64;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_world_painter_set_script_surface_mode)
+}
+
+fn e_world_painter_set_script_surface_mode(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(
+        world_painter_set_script_surface_mode(c, a.d(0)) as u64
+    ))
 }
 
 fn a_world_painter_set_irradiance_override(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_set_irradiance_override(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_world_painter_set_irradiance_override)
+}
+
+fn e_world_painter_set_irradiance_override(c: &mut Cpu, a: &Args) -> Done {
+    world_painter_set_irradiance_override(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_air_streamer_fx_reset(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let negative = c_air_streamer_fx_reset(c, arg(c, 0));
-    c.g[V0][0] = negative as u64;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_c_air_streamer_fx_reset)
+}
+
+fn e_c_air_streamer_fx_reset(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_air_streamer_fx_reset(c, a.w(0)) as u64))
 }
 
 fn a_c_air_streamer_fx_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_air_streamer_fx_update(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_c_air_streamer_fx_update)
+}
+
+fn e_c_air_streamer_fx_update(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_air_streamer_fx_update(c, a.w(0))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -22,7 +22,7 @@ use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_bx::bxstring::{
     bx_string_alloc_buffer_value, bx_string_append_cstr_value, bx_string_ctor_cstr_value,
@@ -3472,8 +3472,12 @@ flow_adapter!(
     message = 2
 );
 pub fn account_mem_v29_a(c: &mut Cpu) {
+    adapt(c, account_mem_v29_a_entry)
+}
+
+fn account_mem_v29_a_entry(c: &mut Cpu, _: &Args) -> Done {
     abi::set_ret(c, 0);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 pub fn account_mem_v32_a(c: &mut Cpu) {
     account_mem_v32();

@@ -20,13 +20,13 @@
 //! `S2 >= 0` back edge is also never taken after its single slot), and stale argument registers
 //! for callees that ignore them. Kernel services: none.
 
-use crate::abi::{arg, arg64, ret, set_ret};
+use crate::abi::set_ret;
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{RA, V0};
+use ssx3_ee_rt::cpu::reg::RA;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -60,8 +60,12 @@ pub fn c_comm_system_get_version_tag() -> u32 {
 }
 
 fn a_c_comm_system_get_version_tag(c: &mut Cpu) {
+    adapt(c, e_c_comm_system_get_version_tag)
+}
+
+fn e_c_comm_system_get_version_tag(c: &mut Cpu, _: &Args) -> Done {
     set_ret(c, c_comm_system_get_version_tag());
-    ret(c);
+    Ok(Out::VOID)
 }
 
 // --- cCommSystem_HasChannel (0x255d38). --------------------------------------------------------
@@ -73,11 +77,13 @@ pub fn c_comm_system_has_channel(c: &mut Cpu, comm: u32, index: u32) -> bool {
 }
 
 fn a_c_comm_system_has_channel(c: &mut Cpu) {
-    let comm = arg(c, 0);
-    let index = arg(c, 1);
-    let v = c_comm_system_has_channel(c, comm, index);
-    set_ret(c, v as u32);
-    ret(c);
+    adapt(c, e_c_comm_system_has_channel)
+}
+
+fn e_c_comm_system_has_channel(c: &mut Cpu, a: &Args) -> Done {
+    let comm = a.w(0);
+    let index = a.w(1);
+    Ok(Out::word(c_comm_system_has_channel(c, comm, index) as u32))
 }
 
 // --- cFEStateAuthDNASCreate_ctor (0x2561b8). ---------------------------------------------------
@@ -89,18 +95,12 @@ pub fn cfe_state_auth_dnas_create_ctor(c: &mut Cpu, this_full: u64) -> R<u64> {
     Ok(this_full)
 }
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_cfe_state_auth_dnas_create_ctor(c: &mut Cpu) {
+    adapt(c, e_cfe_state_auth_dnas_create_ctor)
 }
 
-fn a_cfe_state_auth_dnas_create_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cfe_state_auth_dnas_create_ctor(c, arg64(c, 0));
-    done_u64(c, ra, r);
+fn e_cfe_state_auth_dnas_create_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(cfe_state_auth_dnas_create_ctor(c, a.d(0))?))
 }
 
 // --- cCommSystem_Update (0x255a20). ------------------------------------------------------------
@@ -286,11 +286,12 @@ pub fn c_comm_system_update(c: &mut Cpu, self_full: u64) -> R<()> {
 }
 
 fn a_c_comm_system_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if c_comm_system_update(c, arg64(c, 0)).is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_c_comm_system_update)
+}
+
+fn e_c_comm_system_update(c: &mut Cpu, a: &Args) -> Done {
+    c_comm_system_update(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

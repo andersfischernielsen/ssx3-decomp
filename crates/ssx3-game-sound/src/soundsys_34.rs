@@ -18,7 +18,7 @@
 //! else read the old stack frame beyond the three candidate flags). Kernel services: none
 //! (the crowd callback's lock calls are guest calls).
 
-use crate::abi::{arg, arg64, set_ret};
+use crate::abi::set_ret;
 use crate::call::{Unwound, gcall};
 use crate::guest_call;
 use crate::ps2f::FpuF32;
@@ -27,6 +27,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SsxAudio, audio_vbase, read_audio, with_audio};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::{ai_table_word, read_rider};
 use ssx3_game_base::vbase::vbase;
 
@@ -639,51 +640,80 @@ fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
 }
 
 fn a_ssx_audio_system_play_dj_chatter(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_play_dj_chatter(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_play_dj_chatter)
+}
+
+fn e_ssx_audio_system_play_dj_chatter(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_play_dj_chatter(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_play_dj_result_chatter(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_play_dj_result_chatter(c, arg(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_ssx_audio_system_play_dj_result_chatter)
+}
+
+fn e_ssx_audio_system_play_dj_result_chatter(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ssx_audio_system_play_dj_result_chatter(
+        c,
+        a.w(0),
+    )?))
 }
 
 fn a_ssx_audio_system_pa_say_20c3(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_pa_say_20c3(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_pa_say_20c3)
+}
+
+fn e_ssx_audio_system_pa_say_20c3(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_pa_say_20c3(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_pa_say_20c7(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_pa_say_20c7(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_pa_say_20c7)
+}
+
+fn e_ssx_audio_system_pa_say_20c7(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_pa_say_20c7(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_arcade_say_20a9(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_arcade_say_20a9(c, arg(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_arcade_say_20a9)
+}
+
+fn e_ssx_audio_system_arcade_say_20a9(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_arcade_say_20a9(c, a.w(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_arcade_say_2133(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_arcade_say_2133(c, arg(c, 0), arg64(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_arcade_say_2133)
+}
+
+fn e_ssx_audio_system_arcade_say_2133(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_arcade_say_2133(c, a.w(0), a.d(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_is_section_speech_pending(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_is_section_speech_pending(c, arg(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_ssx_audio_system_is_section_speech_pending)
+}
+
+fn e_ssx_audio_system_is_section_speech_pending(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ssx_audio_system_is_section_speech_pending(
+        c,
+        a.w(0),
+    )?))
 }
 
 fn a_ssx_audio_system_crowd_stream_done_callback(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_crowd_stream_done_callback(c, arg64(c, 0), arg(c, 1));
-    done_u32(c, ra, r.map(u32::from));
+    adapt(c, e_ssx_audio_system_crowd_stream_done_callback)
+}
+
+fn e_ssx_audio_system_crowd_stream_done_callback(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        ssx_audio_system_crowd_stream_done_callback(c, a.d(0), a.w(1)).map(u32::from)?,
+    ))
 }
 
 /// The replacements of this unit: (address, adapter, name).

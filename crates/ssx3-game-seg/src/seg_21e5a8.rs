@@ -13,10 +13,9 @@
 //! registers and leftover scratch GPRs (`a1`/`a2`/`a3`/`v1` constants). Kernel services: none.
 //! No function is held out of `TYPED`.
 
-use crate::abi::{arg64, ret};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::V0;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 // --- Guest data and offsets. -------------------------------------------------------------------
 
@@ -45,10 +44,12 @@ pub fn c_csi_cubic_spline_ctor(c: &mut Cpu, this_full: u64) -> u64 {
 // --- Register adapter. -------------------------------------------------------------------------
 
 fn a_c_csi_cubic_spline_ctor(c: &mut Cpu) {
-    let this = arg64(c, 0);
-    let v = c_csi_cubic_spline_ctor(c, this);
-    c.g[V0][0] = v;
-    ret(c);
+    adapt(c, e_c_csi_cubic_spline_ctor)
+}
+
+fn e_c_csi_cubic_spline_ctor(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(c_csi_cubic_spline_ctor(c, this)))
 }
 
 /// The replacements of this unit: (address, adapter, name).

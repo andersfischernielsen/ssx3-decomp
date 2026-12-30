@@ -26,14 +26,13 @@
 //! A script parameter index outside the record halts with a diagnostic instead of writing past the
 //! old stack buffer (unreached by fixtures and real script data).
 
-use crate::abi::{arg64, ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::obj_node::node_instance;
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world::find_instance;
@@ -132,14 +131,6 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
 /// whole 64-bit `v0`.
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(icall(c, target, &Args::whole(&regs))?.v0)
-}
-
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        ret(c);
-    }
 }
 
 /// Copy the 12-byte static `luno_gLunoNil` into `sret`: the old `ldl`/`ldr` + `sdl`/`sdr` 8-byte
@@ -532,33 +523,68 @@ pub fn world_obj_factory_spring_rail(
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_wscript_fn_add_parent_modifier(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_fn_add_parent_modifier(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_wscript_fn_add_parent_modifier)
+}
+
+fn e_wscript_fn_add_parent_modifier(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(wscript_fn_add_parent_modifier(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_wscript_add_tex_flip_modifier(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_add_tex_flip_modifier(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_wscript_add_tex_flip_modifier)
+}
+
+fn e_wscript_add_tex_flip_modifier(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(wscript_add_tex_flip_modifier(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_wscript_add_boost_modifier(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_add_boost_modifier(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_wscript_add_boost_modifier)
+}
+
+fn e_wscript_add_boost_modifier(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(wscript_add_boost_modifier(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_world_obj_factory_float_rail(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_obj_factory_float_rail(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_world_obj_factory_float_rail)
+}
+
+fn e_world_obj_factory_float_rail(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_obj_factory_float_rail(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_world_obj_factory_spring_rail(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_obj_factory_spring_rail(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_world_obj_factory_spring_rail)
+}
+
+fn e_world_obj_factory_spring_rail(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_obj_factory_spring_rail(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

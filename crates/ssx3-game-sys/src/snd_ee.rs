@@ -30,6 +30,7 @@ use crate::snd_state::{
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -1104,23 +1105,33 @@ fn a_voice_set_aux_send(c: &mut Cpu) {
 }
 
 fn a_voice_activate(c: &mut Cpu) {
-    let v = arg(c, 0);
+    adapt(c, e_voice_activate)
+}
+
+fn e_voice_activate(c: &mut Cpu, a: &Args) -> Done {
+    let v = a.w(0);
     voice_activate(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_voice_stop(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = arg(c, 0);
-    let r = voice_stop(c, v);
-    done_void(c, ra, r);
+    adapt(c, e_voice_stop)
+}
+
+fn e_voice_stop(c: &mut Cpu, a: &Args) -> Done {
+    let v = a.w(0);
+    voice_stop(c, v)?;
+    Ok(Out::VOID)
 }
 
 fn a_voice_finish(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = arg(c, 0);
-    let r = voice_finish(c, v);
-    done_void(c, ra, r);
+    adapt(c, e_voice_finish)
+}
+
+fn e_voice_finish(c: &mut Cpu, a: &Args) -> Done {
+    let v = a.w(0);
+    voice_finish(c, v)?;
+    Ok(Out::VOID)
 }
 
 fn a_voice_start(c: &mut Cpu) {
@@ -1184,24 +1195,30 @@ fn a_voice_set_lowpass(c: &mut Cpu) {
 }
 
 fn a_voice_get_master_channel(c: &mut Cpu) {
-    let v = arg(c, 0);
-    let r = voice_get_master_channel(c, v);
-    set_ret(c, r);
-    ret(c);
+    adapt(c, e_voice_get_master_channel)
+}
+
+fn e_voice_get_master_channel(c: &mut Cpu, a: &Args) -> Done {
+    let v = a.w(0);
+    Ok(Out::word(voice_get_master_channel(c, v)))
 }
 
 fn a_voice_get_sub_index(c: &mut Cpu) {
-    let v = arg(c, 0);
-    let r = voice_get_sub_index(c, v);
-    set_ret(c, r);
-    ret(c);
+    adapt(c, e_voice_get_sub_index)
+}
+
+fn e_voice_get_sub_index(c: &mut Cpu, a: &Args) -> Done {
+    let v = a.w(0);
+    Ok(Out::word(voice_get_sub_index(c, v)))
 }
 
 fn a_voice_mix_ramp(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = arg(c, 0);
-    let r = voice_mix_ramp(c, v);
-    done(c, ra, r);
+    adapt(c, e_voice_mix_ramp)
+}
+
+fn e_voice_mix_ramp(c: &mut Cpu, a: &Args) -> Done {
+    let v = a.w(0);
+    Ok(Out::word(voice_mix_ramp(c, v)?))
 }
 
 fn a_mix_block(c: &mut Cpu) {
@@ -1219,21 +1236,32 @@ fn a_mix(c: &mut Cpu) {
 }
 
 fn a_mixer_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let cfg = arg(c, 0);
-    let r = mixer_init(c, cfg);
-    done_void(c, ra, r);
+    adapt(c, e_mixer_init)
+}
+
+fn e_mixer_init(c: &mut Cpu, a: &Args) -> Done {
+    let cfg = a.w(0);
+    mixer_init(c, cfg)?;
+    Ok(Out::VOID)
 }
 
 fn a_mixer_init_mix_func(c: &mut Cpu) {
+    adapt(c, e_mixer_init_mix_func)
+}
+
+fn e_mixer_init_mix_func(c: &mut Cpu, _: &Args) -> Done {
     mixer_init_mix_func(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_mixer_set_mode(c: &mut Cpu) {
-    let q = arg(c, 0);
+    adapt(c, e_mixer_set_mode)
+}
+
+fn e_mixer_set_mode(c: &mut Cpu, a: &Args) -> Done {
+    let q = a.w(0);
     mixer_set_mode(c, q);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 /// The guest entry of the driver thread: the thread is a job that calls [`ee_thread_pass`]; a
@@ -1868,9 +1896,13 @@ fn a_mix_scaled(c: &mut Cpu) {
 }
 
 fn a_set_output_buffer(c: &mut Cpu) {
-    let buf = arg(c, 0);
+    adapt(c, e_set_output_buffer)
+}
+
+fn e_set_output_buffer(c: &mut Cpu, a: &Args) -> Done {
+    let buf = a.w(0);
     set_output_buffer(c, buf);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_fx_lookup_param(c: &mut Cpu) {
@@ -1881,29 +1913,41 @@ fn a_fx_lookup_param(c: &mut Cpu) {
 }
 
 fn a_fx_disable(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = fx_disable(c);
-    done_void(c, ra, r);
+    adapt(c, e_fx_disable)
+}
+
+fn e_fx_disable(c: &mut Cpu, _: &Args) -> Done {
+    fx_disable(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_fx_free(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = fx_free(c);
-    done_void(c, ra, r);
+    adapt(c, e_fx_free)
+}
+
+fn e_fx_free(c: &mut Cpu, _: &Args) -> Done {
+    fx_free(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_fx_process(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let n = arg(c, 0);
-    let r = fx_process(c, n);
-    done_void(c, ra, r);
+    adapt(c, e_fx_process)
+}
+
+fn e_fx_process(c: &mut Cpu, a: &Args) -> Done {
+    let n = a.w(0);
+    fx_process(c, n)?;
+    Ok(Out::VOID)
 }
 
 fn a_fx_build(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let rate = arg(c, 0);
-    let r = fx_build(c, rate);
-    done_void(c, ra, r);
+    adapt(c, e_fx_build)
+}
+
+fn e_fx_build(c: &mut Cpu, a: &Args) -> Done {
+    let rate = a.w(0);
+    fx_build(c, rate)?;
+    Ok(Out::VOID)
 }
 
 fn a_fx_load(c: &mut Cpu) {
@@ -1919,16 +1963,21 @@ fn a_mixer_shutdown_stub(c: &mut Cpu) {
 }
 
 fn a_mixer_shutdown(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mixer_shutdown(c);
-    done_void(c, ra, r);
+    adapt(c, e_mixer_shutdown)
+}
+
+fn e_mixer_shutdown(c: &mut Cpu, _: &Args) -> Done {
+    mixer_shutdown(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_voice_get_position(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = arg(c, 0);
-    let r = voice_get_position(c, v);
-    done(c, ra, r);
+    adapt(c, e_voice_get_position)
+}
+
+fn e_voice_get_position(c: &mut Cpu, a: &Args) -> Done {
+    let v = a.w(0);
+    Ok(Out::word(voice_get_position(c, v)?))
 }
 
 fn a_voice_add_dsp(c: &mut Cpu) {

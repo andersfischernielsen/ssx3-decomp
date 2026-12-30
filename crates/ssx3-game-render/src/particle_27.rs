@@ -34,14 +34,13 @@
 //! (`UpdateViewMatrices`, the camera getter), and event back-edge delivery in the two entry
 //! loops (native code charges no cycles).
 
-use crate::abi::{arg, arg64, farg};
 use crate::call::Unwound;
 use crate::particle_17::ps2_graphics_man_emit_model_header_value;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -1163,27 +1162,23 @@ fn alpha_state(c: &mut Cpu, d: &Draw, s7: u32, s6: u32) -> R<()> {
 
 // --- Adapter. ----------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_ps2_graphics_man_draw_model(c: &mut Cpu) {
+    adapt(c, e_ps2_graphics_man_draw_model)
 }
 
-fn a_ps2_graphics_man_draw_model(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_graphics_man_draw_model(
+fn e_ps2_graphics_man_draw_model(c: &mut Cpu, a: &Args) -> Done {
+    ps2_graphics_man_draw_model(
         c,
-        farg(c, 0),
-        arg64(c, 0),
-        arg64(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-        arg(c, 5),
-        arg(c, 6),
-    );
-    done_void(c, ra, r);
+        a.f(0),
+        a.d(0),
+        a.d(1),
+        a.w(2),
+        a.w(3),
+        a.w(4),
+        a.w(5),
+        a.w(6),
+    )?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -21,14 +21,15 @@
 //! (native code charges no cycles, so the 60 Hz boundary fixtures never make an event due; the
 //! old event checks stay at the same back edges). Kernel services: none.
 
-use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
+use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -121,13 +122,6 @@ const BUILD_DISPLAY_MODE_TABLE_NEXT: u32 = 0x0037_bb80;
 /// whole 64-bit `v0`.
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(icall(c, target, &Args::whole(&regs))?.v0)
-}
-
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
 }
 
 /// The rounding step of `BuildStrips`'s size pass (`base + count`, plus one when the part does
@@ -669,21 +663,34 @@ pub fn ps2_graphics_man_build_display_mode_table(c: &mut Cpu, self_full: u64) ->
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_c_ps2_grid_mesh_build_strips(c: &mut Cpu) {
-    let v = c_ps2_grid_mesh_build_strips(c, arg(c, 0), arg64(c, 1), arg(c, 2));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_c_ps2_grid_mesh_build_strips)
+}
+
+fn e_c_ps2_grid_mesh_build_strips(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(c_ps2_grid_mesh_build_strips(
+        c,
+        a.w(0),
+        a.d(1),
+        a.w(2),
+    )))
 }
 
 fn a_c_ps2_grid_mesh_build_dma_packet(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ps2_grid_mesh_build_dma_packet(c, arg(c, 0), arg(c, 2), arg64(c, 3), arg64(c, 4));
-    done_void(c, ra, r);
+    adapt(c, e_c_ps2_grid_mesh_build_dma_packet)
+}
+
+fn e_c_ps2_grid_mesh_build_dma_packet(c: &mut Cpu, a: &Args) -> Done {
+    c_ps2_grid_mesh_build_dma_packet(c, a.w(0), a.w(2), a.d(3), a.d(4))?;
+    Ok(Out::VOID)
 }
 
 fn a_ps2_graphics_man_build_display_mode_table(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_graphics_man_build_display_mode_table(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ps2_graphics_man_build_display_mode_table)
+}
+
+fn e_ps2_graphics_man_build_display_mode_table(c: &mut Cpu, a: &Args) -> Done {
+    ps2_graphics_man_build_display_mode_table(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

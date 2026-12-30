@@ -50,7 +50,7 @@ use crate::tagsunk_4::c_setup_man_pop_packet_value;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -753,31 +753,43 @@ fn a_c_setup_man_receive_packets(c: &mut Cpu) {
 }
 
 fn a_c_setup_man_send_packet(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_setup_man_send_packet(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_c_setup_man_send_packet)
+}
+
+fn e_c_setup_man_send_packet(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_setup_man_send_packet(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_c_setup_man_send_character_msg(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_setup_man_send_character_msg(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    finish_void(c, ra, r);
+    adapt(c, e_c_setup_man_send_character_msg)
+}
+
+fn e_c_setup_man_send_character_msg(c: &mut Cpu, a: &Args) -> Done {
+    c_setup_man_send_character_msg(c, a.d(0), a.d(1), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_setup_man_select_character(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_setup_man_select_character(c, arg64(c, 0), arg64(c, 1));
-    finish_void(c, ra, r);
+    adapt(c, e_c_setup_man_select_character)
+}
+
+fn e_c_setup_man_select_character(c: &mut Cpu, a: &Args) -> Done {
+    c_setup_man_select_character(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_setup_man_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_setup_man_update(c, arg64(c, 0));
-    finish_void(c, ra, r);
+    adapt(c, e_c_setup_man_update)
+}
+
+fn e_c_setup_man_update(c: &mut Cpu, a: &Args) -> Done {
+    c_setup_man_update(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

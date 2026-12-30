@@ -17,12 +17,12 @@
 //! `0x100`-byte stack frame at the same offsets as the old body so the stack copied vtables have
 //! the same addresses. Kernel services: none.
 
-use crate::abi::{arg, arg64};
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{read_audio, with_audio};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch;
 
 type R<T> = Result<T, Unwound>;
@@ -329,21 +329,30 @@ pub fn ssx_audio_system_set_music_event1(c: &mut Cpu, this: u32) -> R<()> {
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_set_debug_mode(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_set_debug_mode(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_set_debug_mode)
+}
+
+fn e_set_debug_mode(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_set_debug_mode(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_dtor(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_dtor)
+}
+
+fn e_dtor(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_dtor(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_set_music_event1(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_set_music_event1(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_set_music_event1)
+}
+
+fn e_set_music_event1(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_set_music_event1(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

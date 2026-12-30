@@ -40,6 +40,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::{read_sequence, with_sequence};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::Ai;
 use ssx3_game_base::race::rider_handler::{
     read_handplant_control, read_spin_control, with_handplant_control,
@@ -723,10 +724,12 @@ void_adapter!(
 void_adapter!(a_rider_wipeout_state_dtor, rider_wipeout_state_dtor, 0, 1);
 
 fn a_rider_spin_sub_get_flip_hud_blend(c: &mut Cpu) {
-    let this = arg(c, 0);
-    let blend = rider_spin_sub_get_flip_hud_blend(c, this);
-    set_fret(c, blend);
-    ret(c);
+    adapt(c, e_rider_spin_sub_get_flip_hud_blend)
+}
+
+fn e_rider_spin_sub_get_flip_hud_blend(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    Ok(Out::fpu(rider_spin_sub_get_flip_hud_blend(c, this)))
 }
 
 /// The replacements of this unit: (address, adapter, name).

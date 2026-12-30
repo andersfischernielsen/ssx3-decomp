@@ -19,7 +19,6 @@
 //! residue, stale argument lanes a callee does not read, and the `v0` leftovers of the void
 //! functions. Kernel services: none (the sound lock and audio work are guest calls).
 
-use crate::abi::{arg, arg64};
 use crate::call::Unwound;
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
@@ -29,11 +28,11 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
     BANK_MONITOR, SsxAudio, audio_vbase, read_audio, read_audio_base, with_audio,
 };
-use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::{GameModule, read_rider};
 use ssx3_game_base::vbase::vbase;
 
 use crate::soundsys_10::{bm, bm_mut, set_position};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -555,29 +554,31 @@ pub fn ssx_audio_system_play_meter_full_sound(c: &mut Cpu, this: u32, obj: u32) 
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_ssx_audio_system_stop_tracked_sounds(c: &mut Cpu) {
+    adapt(c, e_ssx_audio_system_stop_tracked_sounds)
 }
 
-fn a_ssx_audio_system_stop_tracked_sounds(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_stop_tracked_sounds(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+fn e_ssx_audio_system_stop_tracked_sounds(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_stop_tracked_sounds(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssxaudio_on_boost_meter_message(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssxaudio_on_boost_meter_message(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ssxaudio_on_boost_meter_message)
+}
+
+fn e_ssxaudio_on_boost_meter_message(c: &mut Cpu, a: &Args) -> Done {
+    ssxaudio_on_boost_meter_message(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_play_meter_full_sound(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_play_meter_full_sound(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_play_meter_full_sound)
+}
+
+fn e_ssx_audio_system_play_meter_full_sound(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_play_meter_full_sound(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

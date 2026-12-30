@@ -36,7 +36,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::printf::sprintf_slots;
 
@@ -262,12 +262,12 @@ pub fn eac_get_unpacked_size(c: &mut Cpu, data: u32) -> u64 {
 }
 
 fn a_eac_get_unpacked_size(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let data = arg(c, 0);
-    let v = eac_get_unpacked_size(c, data);
-    c.g[V0][0] = v;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_eac_get_unpacked_size)
+}
+
+fn e_eac_get_unpacked_size(c: &mut Cpu, a: &Args) -> Done {
+    let data = a.w(0);
+    Ok(Out::raw(eac_get_unpacked_size(c, data)))
 }
 
 // --- EA_RunFatalHandlers (0x003e49b8). --------------------------------------------------------
@@ -377,12 +377,12 @@ pub fn ea_add_shutdown_handler(c: &mut Cpu, handler: u64) -> u64 {
 }
 
 fn a_ea_add_shutdown_handler(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let handler = arg64(c, 0);
-    let v = ea_add_shutdown_handler(c, handler);
-    c.g[V0][0] = v;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_ea_add_shutdown_handler)
+}
+
+fn e_ea_add_shutdown_handler(c: &mut Cpu, a: &Args) -> Done {
+    let handler = a.d(0);
+    Ok(Out::raw(ea_add_shutdown_handler(c, handler)))
 }
 
 // --- EA_MemMove (0x003e6188). ------------------------------------------------------------------
@@ -519,14 +519,14 @@ pub fn ea_crc16(c: &mut Cpu, buf: u64, size: u32, seed: u64) -> u64 {
 }
 
 fn a_ea_crc16(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let buf = arg64(c, 0);
-    let size = arg(c, 1);
-    let seed = arg64(c, 2);
-    let v = ea_crc16(c, buf, size, seed);
-    c.g[V0][0] = v;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_ea_crc16)
+}
+
+fn e_ea_crc16(c: &mut Cpu, a: &Args) -> Done {
+    let buf = a.d(0);
+    let size = a.w(1);
+    let seed = a.d(2);
+    Ok(Out::raw(ea_crc16(c, buf, size, seed)))
 }
 
 // --- Serialize_WriteVec3 / WriteVec4 / WriteMatrix (0x002d2248 / 22a8 / 2308). ----------------
@@ -889,12 +889,12 @@ pub fn eacore_global_ctor(c: &mut Cpu, this_ptr: u64) -> u64 {
 }
 
 fn a_eacore_global_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this_ptr = arg64(c, 0);
-    let v = eacore_global_ctor(c, this_ptr);
-    c.g[V0][0] = v;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_eacore_global_ctor)
+}
+
+fn e_eacore_global_ctor(c: &mut Cpu, a: &Args) -> Done {
+    let this_ptr = a.d(0);
+    Ok(Out::raw(eacore_global_ctor(c, this_ptr)))
 }
 
 // --- Serialize_ReadVec3 / Serialize_ReadQuat / Serialize_ReadString. ---------------------------
@@ -942,11 +942,11 @@ pub fn serialize_read_vec3(c: &mut Cpu, stream: u32, out: u32) -> u64 {
 }
 
 fn a_serialize_read_vec3(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = serialize_read_vec3(c, arg(c, 0), arg(c, 1));
-    c.g[V0][0] = v;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_serialize_read_vec3)
+}
+
+fn e_serialize_read_vec3(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(serialize_read_vec3(c, a.w(0), a.w(1))))
 }
 
 /// `int Serialize_ReadQuat(void* stream, float* q)` (0x2d26f8): read 4 words `w0..w3` and store
@@ -963,11 +963,11 @@ pub fn serialize_read_quat(c: &mut Cpu, stream: u32, out: u32) -> u64 {
 }
 
 fn a_serialize_read_quat(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = serialize_read_quat(c, arg(c, 0), arg(c, 1));
-    c.g[V0][0] = v;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_serialize_read_quat)
+}
+
+fn e_serialize_read_quat(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(serialize_read_quat(c, a.w(0), a.w(1))))
 }
 
 /// `int Serialize_ReadString(void* stream, char** out)` (0x2d27b0): read bytes from the stream

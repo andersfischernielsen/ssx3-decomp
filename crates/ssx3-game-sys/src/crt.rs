@@ -19,11 +19,12 @@
 //! called a constructor or destructor (those take no arguments), and `abort`'s fall-through into
 //! `atof` after `_exit` returned (`_exit` never returns; here it halts with a message).
 
-use crate::abi::{arg, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
 
@@ -165,33 +166,47 @@ pub fn abort(c: &mut Cpu) -> R<()> {
 // --- Register adapters. ------------------------------------------------------------------------
 
 fn a_do_global_dtors_aux(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = do_global_dtors_aux(c);
-    done_void(c, ra, r);
+    adapt(c, e_do_global_dtors_aux)
+}
+
+fn e_do_global_dtors_aux(c: &mut Cpu, _: &Args) -> Done {
+    do_global_dtors_aux(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_do_global_dtors(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = do_global_dtors(c);
-    done_void(c, ra, r);
+    adapt(c, e_do_global_dtors)
+}
+
+fn e_do_global_dtors(c: &mut Cpu, _: &Args) -> Done {
+    do_global_dtors(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_do_global_ctors(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = do_global_ctors(c);
-    done_void(c, ra, r);
+    adapt(c, e_do_global_ctors)
+}
+
+fn e_do_global_ctors(c: &mut Cpu, _: &Args) -> Done {
+    do_global_ctors(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_main(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = main_(c);
-    done_void(c, ra, r);
+    adapt(c, e_main)
+}
+
+fn e_main(c: &mut Cpu, _: &Args) -> Done {
+    main_(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_getreent(c: &mut Cpu) {
-    let v = getreent(c);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_getreent)
+}
+
+fn e_getreent(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(getreent(c)))
 }
 
 /// `__empty` has no body: return.
@@ -200,28 +215,38 @@ fn a_empty(c: &mut Cpu) {
 }
 
 fn a_pure_virtual(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = pure_virtual(c);
-    done_void(c, ra, r);
+    adapt(c, e_pure_virtual)
+}
+
+fn e_pure_virtual(c: &mut Cpu, _: &Args) -> Done {
+    pure_virtual(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_cleanup_r(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let ptr = arg(c, 0);
-    let r = cleanup_r(c, ptr);
-    done(c, ra, r);
+    adapt(c, e_cleanup_r)
+}
+
+fn e_cleanup_r(c: &mut Cpu, a: &Args) -> Done {
+    let ptr = a.w(0);
+    Ok(Out::word(cleanup_r(c, ptr)?))
 }
 
 fn a_cleanup(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cleanup(c);
-    done(c, ra, r);
+    adapt(c, e_cleanup)
+}
+
+fn e_cleanup(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(cleanup(c)?))
 }
 
 fn a_abort(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = abort(c);
-    done_void(c, ra, r);
+    adapt(c, e_abort)
+}
+
+fn e_abort(c: &mut Cpu, _: &Args) -> Done {
+    abort(c)?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, register adapter, name).

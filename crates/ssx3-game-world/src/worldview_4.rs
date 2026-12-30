@@ -27,7 +27,7 @@ use crate::worldview::{
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::section_cache::{FILE_SECTION_SIZE, Streamer};
 use ssx3_game_base::world_tables::ChunkResolve;
@@ -711,60 +711,74 @@ pub fn cworld_cache_streamer_are_box_hulls_resident(
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        ret(c);
-    }
-}
-
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        ret(c);
-    }
-}
-
 fn a_cps2_chunk_resolve_patch_dma_chain(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = cps2_chunk_resolve_patch_dma_chain(c, arg(c, 1), arg(c, 2));
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    ret(c);
+    adapt(c, e_cps2_chunk_resolve_patch_dma_chain)
+}
+
+fn e_cps2_chunk_resolve_patch_dma_chain(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(cps2_chunk_resolve_patch_dma_chain(
+        c,
+        a.w(1),
+        a.w(2),
+    )))
 }
 
 fn a_c_ps2_chunk_resolve_patch_instance_dma_chain(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = c_ps2_chunk_resolve_patch_instance_dma_chain(c, arg(c, 1), arg(c, 2), arg(c, 3));
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    ret(c);
+    adapt(c, e_c_ps2_chunk_resolve_patch_instance_dma_chain)
+}
+
+fn e_c_ps2_chunk_resolve_patch_instance_dma_chain(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(c_ps2_chunk_resolve_patch_instance_dma_chain(
+        c,
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )))
 }
 
 fn a_c_ps2_chunk_resolve_v19(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ps2_chunk_resolve_v19(c, arg64(c, 1), arg(c, 2));
-    done_u32(c, ra, r);
+    adapt(c, e_c_ps2_chunk_resolve_v19)
+}
+
+fn e_c_ps2_chunk_resolve_v19(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(c_ps2_chunk_resolve_v19(c, a.d(1), a.w(2))?))
 }
 
 fn a_c_ps2_chunk_resolve_relocate_mesh_dma(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ps2_chunk_resolve_relocate_mesh_dma(c, arg64(c, 0), arg64(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_c_ps2_chunk_resolve_relocate_mesh_dma)
+}
+
+fn e_c_ps2_chunk_resolve_relocate_mesh_dma(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(c_ps2_chunk_resolve_relocate_mesh_dma(
+        c,
+        a.d(0),
+        a.d(1),
+    )?))
 }
 
 fn a_c_ps2_chunk_resolve_relocate_mesh_dma_parts(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ps2_chunk_resolve_relocate_mesh_dma_parts(c, arg64(c, 0), arg64(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_c_ps2_chunk_resolve_relocate_mesh_dma_parts)
+}
+
+fn e_c_ps2_chunk_resolve_relocate_mesh_dma_parts(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(c_ps2_chunk_resolve_relocate_mesh_dma_parts(
+        c,
+        a.d(0),
+        a.d(1),
+    )?))
 }
 
 fn a_c_ps2_chunk_resolve_relocate_mesh_dma_part(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ps2_chunk_resolve_relocate_mesh_dma_part(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u32(c, ra, r);
+    adapt(c, e_c_ps2_chunk_resolve_relocate_mesh_dma_part)
+}
+
+fn e_c_ps2_chunk_resolve_relocate_mesh_dma_part(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(c_ps2_chunk_resolve_relocate_mesh_dma_part(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_world_cache_streamer_request_section(c: &mut Cpu) {
@@ -777,23 +791,35 @@ fn a_world_cache_streamer_request_section(c: &mut Cpu) {
 }
 
 fn a_c_ps2_chunk_resolve_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ps2_chunk_resolve_ctor(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_c_ps2_chunk_resolve_ctor)
+}
+
+fn e_c_ps2_chunk_resolve_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_ps2_chunk_resolve_ctor(c, a.d(0))?))
 }
 
 fn a_cworld_cache_streamer_release_section(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = cworld_cache_streamer_release_section(c, arg(c, 0), arg64(c, 1));
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    ret(c);
+    adapt(c, e_cworld_cache_streamer_release_section)
+}
+
+fn e_cworld_cache_streamer_release_section(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(cworld_cache_streamer_release_section(
+        c,
+        a.w(0),
+        a.d(1),
+    )))
 }
 
 fn a_cworld_cache_streamer_are_box_hulls_resident(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cworld_cache_streamer_are_box_hulls_resident(c, arg64(c, 0), arg64(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_cworld_cache_streamer_are_box_hulls_resident)
+}
+
+fn e_cworld_cache_streamer_are_box_hulls_resident(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(cworld_cache_streamer_are_box_hulls_resident(
+        c,
+        a.d(0),
+        a.d(1),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -31,7 +31,7 @@ use ssx3_game_base::audio::{
     BANK_MANAGER, GP_SSX_AUDIO, MUSIC_SYS, SND_PLAY_OPTS, SPEECH_SYS, SsxAudio, read_audio_base,
     read_volume_at, with_audio_base,
 };
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::pathfinder::{read_track, with_track};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::vbase;
@@ -933,20 +933,32 @@ fn done_whole(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_spch_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = spch_init(c, arg(c, 0));
-    done_whole(c, ra, r);
+    adapt(c, e_spch_init)
+}
+
+fn e_spch_init(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(spch_init(c, a.w(0))?))
 }
 
 fn a_speech_system_clear_event_contexts(c: &mut Cpu) {
-    speech_system_clear_event_contexts(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_speech_system_clear_event_contexts)
+}
+
+fn e_speech_system_clear_event_contexts(c: &mut Cpu, a: &Args) -> Done {
+    speech_system_clear_event_contexts(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_speech_system_cancel_pending_instance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = speech_system_cancel_pending_instance(c, arg(c, 0), arg64(c, 1));
-    done_whole(c, ra, r);
+    adapt(c, e_speech_system_cancel_pending_instance)
+}
+
+fn e_speech_system_cancel_pending_instance(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(speech_system_cancel_pending_instance(
+        c,
+        a.w(0),
+        a.d(1),
+    )?))
 }
 
 fn a_song_instance_ctor(c: &mut Cpu) {
@@ -968,33 +980,39 @@ fn a_song_instance_ctor(c: &mut Cpu) {
 }
 
 fn a_music_player_play_song(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = music_player_play_song(
-        c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-    );
-    done_void(c, ra, r);
+    adapt(c, e_music_player_play_song)
+}
+
+fn e_music_player_play_song(c: &mut Cpu, a: &Args) -> Done {
+    music_player_play_song(c, a.d(0), a.d(1), a.d(2), a.d(3), a.d(4))?;
+    Ok(Out::VOID)
 }
 
 fn a_music_player_start_song(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = music_player_start_song(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_music_player_start_song)
+}
+
+fn e_music_player_start_song(c: &mut Cpu, a: &Args) -> Done {
+    music_player_start_song(c, a.d(0), a.d(1), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_music_player_select_next_song(c: &mut Cpu) {
-    music_player_select_next_song(c, arg(c, 0), arg64(c, 1) != 0, arg(c, 2));
-    ret(c);
+    adapt(c, e_music_player_select_next_song)
+}
+
+fn e_music_player_select_next_song(c: &mut Cpu, a: &Args) -> Done {
+    music_player_select_next_song(c, a.w(0), a.d(1) != 0, a.w(2));
+    Ok(Out::VOID)
 }
 
 fn a_path_set_paused(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_set_paused(c, arg64(c, 0), (arg64(c, 1) & 0xff) as u32);
-    done_void(c, ra, r);
+    adapt(c, e_path_set_paused)
+}
+
+fn e_path_set_paused(c: &mut Cpu, a: &Args) -> Done {
+    path_set_paused(c, a.d(0), (a.d(1) & 0xff) as u32)?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

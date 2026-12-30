@@ -26,7 +26,7 @@ use ssx3_ee_rt::cpu::reg::{A1, A2, A3, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::tick;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
@@ -563,13 +563,14 @@ pub fn popup_confirm_set_fade(c: &mut Cpu, this: u64, fade: FpuF32) -> Flow {
     Ok(())
 }
 pub fn popup_confirm_set_fade_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = abi::arg64(c, 0);
-    let fade = abi::farg(c, 0);
-    if popup_confirm_set_fade(c, this, fade).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, popup_confirm_set_fade_a_entry)
+}
+
+fn popup_confirm_set_fade_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let fade = a.f(0);
+    popup_confirm_set_fade(c, this, fade)?;
+    Ok(Out::VOID)
 }
 
 /// `GetHashValue32(name)` then `cUIScreen_getObjectByHashName(screen, hash)`: the screen object
@@ -2001,14 +2002,15 @@ pub fn popup_confirm_set_widget_align(
     Ok(())
 }
 pub fn popup_confirm_set_widget_align_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let widget = abi::arg64(c, 1);
-    let state = abi::arg64(c, 2);
-    let amount = abi::farg(c, 0);
-    if popup_confirm_set_widget_align(c, widget, state, amount).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, popup_confirm_set_widget_align_a_entry)
+}
+
+fn popup_confirm_set_widget_align_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let widget = a.d(1);
+    let state = a.d(2);
+    let amount = a.f(0);
+    popup_confirm_set_widget_align(c, widget, state, amount)?;
+    Ok(Out::VOID)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2096,16 +2098,17 @@ pub fn popup_confirm_measure_desc_box(
     Ok(())
 }
 pub fn popup_confirm_measure_desc_box_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = abi::arg64(c, 0);
-    let info = abi::arg64(c, 1);
-    let size = abi::arg64(c, 2);
-    let wide = abi::arg64(c, 3);
-    let extra = abi::farg(c, 0);
-    if popup_confirm_measure_desc_box(c, this, info, size, wide, extra).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, popup_confirm_measure_desc_box_a_entry)
+}
+
+fn popup_confirm_measure_desc_box_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let info = a.d(1);
+    let size = a.d(2);
+    let wide = a.d(3);
+    let extra = a.f(0);
+    popup_confirm_measure_desc_box(c, this, info, size, wide, extra)?;
+    Ok(Out::VOID)
 }
 
 /// `GetTextBoxSizeW(this, text, string, size)` (0x1c9038): split the wide `string` at the
@@ -2539,16 +2542,17 @@ pub fn popup_confirm_set_wrapped_text(
     Ok(())
 }
 pub fn popup_confirm_set_wrapped_text_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = abi::arg64(c, 0);
-    let info = abi::arg64(c, 1);
-    let out = abi::arg64(c, 2);
-    let wide = abi::arg64(c, 3);
-    let gap = abi::farg(c, 0);
-    if popup_confirm_set_wrapped_text(c, this, info, out, wide, gap).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, popup_confirm_set_wrapped_text_a_entry)
+}
+
+fn popup_confirm_set_wrapped_text_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let info = a.d(1);
+    let out = a.d(2);
+    let wide = a.d(3);
+    let gap = a.f(0);
+    popup_confirm_set_wrapped_text(c, this, info, out, wide, gap)?;
+    Ok(Out::VOID)
 }
 
 /// `cFEPopupConfirm_WordWrapW(this, text, string, out)` (0x1c9938): break the wide `string` at
@@ -2730,10 +2734,12 @@ pub fn popup_confirm_get_selection(c: &mut Cpu, this: u64) -> u64 {
     }
 }
 pub fn popup_confirm_get_selection_a(c: &mut Cpu) {
-    let this = abi::arg64(c, 0);
-    let value = popup_confirm_get_selection(c, this);
-    c.g[V0][0] = value;
-    abi::ret(c);
+    adapt(c, popup_confirm_get_selection_a_entry)
+}
+
+fn popup_confirm_get_selection_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(popup_confirm_get_selection(c, this)))
 }
 
 /// `cFEPopupConfirm_HideWidget(this, widget)` (0x1ca488): `setVisible(0)` on `widget`.

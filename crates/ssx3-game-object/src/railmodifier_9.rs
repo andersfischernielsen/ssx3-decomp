@@ -27,13 +27,13 @@
 //! incidental void `v0` leftovers (`lq`/`qmfc2` scratch words), and stale argument registers for
 //! callees that ignore them. Kernel services: none.
 
-use crate::abi::{arg, arg64, farg};
+use crate::abi::arg64;
 use crate::call::Unwound;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -530,13 +530,6 @@ pub fn roller_modifier_init_body(c: &mut Cpu, this: u32, a1_full: u64) -> R<()> 
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_roller_modifier_member_ctor_stub(c: &mut Cpu) {
     let ra = c.g[RA][0];
     c.g[V0][0] = roller_modifier_member_ctor_stub(arg64(c, 0));
@@ -545,36 +538,39 @@ fn a_roller_modifier_member_ctor_stub(c: &mut Cpu) {
 }
 
 fn a_roller_modifier_integrate(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    roller_modifier_integrate(c, arg(c, 0), arg(c, 1), arg(c, 2), farg(c, 0));
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_roller_modifier_integrate)
+}
+
+fn e_roller_modifier_integrate(c: &mut Cpu, a: &Args) -> Done {
+    roller_modifier_integrate(c, a.w(0), a.w(1), a.w(2), a.f(0));
+    Ok(Out::VOID)
 }
 
 fn a_roller_modifier_apply_impulse(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    roller_modifier_apply_impulse(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_roller_modifier_apply_impulse)
+}
+
+fn e_roller_modifier_apply_impulse(c: &mut Cpu, a: &Args) -> Done {
+    roller_modifier_apply_impulse(c, a.w(0), a.w(1), a.w(2));
+    Ok(Out::VOID)
 }
 
 fn a_roller_modifier_resolve_contact(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = roller_modifier_resolve_contact(
-        c,
-        arg64(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        farg(c, 0),
-        farg(c, 1),
-    );
-    done_void(c, ra, r);
+    adapt(c, e_roller_modifier_resolve_contact)
+}
+
+fn e_roller_modifier_resolve_contact(c: &mut Cpu, a: &Args) -> Done {
+    roller_modifier_resolve_contact(c, a.d(0), a.w(1), a.w(2), a.f(0), a.f(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_roller_modifier_init_body(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = roller_modifier_init_body(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_roller_modifier_init_body)
+}
+
+fn e_roller_modifier_init_body(c: &mut Cpu, a: &Args) -> Done {
+    roller_modifier_init_body(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

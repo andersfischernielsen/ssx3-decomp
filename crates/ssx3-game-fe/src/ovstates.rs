@@ -9,7 +9,7 @@ use ssx3_ee_rt::cpu::reg::A0;
 use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::input::read_input;
 
 const STATE_VTABLE: u32 = 8;
@@ -575,9 +575,13 @@ fn title_child_event_a(c: &mut Cpu) {
 }
 
 fn title_widget_notify_a(c: &mut Cpu) {
-    let event = abi::arg64(c, 2);
+    adapt(c, title_widget_notify_a_entry)
+}
+
+fn title_widget_notify_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let event = a.d(2);
     abi::set_ret(c, title_on_widget_notify(event));
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 fn main_menu_ctor_a(c: &mut Cpu) {
@@ -592,11 +596,13 @@ fn main_menu_ctor_a(c: &mut Cpu) {
 }
 
 fn main_menu_widget_notify_a(c: &mut Cpu) {
-    let this = abi::arg64(c, 0);
-    let event = abi::arg64(c, 2);
-    let result = main_menu_on_widget_notify(c, this, event);
-    abi::set_ret(c, result);
-    abi::ret(c);
+    adapt(c, main_menu_widget_notify_a_entry)
+}
+
+fn main_menu_widget_notify_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let event = a.d(2);
+    Ok(Out::word(main_menu_on_widget_notify(c, this, event)))
 }
 
 fn bonus_material_ctor_a(c: &mut Cpu) {

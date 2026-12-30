@@ -30,14 +30,13 @@
 //! them), stale argument registers for callees that ignore them and incidental `v0` leftovers on
 //! early/skip paths of void functions. Kernel services: none. No function is held out of `TYPED`.
 
-use crate::abi::{arg64, ret};
 use crate::call::Unwound;
 use crate::multiparticle_state::{MultiParticleMan, slot_index};
 use crate::ps2f::{Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::obj_node::{
     MAGNET_BOX_AT, MODIFIER_BOX_AT, adopt_box, node_instance, read_box,
 };
@@ -494,79 +493,89 @@ pub fn ava_spline_modifier_ctor_2_2(c: &mut Cpu, this_full: u64, stream_full: u6
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_mod_obj_v05(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_v05(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_mod_obj_v05)
+}
+
+fn e_mod_obj_v05(c: &mut Cpu, a: &Args) -> Done {
+    mod_obj_v05(c, a.d(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_magnet_modifier_v21(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = magnet_modifier_v21(
+    adapt(c, e_magnet_modifier_v21)
+}
+
+fn e_magnet_modifier_v21(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(magnet_modifier_v21(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-    );
-    done_u64(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+    )?))
 }
 
 fn a_mod_obj_add_multi_spline_modifier(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_add_multi_spline_modifier(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_mod_obj_add_multi_spline_modifier)
+}
+
+fn e_mod_obj_add_multi_spline_modifier(c: &mut Cpu, a: &Args) -> Done {
+    mod_obj_add_multi_spline_modifier(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_multi_particle_man_add_instance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = multi_particle_man_add_instance(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_multi_particle_man_add_instance)
+}
+
+fn e_multi_particle_man_add_instance(c: &mut Cpu, a: &Args) -> Done {
+    multi_particle_man_add_instance(c, a.d(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_multi_particle_man_remove_instance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = multi_particle_man_remove_instance(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_multi_particle_man_remove_instance)
+}
+
+fn e_multi_particle_man_remove_instance(c: &mut Cpu, a: &Args) -> Done {
+    multi_particle_man_remove_instance(c, a.d(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_mod_obj_set_field24_from_arg(c: &mut Cpu) {
-    mod_obj_set_field24_from_arg(c, arg64(c, 0), arg64(c, 1));
-    ret(c);
+    adapt(c, e_mod_obj_set_field24_from_arg)
+}
+
+fn e_mod_obj_set_field24_from_arg(c: &mut Cpu, a: &Args) -> Done {
+    mod_obj_set_field24_from_arg(c, a.d(0), a.d(1));
+    Ok(Out::VOID)
 }
 
 fn a_mod_obj_call_v41_with_arg(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_call_v41_with_arg(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_mod_obj_call_v41_with_arg)
+}
+
+fn e_mod_obj_call_v41_with_arg(c: &mut Cpu, a: &Args) -> Done {
+    mod_obj_call_v41_with_arg(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_position_modifier_ctor_3(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = position_modifier_ctor_3(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_position_modifier_ctor_3)
+}
+
+fn e_position_modifier_ctor_3(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(position_modifier_ctor_3(c, a.d(0), a.d(1))?))
 }
 
 fn a_ava_spline_modifier_ctor_2_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ava_spline_modifier_ctor_2_2(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_ava_spline_modifier_ctor_2_2)
+}
+
+fn e_ava_spline_modifier_ctor_2_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ava_spline_modifier_ctor_2_2(c, a.d(0), a.d(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

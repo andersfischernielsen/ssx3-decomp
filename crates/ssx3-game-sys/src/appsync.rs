@@ -35,7 +35,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -188,29 +188,37 @@ fn finish(c: &mut Cpu, ra: u64, r: R<u32>) {
 }
 
 pub fn invoke_callback_adapter(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = invoke_callback(c, abi::arg(c, 0), abi::arg64(c, 1));
-    finish(c, ra, r);
+    adapt(c, invoke_callback_adapter_entry)
+}
+
+fn invoke_callback_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(invoke_callback(c, a.w(0), a.d(1))?))
 }
 
 pub fn invoke_exec_callback_adapter(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = app_invoke_exec_callback(c, abi::arg(c, 0));
-    finish(c, ra, r);
+    adapt(c, invoke_exec_callback_adapter_entry)
+}
+
+fn invoke_exec_callback_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(app_invoke_exec_callback(c, a.w(0))?))
 }
 
 pub fn vsync_tick_adapter(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = app_vsync_tick(c, abi::arg(c, 0));
-    finish(c, ra, r);
+    adapt(c, vsync_tick_adapter_entry)
+}
+
+fn vsync_tick_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(app_vsync_tick(c, a.w(0))?))
 }
 
 /// `void App_VSyncCallback(void)` (0x317500): `App_VSyncTick(gp->app)`.
 pub fn vsync_callback_adapter(c: &mut Cpu) {
-    let ra = c.g[RA][0];
+    adapt(c, vsync_callback_adapter_entry)
+}
+
+fn vsync_callback_adapter_entry(c: &mut Cpu, _: &Args) -> Done {
     let app = app_of_gp(c);
-    let r = app_vsync_tick(c, app);
-    finish(c, ra, r);
+    Ok(Out::word(app_vsync_tick(c, app)?))
 }
 
 /// The old body leaves the singleton in `v1` and the manager in `v0`.

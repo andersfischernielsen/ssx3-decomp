@@ -41,13 +41,13 @@
 //! after each rotation), and the stale argument registers the old bodies leave for callees
 //! that do not read them. Kernel services: none.
 
-use crate::abi::{arg, ret};
 use crate::call::Unwound;
 use crate::cameratriggerman_4::{rd32, remove_from_hash};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_util::math_sincos::sin_cos;
 
 type R<T> = Result<T, Unwound>;
@@ -294,14 +294,21 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_camera_line_bound_obj_clamp_point(c: &mut Cpu) {
-    camera_line_bound_obj_clamp_point(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_camera_line_bound_obj_clamp_point)
+}
+
+fn e_camera_line_bound_obj_clamp_point(c: &mut Cpu, a: &Args) -> Done {
+    camera_line_bound_obj_clamp_point(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_camera_trigger_man_remove_trigger_regions(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_trigger_man_remove_trigger_regions(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_camera_trigger_man_remove_trigger_regions)
+}
+
+fn e_camera_trigger_man_remove_trigger_regions(c: &mut Cpu, a: &Args) -> Done {
+    camera_trigger_man_remove_trigger_regions(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

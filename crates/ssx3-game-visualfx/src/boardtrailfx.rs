@@ -18,12 +18,11 @@
 //! them, and the jump-out path of a corrupted jump-table word (the real table only names the
 //! five blocks of the function). Kernel services: none.
 
-use crate::abi::{arg, ret};
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::{
     WIPEOUT_MOTION, read_wipeout_motion, with_board_trail_fx,
@@ -173,18 +172,12 @@ pub fn c_board_trail_fx_is_active(c: &mut Cpu, fx: u32) -> R<u64> {
 
 // --- Adapters (thin register layer). -----------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        ret(c);
-    }
+fn a_c_board_trail_fx_is_active(c: &mut Cpu) {
+    adapt(c, e_c_board_trail_fx_is_active)
 }
 
-fn a_c_board_trail_fx_is_active(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_board_trail_fx_is_active(c, arg(c, 0));
-    done_u64(c, ra, r);
+fn e_c_board_trail_fx_is_active(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_board_trail_fx_is_active(c, a.w(0))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

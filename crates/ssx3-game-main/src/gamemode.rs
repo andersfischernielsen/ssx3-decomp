@@ -27,7 +27,7 @@
 //! `LO`/`HI` leftovers of `mult`, and the incidental `v0` of void paths (the adapters leave the
 //! last callee result untouched). Kernel services: none. No function is held out of `TYPED`.
 
-use crate::abi::{arg64, ret, set_ret};
+use crate::abi::arg64;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
@@ -37,7 +37,7 @@ use ssx3_game_base::gamemode::{
     GameModeMan, read_big_air_handler, read_game_mode_man, read_mp_slope_handler,
     with_big_air_handler, with_game_mode_man, with_mp_slope_handler,
 };
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
@@ -911,14 +911,6 @@ pub fn gm_handler9_v06(c: &mut Cpu, self_full: u64, player_full: u64, other_full
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     if r.is_ok() {
         c.g[RA][0] = ra;
@@ -927,27 +919,42 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_game_mode_man_destroy(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_mode_man_destroy(c);
-    done_void(c, ra, r);
+    adapt(c, e_game_mode_man_destroy)
+}
+
+fn e_game_mode_man_destroy(c: &mut Cpu, _: &Args) -> Done {
+    game_mode_man_destroy(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_gm_handler0_reset(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = gm_handler0_reset(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_gm_handler0_reset)
+}
+
+fn e_gm_handler0_reset(c: &mut Cpu, a: &Args) -> Done {
+    gm_handler0_reset(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_gm_handler0_v06(c: &mut Cpu) {
-    let v = gm_handler0_v06(c, arg64(c, 2));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_gm_handler0_v06)
+}
+
+fn e_gm_handler0_v06(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(gm_handler0_v06(c, a.d(2))))
 }
 
 fn a_game_mode_man_handler_v06(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_mode_man_handler_v06(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_game_mode_man_handler_v06)
+}
+
+fn e_game_mode_man_handler_v06(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(game_mode_man_handler_v06(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_game_mode_man_handler_v07(c: &mut Cpu) {
@@ -963,75 +970,109 @@ fn a_game_mode_man_handler_v09(c: &mut Cpu) {
 }
 
 fn a_game_mode_man_sort_by_score(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_mode_man_sort_by_score(c, arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_game_mode_man_sort_by_score)
+}
+
+fn e_game_mode_man_sort_by_score(c: &mut Cpu, a: &Args) -> Done {
+    game_mode_man_sort_by_score(c, a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_game_mode_man_sort_by_time(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_mode_man_sort_by_time(c, arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_game_mode_man_sort_by_time)
+}
+
+fn e_game_mode_man_sort_by_time(c: &mut Cpu, a: &Args) -> Done {
+    game_mode_man_sort_by_time(c, a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_gm_handler_start(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = gm_handler_start(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_gm_handler_start)
+}
+
+fn e_gm_handler_start(c: &mut Cpu, a: &Args) -> Done {
+    gm_handler_start(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_gm_handler_clear_standings(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = gm_handler_clear_standings(c);
-    done_void(c, ra, r);
+    adapt(c, e_gm_handler_clear_standings)
+}
+
+fn e_gm_handler_clear_standings(c: &mut Cpu, _: &Args) -> Done {
+    gm_handler_clear_standings(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_gm_handler_clear_standings2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = gm_handler_clear_standings2(c);
-    done_void(c, ra, r);
+    adapt(c, e_gm_handler_clear_standings2)
+}
+
+fn e_gm_handler_clear_standings2(c: &mut Cpu, _: &Args) -> Done {
+    gm_handler_clear_standings2(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_gm_handler0_v09(c: &mut Cpu) {
-    let v = gm_handler0_v09(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    set_ret(c, v as u32);
-    ret(c);
+    adapt(c, e_gm_handler0_v09)
+}
+
+fn e_gm_handler0_v09(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(gm_handler0_v09(c, a.d(0), a.d(1), a.d(2)) as u32))
 }
 
 fn a_gm_handler0_save_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = gm_handler0_save_state(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_gm_handler0_save_state)
+}
+
+fn e_gm_handler0_save_state(c: &mut Cpu, a: &Args) -> Done {
+    gm_handler0_save_state(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_gm_handler0_load_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = gm_handler0_load_state(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_gm_handler0_load_state)
+}
+
+fn e_gm_handler0_load_state(c: &mut Cpu, a: &Args) -> Done {
+    gm_handler0_load_state(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_gm_handler9_reset(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = gm_handler9_reset(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_gm_handler9_reset)
+}
+
+fn e_gm_handler9_reset(c: &mut Cpu, a: &Args) -> Done {
+    gm_handler9_reset(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_gm_handler9_v06(c: &mut Cpu) {
-    let v = gm_handler9_v06(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_gm_handler9_v06)
+}
+
+fn e_gm_handler9_v06(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(gm_handler9_v06(c, a.d(0), a.d(1), a.d(2))))
 }
 
 fn a_gm_handler1_save_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = gm_handler1_save_state(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_gm_handler1_save_state)
+}
+
+fn e_gm_handler1_save_state(c: &mut Cpu, a: &Args) -> Done {
+    gm_handler1_save_state(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_gm_handler1_load_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = gm_handler1_load_state(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_gm_handler1_load_state)
+}
+
+fn e_gm_handler1_load_state(c: &mut Cpu, a: &Args) -> Done {
+    gm_handler1_load_state(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

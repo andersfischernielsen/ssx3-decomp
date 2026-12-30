@@ -16,6 +16,7 @@ use crate::abi;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 /// `0x0101_0101_0101_0101`: the "subtract one from every byte" constant of the NUL test.
 const ONES: u64 = 0x0101_0101_0101_0101;
@@ -131,12 +132,14 @@ pub fn strncmp(c: &mut Cpu, a: u32, b: u32, n: u64) -> i32 {
 // --- Adapter. ----------------------------------------------------------------------------------
 
 fn a_strncmp(c: &mut Cpu) {
-    let a = abi::arg(c, 0);
-    let b = abi::arg(c, 1);
-    let n = abi::arg64(c, 2);
-    let r = strncmp(c, a, b, n);
-    abi::set_ret(c, r as u32);
-    abi::ret(c);
+    adapt(c, e_strncmp)
+}
+
+fn e_strncmp(c: &mut Cpu, args: &Args) -> Done {
+    let a = args.w(0);
+    let b = args.w(1);
+    let n = args.d(2);
+    Ok(Out::word(strncmp(c, a, b, n) as u32))
 }
 
 /// The replacements of this unit: (address, adapter, name).

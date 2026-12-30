@@ -29,7 +29,6 @@
 //! timing in the fixed loops (native code charges no cycles, so the 60 Hz boundary fixtures never
 //! make an event due). Kernel services: none.
 
-use crate::abi::{arg, arg64, farg, ret};
 use crate::call::Unwound;
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
@@ -40,7 +39,7 @@ use crate::uitext::{
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::ui::{TextureElement, with_texture_element};
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
@@ -145,9 +144,11 @@ pub fn ui_group_load(c: &mut Cpu, this: u64, data: u64) -> R<u64> {
 }
 
 fn a_c_ui_group_load(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_group_load(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_c_ui_group_load)
+}
+
+fn e_c_ui_group_load(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_group_load(c, a.d(0), a.d(1))?))
 }
 
 // --- UIListBox_ctor (0x399768). ----------------------------------------------------------------
@@ -184,9 +185,11 @@ pub fn ui_list_box_ctor_w244(c: &mut Cpu, this_full: u64, a1: u64, a2: u64) -> R
 }
 
 fn a_ui_list_box_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_list_box_ctor_w244(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_list_box_ctor)
+}
+
+fn e_ui_list_box_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_list_box_ctor_w244(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 // --- UIFontSet_LoadFonts (0x398568). -----------------------------------------------------------
@@ -225,9 +228,11 @@ pub fn ui_font_set_load_fonts_811(c: &mut Cpu, this: u32) -> R<u64> {
 }
 
 fn a_ui_font_set_load_fonts(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_font_set_load_fonts_811(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_font_set_load_fonts)
+}
+
+fn e_ui_font_set_load_fonts(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_font_set_load_fonts_811(c, a.w(0))?))
 }
 
 // --- UIFontSet_ParseFontPack (0x3984e8). -------------------------------------------------------
@@ -269,9 +274,11 @@ pub fn ui_font_set_parse_font_pack(c: &mut Cpu, this_full: u64, pack_full: u64) 
 }
 
 fn a_ui_font_set_parse_font_pack(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_font_set_parse_font_pack(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_font_set_parse_font_pack)
+}
+
+fn e_ui_font_set_parse_font_pack(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_font_set_parse_font_pack(c, a.d(0), a.d(1))?))
 }
 
 // --- UIIcon_SwapWords (0x398a60). --------------------------------------------------------------
@@ -287,8 +294,12 @@ pub fn ui_icon_swap_words(c: &mut Cpu, a: u32, b: u32) {
 }
 
 fn a_ui_icon_swap_words(c: &mut Cpu) {
-    ui_icon_swap_words(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_ui_icon_swap_words)
+}
+
+fn e_ui_icon_swap_words(c: &mut Cpu, a: &Args) -> Done {
+    ui_icon_swap_words(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 // --- UIEngine_LoadTextures (0x398138). ---------------------------------------------------------
@@ -433,12 +444,12 @@ pub fn ui_engine_load_textures(c: &mut Cpu, bank_full: u64, id_full: u64, data_f
 }
 
 fn a_ui_engine_load_textures(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_engine_load_textures(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_ui_engine_load_textures)
+}
+
+fn e_ui_engine_load_textures(c: &mut Cpu, a: &Args) -> Done {
+    ui_engine_load_textures(c, a.d(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 // --- UIListBox_Render (0x399f00). --------------------------------------------------------------
@@ -610,12 +621,12 @@ pub fn ui_list_box_render(c: &mut Cpu, this_full: u64, x: FpuF32, y: FpuF32) -> 
 }
 
 fn a_ui_list_box_render(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_list_box_render(c, arg64(c, 0), farg(c, 0), farg(c, 1));
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_ui_list_box_render)
+}
+
+fn e_ui_list_box_render(c: &mut Cpu, a: &Args) -> Done {
+    ui_list_box_render(c, a.d(0), a.f(0), a.f(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

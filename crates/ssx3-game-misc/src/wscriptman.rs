@@ -17,13 +17,11 @@
 //! registers, and stale argument registers of callees that ignore them. Kernel services: none.
 //! No function is held out of `TYPED`.
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::obj_node::{node_instance, node_type};
 
 type R<T> = Result<T, Unwound>;
@@ -146,18 +144,12 @@ pub fn wscript_man_focus_leave(c: &mut Cpu, man: u64, obj: u64) -> R<u64> {
 
 // --- Adapter. ----------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_wscript_man_focus_leave(c: &mut Cpu) {
+    adapt(c, e_wscript_man_focus_leave)
 }
 
-fn a_wscript_man_focus_leave(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_man_focus_leave(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+fn e_wscript_man_focus_leave(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(wscript_man_focus_leave(c, a.d(0), a.d(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

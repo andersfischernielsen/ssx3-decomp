@@ -19,13 +19,12 @@
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, VU0/FPU register leftovers, and stale argument registers for callees
 //! that ignore them. Kernel services: none.
 
-use crate::abi::arg64;
 use crate::call::{Unwound, VSlot};
 use crate::ps2f::VuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -169,17 +168,13 @@ pub fn floating_v50(c: &mut Cpu, this_full: u64) -> R<()> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_floating_v50(c: &mut Cpu) {
+    adapt(c, e_floating_v50)
 }
 
-fn a_floating_v50(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = floating_v50(c, arg64(c, 0));
-    done_void(c, ra, r);
+fn e_floating_v50(c: &mut Cpu, a: &Args) -> Done {
+    floating_v50(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

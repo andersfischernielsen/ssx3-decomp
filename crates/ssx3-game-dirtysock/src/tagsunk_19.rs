@@ -15,7 +15,6 @@
 //! (native code charges no cycles), and the unreachable placement-new guard `node + 8 == 0`
 //! (allocation answer `0xfffffff8`). Kernel services: none (all callees are guest functions).
 
-use crate::abi::{arg, arg64};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::tags::TagRecord;
@@ -28,7 +27,7 @@ use crate::tagsunk_17::{
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -433,72 +432,96 @@ pub fn lobby_man_on_report_user_reply(c: &mut Cpu, this: u32, msg: u32) -> R<u64
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_lobby_man_on_report_user_reply(c: &mut Cpu) {
+    adapt(c, e_lobby_man_on_report_user_reply)
 }
 
-fn a_lobby_man_on_report_user_reply(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_on_report_user_reply(c, arg(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+fn e_lobby_man_on_report_user_reply(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_on_report_user_reply(c, a.w(0), a.w(1))?))
 }
 
 fn a_lobby_man_on_delete_persona_reply(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_on_delete_persona_reply(c, arg(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_on_delete_persona_reply)
+}
+
+fn e_lobby_man_on_delete_persona_reply(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_on_delete_persona_reply(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_lobby_man_on_user_list_changed(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_on_user_list_changed(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_on_user_list_changed)
+}
+
+fn e_lobby_man_on_user_list_changed(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_on_user_list_changed(c, a.w(0))?))
 }
 
 fn a_lobby_man_ping_selected_room_user(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_ping_selected_room_user(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_ping_selected_room_user)
+}
+
+fn e_lobby_man_ping_selected_room_user(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_ping_selected_room_user(
+        c,
+        a.d(0),
+        a.d(1),
+    )?))
 }
 
 fn a_lobby_man_delete_persona(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_delete_persona(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_delete_persona)
+}
+
+fn e_lobby_man_delete_persona(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_delete_persona(c, a.d(0), a.d(1))?))
 }
 
 fn a_lobby_man_move_to_room(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_move_to_room(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_move_to_room)
+}
+
+fn e_lobby_man_move_to_room(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_move_to_room(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_lobby_man_report_user(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_report_user(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_report_user)
+}
+
+fn e_lobby_man_report_user(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_report_user(c, a.d(0), a.d(1))?))
 }
 
 fn a_lobby_man_on_move_to_room_reply(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_on_move_to_room_reply(c, arg(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_on_move_to_room_reply)
+}
+
+fn e_lobby_man_on_move_to_room_reply(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_on_move_to_room_reply(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_lobby_man_on_create_room_reply(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_on_create_room_reply(c, arg(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_on_create_room_reply)
+}
+
+fn e_lobby_man_on_create_room_reply(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_on_create_room_reply(c, a.w(0), a.w(1))?))
 }
 
 fn a_lobby_man_on_ping_reply(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_on_ping_reply(c, arg(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_on_ping_reply)
+}
+
+fn e_lobby_man_on_ping_reply(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_on_ping_reply(c, a.w(0), a.w(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

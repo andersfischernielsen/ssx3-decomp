@@ -8,13 +8,15 @@
 //! advances its pointers); the typed body halts with a message there instead of spinning.
 //! Kernel services: none.
 
-use crate::abi::{arg, arg64, set_ret};
+use crate::abi::{arg64, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+#[cfg(test)]
+use ssx3_game_base::abi::arg;
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -1140,9 +1142,11 @@ fn tag_field_find2(c: &mut Cpu, record: u64, prefix: u64, name: u64) -> R<u64> {
 }
 
 fn a_tag_field_find2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let result = tag_field_find2(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, result);
+    adapt(c, e_tag_field_find2)
+}
+
+fn e_tag_field_find2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(tag_field_find2(c, a.d(0), a.d(1), a.d(2))?))
 }
 fn a_tag_field_set_number(c: &mut Cpu) {
     if matches!(c.pc, DIVIDE_DIGITS | COPY_DIGITS) {
@@ -1181,14 +1185,6 @@ fn a_tag_field_set_address(c: &mut Cpu) {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     if let Ok(v) = r {
         c.g[V0][0] = v;
@@ -1198,51 +1194,65 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_tag_field_copy_tag(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = tag_field_copy_tag(c, arg(c, 0), arg64(c, 1), arg(c, 2));
-    c.g[V0][0] = v;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_tag_field_copy_tag)
+}
+
+fn e_tag_field_copy_tag(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(tag_field_copy_tag(c, a.w(0), a.d(1), a.w(2))))
 }
 
 fn a_tag_field_set_raw(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = tag_field_set_raw(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_u32(c, ra, r);
+    adapt(c, e_tag_field_set_raw)
+}
+
+fn e_tag_field_set_raw(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(tag_field_set_raw(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 fn a_tag_field_find(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = tag_field_find(c, arg(c, 0), arg(c, 1));
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_tag_field_find)
+}
+
+fn e_tag_field_find(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(tag_field_find(c, a.w(0), a.w(1))))
 }
 
 fn a_tag_field_find_skip_ws(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = tag_field_find_skip_ws(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_tag_field_find_skip_ws)
+}
+
+fn e_tag_field_find_skip_ws(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(tag_field_find_skip_ws(c, a.w(0))?))
 }
 
 fn a_tag_field_delete(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = tag_field_delete(c, arg(c, 0), arg(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_tag_field_delete)
+}
+
+fn e_tag_field_delete(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(tag_field_delete(c, a.w(0), a.w(1))?))
 }
 
 fn a_tag_field_rename(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = tag_field_rename(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done_u32(c, ra, r);
+    adapt(c, e_tag_field_rename)
+}
+
+fn e_tag_field_rename(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(tag_field_rename(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_tag_field_strnzcpy(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = tag_field_strnzcpy(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_tag_field_strnzcpy)
+}
+
+fn e_tag_field_strnzcpy(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(tag_field_strnzcpy(c, a.w(0), a.w(1), a.w(2))))
 }
 
 /// The replacements of this unit: (address, adapter, name).

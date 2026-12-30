@@ -7,6 +7,7 @@ use crate::guest::Addr;
 use crate::ps2f::{FpuF32, Vec4, VuF32};
 use ssx3_ee_rt::{Cpu, cpu::reg::V0, funcs::GuestFn};
 use ssx3_game_animation::animmodel::skel_bone;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::rider_handler::{RIDER_HANDLER_STATE, read_rider_handler_state};
 use ssx3_game_base::race::{read_rider, with_rider};
 
@@ -293,9 +294,11 @@ fn rider_main_state(c: &mut Cpu, rider: u32) -> u32 {
 }
 
 fn get_main_state(c: &mut Cpu) {
-    let state = rider_main_state(c, arg(c, 0));
-    set_ret(c, state);
-    ret(c);
+    adapt(c, get_main_state_entry)
+}
+
+fn get_main_state_entry(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_main_state(c, a.w(0))))
 }
 
 fn rider_sub_state(c: &mut Cpu, rider: u32) -> u32 {
@@ -304,9 +307,11 @@ fn rider_sub_state(c: &mut Cpu, rider: u32) -> u32 {
 }
 
 fn get_sub_state(c: &mut Cpu) {
-    let state = rider_sub_state(c, arg(c, 0));
-    set_ret(c, state);
-    ret(c);
+    adapt(c, get_sub_state_entry)
+}
+
+fn get_sub_state_entry(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_sub_state(c, a.w(0))))
 }
 
 /// The translation of the hips bone, all four lanes. A skeleton array missing or a bone past its
@@ -389,8 +394,12 @@ fn anim_table_entry(index: u32) -> u32 {
 }
 
 fn get_anim_table_entry(c: &mut Cpu) {
-    set_ret(c, anim_table_entry(arg(c, 0)));
-    ret(c);
+    adapt(c, get_anim_table_entry_entry)
+}
+
+fn get_anim_table_entry_entry(c: &mut Cpu, a: &Args) -> Done {
+    set_ret(c, anim_table_entry(a.w(0)));
+    Ok(Out::VOID)
 }
 
 #[cfg(test)]

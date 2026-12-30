@@ -21,7 +21,7 @@ use ssx3_game_base::audio::{
     BANK_MANAGER, BANK_MONITOR, SOUND_SYS, SPEECH_SYS, SsxAudio, audio_vbase, read_audio,
     read_audio_base, with_audio, with_audio_base,
 };
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::vbase::vbase;
 
 const BANK_SIZE: u32 = 0x60;
@@ -247,22 +247,27 @@ macro_rules! adapter {
 }
 
 fn unload_bank_adapter(c: &mut Cpu) {
-    let return_address = c.g[RA][0];
-    let manager = abi::arg64(c, 0);
-    let bank = abi::arg(c, 1);
-    if unload_bank(c, manager, bank).is_ok() {
-        c.g[RA][0] = return_address;
-        abi::ret(c);
-    }
+    adapt(c, unload_bank_adapter_entry)
+}
+
+fn unload_bank_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let manager = a.d(0);
+    let bank = a.w(1);
+    unload_bank(c, manager, bank)?;
+    Ok(Out::VOID)
 }
 
 adapter!(pause_sfx_adapter, pause_sfx);
 adapter!(resume_all_adapter, resume_all);
 
 fn reset_distances_adapter(c: &mut Cpu) {
-    let monitor = abi::arg64(c, 0);
+    adapt(c, reset_distances_adapter_entry)
+}
+
+fn reset_distances_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let monitor = a.d(0);
     reset_distances(c, monitor);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 fn sound_manager_ref_adapter(c: &mut Cpu) {
@@ -291,13 +296,14 @@ adapter!(resume_song_adapter, resume_song);
 adapter!(stop_song_adapter, stop_song);
 
 fn fade_out_adapter(c: &mut Cpu) {
-    let return_address = c.g[RA][0];
-    let player = abi::arg64(c, 0);
-    let duration = abi::farg(c, 0);
-    if fade_out(c, player, duration).is_ok() {
-        c.g[RA][0] = return_address;
-        abi::ret(c);
-    }
+    adapt(c, fade_out_adapter_entry)
+}
+
+fn fade_out_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let player = a.d(0);
+    let duration = a.f(0);
+    fade_out(c, player, duration)?;
+    Ok(Out::VOID)
 }
 
 /// SndBankMan_UnloadBank called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or

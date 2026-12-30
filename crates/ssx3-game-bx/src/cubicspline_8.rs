@@ -20,12 +20,11 @@
 //! argument registers for callees that ignore them, and volatile FPU/scratch register leftovers.
 //! Kernel services: none.
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -243,11 +242,13 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_eacore_static_init_destroy(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let init = arg64(c, 0);
-    let priority = arg64(c, 1);
-    let r = eacore_static_init_destroy(c, init, priority);
-    done_u64(c, ra, r);
+    adapt(c, e_eacore_static_init_destroy)
+}
+
+fn e_eacore_static_init_destroy(c: &mut Cpu, a: &Args) -> Done {
+    let init = a.d(0);
+    let priority = a.d(1);
+    Ok(Out::raw(eacore_static_init_destroy(c, init, priority)?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

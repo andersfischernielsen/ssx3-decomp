@@ -40,6 +40,7 @@ use ssx3_game_base::anim::{
     AnimSequence, NUM_GAME_ANIMS, Pose, RiderAnim, read_anim, read_database, read_game_anim_map,
     read_sequence, read_sequencer, read_source, with_anim, with_sequence,
 };
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -1354,64 +1355,107 @@ fn done_f(c: &mut Cpu, ra: u64, r: R<FpuF32>) {
 }
 
 fn a_anim_controller_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = anim_controller_ctor(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_anim_controller_ctor)
+}
+
+fn e_anim_controller_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(anim_controller_ctor(c, a.w(0))?))
 }
 
 fn a_anim_controller_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = anim_controller_dtor(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_anim_controller_dtor)
+}
+
+fn e_anim_controller_dtor(c: &mut Cpu, a: &Args) -> Done {
+    anim_controller_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_anim_controller_clear_layer(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = anim_controller_clear_layer(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_anim_controller_clear_layer)
+}
+
+fn e_anim_controller_clear_layer(c: &mut Cpu, a: &Args) -> Done {
+    anim_controller_clear_layer(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_anim_controller_dispatch_end_events(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = anim_controller_dispatch_end_events(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_anim_controller_dispatch_end_events)
+}
+
+fn e_anim_controller_dispatch_end_events(c: &mut Cpu, a: &Args) -> Done {
+    anim_controller_dispatch_end_events(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_anim_controller_get_current_anim_length(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = anim_controller_get_current_anim_length(c, arg(c, 0), arg(c, 1));
-    done_f(c, ra, r);
+    adapt(c, e_anim_controller_get_current_anim_length)
+}
+
+fn e_anim_controller_get_current_anim_length(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(anim_controller_get_current_anim_length(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_anim_controller_get_current_anim_trigger_time(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = anim_controller_get_current_anim_trigger_time(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_f(c, ra, r);
+    adapt(c, e_anim_controller_get_current_anim_trigger_time)
+}
+
+fn e_anim_controller_get_current_anim_trigger_time(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(anim_controller_get_current_anim_trigger_time(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 
 fn a_anim_controller_get_layer_progress(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = anim_controller_get_layer_progress(c, arg(c, 0), arg(c, 1));
-    done_f(c, ra, r);
+    adapt(c, e_anim_controller_get_layer_progress)
+}
+
+fn e_anim_controller_get_layer_progress(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(anim_controller_get_layer_progress(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_anim_data_base_eval_chan_curves(c: &mut Cpu) {
-    let t = farg(c, 0);
-    anim_data_base_eval_chan_curves(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), t);
-    ret(c);
+    adapt(c, e_anim_data_base_eval_chan_curves)
+}
+
+fn e_anim_data_base_eval_chan_curves(c: &mut Cpu, a: &Args) -> Done {
+    let t = a.f(0);
+    anim_data_base_eval_chan_curves(c, a.w(0), a.w(1), a.w(2), a.w(3), t);
+    Ok(Out::VOID)
 }
 
 fn a_anim_sequence_ctor(c: &mut Cpu) {
-    let r = anim_sequence_ctor(c, arg(c, 0), arg(c, 1));
-    set_ret(c, r);
-    ret(c);
+    adapt(c, e_anim_sequence_ctor)
+}
+
+fn e_anim_sequence_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(anim_sequence_ctor(c, a.w(0), a.w(1))))
 }
 
 fn a_anim_sequence_advance_track(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let dt = farg(c, 0);
-    let r = anim_sequence_advance_track(c, arg(c, 0), arg(c, 1), dt);
-    done(c, ra, r);
+    adapt(c, e_anim_sequence_advance_track)
+}
+
+fn e_anim_sequence_advance_track(c: &mut Cpu, a: &Args) -> Done {
+    let dt = a.f(0);
+    Ok(Out::word(anim_sequence_advance_track(
+        c,
+        a.w(0),
+        a.w(1),
+        dt,
+    )?))
 }
 
 fn a_anim_sequence_fire_triggers_in_range(c: &mut Cpu) {
@@ -1421,66 +1465,109 @@ fn a_anim_sequence_fire_triggers_in_range(c: &mut Cpu) {
 }
 
 fn a_anim_sequence_fire_triggers_at_time(c: &mut Cpu) {
-    let time = farg(c, 0);
-    anim_sequence_fire_triggers_at_time(c, arg(c, 0), time);
-    ret(c);
+    adapt(c, e_anim_sequence_fire_triggers_at_time)
+}
+
+fn e_anim_sequence_fire_triggers_at_time(c: &mut Cpu, a: &Args) -> Done {
+    let time = a.f(0);
+    anim_sequence_fire_triggers_at_time(c, a.w(0), time);
+    Ok(Out::VOID)
 }
 
 fn a_anim_sequence_fire_end_triggers(c: &mut Cpu) {
-    anim_sequence_fire_end_triggers(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_anim_sequence_fire_end_triggers)
+}
+
+fn e_anim_sequence_fire_end_triggers(c: &mut Cpu, a: &Args) -> Done {
+    anim_sequence_fire_end_triggers(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_anim_data_base_decode_chan_cache(c: &mut Cpu) {
-    anim_data_base_decode_chan_cache(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    ret(c);
+    adapt(c, e_anim_data_base_decode_chan_cache)
+}
+
+fn e_anim_data_base_decode_chan_cache(c: &mut Cpu, a: &Args) -> Done {
+    anim_data_base_decode_chan_cache(c, a.w(0), a.w(1), a.w(2));
+    Ok(Out::VOID)
 }
 
 fn a_anim_controller_transform_roots(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = anim_controller_transform_roots(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_anim_controller_transform_roots)
+}
+
+fn e_anim_controller_transform_roots(c: &mut Cpu, a: &Args) -> Done {
+    anim_controller_transform_roots(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_anim_clear_flags_and_play_anim(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_anim_clear_flags_and_play_anim(c, arg(c, 0), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_rider_anim_clear_flags_and_play_anim)
+}
+
+fn e_rider_anim_clear_flags_and_play_anim(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_anim_clear_flags_and_play_anim(
+        c,
+        a.w(0),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_anim_controller_sample_anim_pose(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let time = farg(c, 0);
-    let r = anim_controller_sample_anim_pose(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), time);
-    done(c, ra, r);
+    adapt(c, e_anim_controller_sample_anim_pose)
+}
+
+fn e_anim_controller_sample_anim_pose(c: &mut Cpu, a: &Args) -> Done {
+    let time = a.f(0);
+    Ok(Out::word(anim_controller_sample_anim_pose(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+        time,
+    )?))
 }
 
 fn a_anim_controller_replace_sequence(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = anim_controller_replace_sequence(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_anim_controller_replace_sequence)
+}
+
+fn e_anim_controller_replace_sequence(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(anim_controller_replace_sequence(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_anim_controller_play_anim_impl(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let blend = farg(c, 0);
-    let r = anim_controller_play_anim_impl(
+    adapt(c, e_anim_controller_play_anim_impl)
+}
+
+fn e_anim_controller_play_anim_impl(c: &mut Cpu, a: &Args) -> Done {
+    let blend = a.f(0);
+    Ok(Out::word(anim_controller_play_anim_impl(
         c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-        arg(c, 5),
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+        a.w(4),
+        a.w(5),
         blend,
-    );
-    done(c, ra, r);
+    )?))
 }
 
 fn a_animtable_get_layer_name(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = animtable_get_layer_name(c, arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_animtable_get_layer_name)
+}
+
+fn e_animtable_get_layer_name(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(animtable_get_layer_name(c, a.w(1))?))
 }
 
 // --- List n6-2: name stubs, user data, direct play. --------------------------------------------
@@ -1557,27 +1644,44 @@ pub fn anim_controller_play_anim_direct_2(
 }
 
 fn a_animtable_get_anim_name(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = animtable_get_anim_name(c, arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_animtable_get_anim_name)
+}
+
+fn e_animtable_get_anim_name(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(animtable_get_anim_name(c, a.w(1))?))
 }
 
 fn a_animcontroller_set_sequences_user_data(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = animcontroller_set_sequences_user_data(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_animcontroller_set_sequences_user_data)
+}
+
+fn e_animcontroller_set_sequences_user_data(c: &mut Cpu, a: &Args) -> Done {
+    animcontroller_set_sequences_user_data(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_anim_table_get_anim_name_stub(c: &mut Cpu) {
+    adapt(c, e_anim_table_get_anim_name_stub)
+}
+
+fn e_anim_table_get_anim_name_stub(c: &mut Cpu, _: &Args) -> Done {
     set_ret(c, anim_table_get_anim_name_stub());
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_anim_controller_play_anim_direct_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let t = farg(c, 0);
-    let r = anim_controller_play_anim_direct_2(c, arg(c, 0), arg(c, 1), arg(c, 2), t);
-    done(c, ra, r);
+    adapt(c, e_anim_controller_play_anim_direct_2)
+}
+
+fn e_anim_controller_play_anim_direct_2(c: &mut Cpu, a: &Args) -> Done {
+    let t = a.f(0);
+    Ok(Out::word(anim_controller_play_anim_direct_2(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        t,
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

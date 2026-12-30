@@ -57,7 +57,7 @@ use ssx3_ee_rt::cpu::reg::A0;
 use ssx3_ee_rt::cpu::reg::{RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 const PATH_ENABLED: u32 = 0x0044_f42c;
 const PATH_BUSY: u32 = 0x0044_f430;
@@ -324,13 +324,14 @@ fn add_map_adapter(c: &mut Cpu) {
 }
 
 fn set_low_pass_adapter(c: &mut Cpu) {
-    let return_address = c.g[RA][0];
-    let song = abi::arg64(c, 0);
-    let cutoff = abi::arg64(c, 1);
-    if set_low_pass(c, song, cutoff).is_ok() {
-        c.g[RA][0] = return_address;
-        abi::ret(c);
-    }
+    adapt(c, set_low_pass_adapter_entry)
+}
+
+fn set_low_pass_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let song = a.d(0);
+    let cutoff = a.d(1);
+    set_low_pass(c, song, cutoff)?;
+    Ok(Out::VOID)
 }
 
 /// SongInstance_SetLowPass called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or

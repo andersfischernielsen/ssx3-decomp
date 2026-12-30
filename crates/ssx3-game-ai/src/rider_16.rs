@@ -41,6 +41,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::local_pose_entry;
 use ssx3_game_base::anim::with_anim;
 use ssx3_game_base::anim_model::read_model;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::lighting::{
     HANDLER_PLAYER_LIGHTS, read_irradiance, read_player_lights, with_irradiance,
 };
@@ -303,12 +304,13 @@ pub fn rider_update_sphere_tree(c: &mut Cpu, args: [u32; 4]) -> R<u32> {
 }
 
 fn a_rider_update_sphere_tree(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let args = [arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3)];
-    if rider_update_sphere_tree(c, args).is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_rider_update_sphere_tree)
+}
+
+fn e_rider_update_sphere_tree(c: &mut Cpu, a: &Args) -> Done {
+    let args = [a.w(0), a.w(1), a.w(2), a.w(3)];
+    rider_update_sphere_tree(c, args)?;
+    Ok(Out::VOID)
 }
 
 // --- Rider_TryAirReverse. ----------------------------------------------------------------------
@@ -493,12 +495,13 @@ pub fn rider_is_on_ground_wrapper(c: &mut Cpu, args: [u32; 4]) -> R<u32> {
 }
 
 fn a_rider_is_on_ground_wrapper(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let args = [arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3)];
-    if rider_is_on_ground_wrapper(c, args).is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_rider_is_on_ground_wrapper)
+}
+
+fn e_rider_is_on_ground_wrapper(c: &mut Cpu, a: &Args) -> Done {
+    let args = [a.w(0), a.w(1), a.w(2), a.w(3)];
+    rider_is_on_ground_wrapper(c, args)?;
+    Ok(Out::VOID)
 }
 
 // --- Player_UpdateRumble. ----------------------------------------------------------------------
@@ -538,11 +541,12 @@ pub fn player_update_rumble(c: &mut Cpu, player: u32) -> R<()> {
 }
 
 fn a_player_update_rumble(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if player_update_rumble(c, arg(c, 0)).is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_player_update_rumble)
+}
+
+fn e_player_update_rumble(c: &mut Cpu, a: &Args) -> Done {
+    player_update_rumble(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 // --- Rider_ToggleStance. -----------------------------------------------------------------------
@@ -611,11 +615,12 @@ pub fn rider_toggle_stance(c: &mut Cpu, rider: u32) -> R<()> {
 }
 
 fn a_rider_toggle_stance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if rider_toggle_stance(c, arg(c, 0)).is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_rider_toggle_stance)
+}
+
+fn e_rider_toggle_stance(c: &mut Cpu, a: &Args) -> Done {
+    rider_toggle_stance(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 // --- Rider_GetCharacter / Rider_GetPlayerCharacterInfo. ----------------------------------------
@@ -639,19 +644,21 @@ pub fn rider_get_player_character_info(c: &mut Cpu, rider: u32) -> R<u32> {
 }
 
 fn a_rider_get_character(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if rider_get_character(c, arg(c, 0)).is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_rider_get_character)
+}
+
+fn e_rider_get_character(c: &mut Cpu, a: &Args) -> Done {
+    rider_get_character(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_get_player_character_info(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if rider_get_player_character_info(c, arg(c, 0)).is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_rider_get_player_character_info)
+}
+
+fn e_rider_get_player_character_info(c: &mut Cpu, a: &Args) -> Done {
+    rider_get_player_character_info(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 // --- Rider_BuildLightSet. ----------------------------------------------------------------------
@@ -755,11 +762,12 @@ pub fn rider_build_light_set(c: &mut Cpu, rider: u32) -> R<()> {
 }
 
 fn a_rider_build_light_set(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if rider_build_light_set(c, arg(c, 0)).is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_rider_build_light_set)
+}
+
+fn e_rider_build_light_set(c: &mut Cpu, a: &Args) -> Done {
+    rider_build_light_set(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 // --- Player_SaveState. -------------------------------------------------------------------------
@@ -772,12 +780,13 @@ pub fn player_save_state(c: &mut Cpu, args: [u32; 4]) -> R<()> {
 }
 
 fn a_player_save_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let args = [arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3)];
-    if player_save_state(c, args).is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_player_save_state)
+}
+
+fn e_player_save_state(c: &mut Cpu, a: &Args) -> Done {
+    let args = [a.w(0), a.w(1), a.w(2), a.w(3)];
+    player_save_state(c, args)?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

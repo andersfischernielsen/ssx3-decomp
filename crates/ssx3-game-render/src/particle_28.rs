@@ -22,7 +22,6 @@
 //! `SprStream_EndBlockAligned` ignores `a3`). Kernel services: none. No function is held out of
 //! `TYPED`.
 
-use crate::abi::{arg, set_ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
@@ -32,6 +31,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::emitter::{PARTICLE_IN_DYNAMIC, read_dyn_emitter, read_particle_emitter};
 use ssx3_game_base::emitter_rings::ring_quads;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
 
@@ -511,24 +511,24 @@ pub fn ps2_graphics_man_draw_dynamic_emitter(c: &mut Cpu, gm: u32, emitter: u32)
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_ps2_graphics_man_draw_emitter(c: &mut Cpu) {
+    adapt(c, e_ps2_graphics_man_draw_emitter)
 }
 
-fn a_ps2_graphics_man_draw_emitter(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_graphics_man_draw_emitter(c, arg(c, 0), arg(c, 1));
-    done_u32(c, ra, r);
+fn e_ps2_graphics_man_draw_emitter(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ps2_graphics_man_draw_emitter(c, a.w(0), a.w(1))?))
 }
 
 fn a_ps2_graphics_man_draw_dynamic_emitter(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_graphics_man_draw_dynamic_emitter(c, arg(c, 0), arg(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_ps2_graphics_man_draw_dynamic_emitter)
+}
+
+fn e_ps2_graphics_man_draw_dynamic_emitter(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ps2_graphics_man_draw_dynamic_emitter(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

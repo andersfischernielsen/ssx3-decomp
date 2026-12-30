@@ -19,14 +19,13 @@
 //! two no-op array-constructor countdown loops, and stale argument registers for callees that
 //! ignore them. Kernel services: none.
 
-use crate::abi::{arg64, farg};
 use crate::call::{Unwound, VSlot};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::obj_node::{AnimFrame, with_frame, with_frame_matrix};
 use ssx3_game_base::world::{Resource, world_resource};
 
@@ -914,114 +913,131 @@ pub fn intersect_info_evaluate_channels(
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_mesh_anim_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mesh_anim_ctor_2(
+    adapt(c, e_mesh_anim_ctor_2)
+}
+
+fn e_mesh_anim_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(mesh_anim_ctor_2(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-        arg64(c, 5),
-    );
-    done_u64(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+        a.d(5),
+    )?))
 }
 
 fn a_intersect_info_clear(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = intersect_info_clear(c, arg64(c, 0), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_intersect_info_clear)
+}
+
+fn e_intersect_info_clear(c: &mut Cpu, a: &Args) -> Done {
+    intersect_info_clear(c, a.d(0), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_mesh_anim_randomize_nodes(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mesh_anim_randomize_nodes(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_mesh_anim_randomize_nodes)
+}
+
+fn e_mesh_anim_randomize_nodes(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(mesh_anim_randomize_nodes(c, a.d(0))?))
 }
 
 fn a_mesh_anim_v01(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mesh_anim_v01(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_mesh_anim_v01)
+}
+
+fn e_mesh_anim_v01(c: &mut Cpu, a: &Args) -> Done {
+    mesh_anim_v01(c, a.d(0), a.d(1), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_instances_man_copy_instance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = instances_man_copy_instance(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_instances_man_copy_instance)
+}
+
+fn e_instances_man_copy_instance(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(instances_man_copy_instance(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_intersect_info_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = intersect_info_ctor(
+    adapt(c, e_intersect_info_ctor)
+}
+
+fn e_intersect_info_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(intersect_info_ctor(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        farg(c, 0),
-        arg64(c, 2),
-        arg64(c, 3),
-    );
-    done_u64(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.f(0),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_intersect_info_save_channels(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = intersect_info_save_channels(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_intersect_info_save_channels)
+}
+
+fn e_intersect_info_save_channels(c: &mut Cpu, a: &Args) -> Done {
+    intersect_info_save_channels(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_intersect_info_load_channels(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = intersect_info_load_channels(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_intersect_info_load_channels)
+}
+
+fn e_intersect_info_load_channels(c: &mut Cpu, a: &Args) -> Done {
+    intersect_info_load_channels(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_intersect_info_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = intersect_info_ctor_2(
+    adapt(c, e_intersect_info_ctor_2)
+}
+
+fn e_intersect_info_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(intersect_info_ctor_2(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        farg(c, 0),
-        arg64(c, 2),
-        arg64(c, 3),
-    );
-    done_u64(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.f(0),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_intersect_info_ctor_3(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = intersect_info_ctor_3(
+    adapt(c, e_intersect_info_ctor_3)
+}
+
+fn e_intersect_info_ctor_3(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(intersect_info_ctor_3(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        farg(c, 0),
-        arg64(c, 2),
-        arg64(c, 3),
-    );
-    done_u64(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.f(0),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_intersect_info_evaluate_channels(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = intersect_info_evaluate_channels(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_intersect_info_evaluate_channels)
+}
+
+fn e_intersect_info_evaluate_channels(c: &mut Cpu, a: &Args) -> Done {
+    intersect_info_evaluate_channels(c, a.d(0), a.d(1), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

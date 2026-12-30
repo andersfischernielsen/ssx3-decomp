@@ -14,12 +14,12 @@
 //!
 //! `HUD_DrawMeterBar` (0x0021d1a0, n45) is native in `misc_6`.
 
-use crate::abi::{arg, arg64, ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_util::math_sincos::sin_cos;
 use ssx3_game_visualfx::lensfx_state::{FlareSet, LensFx};
@@ -206,12 +206,12 @@ pub fn lens_fx_update_sun_position(c: &mut Cpu, fx: u32, cam: u32, alt: u64) -> 
 }
 
 fn a_lens_fx_update_sun_position(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lens_fx_update_sun_position(c, arg(c, 0), arg(c, 1), arg64(c, 2));
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        ret(c);
-    }
+    adapt(c, e_lens_fx_update_sun_position)
+}
+
+fn e_lens_fx_update_sun_position(c: &mut Cpu, a: &Args) -> Done {
+    lens_fx_update_sun_position(c, a.w(0), a.w(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

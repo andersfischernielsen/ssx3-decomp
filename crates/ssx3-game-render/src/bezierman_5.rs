@@ -29,12 +29,12 @@ const SPR_STREAM_BEGIN_BLOCK: u32 = 0x0038_f460;
 /// `SprStream_EndBlockAligned(stream, end, quads)` (0x0038f668).
 #[cfg(test)]
 const SPR_STREAM_END_BLOCK_ALIGNED: u32 = 0x0038_f668;
-use crate::abi::{arg, set_ret};
 use crate::call::Unwound;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{GP, RA};
+use ssx3_ee_rt::cpu::reg::GP;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
 
@@ -257,13 +257,17 @@ pub fn ps2_bezier_man_draw_patch_fx(
 // --- Adapter. ----------------------------------------------------------------------------------
 
 fn a_ps2_bezier_man_draw_patch_fx(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_bezier_man_draw_patch_fx(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_ps2_bezier_man_draw_patch_fx)
+}
+
+fn e_ps2_bezier_man_draw_patch_fx(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ps2_bezier_man_draw_patch_fx(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

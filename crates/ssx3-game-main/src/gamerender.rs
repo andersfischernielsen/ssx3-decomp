@@ -22,13 +22,12 @@
 //! and event delivery at the old loop back edges (the loops are plain Rust loops). Kernel
 //! services: none. No function is held out of `TYPED`.
 
-use crate::abi::{arg, arg64};
 use crate::call::Unwound;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{GameCamera, GameModule};
 use ssx3_game_base::replay::replay_state;
 use ssx3_game_base::section_cache::set_view_in_use;
@@ -577,39 +576,55 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_game_view_man_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_view_man_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_game_view_man_dtor)
+}
+
+fn e_game_view_man_dtor(c: &mut Cpu, a: &Args) -> Done {
+    game_view_man_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_game_view_man_reset_cameras(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_view_man_reset_cameras(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_game_view_man_reset_cameras)
+}
+
+fn e_game_view_man_reset_cameras(c: &mut Cpu, a: &Args) -> Done {
+    game_view_man_reset_cameras(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_game_view_man_prefetch_views(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_view_man_prefetch_views(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_game_view_man_prefetch_views)
+}
+
+fn e_game_view_man_prefetch_views(c: &mut Cpu, a: &Args) -> Done {
+    game_view_man_prefetch_views(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_game_view_man_update_split_screen(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_view_man_update_split_screen(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_game_view_man_update_split_screen)
+}
+
+fn e_game_view_man_update_split_screen(c: &mut Cpu, a: &Args) -> Done {
+    game_view_man_update_split_screen(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_game_view_man_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_view_man_ctor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_game_view_man_ctor)
+}
+
+fn e_game_view_man_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(game_view_man_ctor(c, a.d(0), a.d(1))?))
 }
 
 fn a_game_module_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_module_ctor(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_game_module_ctor)
+}
+
+fn e_game_module_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(game_module_ctor(c, a.d(0))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

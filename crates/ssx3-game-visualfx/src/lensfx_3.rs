@@ -38,7 +38,7 @@ use crate::waits::wait_round;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::lens::set_lens_vptr;
 use ssx3_game_base::lighting::adopt_view_irradiance;
 use ssx3_game_base::profile_bolts::bolt_slot_at;
@@ -682,29 +682,29 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     }
 }
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        ret(c);
-    }
+fn a_c_bolt_on_fx_interface_refresh_emitters(c: &mut Cpu) {
+    adapt(c, e_c_bolt_on_fx_interface_refresh_emitters)
 }
 
-fn a_c_bolt_on_fx_interface_refresh_emitters(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_bolt_on_fx_interface_refresh_emitters(c, arg64(c, 0));
-    done_void(c, ra, r);
+fn e_c_bolt_on_fx_interface_refresh_emitters(c: &mut Cpu, a: &Args) -> Done {
+    c_bolt_on_fx_interface_refresh_emitters(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_lens_fx_create(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lens_fx_create(c);
-    done_u64(c, ra, r);
+    adapt(c, e_lens_fx_create)
+}
+
+fn e_lens_fx_create(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(lens_fx_create(c)?))
 }
 
 fn a_lens_fx_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lens_fx_ctor(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_lens_fx_ctor)
+}
+
+fn e_lens_fx_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lens_fx_ctor(c, a.d(0))?))
 }
 
 fn a_bolt_on_fx_interface_init_handle(c: &mut Cpu) {
@@ -713,27 +713,37 @@ fn a_bolt_on_fx_interface_init_handle(c: &mut Cpu) {
 }
 
 fn a_world_painter_create_view_queries(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_create_view_queries(c);
-    done_u32(c, ra, r.map(|v| v as u32));
+    adapt(c, e_world_painter_create_view_queries)
+}
+
+fn e_world_painter_create_view_queries(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(
+        world_painter_create_view_queries(c).map(|v| v as u32)?,
+    ))
 }
 
 fn a_lens_fx_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lens_fx_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_lens_fx_dtor)
+}
+
+fn e_lens_fx_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lens_fx_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_world_painter_get_irradiance3(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_get_irradiance3(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_world_painter_get_irradiance3)
+}
+
+fn e_world_painter_get_irradiance3(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_painter_get_irradiance3(c, a.d(0))?))
 }
 
 fn a_lens_fx_v04(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lens_fx_v04(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_lens_fx_v04)
+}
+
+fn e_lens_fx_v04(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lens_fx_v04(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

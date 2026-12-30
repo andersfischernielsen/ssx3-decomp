@@ -28,11 +28,12 @@ const NET_CONN_STATUS: u32 = 0x003f_3cc0;
 const EA_MUTEX_LOCK: u32 = 0x003e_5700;
 #[cfg(test)]
 const EA_MUTEX_UNLOCK: u32 = 0x003e_5760;
-use crate::abi::{arg, ret, set_ret};
+use crate::abi::set_ret;
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
 
@@ -99,14 +100,6 @@ pub fn c_comm_system_channel_recv(
     Ok(c.g[V0][0])
 }
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
     if let Ok(v) = r {
         set_ret(c, v);
@@ -116,13 +109,17 @@ fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
 }
 
 fn a_c_comm_system_channel_recv(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let comm = arg(c, 0);
-    let index = arg(c, 1);
-    let buf = arg(c, 2);
-    let len = arg(c, 3);
-    let r = c_comm_system_channel_recv(c, comm, index, buf, len);
-    done_u64(c, ra, r);
+    adapt(c, e_c_comm_system_channel_recv)
+}
+
+fn e_c_comm_system_channel_recv(c: &mut Cpu, a: &Args) -> Done {
+    let comm = a.w(0);
+    let index = a.w(1);
+    let buf = a.w(2);
+    let len = a.w(3);
+    Ok(Out::raw(c_comm_system_channel_recv(
+        c, comm, index, buf, len,
+    )?))
 }
 
 /// `cCommSystem_ChannelSend` (0x255e00): dispatch the send call on channel `index` through
@@ -145,13 +142,17 @@ pub fn c_comm_system_channel_send(
 }
 
 fn a_c_comm_system_channel_send(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let comm = arg(c, 0);
-    let index = arg(c, 1);
-    let buf = arg(c, 2);
-    let len = arg(c, 3);
-    let r = c_comm_system_channel_send(c, comm, index, buf, len);
-    done_u64(c, ra, r);
+    adapt(c, e_c_comm_system_channel_send)
+}
+
+fn e_c_comm_system_channel_send(c: &mut Cpu, a: &Args) -> Done {
+    let comm = a.w(0);
+    let index = a.w(1);
+    let buf = a.w(2);
+    let len = a.w(3);
+    Ok(Out::raw(c_comm_system_channel_send(
+        c, comm, index, buf, len,
+    )?))
 }
 
 /// `cCommSystem_GetChannelStatus` (0x255e40): return 1 when the status word at `comm + 0x28`
@@ -165,11 +166,13 @@ pub fn c_comm_system_get_channel_status(c: &mut Cpu, comm: u32, index: u32) -> u
 }
 
 fn a_c_comm_system_get_channel_status(c: &mut Cpu) {
-    let comm = arg(c, 0);
-    let index = arg(c, 1);
-    let v = c_comm_system_get_channel_status(c, comm, index);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_c_comm_system_get_channel_status)
+}
+
+fn e_c_comm_system_get_channel_status(c: &mut Cpu, a: &Args) -> Done {
+    let comm = a.w(0);
+    let index = a.w(1);
+    Ok(Out::word(c_comm_system_get_channel_status(c, comm, index)))
 }
 
 /// `cCommSystem_PoolAlloc` (0x255e68): pop the head of the free list at `pool + 0x18` under the
@@ -187,10 +190,12 @@ pub fn c_comm_system_pool_alloc(c: &mut Cpu, pool: u32) -> R<u64> {
 }
 
 fn a_c_comm_system_pool_alloc(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let pool = arg(c, 0);
-    let r = c_comm_system_pool_alloc(c, pool);
-    done_u64(c, ra, r);
+    adapt(c, e_c_comm_system_pool_alloc)
+}
+
+fn e_c_comm_system_pool_alloc(c: &mut Cpu, a: &Args) -> Done {
+    let pool = a.w(0);
+    Ok(Out::raw(c_comm_system_pool_alloc(c, pool)?))
 }
 
 /// `cCommSystem_PoolFree` (0x255ec0): push `node` onto the free list at `pool + 0x18` under the
@@ -209,11 +214,13 @@ pub fn c_comm_system_pool_free(c: &mut Cpu, pool: u32, node: u32) -> R<u64> {
 }
 
 fn a_c_comm_system_pool_free(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let pool = arg(c, 0);
-    let node = arg(c, 1);
-    let r = c_comm_system_pool_free(c, pool, node);
-    done_u64(c, ra, r);
+    adapt(c, e_c_comm_system_pool_free)
+}
+
+fn e_c_comm_system_pool_free(c: &mut Cpu, a: &Args) -> Done {
+    let pool = a.w(0);
+    let node = a.w(1);
+    Ok(Out::raw(c_comm_system_pool_free(c, pool, node)?))
 }
 
 /// `NetConfig_QueryConnections` (0x255f20): query the network connections into the fixed list
@@ -232,10 +239,12 @@ pub fn net_config_query_connections(c: &mut Cpu, list_param: u32) -> R<u32> {
 }
 
 fn a_net_config_query_connections(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let list_param = arg(c, 1);
-    let r = net_config_query_connections(c, list_param);
-    done_u32(c, ra, r);
+    adapt(c, e_net_config_query_connections)
+}
+
+fn e_net_config_query_connections(c: &mut Cpu, a: &Args) -> Done {
+    let list_param = a.w(1);
+    Ok(Out::word(net_config_query_connections(c, list_param)?))
 }
 
 /// `cCommSystem_Connect` (0x255f50): disconnect the current link, then publish the connect
@@ -258,11 +267,13 @@ pub fn c_comm_system_connect(c: &mut Cpu, comm: u32, config_index: u32) -> R<u32
 }
 
 fn a_c_comm_system_connect(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let comm = arg(c, 0);
-    let config_index = arg(c, 1);
-    let r = c_comm_system_connect(c, comm, config_index);
-    done_u32(c, ra, r);
+    adapt(c, e_c_comm_system_connect)
+}
+
+fn e_c_comm_system_connect(c: &mut Cpu, a: &Args) -> Done {
+    let comm = a.w(0);
+    let config_index = a.w(1);
+    Ok(Out::word(c_comm_system_connect(c, comm, config_index)?))
 }
 
 /// `cCommSystem_Disconnect` (0x255fa0): if the config index at `comm + 0x1c` is non-negative,
@@ -281,10 +292,12 @@ pub fn c_comm_system_disconnect(c: &mut Cpu, comm: u32) -> R<u32> {
 }
 
 fn a_c_comm_system_disconnect(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let comm = arg(c, 0);
-    let r = c_comm_system_disconnect(c, comm);
-    done_u32(c, ra, r);
+    adapt(c, e_c_comm_system_disconnect)
+}
+
+fn e_c_comm_system_disconnect(c: &mut Cpu, a: &Args) -> Done {
+    let comm = a.w(0);
+    Ok(Out::word(c_comm_system_disconnect(c, comm)?))
 }
 
 /// `cCommSystem_SetError` (0x255fe8): if the config index at `comm + 0x1c` is non-negative,
@@ -303,11 +316,13 @@ pub fn c_comm_system_set_error(c: &mut Cpu, comm: u32, reason: u32) -> R<u32> {
 }
 
 fn a_c_comm_system_set_error(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let comm = arg(c, 0);
-    let reason = arg(c, 1);
-    let r = c_comm_system_set_error(c, comm, reason);
-    done_u32(c, ra, r);
+    adapt(c, e_c_comm_system_set_error)
+}
+
+fn e_c_comm_system_set_error(c: &mut Cpu, a: &Args) -> Done {
+    let comm = a.w(0);
+    let reason = a.w(1);
+    Ok(Out::word(c_comm_system_set_error(c, comm, reason)?))
 }
 
 /// `cCommSystem_GetLocalAddr` (0x256038): clear `*out`, query `NetConnStatus("addr", 0, 0)`,
@@ -325,10 +340,12 @@ pub fn c_comm_system_get_local_addr(c: &mut Cpu, out: u32) -> R<u64> {
 }
 
 fn a_c_comm_system_get_local_addr(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let out = arg(c, 1);
-    let r = c_comm_system_get_local_addr(c, out);
-    done_u64(c, ra, r);
+    adapt(c, e_c_comm_system_get_local_addr)
+}
+
+fn e_c_comm_system_get_local_addr(c: &mut Cpu, a: &Args) -> Done {
+    let out = a.w(1);
+    Ok(Out::raw(c_comm_system_get_local_addr(c, out)?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

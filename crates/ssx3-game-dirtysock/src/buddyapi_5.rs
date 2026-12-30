@@ -29,14 +29,13 @@
 //! register-level loop state the old bodies spilled for a resume.
 //! Kernel services dropped: none.
 
-use crate::abi::{arg, arg64};
 use crate::call::Unwound;
 use crate::events::{deliver_event, event_due};
 use crate::waits::advance_to_event;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -784,15 +783,20 @@ fn a_dirty_rpc_init_iop(c: &mut Cpu) {
 }
 
 fn a_dirty_rpc_sync_dcache(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dirty_rpc_sync_dcache(c, arg64(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_dirty_rpc_sync_dcache)
+}
+
+fn e_dirty_rpc_sync_dcache(c: &mut Cpu, a: &Args) -> Done {
+    dirty_rpc_sync_dcache(c, a.d(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_net_game_link_check_recv_buf(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = net_game_link_check_recv_buf(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_net_game_link_check_recv_buf)
+}
+
+fn e_net_game_link_check_recv_buf(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(net_game_link_check_recv_buf(c, a.d(0), a.d(1))))
 }
 
 fn a_dirty_rpc_wait_iop(c: &mut Cpu) {
@@ -813,39 +817,52 @@ fn a_dirty_rpc_wait_iop(c: &mut Cpu) {
 }
 
 fn a_dirty_rpc_is_started(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = dirty_rpc_is_started(c);
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_dirty_rpc_is_started)
+}
+
+fn e_dirty_rpc_is_started(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(dirty_rpc_is_started(c)))
 }
 
 fn a_proto_aries_create(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = proto_aries_create(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_proto_aries_create)
+}
+
+fn e_proto_aries_create(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(proto_aries_create(c, a.d(0))?))
 }
 
 fn a_proto_aries_destroy(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = proto_aries_destroy(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_proto_aries_destroy)
+}
+
+fn e_proto_aries_destroy(c: &mut Cpu, a: &Args) -> Done {
+    proto_aries_destroy(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_proto_aries_connect(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = proto_aries_connect(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_proto_aries_connect)
+}
+
+fn e_proto_aries_connect(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(proto_aries_connect(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 fn a_proto_aries_unconnect(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = proto_aries_unconnect(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_proto_aries_unconnect)
+}
+
+fn e_proto_aries_unconnect(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(proto_aries_unconnect(c, a.w(0))?))
 }
 
 fn a_proto_aries_status(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = proto_aries_status(c, arg(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_proto_aries_status)
+}
+
+fn e_proto_aries_status(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(proto_aries_status(c, a.w(0), a.d(1))?))
 }
 
 fn a_proto_aries_nop(c: &mut Cpu) {
@@ -854,41 +871,55 @@ fn a_proto_aries_nop(c: &mut Cpu) {
 }
 
 fn a_proto_aries_send(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = proto_aries_send(
+    adapt(c, e_proto_aries_send)
+}
+
+fn e_proto_aries_send(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(proto_aries_send(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-    );
-    done_u64(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+    )?))
 }
 
 fn a_proto_aries_peek(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = proto_aries_peek(c, arg(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_proto_aries_peek)
+}
+
+fn e_proto_aries_peek(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(proto_aries_peek(
+        c,
+        a.w(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_proto_aries_recv(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = proto_aries_recv(
+    adapt(c, e_proto_aries_recv)
+}
+
+fn e_proto_aries_recv(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(proto_aries_recv(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-    );
-    done_u64(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+    )?))
 }
 
 fn a_proto_aries_tick(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = proto_aries_tick(c);
-    done_u64(c, ra, r);
+    adapt(c, e_proto_aries_tick)
+}
+
+fn e_proto_aries_tick(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(proto_aries_tick(c)?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

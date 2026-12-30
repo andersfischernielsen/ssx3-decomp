@@ -20,13 +20,12 @@
 //! compare result `0` at the end of the reset loops), and event back-edge delivery timing
 //! (native code charges no cycles, so the 60 Hz boundary fixtures never make an event due).
 
-use crate::abi::{arg, arg64, ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::profile_bolts::{ProfileBoltsMap, set_bolt_slot};
 
 type R<T> = Result<T, Unwound>;
@@ -253,53 +252,84 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_be_post_race_exit(c: &mut Cpu) {
+    adapt(c, e_be_post_race_exit)
+}
+
+fn e_be_post_race_exit(c: &mut Cpu, _: &Args) -> Done {
     be_post_race_exit(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_be_post_race_enter(c: &mut Cpu) {
+    adapt(c, e_be_post_race_enter)
+}
+
+fn e_be_post_race_enter(c: &mut Cpu, _: &Args) -> Done {
     be_post_race_enter(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_be_pre_race_exit(c: &mut Cpu) {
+    adapt(c, e_be_pre_race_exit)
+}
+
+fn e_be_pre_race_exit(c: &mut Cpu, _: &Args) -> Done {
     be_pre_race_exit(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_be_pre_race_enter(c: &mut Cpu) {
+    adapt(c, e_be_pre_race_enter)
+}
+
+fn e_be_pre_race_enter(c: &mut Cpu, _: &Args) -> Done {
     be_pre_race_enter(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_be_reset_profile_characters(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reset_profile_characters(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_be_reset_profile_characters)
+}
+
+fn e_be_reset_profile_characters(c: &mut Cpu, a: &Args) -> Done {
+    be_reset_profile_characters(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_be_reset_profile_rivalries(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reset_profile_rivalries(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_be_reset_profile_rivalries)
+}
+
+fn e_be_reset_profile_rivalries(c: &mut Cpu, a: &Args) -> Done {
+    be_reset_profile_rivalries(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_be_backup_character(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_backup_character(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_be_backup_character)
+}
+
+fn e_be_backup_character(c: &mut Cpu, a: &Args) -> Done {
+    be_backup_character(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_be_restore_character(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_restore_character(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_be_restore_character)
+}
+
+fn e_be_restore_character(c: &mut Cpu, a: &Args) -> Done {
+    be_restore_character(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_be_copy_profile_characters(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_copy_profile_characters(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_be_copy_profile_characters)
+}
+
+fn e_be_copy_profile_characters(c: &mut Cpu, a: &Args) -> Done {
+    be_copy_profile_characters(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

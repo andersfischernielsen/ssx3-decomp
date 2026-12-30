@@ -33,14 +33,14 @@
 //! compare result is explicitly returned as zero. Kernel services: none. No function is held
 //! out of `TYPED`.
 
-use crate::abi::{arg64, set_fcc};
+use crate::abi::set_fcc;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, Vec4, VuF32, floats, lanes, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::obj_node::{node_instance, read_box, with_box};
 
 type R<T> = Result<T, Unwound>;
@@ -592,65 +592,92 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     }
 }
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_world_obj_replace_with_dead_node(c: &mut Cpu) {
+    adapt(c, e_world_obj_replace_with_dead_node)
 }
 
-fn a_world_obj_replace_with_dead_node(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_obj_replace_with_dead_node(c, arg64(c, 0));
-    done_u64(c, ra, r);
+fn e_world_obj_replace_with_dead_node(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_obj_replace_with_dead_node(c, a.d(0))?))
 }
 
 fn a_instance_has_anim_nodes(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = instance_has_anim_nodes(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_instance_has_anim_nodes)
+}
+
+fn e_instance_has_anim_nodes(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(instance_has_anim_nodes(c, a.d(0))?))
 }
 
 fn a_instance_get_node_matrix(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = instance_get_node_matrix(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_instance_get_node_matrix)
+}
+
+fn e_instance_get_node_matrix(c: &mut Cpu, a: &Args) -> Done {
+    instance_get_node_matrix(c, a.d(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_world_obj_kill(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_obj_kill(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_world_obj_kill)
+}
+
+fn e_world_obj_kill(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_obj_kill(c, a.d(0))?))
 }
 
 fn a_world_obj_get_bound_box(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_obj_get_bound_box(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_world_obj_get_bound_box)
+}
+
+fn e_world_obj_get_bound_box(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_obj_get_bound_box(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_world_obj_build_matrices_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_obj_build_matrices_2(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_world_obj_build_matrices_2)
+}
+
+fn e_world_obj_build_matrices_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_obj_build_matrices_2(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_mod_obj_run_script_event_19b8(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_run_script_event_19b8(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_mod_obj_run_script_event_19b8)
+}
+
+fn e_mod_obj_run_script_event_19b8(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(mod_obj_run_script_event_19b8(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_world_obj_run_instance_script_1a78(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_obj_run_instance_script_1a78(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_world_obj_run_instance_script_1a78)
+}
+
+fn e_world_obj_run_instance_script_1a78(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_obj_run_instance_script_1a78(c, a.d(0))?))
 }
 
 fn a_world_obj_run_update_script(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_obj_run_update_script(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_world_obj_run_update_script)
+}
+
+fn e_world_obj_run_update_script(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_obj_run_update_script(c, a.d(0))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

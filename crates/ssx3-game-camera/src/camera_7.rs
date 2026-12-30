@@ -27,7 +27,7 @@
 /// `Math_SinCos(float* sin, float* cos, float x)` (`x` in `f12`).
 #[cfg(test)]
 const SIN_COS: u32 = 0x0031_be50;
-use crate::abi::{arg, arg64, farg, ret, set_fret, set_ret};
+use crate::abi::{arg, farg, ret, set_fret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::chase_post::{ChaseTuning, store_tuning};
 use crate::ps2f::{FpuF32, VuF32};
@@ -35,6 +35,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::camera_target::target_rider;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::{read_chase, read_rider, with_chase};
 use ssx3_game_base::scratch::lend;
 
@@ -669,14 +670,22 @@ word_getter_adapter!(
 float_getter_adapter!(a_algorithm_get_eye_drop, algorithm_get_eye_drop);
 
 fn a_algorithm_reset_for_rider(c: &mut Cpu) {
-    let id = arg64(c, 1);
-    algorithm_reset_for_rider(c, arg(c, 0), id);
-    ret(c);
+    adapt(c, e_algorithm_reset_for_rider)
+}
+
+fn e_algorithm_reset_for_rider(c: &mut Cpu, a: &Args) -> Done {
+    let id = a.d(1);
+    algorithm_reset_for_rider(c, a.w(0), id);
+    Ok(Out::VOID)
 }
 
 fn a_algorithm_get_tuning(c: &mut Cpu) {
-    algorithm_get_tuning(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_algorithm_get_tuning)
+}
+
+fn e_algorithm_get_tuning(c: &mut Cpu, a: &Args) -> Done {
+    algorithm_get_tuning(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_debug_printf_stub(c: &mut Cpu) {

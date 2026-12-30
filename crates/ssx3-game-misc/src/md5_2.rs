@@ -14,9 +14,10 @@
 //! event back-edge delivery timing (native code charges no cycles). Kernel services: none. Calls:
 //! none. No function is held out of `TYPED`.
 
-use crate::abi::{arg, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 // --- Guest data and offsets. -------------------------------------------------------------------
 
@@ -160,11 +161,13 @@ pub fn md5_transform(c: &mut Cpu, ctx: u32, block: u32) -> u32 {
 // --- Register adapter. -------------------------------------------------------------------------
 
 fn a_md5_transform(c: &mut Cpu) {
-    let ctx = arg(c, 0);
-    let block = arg(c, 1);
-    let v = md5_transform(c, ctx, block);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_md5_transform)
+}
+
+fn e_md5_transform(c: &mut Cpu, a: &Args) -> Done {
+    let ctx = a.w(0);
+    let block = a.w(1);
+    Ok(Out::word(md5_transform(c, ctx, block)))
 }
 
 /// The replacements of this unit: (address, adapter, name).

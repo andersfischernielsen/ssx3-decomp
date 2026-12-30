@@ -17,13 +17,12 @@
 //! old zero-extension/sign-extension of loaded fields and the exact store/read order around its
 //! virtual `initFromRec` and deleting-destructor calls. Kernel services: none.
 
-use crate::abi::{arg64, ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -812,111 +811,142 @@ pub fn c_ui_scroll_load(c: &mut Cpu, a0: u64, a1: u64, a2: u64, a3: u64) -> R<()
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_ui_list_node_dtor_body(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_list_node_dtor_body(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_ui_list_node_dtor_body)
+}
+
+fn e_ui_list_node_dtor_body(c: &mut Cpu, a: &Args) -> Done {
+    ui_list_node_dtor_body(c, a.d(0), a.d(1), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_ui_menu_flags_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = ui_menu_flags_ctor(c, arg64(c, 0));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_ui_menu_flags_ctor)
+}
+
+fn e_ui_menu_flags_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_menu_flags_ctor(c, a.d(0))))
 }
 
 fn a_ui_pair_flags_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = ui_pair_flags_ctor(c, arg64(c, 0));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_ui_pair_flags_ctor)
+}
+
+fn e_ui_pair_flags_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_pair_flags_ctor(c, a.d(0))))
 }
 
 fn a_ui_screen_create_object(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_screen_create_object(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_screen_create_object)
+}
+
+fn e_ui_screen_create_object(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_screen_create_object(c, a.d(0), a.d(1))?))
 }
 
 fn a_ui_screen_create_objects(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_screen_create_objects(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ui_screen_create_objects)
+}
+
+fn e_ui_screen_create_objects(c: &mut Cpu, a: &Args) -> Done {
+    ui_screen_create_objects(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_uiscreen_lookup_value(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = uiscreen_lookup_value(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_uiscreen_lookup_value)
+}
+
+fn e_uiscreen_lookup_value(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(uiscreen_lookup_value(c, a.d(0), a.d(1))))
 }
 
 fn a_ui_sound_base_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = ui_sound_base_ctor(c, arg64(c, 0));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_ui_sound_base_ctor)
+}
+
+fn e_ui_sound_base_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_sound_base_ctor(c, a.d(0))))
 }
 
 fn a_ui_state_shutdown(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_state_shutdown(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_ui_state_shutdown)
+}
+
+fn e_ui_state_shutdown(c: &mut Cpu, a: &Args) -> Done {
+    ui_state_shutdown(c, a.d(0), a.d(1), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_ui_state_post_input(c: &mut Cpu) {
+    adapt(c, e_ui_state_post_input)
+}
+
+fn e_ui_state_post_input(c: &mut Cpu, _: &Args) -> Done {
     ui_state_post_input(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_oc815_ui_screen_thread_nop_c(c: &mut Cpu) {
+    adapt(c, e_oc815_ui_screen_thread_nop_c)
+}
+
+fn e_oc815_ui_screen_thread_nop_c(c: &mut Cpu, _: &Args) -> Done {
     oc815_ui_screen_thread_nop_c(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_ui_thread_destroy(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_thread_destroy(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_ui_thread_destroy)
+}
+
+fn e_ui_thread_destroy(c: &mut Cpu, a: &Args) -> Done {
+    ui_thread_destroy(c, a.d(0), a.d(1), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_ui_screen_replace_thread(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_screen_replace_thread(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_ui_screen_replace_thread)
+}
+
+fn e_ui_screen_replace_thread(c: &mut Cpu, a: &Args) -> Done {
+    ui_screen_replace_thread(c, a.d(0), a.d(1), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_ui_screen_thread_nop_a(c: &mut Cpu) {
+    adapt(c, e_ui_screen_thread_nop_a)
+}
+
+fn e_ui_screen_thread_nop_a(c: &mut Cpu, _: &Args) -> Done {
     ui_screen_thread_nop_a(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_ui_screen_thread_nop_b(c: &mut Cpu) {
+    adapt(c, e_ui_screen_thread_nop_b)
+}
+
+fn e_ui_screen_thread_nop_b(c: &mut Cpu, _: &Args) -> Done {
     ui_screen_thread_nop_b(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_ui_screen_create_object_by_id(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_screen_create_object_by_id(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_screen_create_object_by_id)
+}
+
+fn e_ui_screen_create_object_by_id(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_screen_create_object_by_id(c, a.d(0), a.d(1))?))
 }
 
 fn a_c_ui_scroll_load(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ui_scroll_load(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_c_ui_scroll_load)
+}
+
+fn e_c_ui_scroll_load(c: &mut Cpu, a: &Args) -> Done {
+    c_ui_scroll_load(c, a.d(0), a.d(1), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

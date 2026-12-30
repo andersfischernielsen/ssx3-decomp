@@ -25,15 +25,15 @@
 //! VU0 register/accumulator/quad leftovers, FCC leftovers and the stale argument registers the
 //! old bodies leave for callees that do not read them. Kernel services: none.
 
-use crate::abi::{arg, arg64};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::*;
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::{A0, A1, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::camera_target::target_rider;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -399,25 +399,22 @@ pub fn bounded_camera_algorithm_reset_for_rider(c: &mut Cpu, this: u32, rider: u
 
 // --- Adapters. --------------------------------------------------------------------------------
 
-/// Finish a void function: put the caller's return address back on success (nothing if a callee
-/// unwound).
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_bounded_camera_algorithm_update(c: &mut Cpu) {
+    adapt(c, e_bounded_camera_algorithm_update)
 }
 
-fn a_bounded_camera_algorithm_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bounded_camera_algorithm_update(c, arg(c, 0));
-    done_void(c, ra, r);
+fn e_bounded_camera_algorithm_update(c: &mut Cpu, a: &Args) -> Done {
+    bounded_camera_algorithm_update(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_bounded_camera_algorithm_reset_for_rider(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bounded_camera_algorithm_reset_for_rider(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_bounded_camera_algorithm_reset_for_rider)
+}
+
+fn e_bounded_camera_algorithm_reset_for_rider(c: &mut Cpu, a: &Args) -> Done {
+    bounded_camera_algorithm_reset_for_rider(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

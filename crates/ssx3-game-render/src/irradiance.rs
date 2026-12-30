@@ -16,10 +16,10 @@
 //! scratch words, stale argument lanes for callees that ignore them, and `f12`/`f13` leftovers
 //! (untouched by both bodies). Kernel services: none.
 
-use crate::abi::arg;
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
 
@@ -101,12 +101,12 @@ pub fn irradiance_load(c: &mut Cpu, db: u32) -> R<()> {
 // --- Adapter. ----------------------------------------------------------------------------------
 
 fn a_irradiance_load(c: &mut Cpu) {
-    let ra = c.g[ssx3_ee_rt::cpu::reg::RA][0];
-    let r = irradiance_load(c, arg(c, 0));
-    if r.is_ok() {
-        c.g[ssx3_ee_rt::cpu::reg::RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_irradiance_load)
+}
+
+fn e_irradiance_load(c: &mut Cpu, a: &Args) -> Done {
+    irradiance_load(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -33,6 +33,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::with_database;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::input::with_input;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, with_player_fields};
 use ssx3_game_base::race::{Ai, FocusMan, GameModule, read_rider, with_metrix, with_rider};
@@ -634,9 +635,12 @@ void_adapter!(
 );
 
 fn a_ai_load_anim_data_sources(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ai_load_anim_data_sources(c);
-    done_void(c, ra, r);
+    adapt(c, e_ai_load_anim_data_sources)
+}
+
+fn e_ai_load_anim_data_sources(c: &mut Cpu, _: &Args) -> Done {
+    ai_load_anim_data_sources(c)?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

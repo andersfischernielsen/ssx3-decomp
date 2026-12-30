@@ -40,6 +40,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::with_sequence;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::rider_handler::{read_spin_control, with_spin_control};
 use ssx3_game_base::race::{Ai, GameModule, read_rider, with_rider};
 use ssx3_game_base::replay::{is_playback, replay_state};
@@ -686,10 +687,13 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_ai_update_race_time_limit(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg(c, 0);
-    let r = ai_update_race_time_limit(c, this);
-    done_void(c, ra, r);
+    adapt(c, e_ai_update_race_time_limit)
+}
+
+fn e_ai_update_race_time_limit(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    ai_update_race_time_limit(c, this)?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_spin_sub_update_trick(c: &mut Cpu) {

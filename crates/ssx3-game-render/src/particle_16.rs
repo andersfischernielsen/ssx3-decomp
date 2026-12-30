@@ -25,14 +25,14 @@
 //! (native code charges no cycles; the 60 Hz boundary fixtures never make an event due, though
 //! the loop heads are kept). Kernel services: none.
 
-use crate::abi::{arg, arg64};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
+use ssx3_ee_rt::cpu::reg::GP;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
 
@@ -495,29 +495,21 @@ pub fn bezier_patch_cache_init(
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-/// Finish a void call-making function: restore the caller's return address and the old body's
-/// whole leftover `v0` (nothing if a callee unwound).
-fn done_v0(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_bezier_patch_cache_init(c: &mut Cpu) {
+    adapt(c, e_bezier_patch_cache_init)
 }
 
-fn a_bezier_patch_cache_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bezier_patch_cache_init(
+fn e_bezier_patch_cache_init(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(bezier_patch_cache_init(
         c,
-        arg(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-        arg64(c, 5),
-        arg64(c, 6),
-    );
-    done_v0(c, ra, r);
+        a.w(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+        a.d(5),
+        a.d(6),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

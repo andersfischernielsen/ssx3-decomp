@@ -10,12 +10,11 @@
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, stale
 //! argument registers for callees that ignore them. Kernel services: none.
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -302,13 +301,11 @@ pub fn input_map_load_from_file(c: &mut Cpu, path_full: u64) -> R<u64> {
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_input_map_load_from_file(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = input_map_load_from_file(c, arg64(c, 1));
-    if let Ok(map) = r {
-        c.g[V0][0] = map;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_input_map_load_from_file)
+}
+
+fn e_input_map_load_from_file(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(input_map_load_from_file(c, a.d(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

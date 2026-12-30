@@ -24,12 +24,12 @@
 //! FPU register leftovers and argument-register temporaries (`mfc1`/`qmtc2` scratch GPRs).
 //! Kernel services: none.
 
-use crate::abi::{arg, ret};
 use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::GP;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::emitter::read_particle_emitter;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 // --- Guest constants and field offsets. --------------------------------------------------------
 
@@ -466,8 +466,12 @@ pub fn compute_desc_bounds_value(c: &mut Cpu, d: u32) -> [[f32; 4]; 2] {
 // --- Adapter. ----------------------------------------------------------------------------------
 
 fn a_emitter_compute_desc_bounds(c: &mut Cpu) {
-    emitter_compute_desc_bounds(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_emitter_compute_desc_bounds)
+}
+
+fn e_emitter_compute_desc_bounds(c: &mut Cpu, a: &Args) -> Done {
+    emitter_compute_desc_bounds(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

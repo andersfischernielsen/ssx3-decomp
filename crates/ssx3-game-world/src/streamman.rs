@@ -26,14 +26,14 @@
 //! itself from the caller's stream (no legacy callee writes it), so it is a Rust `[u8; 8]`
 //! rather than a guest stack buffer.
 
-use crate::abi::{arg, arg64, c_lt_s, ret, set_fpr};
+use crate::abi::{arg, c_lt_s, set_fpr};
 use crate::call::Unwound;
 use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::section_cache::{StreamReader, reader_mut};
 
 type R<T> = Result<T, Unwound>;
@@ -838,50 +838,78 @@ pub fn stream_man_cancel(c: &mut Cpu, this: u32) -> R<()> {
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_c_stream_man_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_stream_man_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_c_stream_man_dtor)
+}
+
+fn e_c_stream_man_dtor(c: &mut Cpu, a: &Args) -> Done {
+    c_stream_man_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_stream_man_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = stream_man_init(c, arg(c, 0), arg64(c, 1), arg(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_stream_man_init)
+}
+
+fn e_stream_man_init(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(stream_man_init(c, a.w(0), a.d(1), a.w(2))?))
 }
 
 fn a_c_stream_man_reset(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_stream_man_reset(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_c_stream_man_reset)
+}
+
+fn e_c_stream_man_reset(c: &mut Cpu, a: &Args) -> Done {
+    c_stream_man_reset(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_stream_man_free_buffers(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_stream_man_free_buffers(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_c_stream_man_free_buffers)
+}
+
+fn e_c_stream_man_free_buffers(c: &mut Cpu, a: &Args) -> Done {
+    c_stream_man_free_buffers(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_stream_man_queue_read(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_stream_man_queue_read(c, arg(c, 0), arg(c, 1), arg(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_c_stream_man_queue_read)
+}
+
+fn e_c_stream_man_queue_read(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_stream_man_queue_read(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.d(3),
+    )?))
 }
 
 fn a_cstream_man_set_rate(c: &mut Cpu) {
-    cstream_man_set_rate(c, arg(c, 0), arg64(c, 1));
-    ret(c);
+    adapt(c, e_cstream_man_set_rate)
+}
+
+fn e_cstream_man_set_rate(c: &mut Cpu, a: &Args) -> Done {
+    cstream_man_set_rate(c, a.w(0), a.d(1));
+    Ok(Out::VOID)
 }
 
 fn a_c_stream_man_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_stream_man_update(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_c_stream_man_update)
+}
+
+fn e_c_stream_man_update(c: &mut Cpu, a: &Args) -> Done {
+    c_stream_man_update(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_cstream_man_decompress(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cstream_man_decompress(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_cstream_man_decompress)
+}
+
+fn e_cstream_man_decompress(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(cstream_man_decompress(c, a.d(1), a.d(2), a.d(3))?))
 }
 
 fn a_cstreamman_parse_chunks(c: &mut Cpu) {
@@ -893,15 +921,20 @@ fn a_cstreamman_parse_chunks(c: &mut Cpu) {
 }
 
 fn a_c_stream_man_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_stream_man_ctor(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_c_stream_man_ctor)
+}
+
+fn e_c_stream_man_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_stream_man_ctor(c, a.d(0))?))
 }
 
 fn a_stream_man_cancel(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = stream_man_cancel(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_stream_man_cancel)
+}
+
+fn e_stream_man_cancel(c: &mut Cpu, a: &Args) -> Done {
+    stream_man_cancel(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

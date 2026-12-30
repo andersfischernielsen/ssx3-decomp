@@ -15,13 +15,12 @@
 //! Kernel services: none.
 #![allow(unused_assignments)]
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -797,73 +796,83 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     }
 }
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_dlheap_sys_alloc(c: &mut Cpu) {
+    adapt(c, e_dlheap_sys_alloc)
 }
 
-fn a_dlheap_sys_alloc(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let ms = arg64(c, 0);
-    let nb = arg64(c, 1);
-    let av = arg64(c, 2);
-    let r = dlheap_sys_alloc(c, ms, nb, av);
-    done_u64(c, ra, r);
+fn e_dlheap_sys_alloc(c: &mut Cpu, a: &Args) -> Done {
+    let ms = a.d(0);
+    let nb = a.d(1);
+    let av = a.d(2);
+    Ok(Out::raw(dlheap_sys_alloc(c, ms, nb, av)?))
 }
 
 fn a_mem_pool32_alloc(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let pool = arg64(c, 0);
-    let a1 = arg64(c, 1);
-    let r = mem_pool32_alloc(c, pool, a1);
-    done_u64(c, ra, r);
+    adapt(c, e_mem_pool32_alloc)
+}
+
+fn e_mem_pool32_alloc(c: &mut Cpu, a: &Args) -> Done {
+    let pool = a.d(0);
+    let a1 = a.d(1);
+    Ok(Out::raw(mem_pool32_alloc(c, pool, a1)?))
 }
 
 fn a_c_csi_cubic_spline_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let points = arg64(c, 1);
-    let r = c_csi_cubic_spline_init(c, this, points);
-    done_u64(c, ra, r);
+    adapt(c, e_c_csi_cubic_spline_init)
+}
+
+fn e_c_csi_cubic_spline_init(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let points = a.d(1);
+    Ok(Out::raw(c_csi_cubic_spline_init(c, this, points)?))
 }
 
 fn a_mem_pool512_alloc(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let pool = arg64(c, 0);
-    let a1 = arg64(c, 1);
-    let r = mem_pool512_alloc(c, pool, a1);
-    done_u64(c, ra, r);
+    adapt(c, e_mem_pool512_alloc)
+}
+
+fn e_mem_pool512_alloc(c: &mut Cpu, a: &Args) -> Done {
+    let pool = a.d(0);
+    let a1 = a.d(1);
+    Ok(Out::raw(mem_pool512_alloc(c, pool, a1)?))
 }
 
 fn a_csi_cubic_spline_free(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let r = csi_cubic_spline_free(c, this);
-    done_u64(c, ra, r);
+    adapt(c, e_csi_cubic_spline_free)
+}
+
+fn e_csi_cubic_spline_free(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(csi_cubic_spline_free(c, this)?))
 }
 
 fn a_dlheap_more_core(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let list = arg64(c, 0);
-    let incr = arg64(c, 1);
-    let v = dlheap_more_core(c, list, incr);
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_dlheap_more_core)
+}
+
+fn e_dlheap_more_core(c: &mut Cpu, a: &Args) -> Done {
+    let list = a.d(0);
+    let incr = a.d(1);
+    Ok(Out::raw(dlheap_more_core(c, list, incr)))
 }
 
 fn a_dlheap_malloc(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let heap = arg64(c, 0);
-    let bytes = arg64(c, 1);
-    let r = dlheap_malloc(c, heap, bytes);
-    done_u64(c, ra, r);
+    adapt(c, e_dlheap_malloc)
+}
+
+fn e_dlheap_malloc(c: &mut Cpu, a: &Args) -> Done {
+    let heap = a.d(0);
+    let bytes = a.d(1);
+    Ok(Out::raw(dlheap_malloc(c, heap, bytes)?))
 }
 
 fn a_mem_clear_heap_table(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mem_clear_heap_table(c);
-    done_void(c, ra, r);
+    adapt(c, e_mem_clear_heap_table)
+}
+
+fn e_mem_clear_heap_table(c: &mut Cpu, _: &Args) -> Done {
+    mem_clear_heap_table(c)?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

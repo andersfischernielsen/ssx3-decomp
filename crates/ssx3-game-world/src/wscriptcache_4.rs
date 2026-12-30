@@ -24,14 +24,14 @@
 //! `v0` leftovers of the void bodies, and event back-edge timing (native code charges no
 //! cycles, so the 60 Hz boundary fixtures never make an event due). Kernel services: none.
 
-use crate::abi::{arg64, ret, set_ret};
+use crate::abi::{arg64, ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::wscriptcache::read_cache;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::section_cache::SectionCache;
 use ssx3_game_base::world::{Resource, resource, section_resource, world_cache};
 use ssx3_game_base::wscript_state::{
@@ -553,79 +553,88 @@ pub fn world_return_self(self_full: u64) -> u64 {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        ret(c);
-    }
-}
-
-fn done_u32(c: &mut Cpu, ra: u64, v: u32) {
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    ret(c);
-}
-
-fn done_r_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        ret(c);
-    }
-}
-
 fn a_t_wscript_cache_relocate(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = t_wscript_cache_relocate(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_t_wscript_cache_relocate)
+}
+
+fn e_t_wscript_cache_relocate(c: &mut Cpu, a: &Args) -> Done {
+    t_wscript_cache_relocate(c, a.d(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_world_chunk_resolve_hook(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_chunk_resolve_hook(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_r_u64(c, ra, r);
+    adapt(c, e_world_chunk_resolve_hook)
+}
+
+fn e_world_chunk_resolve_hook(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_chunk_resolve_hook(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_t_w_script_cache_get_global_count(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = t_w_script_cache_get_global_count(c, arg64(c, 0));
-    done_u32(c, ra, v);
+    adapt(c, e_t_w_script_cache_get_global_count)
+}
+
+fn e_t_w_script_cache_get_global_count(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(t_w_script_cache_get_global_count(c, a.d(0))))
 }
 
 fn a_w_script_cache_get_globals(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = w_script_cache_get_globals(c, arg64(c, 0));
-    done_u32(c, ra, v);
+    adapt(c, e_w_script_cache_get_globals)
+}
+
+fn e_w_script_cache_get_globals(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(w_script_cache_get_globals(c, a.d(0))))
 }
 
 fn a_cwscript_cache_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cwscript_cache_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_cwscript_cache_dtor)
+}
+
+fn e_cwscript_cache_dtor(c: &mut Cpu, a: &Args) -> Done {
+    cwscript_cache_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_cwscript_cache_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cwscript_cache_update(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_cwscript_cache_update)
+}
+
+fn e_cwscript_cache_update(c: &mut Cpu, a: &Args) -> Done {
+    cwscript_cache_update(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_cwscript_cache_load(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cwscript_cache_load(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_cwscript_cache_load)
+}
+
+fn e_cwscript_cache_load(c: &mut Cpu, a: &Args) -> Done {
+    cwscript_cache_load(c, a.d(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_twscript_cache_poll_load(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = twscript_cache_poll_load(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_twscript_cache_poll_load)
+}
+
+fn e_twscript_cache_poll_load(c: &mut Cpu, a: &Args) -> Done {
+    twscript_cache_poll_load(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_twscript_cache_load(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = twscript_cache_load(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_twscript_cache_load)
+}
+
+fn e_twscript_cache_load(c: &mut Cpu, a: &Args) -> Done {
+    twscript_cache_load(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_world_return_self(c: &mut Cpu) {

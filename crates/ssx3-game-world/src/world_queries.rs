@@ -5,9 +5,10 @@
 //! becomes due during descent. FindLeaf drops the loop event check and the
 //! null fallback that requires the leaf flag to change between adjacent reads.
 
-use crate::abi::{arg, farg, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::{Cpu, cpu::reg::GP, funcs::GuestFn};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::GameModule;
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
@@ -59,9 +60,11 @@ fn quad_tree_find_leaf(c: &mut Cpu, tree: u32, x: FpuF32, z: FpuF32) -> u32 {
 }
 
 fn find_leaf(c: &mut Cpu) {
-    let leaf = quad_tree_find_leaf(c, arg(c, 0), farg(c, 0), farg(c, 1));
-    set_ret(c, leaf);
-    ret(c);
+    adapt(c, find_leaf_entry)
+}
+
+fn find_leaf_entry(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(quad_tree_find_leaf(c, a.w(0), a.f(0), a.f(1))))
 }
 
 #[cfg(test)]

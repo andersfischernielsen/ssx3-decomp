@@ -19,13 +19,13 @@
 //! none.
 #![allow(unused_assignments)]
 
-use crate::abi::{arg64, divu, farg, mult, set_fcc};
+use crate::abi::{divu, mult, set_fcc};
 use crate::call::Unwound;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -727,126 +727,163 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_dlheap_memalign_offset(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let heap = arg64(c, 0);
-    let align = arg64(c, 1);
-    let bytes = arg64(c, 2);
-    let offset = arg64(c, 3);
-    let r = dlheap_memalign_offset(c, heap, align, bytes, offset);
-    done_u64(c, ra, r);
+    adapt(c, e_dlheap_memalign_offset)
+}
+
+fn e_dlheap_memalign_offset(c: &mut Cpu, a: &Args) -> Done {
+    let heap = a.d(0);
+    let align = a.d(1);
+    let bytes = a.d(2);
+    let offset = a.d(3);
+    Ok(Out::raw(dlheap_memalign_offset(
+        c, heap, align, bytes, offset,
+    )?))
 }
 
 fn a_dlheap_free_wrapper(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let heap = arg64(c, 0);
-    let ptr = arg64(c, 1);
-    let r = dlheap_free_wrapper(c, heap, ptr);
-    done_u64(c, ra, r);
+    adapt(c, e_dlheap_free_wrapper)
+}
+
+fn e_dlheap_free_wrapper(c: &mut Cpu, a: &Args) -> Done {
+    let heap = a.d(0);
+    let ptr = a.d(1);
+    Ok(Out::raw(dlheap_free_wrapper(c, heap, ptr)?))
 }
 
 fn a_dlheap_independent_calloc(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let heap = arg64(c, 0);
-    let n = arg64(c, 1);
-    let size = arg64(c, 2);
-    let chunks = arg64(c, 3);
-    let r = dlheap_independent_calloc(c, heap, n, size, chunks);
-    done_u64(c, ra, r);
+    adapt(c, e_dlheap_independent_calloc)
+}
+
+fn e_dlheap_independent_calloc(c: &mut Cpu, a: &Args) -> Done {
+    let heap = a.d(0);
+    let n = a.d(1);
+    let size = a.d(2);
+    let chunks = a.d(3);
+    Ok(Out::raw(dlheap_independent_calloc(
+        c, heap, n, size, chunks,
+    )?))
 }
 
 fn a_dlheap_independent_comalloc(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let heap = arg64(c, 0);
-    let n = arg64(c, 1);
-    let sizes = arg64(c, 2);
-    let chunks = arg64(c, 3);
-    let r = dlheap_independent_comalloc(c, heap, n, sizes, chunks);
-    done_u64(c, ra, r);
+    adapt(c, e_dlheap_independent_comalloc)
+}
+
+fn e_dlheap_independent_comalloc(c: &mut Cpu, a: &Args) -> Done {
+    let heap = a.d(0);
+    let n = a.d(1);
+    let sizes = a.d(2);
+    let chunks = a.d(3);
+    Ok(Out::raw(dlheap_independent_comalloc(
+        c, heap, n, sizes, chunks,
+    )?))
 }
 
 fn a_dlheap_ialloc(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let heap = arg64(c, 0);
-    let n = arg64(c, 1);
-    let sizes = arg64(c, 2);
-    let opts = arg64(c, 3);
-    let chunks = arg64(c, 4);
-    let r = dlheap_ialloc(c, heap, n, sizes, opts, chunks);
-    done_u64(c, ra, r);
+    adapt(c, e_dlheap_ialloc)
+}
+
+fn e_dlheap_ialloc(c: &mut Cpu, a: &Args) -> Done {
+    let heap = a.d(0);
+    let n = a.d(1);
+    let sizes = a.d(2);
+    let opts = a.d(3);
+    let chunks = a.d(4);
+    Ok(Out::raw(dlheap_ialloc(c, heap, n, sizes, opts, chunks)?))
 }
 
 fn a_dlheap_valloc(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let heap = arg64(c, 0);
-    let bytes = arg64(c, 1);
-    let r = dlheap_valloc(c, heap, bytes);
-    done_u64(c, ra, r);
+    adapt(c, e_dlheap_valloc)
+}
+
+fn e_dlheap_valloc(c: &mut Cpu, a: &Args) -> Done {
+    let heap = a.d(0);
+    let bytes = a.d(1);
+    Ok(Out::raw(dlheap_valloc(c, heap, bytes)?))
 }
 
 fn a_dlheap_pvalloc(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let heap = arg64(c, 0);
-    let bytes = arg64(c, 1);
-    let r = dlheap_pvalloc(c, heap, bytes);
-    done_u64(c, ra, r);
+    adapt(c, e_dlheap_pvalloc)
+}
+
+fn e_dlheap_pvalloc(c: &mut Cpu, a: &Args) -> Done {
+    let heap = a.d(0);
+    let bytes = a.d(1);
+    Ok(Out::raw(dlheap_pvalloc(c, heap, bytes)?))
 }
 
 fn a_dlheap_trim(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let heap = arg64(c, 0);
-    let pad = arg64(c, 1);
-    let r = dlheap_trim(c, heap, pad);
-    done_u64(c, ra, r);
+    adapt(c, e_dlheap_trim)
+}
+
+fn e_dlheap_trim(c: &mut Cpu, a: &Args) -> Done {
+    let heap = a.d(0);
+    let pad = a.d(1);
+    Ok(Out::raw(dlheap_trim(c, heap, pad)?))
 }
 
 fn a_dlheap_mallinfo(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let out = arg64(c, 0);
-    let heap = arg64(c, 1);
-    let r = dlheap_mallinfo(c, out, heap);
-    done_u64(c, ra, r);
+    adapt(c, e_dlheap_mallinfo)
+}
+
+fn e_dlheap_mallinfo(c: &mut Cpu, a: &Args) -> Done {
+    let out = a.d(0);
+    let heap = a.d(1);
+    Ok(Out::raw(dlheap_mallinfo(c, out, heap)?))
 }
 
 fn a_dlheap_mallopt(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let heap = arg64(c, 0);
-    let param = arg64(c, 1);
-    let value = arg64(c, 2);
-    let r = dlheap_mallopt(c, heap, param, value);
-    done_u64(c, ra, r);
+    adapt(c, e_dlheap_mallopt)
+}
+
+fn e_dlheap_mallopt(c: &mut Cpu, a: &Args) -> Done {
+    let heap = a.d(0);
+    let param = a.d(1);
+    let value = a.d(2);
+    Ok(Out::raw(dlheap_mallopt(c, heap, param, value)?))
 }
 
 fn a_dlheap_malloc_wrapper(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let heap = arg64(c, 0);
-    let bytes = arg64(c, 1);
-    let r = dlheap_malloc_wrapper(c, heap, bytes);
-    done_u64(c, ra, r);
+    adapt(c, e_dlheap_malloc_wrapper)
+}
+
+fn e_dlheap_malloc_wrapper(c: &mut Cpu, a: &Args) -> Done {
+    let heap = a.d(0);
+    let bytes = a.d(1);
+    Ok(Out::raw(dlheap_malloc_wrapper(c, heap, bytes)?))
 }
 
 fn a_ccsi_cubic_spline_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let flags = arg64(c, 1);
-    let r = ccsi_cubic_spline_dtor(c, this, flags);
-    done_void(c, ra, r);
+    adapt(c, e_ccsi_cubic_spline_dtor)
+}
+
+fn e_ccsi_cubic_spline_dtor(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    ccsi_cubic_spline_dtor(c, this, flags)?;
+    Ok(Out::VOID)
 }
 
 fn a_c_csi_cubic_spline_init_with_start_slope(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let spline = arg64(c, 0);
-    let count = arg64(c, 1);
-    let start = farg(c, 0);
-    let end = farg(c, 1);
-    let r = c_csi_cubic_spline_init_with_start_slope(c, spline, count, start, end);
-    done_u64(c, ra, r);
+    adapt(c, e_c_csi_cubic_spline_init_with_start_slope)
+}
+
+fn e_c_csi_cubic_spline_init_with_start_slope(c: &mut Cpu, a: &Args) -> Done {
+    let spline = a.d(0);
+    let count = a.d(1);
+    let start = a.f(0);
+    let end = a.f(1);
+    Ok(Out::raw(c_csi_cubic_spline_init_with_start_slope(
+        c, spline, count, start, end,
+    )?))
 }
 
 fn a_c_csi_cubic_spline_sample_range(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let r = c_csi_cubic_spline_sample_range(c, this);
-    done_u64(c, ra, r);
+    adapt(c, e_c_csi_cubic_spline_sample_range)
+}
+
+fn e_c_csi_cubic_spline_sample_range(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(c_csi_cubic_spline_sample_range(c, this)?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

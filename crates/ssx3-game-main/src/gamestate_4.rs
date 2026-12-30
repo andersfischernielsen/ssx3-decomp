@@ -27,7 +27,7 @@
 //! (the adapters leave the last callee result untouched). Kernel services: none. No function is
 //! held out of `TYPED`.
 
-use crate::abi::{arg64, div, ret};
+use crate::abi::{div, ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::gamemode::man_word;
@@ -36,7 +36,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::gamemode::read_game_mode_man;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::input::{Input, read_input};
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::scratch::lend;
@@ -835,9 +835,12 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_input_sync_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = input_sync_update(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_input_sync_update)
+}
+
+fn e_input_sync_update(c: &mut Cpu, a: &Args) -> Done {
+    input_sync_update(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_input_sync_empty_hook(c: &mut Cpu) {
@@ -846,21 +849,33 @@ fn a_input_sync_empty_hook(c: &mut Cpu) {
 }
 
 fn a_input_sync_add_local_pad(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = input_sync_add_local_pad(c, arg64(c, 0) as u32, arg64(c, 1) as u32);
-    done_u64(c, ra, r);
+    adapt(c, e_input_sync_add_local_pad)
+}
+
+fn e_input_sync_add_local_pad(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(input_sync_add_local_pad(
+        c,
+        a.d(0) as u32,
+        a.d(1) as u32,
+    )?))
 }
 
 fn a_game_state_reset_enter(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_state_reset_enter(c, arg64(c, 0) as u32);
-    done_void(c, ra, r);
+    adapt(c, e_game_state_reset_enter)
+}
+
+fn e_game_state_reset_enter(c: &mut Cpu, a: &Args) -> Done {
+    game_state_reset_enter(c, a.d(0) as u32)?;
+    Ok(Out::VOID)
 }
 
 fn a_game_state_restart_race_enter(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_state_restart_race_enter(c, arg64(c, 0) as u32);
-    done_void(c, ra, r);
+    adapt(c, e_game_state_restart_race_enter)
+}
+
+fn e_game_state_restart_race_enter(c: &mut Cpu, a: &Args) -> Done {
+    game_state_restart_race_enter(c, a.d(0) as u32)?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

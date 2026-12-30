@@ -29,13 +29,12 @@
 //! code charges no cycles, so no event is due in the 60 Hz boundary fixtures). Kernel services:
 //! none.
 
-use crate::abi::{arg, arg64, ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -751,76 +750,129 @@ fn copy_row_forward(c: &mut Cpu, list: u32, row: u32) {
 // --- Adapters. --------------------------------------------------------------------------------
 
 fn a_av_subtitle_set_x(c: &mut Cpu) {
-    av_subtitle_set_x(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_av_subtitle_set_x)
+}
+
+fn e_av_subtitle_set_x(c: &mut Cpu, a: &Args) -> Done {
+    av_subtitle_set_x(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_av_subtitle_set_y(c: &mut Cpu) {
-    av_subtitle_set_y(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_av_subtitle_set_y)
+}
+
+fn e_av_subtitle_set_y(c: &mut Cpu, a: &Args) -> Done {
+    av_subtitle_set_y(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_av_subtitle_set_width(c: &mut Cpu) {
-    av_subtitle_set_width(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_av_subtitle_set_width)
+}
+
+fn e_av_subtitle_set_width(c: &mut Cpu, a: &Args) -> Done {
+    av_subtitle_set_width(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_av_subtitle_set_height(c: &mut Cpu) {
-    av_subtitle_set_height(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_av_subtitle_set_height)
+}
+
+fn e_av_subtitle_set_height(c: &mut Cpu, a: &Args) -> Done {
+    av_subtitle_set_height(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_av_subtitle_set_string_id(c: &mut Cpu) {
-    av_subtitle_set_string_id(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_av_subtitle_set_string_id)
+}
+
+fn e_av_subtitle_set_string_id(c: &mut Cpu, a: &Args) -> Done {
+    av_subtitle_set_string_id(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_av_subtitle_set_frame(c: &mut Cpu) {
-    av_subtitle_set_frame(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_av_subtitle_set_frame)
+}
+
+fn e_av_subtitle_set_frame(c: &mut Cpu, a: &Args) -> Done {
+    av_subtitle_set_frame(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_av_subtitle_set_justify_x(c: &mut Cpu) {
-    av_subtitle_set_justify_x(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_av_subtitle_set_justify_x)
+}
+
+fn e_av_subtitle_set_justify_x(c: &mut Cpu, a: &Args) -> Done {
+    av_subtitle_set_justify_x(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_av_subtitle_set_justify_y(c: &mut Cpu) {
-    av_subtitle_set_justify_y(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_av_subtitle_set_justify_y)
+}
+
+fn e_av_subtitle_set_justify_y(c: &mut Cpu, a: &Args) -> Done {
+    av_subtitle_set_justify_y(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_av_subtitle_set_shape(c: &mut Cpu) {
-    av_subtitle_set_shape(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_av_subtitle_set_shape)
+}
+
+fn e_av_subtitle_set_shape(c: &mut Cpu, a: &Args) -> Done {
+    av_subtitle_set_shape(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_av_subtitle_set_color0(c: &mut Cpu) {
-    av_subtitle_set_color0(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_av_subtitle_set_color0)
+}
+
+fn e_av_subtitle_set_color0(c: &mut Cpu, a: &Args) -> Done {
+    av_subtitle_set_color0(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_av_subtitle_set_color1(c: &mut Cpu) {
-    av_subtitle_set_color1(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_av_subtitle_set_color1)
+}
+
+fn e_av_subtitle_set_color1(c: &mut Cpu, a: &Args) -> Done {
+    av_subtitle_set_color1(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_av_subtitle_set_color2(c: &mut Cpu) {
-    av_subtitle_set_color2(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_av_subtitle_set_color2)
+}
+
+fn e_av_subtitle_set_color2(c: &mut Cpu, a: &Args) -> Done {
+    av_subtitle_set_color2(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_av_subtitle_set_color3(c: &mut Cpu) {
-    av_subtitle_set_color3(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_av_subtitle_set_color3)
+}
+
+fn e_av_subtitle_set_color3(c: &mut Cpu, a: &Args) -> Done {
+    av_subtitle_set_color3(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_av_parse_subtitles(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if av_parse_subtitles(c, arg64(c, 0), arg64(c, 1), arg64(c, 2)).is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_av_parse_subtitles)
+}
+
+fn e_av_parse_subtitles(c: &mut Cpu, a: &Args) -> Done {
+    av_parse_subtitles(c, a.d(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

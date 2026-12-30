@@ -22,7 +22,6 @@
 //! leftovers. The structured loop back edges keep the old event checks (`event_due` /
 //! `deliver_event_here`); no kernel services are used.
 
-use crate::abi::{arg, arg64, set_ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
@@ -30,7 +29,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::pathfinder::{read_track, with_track};
 
 type R<T> = Result<T, Unwound>;
@@ -575,69 +574,75 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     }
 }
 
-fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_path_stop_all_tracks(c: &mut Cpu) {
+    adapt(c, e_path_stop_all_tracks)
 }
 
-fn a_path_stop_all_tracks(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_stop_all_tracks(c, arg64(c, 0));
-    done_void(c, ra, r);
+fn e_path_stop_all_tracks(c: &mut Cpu, a: &Args) -> Done {
+    path_stop_all_tracks(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_path_fatal_exit(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_fatal_exit(
-        c,
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-        arg64(c, 5),
-        arg64(c, 6),
-        arg64(c, 7),
-    );
-    done_void(c, ra, r);
+    adapt(c, e_path_fatal_exit)
+}
+
+fn e_path_fatal_exit(c: &mut Cpu, a: &Args) -> Done {
+    path_fatal_exit(c, a.d(1), a.d(2), a.d(3), a.d(4), a.d(5), a.d(6), a.d(7))?;
+    Ok(Out::VOID)
 }
 
 fn a_path_flush_events(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_flush_events(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_path_flush_events)
+}
+
+fn e_path_flush_events(c: &mut Cpu, a: &Args) -> Done {
+    path_flush_events(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_path_get_max_branch_ratio(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_get_max_branch_ratio(c, arg64(c, 0), arg64(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_path_get_max_branch_ratio)
+}
+
+fn e_path_get_max_branch_ratio(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(path_get_max_branch_ratio(c, a.d(0), a.d(1))?))
 }
 
 fn a_path_fade_volume(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_fade_volume(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_path_fade_volume)
+}
+
+fn e_path_fade_volume(c: &mut Cpu, a: &Args) -> Done {
+    path_fade_volume(c, a.d(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_path_fade_aux_send(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_fade_aux_send(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_path_fade_aux_send)
+}
+
+fn e_path_fade_aux_send(c: &mut Cpu, a: &Args) -> Done {
+    path_fade_aux_send(c, a.d(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_path_update_fade_stops(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_update_fade_stops(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_path_update_fade_stops)
+}
+
+fn e_path_update_fade_stops(c: &mut Cpu, a: &Args) -> Done {
+    path_update_fade_stops(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_path_track_update_volume_fade(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_track_update_volume_fade(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_path_track_update_volume_fade)
+}
+
+fn e_path_track_update_volume_fade(c: &mut Cpu, a: &Args) -> Done {
+    path_track_update_volume_fade(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -15,12 +15,13 @@
 //! back-edge delivery timing (native code charges no cycles, so the 60 Hz boundary fixtures
 //! never make an event due). Kernel services: none. No function is held out of `TYPED`.
 
-use crate::abi::{arg, ret, set_ret};
+use crate::abi::set_ret;
 use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::RA;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
 
@@ -104,10 +105,12 @@ pub fn huff_is(c: &mut Cpu, compressed: u32) -> R<u32> {
 }
 
 fn a_huff_is(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let compressed = arg(c, 0);
-    let r = huff_is(c, compressed);
-    done_v0(c, ra, r);
+    adapt(c, e_huff_is)
+}
+
+fn e_huff_is(c: &mut Cpu, a: &Args) -> Done {
+    let compressed = a.w(0);
+    Ok(Out::word(huff_is(c, compressed)?))
 }
 
 // --- HUFF_size (0x002c8550). -------------------------------------------------------------------
@@ -122,10 +125,13 @@ pub fn huff_size(c: &mut Cpu, compressed: u32) -> R<()> {
 }
 
 fn a_huff_size(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let compressed = arg(c, 0);
-    let r = huff_size(c, compressed);
-    done_void(c, ra, r);
+    adapt(c, e_huff_size)
+}
+
+fn e_huff_size(c: &mut Cpu, a: &Args) -> Done {
+    let compressed = a.w(0);
+    huff_size(c, compressed)?;
+    Ok(Out::VOID)
 }
 
 // --- HUFF_decode (0x002c85a0). -----------------------------------------------------------------
@@ -138,11 +144,14 @@ pub fn huff_decode(c: &mut Cpu, pack: u32, unpack: u32) -> R<()> {
 }
 
 fn a_huff_decode(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let pack = arg(c, 0);
-    let unpack = arg(c, 2);
-    let r = huff_decode(c, pack, unpack);
-    done_void(c, ra, r);
+    adapt(c, e_huff_decode)
+}
+
+fn e_huff_decode(c: &mut Cpu, a: &Args) -> Done {
+    let pack = a.w(0);
+    let unpack = a.w(2);
+    huff_decode(c, pack, unpack)?;
+    Ok(Out::VOID)
 }
 
 // --- HUFF_DeltaEncode (0x002c85c0). ------------------------------------------------------------
@@ -168,11 +177,15 @@ pub fn huff_delta_encode(c: &mut Cpu, src: u32, dst: u32, n: u32) {
 }
 
 fn a_huff_delta_encode(c: &mut Cpu) {
-    let src = arg(c, 0);
-    let dst = arg(c, 1);
-    let n = arg(c, 2);
+    adapt(c, e_huff_delta_encode)
+}
+
+fn e_huff_delta_encode(c: &mut Cpu, a: &Args) -> Done {
+    let src = a.w(0);
+    let dst = a.w(1);
+    let n = a.w(2);
     huff_delta_encode(c, src, dst, n);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 // --- HUFF_writebits (0x002c8600). --------------------------------------------------------------
@@ -221,13 +234,16 @@ pub fn huff_writebits(c: &mut Cpu, s: u32, out: u32, code: u32, len: u32) -> R<(
 }
 
 fn a_huff_writebits(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let s = arg(c, 0);
-    let out = arg(c, 1);
-    let code = arg(c, 2);
-    let len = arg(c, 3);
-    let r = huff_writebits(c, s, out, code, len);
-    done_void(c, ra, r);
+    adapt(c, e_huff_writebits)
+}
+
+fn e_huff_writebits(c: &mut Cpu, a: &Args) -> Done {
+    let s = a.w(0);
+    let out = a.w(1);
+    let code = a.w(2);
+    let len = a.w(3);
+    huff_writebits(c, s, out, code, len)?;
+    Ok(Out::VOID)
 }
 
 // --- HUFF_treechase (0x002c86f8). --------------------------------------------------------------
@@ -255,12 +271,15 @@ pub fn huff_treechase(c: &mut Cpu, s: u32, node: u32, bits: u32) -> R<()> {
 }
 
 fn a_huff_treechase(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let s = arg(c, 0);
-    let node = arg(c, 1);
-    let bits = arg(c, 2);
-    let r = huff_treechase(c, s, node, bits);
-    done_void(c, ra, r);
+    adapt(c, e_huff_treechase)
+}
+
+fn e_huff_treechase(c: &mut Cpu, a: &Args) -> Done {
+    let s = a.w(0);
+    let node = a.w(1);
+    let bits = a.w(2);
+    huff_treechase(c, s, node, bits)?;
+    Ok(Out::VOID)
 }
 
 // --- HUFF_maketree (0x002c8770). ---------------------------------------------------------------
@@ -372,10 +391,13 @@ pub fn huff_maketree(c: &mut Cpu, s: u32) -> R<()> {
 }
 
 fn a_huff_maketree(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let s = arg(c, 0);
-    let r = huff_maketree(c, s);
-    done_void(c, ra, r);
+    adapt(c, e_huff_maketree)
+}
+
+fn e_huff_maketree(c: &mut Cpu, a: &Args) -> Done {
+    let s = a.w(0);
+    huff_maketree(c, s)?;
+    Ok(Out::VOID)
 }
 
 // --- HUFF_minrep (0x002c8970). -----------------------------------------------------------------
@@ -429,12 +451,14 @@ pub fn huff_minrep(c: &mut Cpu, s: u32, remaining: u32, levels: u32) -> R<u32> {
 }
 
 fn a_huff_minrep(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let s = arg(c, 0);
-    let remaining = arg(c, 1);
-    let levels = arg(c, 2);
-    let r = huff_minrep(c, s, remaining, levels);
-    done_v0(c, ra, r);
+    adapt(c, e_huff_minrep)
+}
+
+fn e_huff_minrep(c: &mut Cpu, a: &Args) -> Done {
+    let s = a.w(0);
+    let remaining = a.w(1);
+    let levels = a.w(2);
+    Ok(Out::word(huff_minrep(c, s, remaining, levels)?))
 }
 
 // --- HUFF_writenum (0x002c8a78). ---------------------------------------------------------------
@@ -481,12 +505,15 @@ pub fn huff_writenum(c: &mut Cpu, s: u32, out: u32, num: u32) -> R<()> {
 }
 
 fn a_huff_writenum(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let s = arg(c, 0);
-    let out = arg(c, 1);
-    let num = arg(c, 2);
-    let r = huff_writenum(c, s, out, num);
-    done_void(c, ra, r);
+    adapt(c, e_huff_writenum)
+}
+
+fn e_huff_writenum(c: &mut Cpu, a: &Args) -> Done {
+    let s = a.w(0);
+    let out = a.w(1);
+    let num = a.w(2);
+    huff_writenum(c, s, out, num)?;
+    Ok(Out::VOID)
 }
 
 // --- HUFF_writeexp (0x002c8c30). ---------------------------------------------------------------
@@ -505,12 +532,15 @@ pub fn huff_writeexp(c: &mut Cpu, s: u32, out: u32, symbol: u32) -> R<()> {
 }
 
 fn a_huff_writeexp(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let s = arg(c, 0);
-    let out = arg(c, 1);
-    let symbol = arg(c, 2);
-    let r = huff_writeexp(c, s, out, symbol);
-    done_void(c, ra, r);
+    adapt(c, e_huff_writeexp)
+}
+
+fn e_huff_writeexp(c: &mut Cpu, a: &Args) -> Done {
+    let s = a.w(0);
+    let out = a.w(1);
+    let symbol = a.w(2);
+    huff_writeexp(c, s, out, symbol)?;
+    Ok(Out::VOID)
 }
 
 // --- HUFF_writecode (0x002c8ca8). --------------------------------------------------------------
@@ -531,12 +561,15 @@ pub fn huff_writecode(c: &mut Cpu, s: u32, out: u32, idx: u32) -> R<()> {
 }
 
 fn a_huff_writecode(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let s = arg(c, 0);
-    let out = arg(c, 1);
-    let idx = arg(c, 2);
-    let r = huff_writecode(c, s, out, idx);
-    done_void(c, ra, r);
+    adapt(c, e_huff_writecode)
+}
+
+fn e_huff_writecode(c: &mut Cpu, a: &Args) -> Done {
+    let s = a.w(0);
+    let out = a.w(1);
+    let idx = a.w(2);
+    huff_writecode(c, s, out, idx)?;
+    Ok(Out::VOID)
 }
 
 // --- HUFF_InitNumTables (0x002c8cf8). ----------------------------------------------------------
@@ -616,9 +649,13 @@ pub fn huff_init_num_tables(c: &mut Cpu, s: u32) {
 }
 
 fn a_huff_init_num_tables(c: &mut Cpu) {
-    let s = arg(c, 0);
+    adapt(c, e_huff_init_num_tables)
+}
+
+fn e_huff_init_num_tables(c: &mut Cpu, a: &Args) -> Done {
+    let s = a.w(0);
     huff_init_num_tables(c, s);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

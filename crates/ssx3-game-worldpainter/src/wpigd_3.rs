@@ -14,11 +14,11 @@
 //! and `ra` saves below the incoming `sp`), stale `t0`-`t3` lanes (none of the three-argument
 //! virtual slots take them), and incidental `v0`/`v1` register scratch. Kernel services: none.
 
-use crate::abi::arg64;
 use crate::call::{Unwound, VSlot, call_ptr};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
 
@@ -205,53 +205,67 @@ pub fn twpigd_surface_save_state(c: &mut Cpu, this_full: u64, frame_full: u64, a
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_twpigd_surface_load_state(c: &mut Cpu) {
+    adapt(c, e_twpigd_surface_load_state)
 }
 
-fn a_twpigd_surface_load_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = twpigd_surface_load_state(c, arg64(c, 0), arg64(c, 1), arg64(c, 3));
-    done_void(c, ra, r);
+fn e_twpigd_surface_load_state(c: &mut Cpu, a: &Args) -> Done {
+    twpigd_surface_load_state(c, a.d(0), a.d(1), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_twpigd_mix_save_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = twpigd_mix_save_state(c, arg64(c, 0), arg64(c, 1), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_twpigd_mix_save_state)
+}
+
+fn e_twpigd_mix_save_state(c: &mut Cpu, a: &Args) -> Done {
+    twpigd_mix_save_state(c, a.d(0), a.d(1), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_twpigd_ambience_save_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = twpigd_ambience_save_state(c, arg64(c, 0), arg64(c, 1), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_twpigd_ambience_save_state)
+}
+
+fn e_twpigd_ambience_save_state(c: &mut Cpu, a: &Args) -> Done {
+    twpigd_ambience_save_state(c, a.d(0), a.d(1), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_twpigd_speech_save_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = twpigd_speech_save_state(c, arg64(c, 0), arg64(c, 1), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_twpigd_speech_save_state)
+}
+
+fn e_twpigd_speech_save_state(c: &mut Cpu, a: &Args) -> Done {
+    twpigd_speech_save_state(c, a.d(0), a.d(1), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_twpigd_camera_save_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = twpigd_camera_save_state(c, arg64(c, 0), arg64(c, 1), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_twpigd_camera_save_state)
+}
+
+fn e_twpigd_camera_save_state(c: &mut Cpu, a: &Args) -> Done {
+    twpigd_camera_save_state(c, a.d(0), a.d(1), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_twpigd_sky_box_save_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = twpigd_sky_box_save_state(c, arg64(c, 0), arg64(c, 1), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_twpigd_sky_box_save_state)
+}
+
+fn e_twpigd_sky_box_save_state(c: &mut Cpu, a: &Args) -> Done {
+    twpigd_sky_box_save_state(c, a.d(0), a.d(1), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_twpigd_surface_save_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = twpigd_surface_save_state(c, arg64(c, 0), arg64(c, 1), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_twpigd_surface_save_state)
+}
+
+fn e_twpigd_surface_save_state(c: &mut Cpu, a: &Args) -> Done {
+    twpigd_surface_save_state(c, a.d(0), a.d(1), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

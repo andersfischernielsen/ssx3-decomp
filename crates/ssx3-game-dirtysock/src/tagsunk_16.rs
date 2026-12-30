@@ -25,14 +25,13 @@
 //! an allocator answer of `0xfffffff8`) is kept in the typed code but not exercised by the
 //! fixtures. Kernel services: none (all callees are guest calls by address).
 
-use crate::abi::{arg64, set_ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -602,24 +601,20 @@ pub fn lobby_man_connect(c: &mut Cpu, self_: u64, direct: u64) -> R<u32> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_lobby_man_update(c: &mut Cpu) {
+    adapt(c, e_lobby_man_update)
 }
 
-fn a_lobby_man_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_update(c, arg64(c, 0));
-    done_u32(c, ra, r);
+fn e_lobby_man_update(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(lobby_man_update(c, a.d(0))?))
 }
 
 fn a_lobby_man_connect(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_connect(c, arg64(c, 0), arg64(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_lobby_man_connect)
+}
+
+fn e_lobby_man_connect(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(lobby_man_connect(c, a.d(0), a.d(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

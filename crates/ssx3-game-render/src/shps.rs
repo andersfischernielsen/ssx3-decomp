@@ -12,12 +12,10 @@
 //! Not reproduced on purpose: cycle charges, the guest stack frame and its saved `ra`, and stale
 //! argument lanes for callees that ignore them. Kernel services: none.
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -45,13 +43,11 @@ pub fn shps_find(c: &mut Cpu, sheet: u64, name: u64) -> R<u64> {
 // --- Adapter. ----------------------------------------------------------------------------------
 
 fn a_shps_find(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = shps_find(c, arg64(c, 0), arg64(c, 1));
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_shps_find)
+}
+
+fn e_shps_find(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(shps_find(c, a.d(0), a.d(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

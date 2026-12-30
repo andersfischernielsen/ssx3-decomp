@@ -27,7 +27,7 @@
 //! register leftovers, the VU0 MAC/status flags and the void functions' incidental `v0`
 //! values. Kernel services: none.
 
-use crate::abi::{arg, arg64, ret};
+use crate::abi::{arg, ret};
 use crate::avalanche::vu_length_sq;
 use crate::boardwakefx_2::scatter_emit_position_value;
 use crate::call::{Unwound, gcall};
@@ -37,7 +37,7 @@ use crate::ps2f::{FpuF32, Vec4, VuF32, floats, lanes, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::{
     read_board_wake_fx, read_dynamic_spray_fx, with_dynamic_spray_fx,
@@ -650,15 +650,21 @@ fn a_board_wake_fx_build_trail(c: &mut Cpu) {
 }
 
 fn a_lens_fx_draw_flare_quad(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lens_fx_draw_flare_quad(c, arg64(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_lens_fx_draw_flare_quad)
+}
+
+fn e_lens_fx_draw_flare_quad(c: &mut Cpu, a: &Args) -> Done {
+    lens_fx_draw_flare_quad(c, a.d(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 pub fn a_dynamic_spray_fx_update_emitter8(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dynamic_spray_fx_update_emitter8(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_dynamic_spray_fx_update_emitter8)
+}
+
+fn e_dynamic_spray_fx_update_emitter8(c: &mut Cpu, a: &Args) -> Done {
+    dynamic_spray_fx_update_emitter8(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// Authored adapters, installed by tests only (address, adapter, name); the orchestrator moves

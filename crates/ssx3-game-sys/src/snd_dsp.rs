@@ -16,7 +16,7 @@
 //! callee-saved spills, the scratch registers (`f1`..`f19`, VU0 `vf` registers, `at`, `v1`, ...)
 //! the old bodies left behind, and the `FCC` bit the compares left.
 
-use crate::abi::{arg, div, farg, mult, ret, set_fret, set_ret};
+use crate::abi::{div, farg, mult, ret, set_fret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, madd4, mul4, sub4};
 use crate::snd_state::max_banks;
@@ -24,7 +24,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::float;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -899,113 +899,187 @@ pub fn mix_declick16(c: &mut Cpu, ramp: u32, samples: u32) {
 // --- Register adapters. -------------------------------------------------------------------------
 
 fn a_spu_mem_clamp_block(c: &mut Cpu) {
-    spu_mem_clamp_block(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_spu_mem_clamp_block)
+}
+
+fn e_spu_mem_clamp_block(c: &mut Cpu, a: &Args) -> Done {
+    spu_mem_clamp_block(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_dsp_resample_set_rate(c: &mut Cpu) {
-    dsp_resample_set_rate(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_dsp_resample_set_rate)
+}
+
+fn e_dsp_resample_set_rate(c: &mut Cpu, a: &Args) -> Done {
+    dsp_resample_set_rate(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_dsp_clip16_process(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dsp_clip16_process(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_dsp_clip16_process)
+}
+
+fn e_dsp_clip16_process(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(dsp_clip16_process(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_dsp_resample_process(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dsp_resample_process(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_dsp_resample_process)
+}
+
+fn e_dsp_resample_process(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(dsp_resample_process(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_mix_add_ramp16(c: &mut Cpu) {
-    mix_add_ramp16(c, arg(c, 0), arg(c, 1), farg(c, 0), farg(c, 1));
-    ret(c);
+    adapt(c, e_mix_add_ramp16)
+}
+
+fn e_mix_add_ramp16(c: &mut Cpu, a: &Args) -> Done {
+    mix_add_ramp16(c, a.w(0), a.w(1), a.f(0), a.f(1));
+    Ok(Out::VOID)
 }
 
 fn a_fire_events(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = fire_events(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_fire_events)
+}
+
+fn e_fire_events(c: &mut Cpu, a: &Args) -> Done {
+    fire_events(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_mix_declick16(c: &mut Cpu) {
-    mix_declick16(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_mix_declick16)
+}
+
+fn e_mix_declick16(c: &mut Cpu, a: &Args) -> Done {
+    mix_declick16(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_dsp_resample_init(c: &mut Cpu) {
-    dsp_resample_init(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_dsp_resample_init)
+}
+
+fn e_dsp_resample_init(c: &mut Cpu, a: &Args) -> Done {
+    dsp_resample_init(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_spu_mem_set_base(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = spu_mem_set_base(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_spu_mem_set_base)
+}
+
+fn e_spu_mem_set_base(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(spu_mem_set_base(c, a.w(0), a.w(1))?))
 }
 
 fn a_spu_mem_get_free(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = spu_mem_get_free(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_spu_mem_get_free)
+}
+
+fn e_spu_mem_get_free(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(spu_mem_get_free(c, a.w(0))?))
 }
 
 fn a_spu_mem_free(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = spu_mem_free(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_spu_mem_free)
+}
+
+fn e_spu_mem_free(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(spu_mem_free(c, a.w(0), a.w(1))?))
 }
 
 fn a_dsp_clip16_init(c: &mut Cpu) {
-    dsp_clip16_init(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_dsp_clip16_init)
+}
+
+fn e_dsp_clip16_init(c: &mut Cpu, a: &Args) -> Done {
+    dsp_clip16_init(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_fx_flags_to_mask(c: &mut Cpu) {
-    let v = fx_flags_to_mask(arg(c, 0));
+    adapt(c, e_fx_flags_to_mask)
+}
+
+fn e_fx_flags_to_mask(c: &mut Cpu, a: &Args) -> Done {
+    let v = fx_flags_to_mask(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_pan_lookup(c: &mut Cpu) {
-    pan_lookup(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_pan_lookup)
+}
+
+fn e_pan_lookup(c: &mut Cpu, a: &Args) -> Done {
+    pan_lookup(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_pan_fix_quadrant(c: &mut Cpu) {
-    pan_fix_quadrant(
-        c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3) as i32,
-        arg(c, 4) as i32,
-    );
-    ret(c);
+    adapt(c, e_pan_fix_quadrant)
+}
+
+fn e_pan_fix_quadrant(c: &mut Cpu, a: &Args) -> Done {
+    pan_fix_quadrant(c, a.w(0), a.w(1), a.w(2), a.w(3) as i32, a.w(4) as i32);
+    Ok(Out::VOID)
 }
 
 fn a_dsp_distortion_process(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dsp_distortion_process(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_dsp_distortion_process)
+}
+
+fn e_dsp_distortion_process(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(dsp_distortion_process(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_dsp_distortion_set_amount(c: &mut Cpu) {
-    dsp_distortion_set_amount(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_dsp_distortion_set_amount)
+}
+
+fn e_dsp_distortion_set_amount(c: &mut Cpu, a: &Args) -> Done {
+    dsp_distortion_set_amount(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_dsp_distortion_init(c: &mut Cpu) {
-    dsp_distortion_init(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_dsp_distortion_init)
+}
+
+fn e_dsp_distortion_init(c: &mut Cpu, a: &Args) -> Done {
+    dsp_distortion_init(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_dsp_resonator_run(c: &mut Cpu) {
-    dsp_resonator_run(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    ret(c);
+    adapt(c, e_dsp_resonator_run)
+}
+
+fn e_dsp_resonator_run(c: &mut Cpu, a: &Args) -> Done {
+    dsp_resonator_run(c, a.w(0), a.w(1), a.w(2), a.w(3));
+    Ok(Out::VOID)
 }
 
 fn a_sinf(c: &mut Cpu) {
@@ -1787,122 +1861,185 @@ fn a_cosf(c: &mut Cpu) {
 }
 
 fn a_spu_mem_alloc(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = spu_mem_alloc(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_spu_mem_alloc)
+}
+
+fn e_spu_mem_alloc(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(spu_mem_alloc(c, a.w(0), a.w(1))?))
 }
 
 fn a_round_sample_rate(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = round_sample_rate(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_round_sample_rate)
+}
+
+fn e_round_sample_rate(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(round_sample_rate(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 fn a_dsp_remove(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dsp_remove(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_dsp_remove)
+}
+
+fn e_dsp_remove(c: &mut Cpu, a: &Args) -> Done {
+    dsp_remove(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_dsp_node_call_free(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dsp_node_call_free(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_dsp_node_call_free)
+}
+
+fn e_dsp_node_call_free(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(dsp_node_call_free(c, a.w(0))?))
 }
 
 fn a_dsp_node_destroy_tree(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dsp_node_destroy_tree(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_dsp_node_destroy_tree)
+}
+
+fn e_dsp_node_destroy_tree(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(dsp_node_destroy_tree(c, a.w(0))?))
 }
 
 fn a_dsp_node_connect(c: &mut Cpu) {
-    let v = dsp_node_connect(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_dsp_node_connect)
+}
+
+fn e_dsp_node_connect(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(dsp_node_connect(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )))
 }
 
 fn a_dsp_lowpass_process(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dsp_lowpass_process(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_dsp_lowpass_process)
+}
+
+fn e_dsp_lowpass_process(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(dsp_lowpass_process(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_dsp_lowpass_init(c: &mut Cpu) {
-    let v = dsp_lowpass_init(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_dsp_lowpass_init)
+}
+
+fn e_dsp_lowpass_init(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(dsp_lowpass_init(c, a.w(0))))
 }
 
 fn a_dsp_lowpass_set_params(c: &mut Cpu) {
-    dsp_lowpass_set_params(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_dsp_lowpass_set_params)
+}
+
+fn e_dsp_lowpass_set_params(c: &mut Cpu, a: &Args) -> Done {
+    dsp_lowpass_set_params(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_dsp_fir_highpass_process(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dsp_fir_highpass_process(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_dsp_fir_highpass_process)
+}
+
+fn e_dsp_fir_highpass_process(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(dsp_fir_highpass_process(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_dsp_fir_highpass_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dsp_fir_highpass_init(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_dsp_fir_highpass_init)
+}
+
+fn e_dsp_fir_highpass_init(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(dsp_fir_highpass_init(c, a.w(0))?))
 }
 
 fn a_dsp_fir_highpass_set_cutoff(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dsp_fir_highpass_set_cutoff(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_dsp_fir_highpass_set_cutoff)
+}
+
+fn e_dsp_fir_highpass_set_cutoff(c: &mut Cpu, a: &Args) -> Done {
+    dsp_fir_highpass_set_cutoff(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_stretch_crossfade(c: &mut Cpu) {
-    stretch_crossfade(
-        c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg(c, 4) as i32,
-    );
-    ret(c);
+    adapt(c, e_stretch_crossfade)
+}
+
+fn e_stretch_crossfade(c: &mut Cpu, a: &Args) -> Done {
+    stretch_crossfade(c, a.w(0), a.w(1), a.w(2), a.w(3), a.w(4) as i32);
+    Ok(Out::VOID)
 }
 
 fn a_stretch_choose_splice(c: &mut Cpu) {
-    let v = stretch_choose_splice(c, arg(c, 0), arg(c, 1), arg(c, 2), farg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_stretch_choose_splice)
+}
+
+fn e_stretch_choose_splice(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(stretch_choose_splice(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.f(0),
+    )))
 }
 
 fn a_stretch_splice(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = stretch_splice(c, arg(c, 0), arg(c, 1), arg(c, 2) as i32);
-    done_void(c, ra, r);
+    adapt(c, e_stretch_splice)
+}
+
+fn e_stretch_splice(c: &mut Cpu, a: &Args) -> Done {
+    stretch_splice(c, a.w(0), a.w(1), a.w(2) as i32)?;
+    Ok(Out::VOID)
 }
 
 fn a_stretch_drain(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = stretch_drain(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_stretch_drain)
+}
+
+fn e_stretch_drain(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(stretch_drain(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 fn a_stretch_calc_input(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = stretch_calc_input(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_stretch_calc_input)
+}
+
+fn e_stretch_calc_input(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(stretch_calc_input(c, a.w(0), a.w(1))?))
 }
 
 fn a_stretch_run(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = stretch_run(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_stretch_run)
+}
+
+fn e_stretch_run(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(stretch_run(c, a.w(0), a.w(1), a.w(2), a.w(3))?))
 }
 
 fn a_stretch_set_ratio(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = stretch_set_ratio(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_stretch_set_ratio)
+}
+
+fn e_stretch_set_ratio(c: &mut Cpu, a: &Args) -> Done {
+    stretch_set_ratio(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 // --- List 3: the time stretcher's entry points, the FIR kernels and the FIR, gain, sum and
@@ -2549,121 +2686,207 @@ pub fn dsp_resonator_set_params(c: &mut Cpu, this: u32, params: u32) -> R<()> {
 // --- Register adapters (list 3). ----------------------------------------------------------------
 
 fn a_dsp_stretch_process(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dsp_stretch_process(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_dsp_stretch_process)
+}
+
+fn e_dsp_stretch_process(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(dsp_stretch_process(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_dsp_stretch_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dsp_stretch_init(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_dsp_stretch_init)
+}
+
+fn e_dsp_stretch_init(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(dsp_stretch_init(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 fn a_fir_design(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = fir_design(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_fir_design)
+}
+
+fn e_fir_design(c: &mut Cpu, a: &Args) -> Done {
+    fir_design(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_fir_reset(c: &mut Cpu) {
-    fir_reset(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_fir_reset)
+}
+
+fn e_fir_reset(c: &mut Cpu, a: &Args) -> Done {
+    fir_reset(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_fir_process(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = fir_process(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_fir_process)
+}
+
+fn e_fir_process(c: &mut Cpu, a: &Args) -> Done {
+    fir_process(c, a.w(0), a.w(1), a.w(2), a.w(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_dsp_fir_lowpass_process(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dsp_fir_lowpass_process(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_dsp_fir_lowpass_process)
+}
+
+fn e_dsp_fir_lowpass_process(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(dsp_fir_lowpass_process(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_dsp_fir_lowpass_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dsp_fir_lowpass_init(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_dsp_fir_lowpass_init)
+}
+
+fn e_dsp_fir_lowpass_init(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(dsp_fir_lowpass_init(c, a.w(0))?))
 }
 
 fn a_dsp_fir_lowpass_set_cutoff(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dsp_fir_lowpass_set_cutoff(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_dsp_fir_lowpass_set_cutoff)
+}
+
+fn e_dsp_fir_lowpass_set_cutoff(c: &mut Cpu, a: &Args) -> Done {
+    dsp_fir_lowpass_set_cutoff(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_dsp_fir_bandpass_process(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dsp_fir_bandpass_process(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_dsp_fir_bandpass_process)
+}
+
+fn e_dsp_fir_bandpass_process(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(dsp_fir_bandpass_process(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_dsp_fir_bandpass_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dsp_fir_bandpass_init(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_dsp_fir_bandpass_init)
+}
+
+fn e_dsp_fir_bandpass_init(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(dsp_fir_bandpass_init(c, a.w(0))?))
 }
 
 fn a_dsp_fir_bandpass_set_range(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dsp_fir_bandpass_set_range(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_dsp_fir_bandpass_set_range)
+}
+
+fn e_dsp_fir_bandpass_set_range(c: &mut Cpu, a: &Args) -> Done {
+    dsp_fir_bandpass_set_range(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_dsp_gain_process(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dsp_gain_process(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_dsp_gain_process)
+}
+
+fn e_dsp_gain_process(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(dsp_gain_process(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_dsp_gain_init(c: &mut Cpu) {
-    let v = dsp_gain_init(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_dsp_gain_init)
+}
+
+fn e_dsp_gain_init(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(dsp_gain_init(c, a.w(0))))
 }
 
 fn a_dsp_gain_set_gain(c: &mut Cpu) {
-    dsp_gain_set_gain(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_dsp_gain_set_gain)
+}
+
+fn e_dsp_gain_set_gain(c: &mut Cpu, a: &Args) -> Done {
+    dsp_gain_set_gain(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_dsp_sum_process(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dsp_sum_process(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_dsp_sum_process)
+}
+
+fn e_dsp_sum_process(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(dsp_sum_process(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_dsp_sum_free(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dsp_sum_free(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_dsp_sum_free)
+}
+
+fn e_dsp_sum_free(c: &mut Cpu, a: &Args) -> Done {
+    dsp_sum_free(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_dsp_sum_init(c: &mut Cpu) {
-    let v = dsp_sum_init(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_dsp_sum_init)
+}
+
+fn e_dsp_sum_init(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(dsp_sum_init(c, a.w(0))))
 }
 
 fn a_dsp_resonator_process(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dsp_resonator_process(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_dsp_resonator_process)
+}
+
+fn e_dsp_resonator_process(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(dsp_resonator_process(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_dsp_resonator_init(c: &mut Cpu) {
-    let v = dsp_resonator_init(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_dsp_resonator_init)
+}
+
+fn e_dsp_resonator_init(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(dsp_resonator_init(c, a.w(0))))
 }
 
 fn a_dsp_resonator_set_params(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dsp_resonator_set_params(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_dsp_resonator_set_params)
+}
+
+fn e_dsp_resonator_set_params(c: &mut Cpu, a: &Args) -> Done {
+    dsp_resonator_set_params(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 // --- List 4: the block delay, buffer source, pass-through and echo (allpass) stages, the
@@ -3007,75 +3230,122 @@ pub fn mix_scale_wet_bus(c: &mut Cpu, n: u32) -> R<()> {
 // --- Register adapters (list 4). ----------------------------------------------------------------
 
 fn a_dsp_block_delay_process(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dsp_block_delay_process(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_dsp_block_delay_process)
+}
+
+fn e_dsp_block_delay_process(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(dsp_block_delay_process(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_dsp_block_delay_free(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dsp_block_delay_free(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_dsp_block_delay_free)
+}
+
+fn e_dsp_block_delay_free(c: &mut Cpu, a: &Args) -> Done {
+    dsp_block_delay_free(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_dsp_block_delay_init(c: &mut Cpu) {
-    let v = dsp_block_delay_init(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_dsp_block_delay_init)
+}
+
+fn e_dsp_block_delay_init(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(dsp_block_delay_init(c, a.w(0))))
 }
 
 fn a_dsp_buffer_source_process(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dsp_buffer_source_process(c, arg(c, 0), arg(c, 1), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_dsp_buffer_source_process)
+}
+
+fn e_dsp_buffer_source_process(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(dsp_buffer_source_process(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(3),
+    )?))
 }
 
 fn a_dsp_buffer_source_init(c: &mut Cpu) {
-    let v = dsp_buffer_source_init(c, arg(c, 0), arg(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_dsp_buffer_source_init)
+}
+
+fn e_dsp_buffer_source_init(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(dsp_buffer_source_init(c, a.w(0), a.w(1))))
 }
 
 fn a_dsp_pass_thru_init(c: &mut Cpu) {
-    let v = dsp_pass_thru_init(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_dsp_pass_thru_init)
+}
+
+fn e_dsp_pass_thru_init(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(dsp_pass_thru_init(c, a.w(0))))
 }
 
 fn a_dsp_allpass_process(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dsp_allpass_process(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_dsp_allpass_process)
+}
+
+fn e_dsp_allpass_process(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(dsp_allpass_process(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_dsp_allpass_free(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dsp_allpass_free(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_dsp_allpass_free)
+}
+
+fn e_dsp_allpass_free(c: &mut Cpu, a: &Args) -> Done {
+    dsp_allpass_free(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_dsp_allpass_init(c: &mut Cpu) {
-    let v = dsp_allpass_init(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_dsp_allpass_init)
+}
+
+fn e_dsp_allpass_init(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(dsp_allpass_init(c, a.w(0))))
 }
 
 fn a_dsp_allpass_set_params(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dsp_allpass_set_params(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_dsp_allpass_set_params)
+}
+
+fn e_dsp_allpass_set_params(c: &mut Cpu, a: &Args) -> Done {
+    dsp_allpass_set_params(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_sqrt_1p_series(c: &mut Cpu) {
-    let v = sqrt_1p_series(farg(c, 0));
+    adapt(c, e_sqrt_1p_series)
+}
+
+fn e_sqrt_1p_series(c: &mut Cpu, a: &Args) -> Done {
+    let v = sqrt_1p_series(a.f(0));
     set_fret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_mix_scale_wet_bus(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mix_scale_wet_bus(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_mix_scale_wet_bus)
+}
+
+fn e_mix_scale_wet_bus(c: &mut Cpu, a: &Args) -> Done {
+    mix_scale_wet_bus(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, register adapter, name).

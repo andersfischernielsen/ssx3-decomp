@@ -14,7 +14,7 @@ use ssx3_ee_rt::cpu::reg::{GP, RA};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{BANK_MONITOR, STREAM_SYS, read_audio_base, with_audio_base};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::vbase::vbase;
 
 const BANK_LOADED: u32 = 0;
@@ -227,23 +227,25 @@ adapter!(pause_all_adapter, pause_all);
 adapter!(kill_all_timers_adapter, kill_all_timers);
 
 fn stop_stream_adapter(c: &mut Cpu) {
-    let return_address = c.g[RA][0];
-    let streams = abi::arg64(c, 0);
-    let index = abi::arg(c, 1);
-    if stop_stream(c, streams, index).is_ok() {
-        c.g[RA][0] = return_address;
-        abi::ret(c);
-    }
+    adapt(c, stop_stream_adapter_entry)
+}
+
+fn stop_stream_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let streams = a.d(0);
+    let index = a.w(1);
+    stop_stream(c, streams, index)?;
+    Ok(Out::VOID)
 }
 
 fn kill_timers_by_callback_adapter(c: &mut Cpu) {
-    let return_address = c.g[RA][0];
-    let monitor = abi::arg64(c, 0);
-    let callback = abi::arg64(c, 1);
-    if kill_timers_by_callback(c, monitor, callback).is_ok() {
-        c.g[RA][0] = return_address;
-        abi::ret(c);
-    }
+    adapt(c, kill_timers_by_callback_adapter_entry)
+}
+
+fn kill_timers_by_callback_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let monitor = a.d(0);
+    let callback = a.d(1);
+    kill_timers_by_callback(c, monitor, callback)?;
+    Ok(Out::VOID)
 }
 
 fn destroy_song_adapter(c: &mut Cpu) {

@@ -26,7 +26,7 @@ use ssx3_ee_rt::cpu::reg::A0;
 use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_util::math_sincos::{quarter_turns, sin_cos};
 
@@ -517,12 +517,13 @@ pub fn char_equip_update_preview_camera(c: &mut Cpu, this: u64) -> Flow {
 }
 
 pub fn char_equip_update_preview_camera_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = abi::arg64(c, 0);
-    if char_equip_update_preview_camera(c, this).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, char_equip_update_preview_camera_a_entry)
+}
+
+fn char_equip_update_preview_camera_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    char_equip_update_preview_camera(c, this)?;
+    Ok(Out::VOID)
 }
 
 // ---------------------------------------------------------------------------------------------

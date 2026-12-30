@@ -23,7 +23,7 @@
 //! and VU0 MAC/status leftovers on void paths; stale argument registers for callees that ignore
 //! them (only the lanes the callees read are passed). Kernel services: none.
 
-use crate::abi::{arg, arg64};
+use crate::abi::arg64;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
@@ -32,7 +32,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::read_font;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::lighting::{read_irradiance, read_player_lights, with_player_lights};
 use ssx3_game_base::scratch::lend;
 
@@ -225,21 +225,6 @@ fn finish_void(c: &mut Cpu, ra: u64) {
 
 fn finish_u64(c: &mut Cpu, ra: u64, v: u64) {
     c.g[V0][0] = v;
-    finish_void(c, ra);
-}
-
-fn finish_u32(c: &mut Cpu, ra: u64, v: u32) {
-    c.g[V0][0] = sx(v);
-    finish_void(c, ra);
-}
-
-fn finish_i32(c: &mut Cpu, ra: u64, v: i32) {
-    c.g[V0][0] = sx(v as u32);
-    finish_void(c, ra);
-}
-
-fn finish_f32(c: &mut Cpu, ra: u64, v: FpuF32) {
-    c.f[0] = v.0;
     finish_void(c, ra);
 }
 
@@ -992,204 +977,269 @@ fn a_font_draw_text_right(c: &mut Cpu) {
 }
 
 fn a_font_get_char_width(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let font = arg64(c, 0);
-    let ch = arg64(c, 1);
-    let v = font_get_char_width(c, font, ch);
-    finish_f32(c, ra, v);
+    adapt(c, e_font_get_char_width)
+}
+
+fn e_font_get_char_width(c: &mut Cpu, a: &Args) -> Done {
+    let font = a.d(0);
+    let ch = a.d(1);
+    Ok(Out::fpu(font_get_char_width(c, font, ch)))
 }
 
 fn a_font_get_char_width_w(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let font = arg64(c, 0);
-    let ch = arg64(c, 1);
-    let v = font_get_char_width_w(c, font, ch);
-    finish_f32(c, ra, v);
+    adapt(c, e_font_get_char_width_w)
+}
+
+fn e_font_get_char_width_w(c: &mut Cpu, a: &Args) -> Done {
+    let font = a.d(0);
+    let ch = a.d(1);
+    Ok(Out::fpu(font_get_char_width_w(c, font, ch)))
 }
 
 fn a_fx_trail_reset(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let trail = arg64(c, 0);
+    adapt(c, e_fx_trail_reset)
+}
+
+fn e_fx_trail_reset(c: &mut Cpu, a: &Args) -> Done {
+    let trail = a.d(0);
     fx_trail_reset(c, trail);
-    finish_void(c, ra);
+    Ok(Out::VOID)
 }
 
 fn a_fxtrail_add_point(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let state = arg64(c, 0);
-    let quad = arg64(c, 1);
-    let vec = arg64(c, 2);
+    adapt(c, e_fxtrail_add_point)
+}
+
+fn e_fxtrail_add_point(c: &mut Cpu, a: &Args) -> Done {
+    let state = a.d(0);
+    let quad = a.d(1);
+    let vec = a.d(2);
     fxtrail_add_point(c, state, quad, vec);
-    finish_void(c, ra);
+    Ok(Out::VOID)
 }
 
 fn a_renderer_build_sine_table(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let table = arg64(c, 0);
-    let r = renderer_build_sine_table(c, table);
-    done_u64(c, ra, r);
+    adapt(c, e_renderer_build_sine_table)
+}
+
+fn e_renderer_build_sine_table(c: &mut Cpu, a: &Args) -> Done {
+    let table = a.d(0);
+    Ok(Out::raw(renderer_build_sine_table(c, table)?))
 }
 
 fn a_graphics_man_set_screen_offset(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let x = arg(c, 1);
-    let y = arg(c, 2);
+    adapt(c, e_graphics_man_set_screen_offset)
+}
+
+fn e_graphics_man_set_screen_offset(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let x = a.w(1);
+    let y = a.w(2);
     graphics_man_set_screen_offset(c, this, x, y);
-    finish_void(c, ra);
+    Ok(Out::VOID)
 }
 
 fn a_graphics_man_get_screen_offset_x(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let v = graphics_man_get_screen_offset_x(c, this);
-    finish_i32(c, ra, v);
+    adapt(c, e_graphics_man_get_screen_offset_x)
+}
+
+fn e_graphics_man_get_screen_offset_x(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::word(graphics_man_get_screen_offset_x(c, this) as u32))
 }
 
 fn a_graphics_man_get_screen_offset_y(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let v = graphics_man_get_screen_offset_y(c, this);
-    finish_i32(c, ra, v);
+    adapt(c, e_graphics_man_get_screen_offset_y)
+}
+
+fn e_graphics_man_get_screen_offset_y(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::word(graphics_man_get_screen_offset_y(c, this) as u32))
 }
 
 fn a_graphics_man_v58(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let v = graphics_man_v58(c, this);
-    finish_u64(c, ra, v);
+    adapt(c, e_graphics_man_v58)
+}
+
+fn e_graphics_man_v58(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(graphics_man_v58(c, this)))
 }
 
 fn a_grid_mesh_base_base_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let flags = arg64(c, 1);
-    let r = grid_mesh_base_base_dtor(c, this, flags);
-    done_void(c, ra, r);
+    adapt(c, e_grid_mesh_base_base_dtor)
+}
+
+fn e_grid_mesh_base_base_dtor(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    grid_mesh_base_base_dtor(c, this, flags)?;
+    Ok(Out::VOID)
 }
 
 fn a_grid_mesh_base_call_v22(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let a1 = arg64(c, 1);
-    let a2 = arg64(c, 2);
-    let a3 = arg64(c, 3);
-    let t0 = arg64(c, 4);
-    let t1 = arg64(c, 5);
-    let t2 = arg64(c, 6);
-    let t3 = arg64(c, 7);
-    let r = grid_mesh_base_call_v22(c, this, a1, a2, a3, t0, t1, t2, t3);
-    done_void(c, ra, r);
+    adapt(c, e_grid_mesh_base_call_v22)
+}
+
+fn e_grid_mesh_base_call_v22(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    let t0 = a.d(4);
+    let t1 = a.d(5);
+    let t2 = a.d(6);
+    let t3 = a.d(7);
+    grid_mesh_base_call_v22(c, this, a1, a2, a3, t0, t1, t2, t3)?;
+    Ok(Out::VOID)
 }
 
 fn a_light_man_init_instances(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let n = arg64(c, 1);
-    let r = light_man_init_instances(c, this, n);
-    done_void(c, ra, r);
+    adapt(c, e_light_man_init_instances)
+}
+
+fn e_light_man_init_instances(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let n = a.d(1);
+    light_man_init_instances(c, this, n)?;
+    Ok(Out::VOID)
 }
 
 fn a_light_man_free_instances(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let r = light_man_free_instances(c, this);
-    done_void(c, ra, r);
+    adapt(c, e_light_man_free_instances)
+}
+
+fn e_light_man_free_instances(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    light_man_free_instances(c, this)?;
+    Ok(Out::VOID)
 }
 
 fn a_light_man_next_id(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let v = light_man_next_id(c, this);
-    finish_u32(c, ra, v);
+    adapt(c, e_light_man_next_id)
+}
+
+fn e_light_man_next_id(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::word(light_man_next_id(c, this)))
 }
 
 fn a_defer_man_intern_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let man = arg64(c, 0);
-    let state = arg64(c, 1);
-    let pass = arg64(c, 2);
-    let v = defer_man_intern_state(c, man, state, pass);
-    finish_u32(c, ra, v);
+    adapt(c, e_defer_man_intern_state)
+}
+
+fn e_defer_man_intern_state(c: &mut Cpu, a: &Args) -> Done {
+    let man = a.d(0);
+    let state = a.d(1);
+    let pass = a.d(2);
+    Ok(Out::word(defer_man_intern_state(c, man, state, pass)))
 }
 
 fn a_defer_man_find_bucket(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let man = arg64(c, 0);
-    let hash = arg64(c, 1);
-    let key1 = arg64(c, 2);
-    let pass = arg64(c, 3);
-    let key2 = arg64(c, 4);
-    let v = defer_man_find_bucket(c, man, hash, key1, pass, key2);
-    finish_u32(c, ra, v);
+    adapt(c, e_defer_man_find_bucket)
+}
+
+fn e_defer_man_find_bucket(c: &mut Cpu, a: &Args) -> Done {
+    let man = a.d(0);
+    let hash = a.d(1);
+    let key1 = a.d(2);
+    let pass = a.d(3);
+    let key2 = a.d(4);
+    Ok(Out::word(defer_man_find_bucket(
+        c, man, hash, key1, pass, key2,
+    )))
 }
 
 fn a_ps2_graphics_man_copy_view_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let dst = arg64(c, 0);
-    let src = arg64(c, 1);
-    let v = ps2_graphics_man_copy_view_state(c, dst, src);
-    finish_u64(c, ra, v);
+    adapt(c, e_ps2_graphics_man_copy_view_state)
+}
+
+fn e_ps2_graphics_man_copy_view_state(c: &mut Cpu, a: &Args) -> Done {
+    let dst = a.d(0);
+    let src = a.d(1);
+    Ok(Out::raw(ps2_graphics_man_copy_view_state(c, dst, src)))
 }
 
 fn a_ps2_graphics_man_get_screen_width(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let v = ps2_graphics_man_get_screen_width(c, this);
-    finish_i32(c, ra, v);
+    adapt(c, e_ps2_graphics_man_get_screen_width)
+}
+
+fn e_ps2_graphics_man_get_screen_width(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::word(ps2_graphics_man_get_screen_width(c, this) as u32))
 }
 
 fn a_ps2_graphics_man_get_screen_height(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let v = ps2_graphics_man_get_screen_height(c, this);
-    finish_i32(c, ra, v);
+    adapt(c, e_ps2_graphics_man_get_screen_height)
+}
+
+fn e_ps2_graphics_man_get_screen_height(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::word(ps2_graphics_man_get_screen_height(c, this) as u32))
 }
 
 fn a_ps2_graphics_man_set_lighting(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let src = arg64(c, 1);
+    adapt(c, e_ps2_graphics_man_set_lighting)
+}
+
+fn e_ps2_graphics_man_set_lighting(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let src = a.d(1);
     ps2_graphics_man_set_lighting(c, this, src);
-    finish_void(c, ra);
+    Ok(Out::VOID)
 }
 
 fn a_ps2_graphics_man_push_matrix(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
+    adapt(c, e_ps2_graphics_man_push_matrix)
+}
+
+fn e_ps2_graphics_man_push_matrix(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
     ps2_graphics_man_push_matrix(c, this);
-    finish_void(c, ra);
+    Ok(Out::VOID)
 }
 
 fn a_ps2_graphics_man_load_matrix(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let m = arg64(c, 1);
+    adapt(c, e_ps2_graphics_man_load_matrix)
+}
+
+fn e_ps2_graphics_man_load_matrix(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let m = a.d(1);
     ps2_graphics_man_load_matrix(c, this, m);
-    finish_void(c, ra);
+    Ok(Out::VOID)
 }
 
 fn a_ps2_graphics_man_mult_matrix(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let m = arg64(c, 1);
+    adapt(c, e_ps2_graphics_man_mult_matrix)
+}
+
+fn e_ps2_graphics_man_mult_matrix(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let m = a.d(1);
     ps2_graphics_man_mult_matrix(c, this, m);
-    finish_void(c, ra);
+    Ok(Out::VOID)
 }
 
 fn a_ps2_graphics_man_load_identity(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
+    adapt(c, e_ps2_graphics_man_load_identity)
+}
+
+fn e_ps2_graphics_man_load_identity(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
     ps2_graphics_man_load_identity(c, this);
-    finish_void(c, ra);
+    Ok(Out::VOID)
 }
 
 fn a_ps2_graphics_man_translate(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let v = arg64(c, 1);
+    adapt(c, e_ps2_graphics_man_translate)
+}
+
+fn e_ps2_graphics_man_translate(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let v = a.d(1);
     ps2_graphics_man_translate(c, this, v);
-    finish_void(c, ra);
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

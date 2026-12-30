@@ -28,7 +28,6 @@ const LOAD_QUEUE_FINISH_CURRENT: u32 = 0x0028_9df0;
 /// `SndLoadQueue_StartNext(queue)`.
 #[cfg(test)]
 const LOAD_QUEUE_START_NEXT: u32 = 0x0028_a298;
-use crate::abi::{arg, arg64};
 use crate::asyncsys::{Ring, async_busy, peek_queue, ring_set_head, ring_set_tail, ring_state};
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
@@ -38,7 +37,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
     ASYNC_SYS, BANK_MANAGER, SOUND_SYS, SsxAudio, read_audio_base, with_audio_base,
 };
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::vbase::vbase;
 use ssx3_game_sys::eafile::{LoadedFile, ea_file_load_file_get_size_value};
 
@@ -529,55 +528,74 @@ pub fn snd_load_queue_finish_current_fail(c: &mut Cpu, this: u32) -> R<()> {
 // Register adapters (the override table).
 
 fn a_snd_load_queue_cancel_bank(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = snd_load_queue_cancel_bank(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_snd_load_queue_cancel_bank)
+}
+
+fn e_snd_load_queue_cancel_bank(c: &mut Cpu, a: &Args) -> Done {
+    snd_load_queue_cancel_bank(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_snd_bank_load(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = snd_bank_load(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_snd_bank_load)
+}
+
+fn e_snd_bank_load(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(snd_bank_load(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_snd_load_queue_alloc_async_buffer(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = snd_load_queue_alloc_async_buffer(c, arg(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_snd_load_queue_alloc_async_buffer)
+}
+
+fn e_snd_load_queue_alloc_async_buffer(c: &mut Cpu, a: &Args) -> Done {
+    snd_load_queue_alloc_async_buffer(c, a.w(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_snd_load_queue_push(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = snd_load_queue_push(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
-    done_void(c, ra, r);
+    adapt(c, e_snd_load_queue_push)
+}
+
+fn e_snd_load_queue_push(c: &mut Cpu, a: &Args) -> Done {
+    snd_load_queue_push(c, a.w(0), a.w(1), a.w(2), a.w(3), a.w(4))?;
+    Ok(Out::VOID)
 }
 
 fn a_snd_bank_man_notify_queue_heads(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = snd_bank_man_notify_queue_heads(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_snd_bank_man_notify_queue_heads)
+}
+
+fn e_snd_bank_man_notify_queue_heads(c: &mut Cpu, a: &Args) -> Done {
+    snd_bank_man_notify_queue_heads(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_snd_load_queue_flush(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = snd_load_queue_flush(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_snd_load_queue_flush)
+}
+
+fn e_snd_load_queue_flush(c: &mut Cpu, a: &Args) -> Done {
+    snd_load_queue_flush(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_snd_load_queue_finish_current_ok(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = snd_load_queue_finish_current_ok(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_snd_load_queue_finish_current_ok)
+}
+
+fn e_snd_load_queue_finish_current_ok(c: &mut Cpu, a: &Args) -> Done {
+    snd_load_queue_finish_current_ok(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_snd_load_queue_finish_current_fail(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = snd_load_queue_finish_current_fail(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_snd_load_queue_finish_current_fail)
+}
+
+fn e_snd_load_queue_finish_current_fail(c: &mut Cpu, a: &Args) -> Done {
+    snd_load_queue_finish_current_fail(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

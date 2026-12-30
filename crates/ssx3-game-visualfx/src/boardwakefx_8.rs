@@ -32,7 +32,7 @@ use crate::snowstate::SnowBox;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::rider_handler::{DynamicSprayFx, read_dynamic_spray_fx};
 use ssx3_game_base::race::{Rider, read_rider};
 use ssx3_game_base::scratch::lend;
@@ -659,9 +659,12 @@ fn a_snow_box_update(c: &mut Cpu) {
 }
 
 fn a_dynamic_spray_fx_update_emitter7(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dynamic_spray_fx_update_emitter7(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_dynamic_spray_fx_update_emitter7)
+}
+
+fn e_dynamic_spray_fx_update_emitter7(c: &mut Cpu, a: &Args) -> Done {
+    dynamic_spray_fx_update_emitter7(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

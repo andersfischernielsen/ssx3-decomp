@@ -31,6 +31,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::pathfinder::read_track;
 
 type R<T> = Result<T, Unwound>;
@@ -891,26 +892,36 @@ fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
 }
 
 fn a_func_003bed30(c: &mut Cpu) {
-    let v = func_003bed30(c, arg64(c, 0), arg64(c, 1), arg(c, 2));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_func_003bed30)
+}
+
+fn e_func_003bed30(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(func_003bed30(c, a.d(0), a.d(1), a.w(2))))
 }
 
 fn a_path_set_flag_bit26_if_reached(c: &mut Cpu) {
-    path_set_flag_bit26_if_reached(c, arg(c, 0), arg64(c, 1));
-    ret(c);
+    adapt(c, e_path_set_flag_bit26_if_reached)
+}
+
+fn e_path_set_flag_bit26_if_reached(c: &mut Cpu, a: &Args) -> Done {
+    path_set_flag_bit26_if_reached(c, a.w(0), a.d(1));
+    Ok(Out::VOID)
 }
 
 fn a_path_set_track_lookahead(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_set_track_lookahead(c, arg(c, 0), arg64(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_path_set_track_lookahead)
+}
+
+fn e_path_set_track_lookahead(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(path_set_track_lookahead(c, a.w(0), a.d(1))?))
 }
 
 fn a_path_return_arg(c: &mut Cpu) {
-    let v = path_return_arg(c, arg64(c, 0));
-    c.g[V0][0] = v;
-    ret(c);
+    adapt(c, e_path_return_arg)
+}
+
+fn e_path_return_arg(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(path_return_arg(c, a.d(0))))
 }
 
 fn a_path_nop_stub2(c: &mut Cpu) {
@@ -918,9 +929,11 @@ fn a_path_nop_stub2(c: &mut Cpu) {
 }
 
 fn a_path_track_prepare(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_track_prepare(c, arg(c, 0), arg64(c, 1), arg(c, 2));
-    done_u32(c, ra, r);
+    adapt(c, e_path_track_prepare)
+}
+
+fn e_path_track_prepare(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(path_track_prepare(c, a.w(0), a.d(1), a.w(2))?))
 }
 
 fn a_path_nop_stub3(c: &mut Cpu) {
@@ -928,61 +941,85 @@ fn a_path_nop_stub3(c: &mut Cpu) {
 }
 
 fn a_path_set_user_callback(c: &mut Cpu) {
-    path_set_user_callback(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_path_set_user_callback)
+}
+
+fn e_path_set_user_callback(c: &mut Cpu, a: &Args) -> Done {
+    path_set_user_callback(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_path_get_version_string(c: &mut Cpu) {
-    let v = path_get_version_string(c);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_path_get_version_string)
+}
+
+fn e_path_get_version_string(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(path_get_version_string(c)))
 }
 
 fn a_func_003d4898(c: &mut Cpu) {
-    let v = path_node_value(c, arg64(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_func_003d4898)
+}
+
+fn e_func_003d4898(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(path_node_value(c, a.d(0))))
 }
 
 fn a_func_003d49d0(c: &mut Cpu) {
-    let v = path_nearest_entry(c, arg64(c, 0), arg(c, 1), arg(c, 2));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_func_003d49d0)
+}
+
+fn e_func_003d49d0(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(path_nearest_entry(c, a.d(0), a.w(1), a.w(2))))
 }
 
 fn a_func_0040a000(c: &mut Cpu) {
-    let v = fixup_copy_bytes(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_func_0040a000)
+}
+
+fn e_func_0040a000(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(fixup_copy_bytes(c, a.w(0))))
 }
 
 fn a_func_0040a440(c: &mut Cpu) {
-    func_0040a440(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_func_0040a440)
+}
+
+fn e_func_0040a440(c: &mut Cpu, a: &Args) -> Done {
+    func_0040a440(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_func_0040c928(c: &mut Cpu) {
-    let v = recv_info_copy(c);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_func_0040c928)
+}
+
+fn e_func_0040c928(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(recv_info_copy(c)))
 }
 
 fn a_func_0042c130(c: &mut Cpu) {
-    let v = word_copy_0042c130(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_func_0042c130)
+}
+
+fn e_func_0042c130(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(word_copy_0042c130(c, a.w(0), a.w(1), a.w(2))))
 }
 
 fn a_func_0042c168(c: &mut Cpu) {
-    let v = scan_words_0042c168(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    c.g[V0][0] = v;
-    ret(c);
+    adapt(c, e_func_0042c168)
+}
+
+fn e_func_0042c168(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(scan_words_0042c168(c, a.d(0), a.d(1), a.d(2))))
 }
 
 fn a_func_0042c360(c: &mut Cpu) {
-    let v = word_copy_0042c360(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_func_0042c360)
+}
+
+fn e_func_0042c360(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(word_copy_0042c360(c, a.w(0), a.w(1), a.w(2))))
 }
 
 fn a_path_status(c: &mut Cpu) {

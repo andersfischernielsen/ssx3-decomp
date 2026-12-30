@@ -39,6 +39,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -1686,134 +1687,217 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_eaxa_decode_blocks(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = eaxa_decode_blocks(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_eaxa_decode_blocks)
+}
+
+fn e_eaxa_decode_blocks(c: &mut Cpu, a: &Args) -> Done {
+    eaxa_decode_blocks(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_eaxa_set_history(c: &mut Cpu) {
-    eaxa_set_history(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_eaxa_set_history)
+}
+
+fn e_eaxa_set_history(c: &mut Cpu, a: &Args) -> Done {
+    eaxa_set_history(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_utk_decode_excitation(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = utk_decode_excitation(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_utk_decode_excitation)
+}
+
+fn e_utk_decode_excitation(c: &mut Cpu, a: &Args) -> Done {
+    utk_decode_excitation(c, a.w(0), a.w(1), a.w(2), a.w(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_utk_read_bits(c: &mut Cpu) {
-    let v = utk_read_bits(c, arg(c, 0), arg(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_utk_read_bits)
+}
+
+fn e_utk_read_bits(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(utk_read_bits(c, a.w(0), a.w(1))))
 }
 
 fn a_utk_skip_bits(c: &mut Cpu) {
-    utk_skip_bits(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_utk_skip_bits)
+}
+
+fn e_utk_skip_bits(c: &mut Cpu, a: &Args) -> Done {
+    utk_skip_bits(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_utk_interpolate(c: &mut Cpu) {
-    utk_interpolate(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_utk_interpolate)
+}
+
+fn e_utk_interpolate(c: &mut Cpu, a: &Args) -> Done {
+    utk_interpolate(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_utk_rc_to_lpc(c: &mut Cpu) {
-    utk_rc_to_lpc(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_utk_rc_to_lpc)
+}
+
+fn e_utk_rc_to_lpc(c: &mut Cpu, a: &Args) -> Done {
+    utk_rc_to_lpc(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_utk_synthesize(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = utk_synthesize(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_utk_synthesize)
+}
+
+fn e_utk_synthesize(c: &mut Cpu, a: &Args) -> Done {
+    utk_synthesize(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_dec_utk_decode_mem(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dec_utk_decode_mem(c, arg(c, 0), arg(c, 1), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_dec_utk_decode_mem)
+}
+
+fn e_dec_utk_decode_mem(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(dec_utk_decode_mem(c, a.w(0), a.w(1), a.w(3))?))
 }
 
 fn a_utk_set_mode(c: &mut Cpu) {
-    utk_set_mode(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_utk_set_mode)
+}
+
+fn e_utk_set_mode(c: &mut Cpu, a: &Args) -> Done {
+    utk_set_mode(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_utk_lpc_filter(c: &mut Cpu) {
-    utk_lpc_filter(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    ret(c);
+    adapt(c, e_utk_lpc_filter)
+}
+
+fn e_utk_lpc_filter(c: &mut Cpu, a: &Args) -> Done {
+    utk_lpc_filter(c, a.w(0), a.w(1), a.w(2), a.w(3));
+    Ok(Out::VOID)
 }
 
 fn a_utk_decode_frame(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = utk_decode_frame(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_utk_decode_frame)
+}
+
+fn e_utk_decode_frame(c: &mut Cpu, a: &Args) -> Done {
+    utk_decode_frame(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_utk_decode(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = utk_decode(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_utk_decode)
+}
+
+fn e_utk_decode(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(utk_decode(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 fn a_dec_utk_decode_loop(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dec_utk_decode_loop(c, arg(c, 0), arg(c, 1), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_dec_utk_decode_loop)
+}
+
+fn e_dec_utk_decode_loop(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(dec_utk_decode_loop(c, a.w(0), a.w(1), a.w(3))?))
 }
 
 fn a_dec_eaxa_decode_stream(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dec_eaxa_decode_stream(c, arg(c, 0), arg(c, 1), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_dec_eaxa_decode_stream)
+}
+
+fn e_dec_eaxa_decode_stream(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(dec_eaxa_decode_stream(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(3),
+    )?))
 }
 
 fn a_eaxa_decode(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = eaxa_decode(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_eaxa_decode)
+}
+
+fn e_eaxa_decode(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(eaxa_decode(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 fn a_eaxa_set_input(c: &mut Cpu) {
-    let v = eaxa_set_input(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_eaxa_set_input)
+}
+
+fn e_eaxa_set_input(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(eaxa_set_input(c, a.w(0), a.w(1), a.w(2), a.w(3))))
 }
 
 fn a_utk_parse_header(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = utk_parse_header(c, arg(c, 1), arg(c, 2), arg(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_utk_parse_header)
+}
+
+fn e_utk_parse_header(c: &mut Cpu, a: &Args) -> Done {
+    utk_parse_header(c, a.w(1), a.w(2), a.w(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_utk_set_input(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = utk_set_input(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_utk_set_input)
+}
+
+fn e_utk_set_input(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(utk_set_input(c, a.w(0), a.w(1), a.w(2), a.w(3))?))
 }
 
 fn a_dec_utk_init_mem(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dec_utk_init_mem(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_dec_utk_init_mem)
+}
+
+fn e_dec_utk_init_mem(c: &mut Cpu, a: &Args) -> Done {
+    dec_utk_init_mem(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_utk_set_state(c: &mut Cpu) {
-    utk_set_state(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_utk_set_state)
+}
+
+fn e_utk_set_state(c: &mut Cpu, a: &Args) -> Done {
+    utk_set_state(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_dec_alloc_thunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dec_alloc_thunk(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_dec_alloc_thunk)
+}
+
+fn e_dec_alloc_thunk(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(dec_alloc_thunk(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_dec_free_thunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dec_free_thunk(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_dec_free_thunk)
+}
+
+fn e_dec_free_thunk(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(dec_free_thunk(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_dec_utk_free(c: &mut Cpu) {
@@ -1828,15 +1912,19 @@ fn a_dec_utk_free(c: &mut Cpu) {
 }
 
 fn a_utk_alloc(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = utk_alloc(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_utk_alloc)
+}
+
+fn e_utk_alloc(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(utk_alloc(c, a.w(0), a.w(1), a.w(2), a.w(3))?))
 }
 
 fn a_utk_free(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = utk_free(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_utk_free)
+}
+
+fn e_utk_free(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(utk_free(c, a.w(0), a.w(1), a.w(2), a.w(3))?))
 }
 
 /// As [`done`] for a function whose result is a callee's, when it made a call (`v0` is left
@@ -1852,15 +1940,19 @@ fn done_opt(c: &mut Cpu, ra: u64, r: R<Option<u32>>) {
 }
 
 fn a_utk_reset(c: &mut Cpu) {
-    let v = utk_reset(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_utk_reset)
+}
+
+fn e_utk_reset(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(utk_reset(c, a.w(0))))
 }
 
 fn a_utk_get_state(c: &mut Cpu) {
-    let v = utk_get_state(c, arg(c, 0), arg(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_utk_get_state)
+}
+
+fn e_utk_get_state(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(utk_get_state(c, a.w(0), a.w(1))))
 }
 
 fn a_dec_utk_free_loop(c: &mut Cpu) {
@@ -1888,31 +1980,45 @@ fn a_dec_eaxa_free_loop(c: &mut Cpu) {
 }
 
 fn a_eaxa_alloc(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = eaxa_alloc(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_eaxa_alloc)
+}
+
+fn e_eaxa_alloc(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(eaxa_alloc(c, a.w(0), a.w(1), a.w(2), a.w(3))?))
 }
 
 fn a_eaxa_free(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = eaxa_free(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_eaxa_free)
+}
+
+fn e_eaxa_free(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(eaxa_free(c, a.w(0), a.w(1), a.w(2), a.w(3))?))
 }
 
 fn a_eaxa_reset(c: &mut Cpu) {
-    let v = eaxa_reset(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_eaxa_reset)
+}
+
+fn e_eaxa_reset(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(eaxa_reset(c, a.w(0))))
 }
 
 fn a_dec_set_alloc_func(c: &mut Cpu) {
-    dec_set_alloc_func(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_dec_set_alloc_func)
+}
+
+fn e_dec_set_alloc_func(c: &mut Cpu, a: &Args) -> Done {
+    dec_set_alloc_func(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_dec_set_free_func(c: &mut Cpu) {
-    dec_set_free_func(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_dec_set_free_func)
+}
+
+fn e_dec_set_free_func(c: &mut Cpu, a: &Args) -> Done {
+    dec_set_free_func(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 /// The history pair comes back in `v0` whole (the 64-bit result of a two-float struct); the
@@ -1926,50 +2032,73 @@ fn a_eaxa_get_history(c: &mut Cpu) {
 }
 
 fn a_dec_utk_init_loop(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dec_utk_init_loop(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_dec_utk_init_loop)
+}
+
+fn e_dec_utk_init_loop(c: &mut Cpu, a: &Args) -> Done {
+    dec_utk_init_loop(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_dec_eaxa_init_loop(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dec_eaxa_init_loop(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_dec_eaxa_init_loop)
+}
+
+fn e_dec_eaxa_init_loop(c: &mut Cpu, a: &Args) -> Done {
+    dec_eaxa_init_loop(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_dec_eaxa_init_stream(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dec_eaxa_init_stream(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_dec_eaxa_init_stream)
+}
+
+fn e_dec_eaxa_init_stream(c: &mut Cpu, a: &Args) -> Done {
+    dec_eaxa_init_stream(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_dec_utk_init_stream(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dec_utk_init_stream(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_dec_utk_init_stream)
+}
+
+fn e_dec_utk_init_stream(c: &mut Cpu, a: &Args) -> Done {
+    dec_utk_init_stream(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_dec_utk_decode_stream(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dec_utk_decode_stream(c, arg(c, 0), arg(c, 1), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_dec_utk_decode_stream)
+}
+
+fn e_dec_utk_decode_stream(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(dec_utk_decode_stream(c, a.w(0), a.w(1), a.w(3))?))
 }
 
 fn a_pcm16_to_float_scalar(c: &mut Cpu) {
-    pcm16_to_float_scalar(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    ret(c);
+    adapt(c, e_pcm16_to_float_scalar)
+}
+
+fn e_pcm16_to_float_scalar(c: &mut Cpu, a: &Args) -> Done {
+    pcm16_to_float_scalar(c, a.w(0), a.w(1), a.w(2));
+    Ok(Out::VOID)
 }
 
 fn a_pcm16_to_float(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = pcm16_to_float(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_pcm16_to_float)
+}
+
+fn e_pcm16_to_float(c: &mut Cpu, a: &Args) -> Done {
+    pcm16_to_float(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_dec_pcm16_decode_mem(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dec_pcm16_decode_mem(c, arg(c, 0), arg(c, 1), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_dec_pcm16_decode_mem)
+}
+
+fn e_dec_pcm16_decode_mem(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(dec_pcm16_decode_mem(c, a.w(0), a.w(1), a.w(3))?))
 }
 
 // --- Third list: PCM16, EA-XA memory and loop decoders, raw blocks, position getters. -------
@@ -2409,61 +2538,91 @@ pub fn eaxa_decode_raw_block(c: &mut Cpu, st: u32) {
 // --- Register adapters of the third list. --------------------------------------------------
 
 fn a_dec_utk_get_pos_mem(c: &mut Cpu) {
-    let v = dec_utk_get_pos_mem(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_dec_utk_get_pos_mem)
+}
+
+fn e_dec_utk_get_pos_mem(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(dec_utk_get_pos_mem(c, a.w(0))))
 }
 
 fn a_dec_utk_get_pos_loop(c: &mut Cpu) {
-    let v = dec_utk_get_pos_loop(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_dec_utk_get_pos_loop)
+}
+
+fn e_dec_utk_get_pos_loop(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(dec_utk_get_pos_loop(c, a.w(0))))
 }
 
 fn a_dec_eaxa_get_pos_mem(c: &mut Cpu) {
-    let v = dec_eaxa_get_pos_mem(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_dec_eaxa_get_pos_mem)
+}
+
+fn e_dec_eaxa_get_pos_mem(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(dec_eaxa_get_pos_mem(c, a.w(0))))
 }
 
 fn a_dec_eaxa_get_pos_loop(c: &mut Cpu) {
-    let v = dec_eaxa_get_pos_loop(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_dec_eaxa_get_pos_loop)
+}
+
+fn e_dec_eaxa_get_pos_loop(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(dec_eaxa_get_pos_loop(c, a.w(0))))
 }
 
 fn a_dec_pcm16_init_mem(c: &mut Cpu) {
-    dec_pcm16_init_mem(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_dec_pcm16_init_mem)
+}
+
+fn e_dec_pcm16_init_mem(c: &mut Cpu, a: &Args) -> Done {
+    dec_pcm16_init_mem(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_dec_pcm16_init_loop(c: &mut Cpu) {
-    dec_pcm16_init_loop(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_dec_pcm16_init_loop)
+}
+
+fn e_dec_pcm16_init_loop(c: &mut Cpu, a: &Args) -> Done {
+    dec_pcm16_init_loop(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_dec_pcm16_init_stream(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dec_pcm16_init_stream(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_dec_pcm16_init_stream)
+}
+
+fn e_dec_pcm16_init_stream(c: &mut Cpu, a: &Args) -> Done {
+    dec_pcm16_init_stream(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_dec_pcm16_decode_loop(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dec_pcm16_decode_loop(c, arg(c, 0), arg(c, 1), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_dec_pcm16_decode_loop)
+}
+
+fn e_dec_pcm16_decode_loop(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(dec_pcm16_decode_loop(c, a.w(0), a.w(1), a.w(3))?))
 }
 
 fn a_dec_pcm16_decode_stream(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dec_pcm16_decode_stream(c, arg(c, 0), arg(c, 1), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_dec_pcm16_decode_stream)
+}
+
+fn e_dec_pcm16_decode_stream(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(dec_pcm16_decode_stream(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(3),
+    )?))
 }
 
 fn a_dec_eaxa_decode_mem(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dec_eaxa_decode_mem(c, arg(c, 0), arg(c, 1), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_dec_eaxa_decode_mem)
+}
+
+fn e_dec_eaxa_decode_mem(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(dec_eaxa_decode_mem(c, a.w(0), a.w(1), a.w(3))?))
 }
 
 fn a_dec_eaxa_free_mem(c: &mut Cpu) {
@@ -2473,20 +2632,28 @@ fn a_dec_eaxa_free_mem(c: &mut Cpu) {
 }
 
 fn a_dec_eaxa_init_mem(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dec_eaxa_init_mem(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_dec_eaxa_init_mem)
+}
+
+fn e_dec_eaxa_init_mem(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(dec_eaxa_init_mem(c, a.w(0), a.w(1))?))
 }
 
 fn a_dec_eaxa_decode_loop(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dec_eaxa_decode_loop(c, arg(c, 0), arg(c, 1), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_dec_eaxa_decode_loop)
+}
+
+fn e_dec_eaxa_decode_loop(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(dec_eaxa_decode_loop(c, a.w(0), a.w(1), a.w(3))?))
 }
 
 fn a_eaxa_decode_raw_block(c: &mut Cpu) {
-    eaxa_decode_raw_block(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_eaxa_decode_raw_block)
+}
+
+fn e_eaxa_decode_raw_block(c: &mut Cpu, a: &Args) -> Done {
+    eaxa_decode_raw_block(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, register adapter, name).

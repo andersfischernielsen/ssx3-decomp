@@ -29,7 +29,6 @@
 //! void function.
 //! Kernel services: none.
 
-use crate::abi::arg;
 use crate::call::{Unwound, gvcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
@@ -185,6 +184,7 @@ fn write_vec4(c: &mut Cpu, addr: u32, v: [u32; 4]) {
 }
 
 use crate::sound_state::{BankMonitorInstance, CrowdInstance};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 fn crowd(c: &mut Cpu, voice: u32) -> &mut CrowdInstance {
     c.object::<CrowdInstance>(voice)
@@ -690,17 +690,13 @@ pub fn crowd_audio_update_instance(c: &mut Cpu, voice: u32) -> R<()> {
 
 // --- Register adapter. -------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_crowd_audio_update_instance(c: &mut Cpu) {
+    adapt(c, e_crowd_audio_update_instance)
 }
 
-fn a_crowd_audio_update_instance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_audio_update_instance(c, arg(c, 0));
-    done_void(c, ra, r);
+fn e_crowd_audio_update_instance(c: &mut Cpu, a: &Args) -> Done {
+    crowd_audio_update_instance(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

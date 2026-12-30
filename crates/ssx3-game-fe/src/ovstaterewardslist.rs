@@ -10,7 +10,7 @@ use ssx3_ee_rt::cpu::reg::A0;
 use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 const STATE_ENGINE: u32 = 0x10;
 const STATE_SCREEN: u32 = 0x40;
@@ -218,12 +218,13 @@ pub fn popup_dtor(c: &mut Cpu, this: u64, flags: u64) -> Flow {
 }
 
 fn popup_init_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = abi::arg64(c, 0);
-    if popup_init(c, this).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, popup_init_a_entry)
+}
+
+fn popup_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    popup_init(c, this)?;
+    Ok(Out::VOID)
 }
 
 fn event_select_init_a(c: &mut Cpu) {
@@ -245,14 +246,15 @@ fn event_record_a(c: &mut Cpu) {
 }
 
 fn popup_action_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = abi::arg64(c, 0);
-    let item = abi::arg64(c, 1);
-    let event = abi::arg64(c, 2);
-    if popup_action(c, this, item, event).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, popup_action_a_entry)
+}
+
+fn popup_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let item = a.d(1);
+    let event = a.d(2);
+    popup_action(c, this, item, event)?;
+    Ok(Out::VOID)
 }
 
 fn popup_ctor_a(c: &mut Cpu) {
@@ -278,13 +280,14 @@ fn popup_ctor_with_engine_a(c: &mut Cpu) {
 }
 
 fn popup_dtor_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = abi::arg64(c, 0);
-    let flags = abi::arg64(c, 1);
-    if popup_dtor(c, this, flags).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, popup_dtor_a_entry)
+}
+
+fn popup_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    popup_dtor(c, this, flags)?;
+    Ok(Out::VOID)
 }
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[

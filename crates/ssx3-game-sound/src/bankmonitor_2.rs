@@ -18,6 +18,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{self, SsxAudio};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::pathfinder::{read_player, read_request, with_player};
 use ssx3_game_sys::sndstrm::{RequestStatus, get_request_status_value};
 
@@ -775,153 +776,201 @@ fn done_f32(c: &mut Cpu, ra: u64, r: R<FpuF32>) {
 // Register adapters (the override table).
 
 fn a_path_plat_get_status(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_plat_get_status(c, abi::arg(c, 0), abi::arg(c, 1), abi::arg(c, 2));
-    done_u32(c, ra, r);
+    adapt(c, e_path_plat_get_status)
+}
+
+fn e_path_plat_get_status(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(path_plat_get_status(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 fn a_path_plat_get_track_volume(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_plat_get_track_volume(c, abi::arg(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_path_plat_get_track_volume)
+}
+
+fn e_path_plat_get_track_volume(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(path_plat_get_track_volume(c, a.w(0))?))
 }
 
 fn a_path_plat_get_track_aux_send(c: &mut Cpu) {
-    let v = path_plat_get_track_aux_send(c, abi::arg(c, 0));
-    abi::set_ret(c, v);
-    abi::ret(c);
+    adapt(c, e_path_plat_get_track_aux_send)
+}
+
+fn e_path_plat_get_track_aux_send(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(path_plat_get_track_aux_send(c, a.w(0))))
 }
 
 fn a_path_plat_set_track_level(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_plat_set_track_level(c, abi::arg(c, 0), abi::arg(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_path_plat_set_track_level)
+}
+
+fn e_path_plat_set_track_level(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(path_plat_set_track_level(c, a.w(0), a.w(1))?))
 }
 
 fn a_path_plat_fade_volume(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_plat_fade_volume(
+    adapt(c, e_path_plat_fade_volume)
+}
+
+fn e_path_plat_fade_volume(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(path_plat_fade_volume(
         c,
-        abi::arg(c, 0),
-        abi::arg(c, 1),
-        abi::arg(c, 2),
-        abi::arg(c, 3),
-    );
-    done_u32(c, ra, r);
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_path_plat_set_paused(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_plat_set_paused(c, abi::arg(c, 0), abi::arg64(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_path_plat_set_paused)
+}
+
+fn e_path_plat_set_paused(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(path_plat_set_paused(c, a.w(0), a.d(1))?))
 }
 
 fn a_speech_bank_ctor(c: &mut Cpu) {
-    let ret = speech_bank_ctor(c, abi::arg64(c, 0));
-    c.g[V0][0] = ret;
-    abi::ret(c);
+    adapt(c, e_speech_bank_ctor)
+}
+
+fn e_speech_bank_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(speech_bank_ctor(c, a.d(0))))
 }
 
 fn a_speech_bank_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = speech_bank_dtor(c, abi::arg(c, 0), abi::arg(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_speech_bank_dtor)
+}
+
+fn e_speech_bank_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(speech_bank_dtor(c, a.w(0), a.w(1))?))
 }
 
 fn a_speech_bank_has_id(c: &mut Cpu) {
-    let v = speech_bank_has_id(c, abi::arg(c, 0), abi::arg64(c, 1));
-    abi::set_ret(c, v);
-    abi::ret(c);
+    adapt(c, e_speech_bank_has_id)
+}
+
+fn e_speech_bank_has_id(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(speech_bank_has_id(c, a.w(0), a.d(1))))
 }
 
 fn a_speech_instance_add_bank(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = speech_instance_add_bank(
+    adapt(c, e_speech_instance_add_bank)
+}
+
+fn e_speech_instance_add_bank(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(speech_instance_add_bank(
         c,
-        abi::arg(c, 0),
-        abi::arg(c, 1),
-        abi::arg(c, 2),
-        abi::arg(c, 3),
-    );
-    done_u32(c, ra, r);
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_speechsystem_shutdown(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = speechsystem_shutdown(c, abi::arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_speechsystem_shutdown)
+}
+
+fn e_speechsystem_shutdown(c: &mut Cpu, a: &Args) -> Done {
+    speechsystem_shutdown(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_spch_create_instance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = spch_create_instance(
+    adapt(c, e_spch_create_instance)
+}
+
+fn e_spch_create_instance(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(spch_create_instance(
         c,
-        abi::arg(c, 0),
-        abi::arg(c, 1),
-        abi::arg(c, 2),
-        abi::arg(c, 3),
-        abi::arg(c, 4),
-        abi::arg(c, 5),
-        abi::arg(c, 6),
-    );
-    done_u32(c, ra, r);
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+        a.w(4),
+        a.w(5),
+        a.w(6),
+    )?))
 }
 
 fn a_speech_system_get_instance_stream_slot(c: &mut Cpu) {
-    let v = speech_system_get_instance_stream_slot(c, abi::arg(c, 0), abi::arg(c, 1));
-    abi::set_ret(c, v);
-    abi::ret(c);
+    adapt(c, e_speech_system_get_instance_stream_slot)
+}
+
+fn e_speech_system_get_instance_stream_slot(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(speech_system_get_instance_stream_slot(
+        c,
+        a.w(0),
+        a.w(1),
+    )))
 }
 
 fn a_speech_system_set_event_context(c: &mut Cpu) {
-    let v = speech_system_set_event_context(
+    adapt(c, e_speech_system_set_event_context)
+}
+
+fn e_speech_system_set_event_context(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(speech_system_set_event_context(
         c,
-        abi::arg(c, 0),
-        abi::arg64(c, 1),
-        abi::arg64(c, 2),
-        abi::arg(c, 3),
-        abi::arg(c, 4),
-        abi::arg(c, 5),
-        abi::farg(c, 0),
-        abi::arg64(c, 6),
-    );
-    abi::set_ret(c, v);
-    abi::ret(c);
+        a.w(0),
+        a.d(1),
+        a.d(2),
+        a.w(3),
+        a.w(4),
+        a.w(5),
+        a.f(0),
+        a.d(6),
+    )))
 }
 
 fn a_speech_system_tick_event_contexts(c: &mut Cpu) {
-    speech_system_tick_event_contexts(c, abi::arg(c, 0));
-    abi::ret(c);
+    adapt(c, e_speech_system_tick_event_contexts)
+}
+
+fn e_speech_system_tick_event_contexts(c: &mut Cpu, a: &Args) -> Done {
+    speech_system_tick_event_contexts(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_csong_configuration_ctor(c: &mut Cpu) {
-    let ret = csong_configuration_ctor(c, abi::arg64(c, 0));
-    c.g[V0][0] = ret;
-    abi::ret(c);
+    adapt(c, e_csong_configuration_ctor)
+}
+
+fn e_csong_configuration_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(csong_configuration_ctor(c, a.d(0))))
 }
 
 fn a_c_song_configuration_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_song_configuration_dtor(c, abi::arg(c, 0), abi::arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_c_song_configuration_dtor)
+}
+
+fn e_c_song_configuration_dtor(c: &mut Cpu, a: &Args) -> Done {
+    c_song_configuration_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_song_instance_path_cmd_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = song_instance_path_cmd_a(c, abi::arg(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_song_instance_path_cmd_a)
+}
+
+fn e_song_instance_path_cmd_a(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(song_instance_path_cmd_a(c, a.w(1))?))
 }
 
 fn a_song_instance_fade_out(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = song_instance_fade_out(c, abi::arg(c, 0), abi::farg(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_song_instance_fade_out)
+}
+
+fn e_song_instance_fade_out(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(song_instance_fade_out(c, a.w(0), a.f(0))?))
 }
 
 fn a_song_instance_pick_random_loop(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = song_instance_pick_random_loop(c, abi::arg(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_song_instance_pick_random_loop)
+}
+
+fn e_song_instance_pick_random_loop(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(song_instance_pick_random_loop(c, a.w(0))?))
 }
 
 fn a_song_instance_get_request_status(c: &mut Cpu) {
@@ -934,60 +983,103 @@ fn a_song_instance_get_request_status(c: &mut Cpu) {
 }
 
 fn a_song_instance_get_position_ms(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = song_instance_get_position_ms(c, abi::arg64(c, 0));
-    done_f32(c, ra, r);
+    adapt(c, e_song_instance_get_position_ms)
+}
+
+fn e_song_instance_get_position_ms(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(song_instance_get_position_ms(c, a.d(0))?))
 }
 
 fn a_song_instance_get_ms_to_next_beat(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = song_instance_get_ms_to_next_beat(c, abi::arg(c, 0));
-    done_f32(c, ra, r);
+    adapt(c, e_song_instance_get_ms_to_next_beat)
+}
+
+fn e_song_instance_get_ms_to_next_beat(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(song_instance_get_ms_to_next_beat(c, a.w(0))?))
 }
 
 fn a_song_instance_apply_delay_params(c: &mut Cpu) {
-    let v = song_instance_apply_delay_params(c, abi::arg(c, 0), abi::arg(c, 1));
-    abi::set_ret(c, v);
-    abi::ret(c);
+    adapt(c, e_song_instance_apply_delay_params)
+}
+
+fn e_song_instance_apply_delay_params(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(song_instance_apply_delay_params(
+        c,
+        a.w(0),
+        a.w(1),
+    )))
 }
 
 fn a_music_player_set_song_volume(c: &mut Cpu) {
-    music_player_set_song_volume(c, abi::arg(c, 0), abi::arg(c, 1));
-    abi::ret(c);
+    adapt(c, e_music_player_set_song_volume)
+}
+
+fn e_music_player_set_song_volume(c: &mut Cpu, a: &Args) -> Done {
+    music_player_set_song_volume(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_music_player_set_song_field54(c: &mut Cpu) {
-    music_player_set_song_field54(c, abi::arg(c, 0), abi::arg(c, 1));
-    abi::ret(c);
+    adapt(c, e_music_player_set_song_field54)
+}
+
+fn e_music_player_set_song_field54(c: &mut Cpu, a: &Args) -> Done {
+    music_player_set_song_field54(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_music_player_enable_song_by_name(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = music_player_enable_song_by_name(c, abi::arg(c, 0), abi::arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_music_player_enable_song_by_name)
+}
+
+fn e_music_player_enable_song_by_name(c: &mut Cpu, a: &Args) -> Done {
+    music_player_enable_song_by_name(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_music_player_enable_song(c: &mut Cpu) {
-    music_player_enable_song(c, abi::arg(c, 0), abi::arg(c, 1));
-    abi::ret(c);
+    adapt(c, e_music_player_enable_song)
+}
+
+fn e_music_player_enable_song(c: &mut Cpu, a: &Args) -> Done {
+    music_player_enable_song(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_music_player_get_song_title(c: &mut Cpu) {
-    let v = music_player_get_song_title(c, abi::arg(c, 0), abi::arg64(c, 1) as i64);
-    abi::set_ret(c, v);
-    abi::ret(c);
+    adapt(c, e_music_player_get_song_title)
+}
+
+fn e_music_player_get_song_title(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(music_player_get_song_title(
+        c,
+        a.w(0),
+        a.d(1) as i64,
+    )))
 }
 
 fn a_music_player_get_song_artist(c: &mut Cpu) {
-    let v = music_player_get_song_artist(c, abi::arg(c, 0), abi::arg64(c, 1) as i64);
-    abi::set_ret(c, v);
-    abi::ret(c);
+    adapt(c, e_music_player_get_song_artist)
+}
+
+fn e_music_player_get_song_artist(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(music_player_get_song_artist(
+        c,
+        a.w(0),
+        a.d(1) as i64,
+    )))
 }
 
 fn a_music_player_get_song_album(c: &mut Cpu) {
-    let v = music_player_get_song_album(c, abi::arg(c, 0), abi::arg64(c, 1) as i64);
-    abi::set_ret(c, v);
-    abi::ret(c);
+    adapt(c, e_music_player_get_song_album)
+}
+
+fn e_music_player_get_song_album(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(music_player_get_song_album(
+        c,
+        a.w(0),
+        a.d(1) as i64,
+    )))
 }
 
 /// The replacements of this unit: (address, adapter, name).

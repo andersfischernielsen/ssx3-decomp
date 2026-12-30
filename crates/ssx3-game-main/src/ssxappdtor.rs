@@ -23,13 +23,13 @@
 //! `v0` of void functions whose old epilogue leaves a callee result, and event delivery inside
 //! loops (none here). Kernel services: none.
 
-use crate::abi::{arg, arg64};
+use crate::abi::arg64;
 use crate::call::{Unwound, typed_vcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vfx_man::{read_ai_vfx_man, read_vfx_man};
 use ssx3_game_sys::wprintf::{WArg, ustr_sprintf_ascii_checked};
@@ -639,9 +639,12 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_ssx_app_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_app_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_app_dtor)
+}
+
+fn e_ssx_app_dtor(c: &mut Cpu, a: &Args) -> Done {
+    ssx_app_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 macro_rules! dtor_adapter {
@@ -688,15 +691,20 @@ dtor_adapter!(
 );
 
 fn a_pause_stack_set_base(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = pause_stack_set_base(c, arg(c, 0));
-    done_u32(c, ra, Ok(v));
+    adapt(c, e_pause_stack_set_base)
+}
+
+fn e_pause_stack_set_base(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(pause_stack_set_base(c, a.w(0))))
 }
 
 fn a_generic_stream_pause_v01(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = generic_stream_pause_v01(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_generic_stream_pause_v01)
+}
+
+fn e_generic_stream_pause_v01(c: &mut Cpu, a: &Args) -> Done {
+    generic_stream_pause_v01(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_generic_stream_pause_v02(c: &mut Cpu) {
@@ -708,15 +716,21 @@ fn a_generic_stream_pause_v02(c: &mut Cpu) {
 dtor_adapter!(a_vfx_process_dtor, vfx_process_dtor);
 
 fn a_vfx_process_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vfx_process_update(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_vfx_process_update)
+}
+
+fn e_vfx_process_update(c: &mut Cpu, a: &Args) -> Done {
+    vfx_process_update(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_vfx_process_render(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vfx_process_render(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_vfx_process_render)
+}
+
+fn e_vfx_process_render(c: &mut Cpu, a: &Args) -> Done {
+    vfx_process_render(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 dtor_adapter!(a_gm_handler_dtor, gm_handler_dtor);
@@ -733,39 +747,57 @@ dtor_adapter!(a_gm_handler_unused_v01, gm_handler_unused_v01);
 dtor_adapter!(a_aivfx_process_dtor, aivfx_process_dtor);
 
 fn a_aivfx_process_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = aivfx_process_update(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_aivfx_process_update)
+}
+
+fn e_aivfx_process_update(c: &mut Cpu, a: &Args) -> Done {
+    aivfx_process_update(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_aivfx_process_render(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = aivfx_process_render(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_aivfx_process_render)
+}
+
+fn e_aivfx_process_render(c: &mut Cpu, a: &Args) -> Done {
+    aivfx_process_render(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_stats_process_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = stats_process_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_stats_process_dtor)
+}
+
+fn e_stats_process_dtor(c: &mut Cpu, a: &Args) -> Done {
+    stats_process_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_stats_process_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = stats_process_update(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_stats_process_update)
+}
+
+fn e_stats_process_update(c: &mut Cpu, a: &Args) -> Done {
+    stats_process_update(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_stats_process_render(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = stats_process_render(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_stats_process_render)
+}
+
+fn e_stats_process_render(c: &mut Cpu, a: &Args) -> Done {
+    stats_process_render(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_fe_state_progressive_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_fe_state_progressive_init(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_c_fe_state_progressive_init)
+}
+
+fn e_c_fe_state_progressive_init(c: &mut Cpu, a: &Args) -> Done {
+    c_fe_state_progressive_init(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_fe_state_progressive_on_widget_notify(c: &mut Cpu) {
@@ -775,21 +807,33 @@ fn a_c_fe_state_progressive_on_widget_notify(c: &mut Cpu) {
 }
 
 fn a_c_game_load_state_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_game_load_state_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_c_game_load_state_dtor)
+}
+
+fn e_c_game_load_state_dtor(c: &mut Cpu, a: &Args) -> Done {
+    c_game_load_state_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_game_load_state_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_game_load_state_init(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_c_game_load_state_init)
+}
+
+fn e_c_game_load_state_init(c: &mut Cpu, a: &Args) -> Done {
+    c_game_load_state_init(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_game_load_state_transition_in(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_game_load_state_transition_in(c, arg64(c, 0), arg64(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_c_game_load_state_transition_in)
+}
+
+fn e_c_game_load_state_transition_in(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(c_game_load_state_transition_in(
+        c,
+        a.d(0),
+        a.d(1),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

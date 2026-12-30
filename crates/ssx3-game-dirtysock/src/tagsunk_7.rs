@@ -3,7 +3,6 @@
 //! The report owns its tag record until the send. The `LobbyMan` and `cGameComm` objects, the
 //! result tables and the riders' statistics stay in guest RAM for the other routines.
 
-use crate::abi::arg;
 use crate::call::Unwound;
 use crate::tags::TagRecord;
 use crate::tagsunk_2::{call_wide, send_request};
@@ -12,6 +11,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::gamemode::read_game_mode_man;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::softfp::fixunssfsi;
 
@@ -324,15 +324,19 @@ pub fn lobby_man_send_race_report(
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_lobby_man_send_race_report(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let players = [arg(c, 2), arg(c, 3)];
-    let stats = [arg(c, 4), arg(c, 5)];
-    let r = lobby_man_send_race_report(c, arg(c, 0), arg(c, 1) != 0, players, stats);
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_lobby_man_send_race_report)
+}
+
+fn e_lobby_man_send_race_report(c: &mut Cpu, a: &Args) -> Done {
+    let players = [a.w(2), a.w(3)];
+    let stats = [a.w(4), a.w(5)];
+    Ok(Out::raw(lobby_man_send_race_report(
+        c,
+        a.w(0),
+        a.w(1) != 0,
+        players,
+        stats,
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

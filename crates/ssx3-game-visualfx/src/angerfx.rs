@@ -25,7 +25,6 @@
 //! ignore them, and event back-edge delivery timing (native code charges no cycles, so the 60 Hz
 //! boundary fixtures never make an event due). Kernel services: none.
 
-use crate::abi::{arg, arg64, farg, ret, set_ret};
 use crate::call::Unwound;
 use crate::fx_buffers::AngerSlots;
 use crate::ps2f::FpuF32;
@@ -33,7 +32,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::emitter::{read_colour_emitter, with_colour_emitter};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::rider_handler::{read_anger_fx, with_anger_fx};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::{set_vbase, vbase};
@@ -386,63 +385,82 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     }
 }
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_avalanche_pack_bytes3(c: &mut Cpu) {
+    adapt(c, e_avalanche_pack_bytes3)
 }
 
-fn a_avalanche_pack_bytes3(c: &mut Cpu) {
-    avalanche_pack_bytes3(c, arg(c, 0), farg(c, 0), farg(c, 1), farg(c, 2));
-    ret(c);
+fn e_avalanche_pack_bytes3(c: &mut Cpu, a: &Args) -> Done {
+    avalanche_pack_bytes3(c, a.w(0), a.f(0), a.f(1), a.f(2));
+    Ok(Out::VOID)
 }
 
 fn a_avalanche_pack_clamped255x3(c: &mut Cpu) {
-    avalanche_pack_clamped255x3(c, arg(c, 0), farg(c, 0), farg(c, 1), farg(c, 2));
-    ret(c);
+    adapt(c, e_avalanche_pack_clamped255x3)
+}
+
+fn e_avalanche_pack_clamped255x3(c: &mut Cpu, a: &Args) -> Done {
+    avalanche_pack_clamped255x3(c, a.w(0), a.f(0), a.f(1), a.f(2));
+    Ok(Out::VOID)
 }
 
 fn a_avalanche_pack_snorm3_alpha(c: &mut Cpu) {
-    avalanche_pack_snorm3_alpha(c, arg(c, 0), farg(c, 0), farg(c, 1), farg(c, 2), farg(c, 3));
-    ret(c);
+    adapt(c, e_avalanche_pack_snorm3_alpha)
+}
+
+fn e_avalanche_pack_snorm3_alpha(c: &mut Cpu, a: &Args) -> Done {
+    avalanche_pack_snorm3_alpha(c, a.w(0), a.f(0), a.f(1), a.f(2), a.f(3));
+    Ok(Out::VOID)
 }
 
 fn a_visual_effects_man_emitter_holder_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = visual_effects_man_emitter_holder_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_visual_effects_man_emitter_holder_dtor)
+}
+
+fn e_visual_effects_man_emitter_holder_dtor(c: &mut Cpu, a: &Args) -> Done {
+    visual_effects_man_emitter_holder_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_avalanche_compare_float(c: &mut Cpu) {
-    let v = avalanche_compare_float(c, arg(c, 0), arg(c, 1));
-    set_ret(c, v as u32);
-    ret(c);
+    adapt(c, e_avalanche_compare_float)
+}
+
+fn e_avalanche_compare_float(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(avalanche_compare_float(c, a.w(0), a.w(1)) as u32))
 }
 
 fn a_avalanche_compare_u16(c: &mut Cpu) {
-    let v = avalanche_compare_u16(c, arg(c, 0), arg(c, 1));
-    set_ret(c, v as u32);
-    ret(c);
+    adapt(c, e_avalanche_compare_u16)
+}
+
+fn e_avalanche_compare_u16(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(avalanche_compare_u16(c, a.w(0), a.w(1)) as u32))
 }
 
 fn a_memitter_free_data(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = memitter_free_data(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_memitter_free_data)
+}
+
+fn e_memitter_free_data(c: &mut Cpu, a: &Args) -> Done {
+    memitter_free_data(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_anger_fx_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_anger_fx_ctor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_c_anger_fx_ctor)
+}
+
+fn e_c_anger_fx_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_anger_fx_ctor(c, a.d(0), a.d(1))?))
 }
 
 fn a_anger_fx_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = anger_fx_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_anger_fx_dtor)
+}
+
+fn e_anger_fx_dtor(c: &mut Cpu, a: &Args) -> Done {
+    anger_fx_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

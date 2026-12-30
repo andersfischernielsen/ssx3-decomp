@@ -29,7 +29,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -587,16 +587,12 @@ fn a_render2d_draw_wipe_quad(c: &mut Cpu) {
 }
 
 fn a_render2d_draw_sprite_xform(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = render2d_draw_sprite_xform(
-        c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-    );
-    done_void(c, ra, r);
+    adapt(c, e_render2d_draw_sprite_xform)
+}
+
+fn e_render2d_draw_sprite_xform(c: &mut Cpu, a: &Args) -> Done {
+    render2d_draw_sprite_xform(c, a.d(0), a.d(1), a.d(2), a.d(3), a.d(4))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

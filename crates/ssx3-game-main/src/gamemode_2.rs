@@ -28,7 +28,6 @@
 //! leave the last callee result untouched). Kernel services: none. No function is held out of
 //! `TYPED`.
 
-use crate::abi::{arg64, set_ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::gamemode::{man_count, set_man_word};
@@ -40,7 +39,7 @@ use ssx3_game_base::gamemode::{
     read_game_mode_man, read_mp_race_handler, read_point_handler, read_time_handler,
     with_game_mode_man, with_mp_race_handler, with_point_handler, with_time_handler,
 };
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{Ai, GameModule, read_rider, with_rider};
 use std::ops::Mul;
 
@@ -757,75 +756,72 @@ pub fn gm_handler7_reset(c: &mut Cpu, self_full: u64) -> R<()> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_gm_handler8_on_rider_finished(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = gm_handler8_on_rider_finished(c, arg64(c, 0), arg64(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_gm_handler8_on_rider_finished)
+}
+
+fn e_gm_handler8_on_rider_finished(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(gm_handler8_on_rider_finished(c, a.d(0), a.d(1))?))
 }
 
 fn a_gm_handler8_save_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = gm_handler8_save_state(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_gm_handler8_save_state)
+}
+
+fn e_gm_handler8_save_state(c: &mut Cpu, a: &Args) -> Done {
+    gm_handler8_save_state(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_gm_handler8_load_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = gm_handler8_load_state(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_gm_handler8_load_state)
+}
+
+fn e_gm_handler8_load_state(c: &mut Cpu, a: &Args) -> Done {
+    gm_handler8_load_state(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_gm_handler4_reset(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = gm_handler4_reset(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_gm_handler4_reset)
+}
+
+fn e_gm_handler4_reset(c: &mut Cpu, a: &Args) -> Done {
+    gm_handler4_reset(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_gm_handler4_on_rider_finished(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = gm_handler4_on_rider_finished(c, arg64(c, 0), arg64(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_gm_handler4_on_rider_finished)
+}
+
+fn e_gm_handler4_on_rider_finished(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(gm_handler4_on_rider_finished(c, a.d(0), a.d(1))?))
 }
 
 fn a_gm_handler4_v06(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = gm_handler4_v06(c, arg64(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_gm_handler4_v06)
+}
+
+fn e_gm_handler4_v06(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(gm_handler4_v06(c, a.d(0))?))
 }
 
 fn a_gm_handler6_reset(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = gm_handler6_reset(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_gm_handler6_reset)
+}
+
+fn e_gm_handler6_reset(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(gm_handler6_reset(c, a.d(0))?))
 }
 
 fn a_gm_handler7_reset(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = gm_handler7_reset(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_gm_handler7_reset)
+}
+
+fn e_gm_handler7_reset(c: &mut Cpu, a: &Args) -> Done {
+    gm_handler7_reset(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

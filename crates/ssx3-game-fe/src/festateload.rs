@@ -9,7 +9,7 @@ use ssx3_ee_rt::cpu::reg::A0;
 use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 mod state {
     pub const VTABLE: u32 = 0x08;
@@ -423,8 +423,12 @@ value_adapter!(
 value_adapter!(mem_card_ctor_a, mem_card_ctor, this = 0, ui = 1);
 
 fn mem_card_on_widget_notify_a(c: &mut Cpu) {
+    adapt(c, mem_card_on_widget_notify_a_entry)
+}
+
+fn mem_card_on_widget_notify_a_entry(c: &mut Cpu, _: &Args) -> Done {
     abi::set_ret(c, mem_card_on_widget_notify());
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 fn event_select_v13_a(c: &mut Cpu) {

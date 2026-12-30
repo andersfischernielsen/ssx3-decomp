@@ -24,12 +24,13 @@
 //! spills, saved registers and callee-saved float registers, stale registers a callee does not
 //! read, and the FPU leftovers. Kernel services: none.
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1};
+use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -725,36 +726,36 @@ pub fn tube_menu_ctor(c: &mut Cpu, this: u64) -> R<u64> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_flags_menu_ctor(c: &mut Cpu) {
+    adapt(c, e_flags_menu_ctor)
 }
 
-fn a_flags_menu_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = flags_menu_ctor(c, arg64(c, 0));
-    done_u64(c, ra, r);
+fn e_flags_menu_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(flags_menu_ctor(c, a.d(0))?))
 }
 
 fn a_power_up_fx_toggles_menu_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = power_up_fx_toggles_menu_ctor(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_power_up_fx_toggles_menu_ctor)
+}
+
+fn e_power_up_fx_toggles_menu_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(power_up_fx_toggles_menu_ctor(c, a.d(0))?))
 }
 
 fn a_snowfall_toggles_menu_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = snowfall_toggles_menu_ctor(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_snowfall_toggles_menu_ctor)
+}
+
+fn e_snowfall_toggles_menu_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(snowfall_toggles_menu_ctor(c, a.d(0))?))
 }
 
 fn a_tube_menu_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = tube_menu_ctor(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_tube_menu_ctor)
+}
+
+fn e_tube_menu_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(tube_menu_ctor(c, a.d(0))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

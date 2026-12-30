@@ -25,7 +25,7 @@
 //! The `ResetForRider`s compare and pass the subject id as the 64-bit value the old bodies used
 //! (`int64_t id` in the C++).
 
-use crate::abi::{arg, arg64, farg, ret, set_fret, set_ret};
+use crate::abi::{arg, arg64, ret, set_fret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
@@ -33,7 +33,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::camera_target::target_rider;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{
     GameCamera, GameModule, read_air_predictor, read_chase, read_rider, with_chase,
 };
@@ -1162,16 +1162,6 @@ pub fn mid_left_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-/// Finish a function that made calls: put the result and the caller's return address back
-/// (nothing if a callee unwound).
-fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     if r.is_ok() {
         c.g[RA][0] = ra;
@@ -1180,16 +1170,21 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_chase_camera_apply_fixed_direction(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let ang = farg(c, 0);
-    let r = chase_camera_apply_fixed_direction(c, arg(c, 0), ang);
-    done_void(c, ra, r);
+    adapt(c, e_chase_camera_apply_fixed_direction)
+}
+
+fn e_chase_camera_apply_fixed_direction(c: &mut Cpu, a: &Args) -> Done {
+    let ang = a.f(0);
+    chase_camera_apply_fixed_direction(c, a.w(0), ang)?;
+    Ok(Out::VOID)
 }
 
 fn a_manual_cam_algo_base_get_view(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = manual_cam_algo_base_get_view(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_manual_cam_algo_base_get_view)
+}
+
+fn e_manual_cam_algo_base_get_view(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(manual_cam_algo_base_get_view(c, a.w(0), a.w(1))?))
 }
 
 macro_rules! update_adapter {

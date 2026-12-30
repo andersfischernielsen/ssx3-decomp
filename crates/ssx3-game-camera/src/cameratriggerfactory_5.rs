@@ -22,7 +22,7 @@
 //! ends with the `lq(2, sp+0xd0)` pair (the eye's x and y lanes) in `v0`, which the adapter keeps
 //! whole. Kernel services: none.
 
-use crate::abi::{arg, arg64, ret, set_fret, set_ret};
+use crate::abi::{ret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::chase_post::{ChaseTuning, store_tuning};
 use crate::ps2f::{FpuF32, VuF32};
@@ -31,7 +31,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::camera_target::target_rider;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{Ai, GameModule, read_chase, with_chase};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::tick;
@@ -659,103 +659,137 @@ fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
     }
 }
 
-fn done64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_superpipe_chase_camera_algorithm_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = superpipe_chase_camera_algorithm_ctor(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_superpipe_chase_camera_algorithm_ctor)
+}
+
+fn e_superpipe_chase_camera_algorithm_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(superpipe_chase_camera_algorithm_ctor(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 
 fn a_superpipe_chase_camera_get_eye_drop(c: &mut Cpu) {
-    let r = superpipe_chase_camera_get_eye_drop(c);
-    set_fret(c, r);
-    ret(c);
+    adapt(c, e_superpipe_chase_camera_get_eye_drop)
+}
+
+fn e_superpipe_chase_camera_get_eye_drop(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::fpu(superpipe_chase_camera_get_eye_drop(c)))
 }
 
 fn a_superpipe_chase_camera_get_tuning(c: &mut Cpu) {
-    let r = superpipe_chase_camera_get_tuning(c, arg(c, 1));
-    set_ret(c, r);
-    ret(c);
+    adapt(c, e_superpipe_chase_camera_get_tuning)
+}
+
+fn e_superpipe_chase_camera_get_tuning(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(superpipe_chase_camera_get_tuning(c, a.w(1))))
 }
 
 fn a_superpipe_chase_camera_algorithm_reset_for_rider(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = superpipe_chase_camera_algorithm_reset_for_rider(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_superpipe_chase_camera_algorithm_reset_for_rider)
+}
+
+fn e_superpipe_chase_camera_algorithm_reset_for_rider(c: &mut Cpu, a: &Args) -> Done {
+    superpipe_chase_camera_algorithm_reset_for_rider(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_post_race_1_chase_camera_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = post_race_1_chase_camera_update(c, arg(c, 0));
-    done64(c, ra, r);
+    adapt(c, e_post_race_1_chase_camera_update)
+}
+
+fn e_post_race_1_chase_camera_update(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(post_race_1_chase_camera_update(c, a.w(0))?))
 }
 
 fn a_post_race_1_chase_camera_reset_for_rider(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = post_race_1_chase_camera_reset_for_rider(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_post_race_1_chase_camera_reset_for_rider)
+}
+
+fn e_post_race_1_chase_camera_reset_for_rider(c: &mut Cpu, a: &Args) -> Done {
+    post_race_1_chase_camera_reset_for_rider(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_debug_menu_is_track_selectable(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = debug_menu_is_track_selectable(c, arg(c, 0), arg64(c, 1));
-    done(c, ra, r);
+    adapt(c, e_debug_menu_is_track_selectable)
+}
+
+fn e_debug_menu_is_track_selectable(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(debug_menu_is_track_selectable(
+        c,
+        a.w(0),
+        a.d(1),
+    )?))
 }
 
 fn a_debug_menu_next_enabled_item(c: &mut Cpu) {
-    let r = debug_menu_next_enabled_item(c, arg(c, 0), arg(c, 1));
-    set_ret(c, r);
-    ret(c);
+    adapt(c, e_debug_menu_next_enabled_item)
+}
+
+fn e_debug_menu_next_enabled_item(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(debug_menu_next_enabled_item(c, a.w(0), a.w(1))))
 }
 
 fn a_debug_menu_prev_enabled_item(c: &mut Cpu) {
-    let r = debug_menu_prev_enabled_item(c, arg(c, 0), arg(c, 1));
-    set_ret(c, r);
-    ret(c);
+    adapt(c, e_debug_menu_prev_enabled_item)
+}
+
+fn e_debug_menu_prev_enabled_item(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(debug_menu_prev_enabled_item(c, a.w(0), a.w(1))))
 }
 
 fn a_debug_menu_find_next_item(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = debug_menu_find_next_item(c, arg(c, 0), arg(c, 1), arg64(c, 2));
-    done(c, ra, r);
+    adapt(c, e_debug_menu_find_next_item)
+}
+
+fn e_debug_menu_find_next_item(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(debug_menu_find_next_item(
+        c,
+        a.w(0),
+        a.w(1),
+        a.d(2),
+    )?))
 }
 
 fn a_debug_menu_find_prev_item(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = debug_menu_find_prev_item(c, arg(c, 0), arg(c, 1), arg64(c, 2));
-    done(c, ra, r);
+    adapt(c, e_debug_menu_find_prev_item)
+}
+
+fn e_debug_menu_find_prev_item(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(debug_menu_find_prev_item(
+        c,
+        a.w(0),
+        a.w(1),
+        a.d(2),
+    )?))
 }
 
 fn a_debug_menu_init_background_list(c: &mut Cpu) {
-    let r = debug_menu_init_background_list(c, arg64(c, 0));
-    c.g[V0][0] = r;
-    ret(c);
+    adapt(c, e_debug_menu_init_background_list)
+}
+
+fn e_debug_menu_init_background_list(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(debug_menu_init_background_list(c, a.d(0))))
 }
 
 fn a_debug_menu_free_backgrounds(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = debug_menu_free_backgrounds(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_debug_menu_free_backgrounds)
+}
+
+fn e_debug_menu_free_backgrounds(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(debug_menu_free_backgrounds(c, a.w(0), a.w(1))?))
 }
 
 fn a_debug_menu_select_background(c: &mut Cpu) {
-    let r = debug_menu_select_background(c, arg(c, 0), arg64(c, 1));
-    set_ret(c, r);
-    ret(c);
+    adapt(c, e_debug_menu_select_background)
+}
+
+fn e_debug_menu_select_background(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(debug_menu_select_background(c, a.w(0), a.d(1))))
 }
 
 /// The replacements of this unit: (address, adapter, name).

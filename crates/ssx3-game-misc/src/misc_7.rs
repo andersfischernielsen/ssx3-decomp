@@ -39,6 +39,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::with_anim;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_computer_fields};
 use ssx3_game_base::race::{read_air_predictor, read_rider, with_rider};
 use ssx3_game_base::scratch::lend;
@@ -687,9 +688,13 @@ fn a_wscript_fn_crowd2d_control(c: &mut Cpu) {
 }
 
 fn a_stream_file_classify_chunk(c: &mut Cpu) {
-    let v = stream_file_classify_chunk(c, arg(c, 0), arg(c, 1));
-    crate::abi::set_ret(c, v as u32);
-    ret(c);
+    adapt(c, e_stream_file_classify_chunk)
+}
+
+fn e_stream_file_classify_chunk(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        stream_file_classify_chunk(c, a.w(0), a.w(1)) as u32
+    ))
 }
 
 fn a_rider_reset_grind_orientation(c: &mut Cpu) {

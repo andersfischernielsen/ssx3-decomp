@@ -37,14 +37,14 @@
 //! effect on `LO`/`HI`, the stack frames and saved registers, the stale argument registers above,
 //! and the void functions' `v0` (the last callee's).
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use crate::mod_state::block_of;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::*;
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::obj_node::{node_instance, read_anim_node};
 
 type R<T> = Result<T, Unwound>;
@@ -236,37 +236,40 @@ pub fn world_obj_dtor(c: &mut Cpu, this: u64, flags: u64) -> R<()> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-/// Finish a function that made calls: the caller's return address back (nothing if a callee
-/// unwound).
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_anim_object_base_dtor(c: &mut Cpu) {
+    adapt(c, e_anim_object_base_dtor)
 }
 
-fn a_anim_object_base_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = anim_object_base_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+fn e_anim_object_base_dtor(c: &mut Cpu, a: &Args) -> Done {
+    anim_object_base_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_mod_obj_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_mod_obj_dtor)
+}
+
+fn e_mod_obj_dtor(c: &mut Cpu, a: &Args) -> Done {
+    mod_obj_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_sync_process_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sync_process_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_sync_process_dtor)
+}
+
+fn e_sync_process_dtor(c: &mut Cpu, a: &Args) -> Done {
+    sync_process_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_world_obj_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_obj_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_world_obj_dtor)
+}
+
+fn e_world_obj_dtor(c: &mut Cpu, a: &Args) -> Done {
+    world_obj_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[

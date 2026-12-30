@@ -9,7 +9,7 @@ use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::{read_database, with_database};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::input::read_input;
 use ssx3_game_base::scratch::lend;
 
@@ -581,11 +581,12 @@ fn boot_movies_update_a(c: &mut Cpu) {
 }
 
 fn fe_module_load_anim_data_2_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if fe_module_load_anim_data_2(c).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, fe_module_load_anim_data_2_a_entry)
+}
+
+fn fe_module_load_anim_data_2_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    fe_module_load_anim_data_2(c)?;
+    Ok(Out::VOID)
 }
 
 fn push_initial_state(c: &mut Cpu, this: u64, size: u64, name: u32, constructor: u32) -> Flow {

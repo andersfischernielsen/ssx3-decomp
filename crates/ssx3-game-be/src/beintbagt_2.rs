@@ -27,13 +27,11 @@
 //! at `0x004a_788e` (6 mod 8) and the live table at `0x0053_0ec0` (0 mod 8), so the OR of
 //! the two addresses is never 8-aligned. Kernel services: none.
 
-use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -384,43 +382,51 @@ pub fn be_bagt_int_get_trick_value(
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_be_bagt_int_v01(c: &mut Cpu) {
+    adapt(c, e_be_bagt_int_v01)
 }
 
-fn a_be_bagt_int_v01(c: &mut Cpu) {
+fn e_be_bagt_int_v01(c: &mut Cpu, _: &Args) -> Done {
     be_bagt_int_v01(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_be_bagt_int_reset_profile(c: &mut Cpu) {
-    let profile = arg(c, 0);
+    adapt(c, e_be_bagt_int_reset_profile)
+}
+
+fn e_be_bagt_int_reset_profile(c: &mut Cpu, a: &Args) -> Done {
+    let profile = a.w(0);
     be_bagt_int_reset_profile(c, profile);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_be_bagt_int_get_trick_anim2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let rider = arg64(c, 1);
-    let idx = arg64(c, 2);
-    let second = arg64(c, 3);
-    let r = be_bagt_int_get_trick_anim2(c, this, rider, idx, second);
-    done_u32(c, ra, r);
+    adapt(c, e_be_bagt_int_get_trick_anim2)
+}
+
+fn e_be_bagt_int_get_trick_anim2(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let rider = a.d(1);
+    let idx = a.d(2);
+    let second = a.d(3);
+    Ok(Out::word(be_bagt_int_get_trick_anim2(
+        c, this, rider, idx, second,
+    )?))
 }
 
 fn a_be_bagt_int_get_trick_value(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let rider = arg64(c, 1);
-    let idx = arg64(c, 2);
-    let second = arg64(c, 3);
-    let r = be_bagt_int_get_trick_value(c, this, rider, idx, second);
-    done_u32(c, ra, r);
+    adapt(c, e_be_bagt_int_get_trick_value)
+}
+
+fn e_be_bagt_int_get_trick_value(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let rider = a.d(1);
+    let idx = a.d(2);
+    let second = a.d(3);
+    Ok(Out::word(be_bagt_int_get_trick_value(
+        c, this, rider, idx, second,
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

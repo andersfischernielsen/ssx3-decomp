@@ -30,7 +30,7 @@
 //! low byte is ever used; the argument registers a callee left behind, which the next call of
 //! the old body saw, are zero in the typed calls).
 
-use crate::abi::{arg, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -38,6 +38,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::{
     GameAnimMap, NUM_GAME_ANIMS, read_game_anim_map, read_source, with_game_anim_map,
 };
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::qsort::bsd_qsort;
 use ssx3_game_base::scratch::lend;
 use std::cmp::Ordering;
@@ -303,57 +304,82 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_create_model(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mdf_file_create_model(c, arg(c, 0), arg(c, 1) as i32);
-    done(c, ra, r);
+    adapt(c, e_create_model)
+}
+
+fn e_create_model(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(mdf_file_create_model(c, a.w(0), a.w(1) as i32)?))
 }
 
 fn a_compare_name_index(c: &mut Cpu) {
-    let r = game_anim_map_compare_name_index(c, arg(c, 0), arg(c, 1));
-    set_ret(c, r as u32);
-    ret(c);
+    adapt(c, e_compare_name_index)
+}
+
+fn e_compare_name_index(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        game_anim_map_compare_name_index(c, a.w(0), a.w(1)) as u32,
+    ))
 }
 
 fn a_ctor(c: &mut Cpu) {
-    let r = game_anim_map_ctor(c, arg(c, 0));
-    set_ret(c, r);
-    ret(c);
+    adapt(c, e_ctor)
+}
+
+fn e_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(game_anim_map_ctor(c, a.w(0))))
 }
 
 fn a_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_anim_map_dtor(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_dtor)
+}
+
+fn e_dtor(c: &mut Cpu, a: &Args) -> Done {
+    game_anim_map_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_build_name_index(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_anim_map_build_name_index(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_build_name_index)
+}
+
+fn e_build_name_index(c: &mut Cpu, a: &Args) -> Done {
+    game_anim_map_build_name_index(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_find_hash(c: &mut Cpu) {
-    let r = game_anim_map_find_hash(c, arg(c, 0), arg(c, 1));
-    set_ret(c, r as u32);
-    ret(c);
+    adapt(c, e_find_hash)
+}
+
+fn e_find_hash(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(game_anim_map_find_hash(c, a.w(0), a.w(1)) as u32))
 }
 
 fn a_set_handle(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_anim_map_set_handle(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_set_handle)
+}
+
+fn e_set_handle(c: &mut Cpu, a: &Args) -> Done {
+    game_anim_map_set_handle(c, a.w(0), a.w(1), a.w(2), a.w(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_register_bank(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_anim_map_register_bank(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_register_bank)
+}
+
+fn e_register_bank(c: &mut Cpu, a: &Args) -> Done {
+    game_anim_map_register_bank(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_unregister_bank(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_anim_map_unregister_bank(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_unregister_bank)
+}
+
+fn e_unregister_bank(c: &mut Cpu, a: &Args) -> Done {
+    game_anim_map_unregister_bank(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

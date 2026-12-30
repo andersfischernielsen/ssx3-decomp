@@ -32,7 +32,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{read_audio, with_audio};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -179,12 +179,13 @@ pub fn snd_bank_man_get_bank_handle(c: &mut Cpu, self_: u32, idx: u32) -> u32 {
 // --- Register adapters (the override table). ---------------------------------------------------
 
 fn a_ssx_audio_restart_race_music(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let self_ = abi::arg(c, 0);
-    if ssx_audio_restart_race_music(c, self_).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, e_ssx_audio_restart_race_music)
+}
+
+fn e_ssx_audio_restart_race_music(c: &mut Cpu, a: &Args) -> Done {
+    let self_ = a.w(0);
+    ssx_audio_restart_race_music(c, self_)?;
+    Ok(Out::VOID)
 }
 
 fn a_snd_bank_man_is_bank_in_use(c: &mut Cpu) {

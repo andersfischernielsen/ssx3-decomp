@@ -24,6 +24,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::{read_database, with_database};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::{Ai, GameModule, read_rider, with_metrix, with_rider};
 use ssx3_game_base::vbase::vbase;
 
@@ -755,15 +756,21 @@ void_adapter!(a_ai_destroy_all_riders, ai_destroy_all_riders, 0);
 void_adapter!(a_ai_reset_rider_stats, ai_reset_rider_stats, 0);
 
 fn a_ai_path_data_init_if_early_section(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ai_path_data_init_if_early_section(c, arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ai_path_data_init_if_early_section)
+}
+
+fn e_ai_path_data_init_if_early_section(c: &mut Cpu, a: &Args) -> Done {
+    ai_path_data_init_if_early_section(c, a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ai_free_anim_sources(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ai_free_anim_sources(c);
-    done_void(c, ra, r);
+    adapt(c, e_ai_free_anim_sources)
+}
+
+fn e_ai_free_anim_sources(c: &mut Cpu, _: &Args) -> Done {
+    ai_free_anim_sources(c)?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

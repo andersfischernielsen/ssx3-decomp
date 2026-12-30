@@ -19,12 +19,12 @@
 //! varargs save area below `sp`, volatile GPR/FPU leftovers, and stale argument lanes for
 //! callees that ignore them. Kernel services: none.
 
-use crate::abi::{arg, arg64, ret};
+use crate::abi::ret;
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::lighting::read_world_light_man;
 
 type R<T> = Result<T, Unwound>;
@@ -140,9 +140,11 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_world_light_man_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_light_man_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_world_light_man_dtor)
+}
+
+fn e_world_light_man_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_light_man_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_world_light_man_debug_printf(c: &mut Cpu) {
@@ -166,9 +168,11 @@ fn a_vfx_component_v04_002f7c30(c: &mut Cpu) {
 }
 
 fn a_c_transition_man_script_v09_002f7ff0(c: &mut Cpu) {
-    let word = c_transition_man_script_v09_002f7ff0(c, arg(c, 0));
-    c.g[V0][0] = sx(word);
-    ret(c);
+    adapt(c, e_c_transition_man_script_v09_002f7ff0)
+}
+
+fn e_c_transition_man_script_v09_002f7ff0(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(c_transition_man_script_v09_002f7ff0(c, a.w(0))))
 }
 
 fn a_snow_fall_save_002f8168(c: &mut Cpu) {

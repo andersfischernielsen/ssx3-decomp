@@ -24,7 +24,7 @@
 //! `DetachSound` is gone), stale caller-saved scratch registers, and `v0` leftovers of void
 //! functions. Kernel services: none.
 
-use crate::abi::{arg, arg64, farg, ret, set_fcc, set_ret};
+use crate::abi::{arg, arg64, ret, set_fcc, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
@@ -36,7 +36,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
     BANK_MANAGER, SsxAudio, audio_of, audio_vbase, read_audio, with_audio,
 };
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{Ai, read_rider, with_rider};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::vbase;
@@ -218,9 +218,15 @@ pub fn ssx_audio_system_get_channel_volume(c: &mut Cpu, this: u32, channel: u32)
 }
 
 fn a_ssx_audio_system_get_channel_volume(c: &mut Cpu) {
-    let v = ssx_audio_system_get_channel_volume(c, arg(c, 0), arg(c, 1));
-    c.f[0] = v.0;
-    ret(c);
+    adapt(c, e_ssx_audio_system_get_channel_volume)
+}
+
+fn e_ssx_audio_system_get_channel_volume(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(ssx_audio_system_get_channel_volume(
+        c,
+        a.w(0),
+        a.w(1),
+    )))
 }
 
 // --- Fade mode. --------------------------------------------------------------------------------
@@ -284,9 +290,12 @@ pub fn ssx_audio_system_set_fade_mode(
 }
 
 fn a_ssx_audio_system_set_fade_mode(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_set_fade_mode(c, arg(c, 0), arg64(c, 1), farg(c, 0), farg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_set_fade_mode)
+}
+
+fn e_ssx_audio_system_set_fade_mode(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_set_fade_mode(c, a.w(0), a.d(1), a.f(0), a.f(1))?;
+    Ok(Out::VOID)
 }
 
 // --- Bank system destructor. -------------------------------------------------------------------
@@ -371,9 +380,12 @@ pub fn midi_banks_base_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
 }
 
 fn a_midi_banks_base_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = midi_banks_base_dtor(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_midi_banks_base_dtor)
+}
+
+fn e_midi_banks_base_dtor(c: &mut Cpu, a: &Args) -> Done {
+    midi_banks_base_dtor(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 // --- AudioTable curve lookup. ------------------------------------------------------------------
@@ -434,9 +446,11 @@ pub fn audio_eval_curve5(c: &mut Cpu, table: u32, x: FpuF32) -> FpuF32 {
 }
 
 fn a_audio_eval_curve5(c: &mut Cpu) {
-    let v = audio_eval_curve5(c, arg(c, 0), farg(c, 0));
-    c.f[0] = v.0;
-    ret(c);
+    adapt(c, e_audio_eval_curve5)
+}
+
+fn e_audio_eval_curve5(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(audio_eval_curve5(c, a.w(0), a.f(0))))
 }
 
 // --- Pushed sound queue. -----------------------------------------------------------------------
@@ -552,9 +566,12 @@ fn set_opts_position(c: &mut Cpu, a: u32, idx: u32, v: u32) {
 }
 
 fn a_ssx_audio_system_play_sound(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_play_sound(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_play_sound)
+}
+
+fn e_ssx_audio_system_play_sound(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_play_sound(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 // --- Trick score. ------------------------------------------------------------------------------
@@ -597,9 +614,12 @@ pub fn ssx_audio_system_set_player_trick_score(
 }
 
 fn a_ssx_audio_system_set_player_trick_score(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_set_player_trick_score(c, arg(c, 0), arg64(c, 1), farg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_set_player_trick_score)
+}
+
+fn e_ssx_audio_system_set_player_trick_score(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_set_player_trick_score(c, a.w(0), a.d(1), a.f(0))?;
+    Ok(Out::VOID)
 }
 
 // --- Ambience loop. ----------------------------------------------------------------------------
@@ -628,9 +648,12 @@ pub fn ssx_audio_system_stop_ambience_loop(c: &mut Cpu, this: u32) -> R<()> {
 }
 
 fn a_ssx_audio_system_stop_ambience_loop(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_stop_ambience_loop(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_stop_ambience_loop)
+}
+
+fn e_ssx_audio_system_stop_ambience_loop(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_stop_ambience_loop(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 // --- Surface sound type / bank / group. --------------------------------------------------------
@@ -686,9 +709,13 @@ pub fn ssx_audio_system_get_surface_bank(surface_type: u64) -> u32 {
 }
 
 fn a_ssx_audio_system_get_surface_bank(c: &mut Cpu) {
-    let v = ssx_audio_system_get_surface_bank(arg64(c, 1));
+    adapt(c, e_ssx_audio_system_get_surface_bank)
+}
+
+fn e_ssx_audio_system_get_surface_bank(c: &mut Cpu, a: &Args) -> Done {
+    let v = ssx_audio_system_get_surface_bank(a.d(1));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 /// `int SSXAudioSystem_GetSurfaceGroup(SSXAudioSystem* sys, int group, Rider* rider)`
@@ -787,9 +814,12 @@ pub fn ssx_audio_system_start_rider_board_loops(c: &mut Cpu, this: u32, rider: u
 }
 
 fn a_ssx_audio_system_start_rider_board_loops(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_start_rider_board_loops(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_start_rider_board_loops)
+}
+
+fn e_ssx_audio_system_start_rider_board_loops(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_start_rider_board_loops(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 // --- Rider timers / board loop stop. -----------------------------------------------------------
@@ -830,9 +860,12 @@ pub fn ssx_audio_system_kill_rider_timers(c: &mut Cpu, this: u32, ptr: u64) -> R
 }
 
 fn a_ssx_audio_system_kill_rider_timers(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_kill_rider_timers(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_kill_rider_timers)
+}
+
+fn e_ssx_audio_system_kill_rider_timers(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_kill_rider_timers(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 /// `void SSXAudioSystem_StopBoardLoops(SSXAudioSystem* self)` (0x292b48): stop the
@@ -882,9 +915,12 @@ pub fn ssx_audio_system_stop_board_loops(c: &mut Cpu, this: u32) -> R<()> {
 }
 
 fn a_ssx_audio_system_stop_board_loops(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_stop_board_loops(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_stop_board_loops)
+}
+
+fn e_ssx_audio_system_stop_board_loops(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_stop_board_loops(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 // --- Rider air flag / listener tick / object loop. ---------------------------------------------
@@ -905,8 +941,12 @@ pub fn ssx_audio_system_set_rider_air_flag(c: &mut Cpu, this: u32, index: u64, v
 }
 
 fn a_ssx_audio_system_set_rider_air_flag(c: &mut Cpu) {
-    ssx_audio_system_set_rider_air_flag(c, arg(c, 0), arg64(c, 1), arg(c, 2));
-    ret(c);
+    adapt(c, e_ssx_audio_system_set_rider_air_flag)
+}
+
+fn e_ssx_audio_system_set_rider_air_flag(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_set_rider_air_flag(c, a.w(0), a.d(1), a.w(2));
+    Ok(Out::VOID)
 }
 
 /// `void SSXAudioSystem_TickListener(SSXAudioSystem* self)` (0x294f48): call the primary
@@ -920,9 +960,12 @@ pub fn ssx_audio_system_tick_listener(c: &mut Cpu, this: u32) -> R<()> {
 }
 
 fn a_ssx_audio_system_tick_listener(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_tick_listener(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_tick_listener)
+}
+
+fn e_ssx_audio_system_tick_listener(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_tick_listener(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// `void SSXAudioSystem_DetachSound(self, int id, int patch)` (0x297eb8): scan the 30
@@ -960,9 +1003,12 @@ pub fn ssx_audio_system_stop_object_loop(c: &mut Cpu, this: u32, id: u64, patch:
 }
 
 fn a_ssx_audio_system_stop_object_loop(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_stop_object_loop(c, arg(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_stop_object_loop)
+}
+
+fn e_ssx_audio_system_stop_object_loop(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_stop_object_loop(c, a.w(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 // --- Adapters' shared tail helpers. ------------------------------------------------------------

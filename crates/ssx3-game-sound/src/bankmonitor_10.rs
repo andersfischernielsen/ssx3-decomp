@@ -27,7 +27,7 @@
 //! stride `0x928`); the `PATH_FindMap` out-of-range selection branch is likewise unreachable
 //! from its 0..4 loop. Kernel services: none.
 
-use crate::abi::{arg, arg64, set_ret};
+use crate::abi::set_ret;
 use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
@@ -35,6 +35,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{GP, RA};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
@@ -565,15 +566,20 @@ fn done_value(c: &mut Cpu, ra: u64, v: u32) {
 }
 
 fn a_path_remove_event(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_remove_event(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_path_remove_event)
+}
+
+fn e_path_remove_event(c: &mut Cpu, a: &Args) -> Done {
+    path_remove_event(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_path_service_queue(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_service_queue(c, arg(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_path_service_queue)
+}
+
+fn e_path_service_queue(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(path_service_queue(c, a.w(0))?))
 }
 
 fn a_path_init(c: &mut Cpu) {
@@ -583,43 +589,55 @@ fn a_path_init(c: &mut Cpu) {
 }
 
 fn a_path_calc_track_mem_size(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_calc_track_mem_size(c, arg(c, 0), arg(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_path_calc_track_mem_size)
+}
+
+fn e_path_calc_track_mem_size(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(path_calc_track_mem_size(c, a.w(0), a.w(1))?))
 }
 
 fn a_path_find_map(c: &mut Cpu) {
-    let arg0 = arg64(c, 0);
-    let v = path_find_map(c, arg0);
-    set_ret(c, v);
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_path_find_map)
+}
+
+fn e_path_find_map(c: &mut Cpu, a: &Args) -> Done {
+    let arg0 = a.d(0);
+    Ok(Out::word(path_find_map(c, arg0)))
 }
 
 fn a_path_sort_maps(c: &mut Cpu) {
+    adapt(c, e_path_sort_maps)
+}
+
+fn e_path_sort_maps(c: &mut Cpu, _: &Args) -> Done {
     path_sort_maps(c);
-    c.pc = c.g[RA][0] as u32;
+    Ok(Out::VOID)
 }
 
 fn a_path_count_tracks(c: &mut Cpu) {
-    let arg0 = arg(c, 0);
-    let v = path_count_tracks(c, arg0);
-    set_ret(c, v);
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_path_count_tracks)
+}
+
+fn e_path_count_tracks(c: &mut Cpu, a: &Args) -> Done {
+    let arg0 = a.w(0);
+    Ok(Out::word(path_count_tracks(c, arg0)))
 }
 
 fn a_speech_instance_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = speech_instance_ctor(
+    adapt(c, e_speech_instance_ctor)
+}
+
+fn e_speech_instance_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(speech_instance_ctor(
         c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-        arg(c, 5),
-        arg(c, 6),
-    );
-    done_u32(c, ra, r);
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+        a.w(4),
+        a.w(5),
+        a.w(6),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

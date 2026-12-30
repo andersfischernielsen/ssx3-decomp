@@ -31,6 +31,7 @@ use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::rider_handler::{
     HandplantMotion, read_handplant_motion, with_handplant_motion,
 };
@@ -726,9 +727,13 @@ fn done(c: &mut Cpu, ra: u64, r: R<Option<u32>>) {
 }
 
 fn a_update_velocity(c: &mut Cpu) {
-    let v = rider_handplant_state_update_velocity(c, arg(c, 0));
-    set_ret(c, v as u32);
-    ret(c);
+    adapt(c, e_update_velocity)
+}
+
+fn e_update_velocity(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        rider_handplant_state_update_velocity(c, a.w(0)) as u32
+    ))
 }
 
 fn a_update(c: &mut Cpu) {

@@ -12,6 +12,7 @@ use crate::ps2main::sin_cos;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch::lend;
 
 #[cfg(test)]
@@ -55,9 +56,13 @@ fn det2([a, b, c, d]: [Float; 4]) -> Float {
 }
 
 fn a_det2(c: &mut Cpu) {
-    let value = det2([farg(c, 0), farg(c, 1), farg(c, 2), farg(c, 3)]);
+    adapt(c, e_det2)
+}
+
+fn e_det2(c: &mut Cpu, a: &Args) -> Done {
+    let value = det2([a.f(0), a.f(1), a.f(2), a.f(3)]);
     abi::set_fret(c, value);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 fn minor(c: &mut Cpu, values: [Float; 4]) -> ResultOf<Float> {

@@ -18,13 +18,12 @@
 /// `fSinCos(float* sin, float* cos, float x)` (`x` in `f12`).
 #[cfg(test)]
 const SIN_COS: u32 = 0x0031_be50;
-use crate::abi::{arg, arg64};
 use crate::call::Unwound;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -332,34 +331,21 @@ pub fn camera_trigger_man_load(c: &mut Cpu, this: u64, file: u64) -> R<u64> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-/// Finish a function that made calls: put the caller's return address back (nothing if a callee
-/// unwound).
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-/// Finish a function returning a whole 64-bit `v0`.
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_camera_box_bound_obj_clamp_point(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_box_bound_obj_clamp_point(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_camera_box_bound_obj_clamp_point)
+}
+
+fn e_camera_box_bound_obj_clamp_point(c: &mut Cpu, a: &Args) -> Done {
+    camera_box_bound_obj_clamp_point(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_camera_trigger_man_load(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_trigger_man_load(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_camera_trigger_man_load)
+}
+
+fn e_camera_trigger_man_load(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(camera_trigger_man_load(c, a.d(0), a.d(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

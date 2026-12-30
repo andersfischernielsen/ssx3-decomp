@@ -11,12 +11,12 @@
 //! leftovers. `f12` is set to zero before the `Rider_SetTimedEvent` call, as the old body's
 //! compare leaves it. Kernel services: none.
 
-use crate::abi::arg;
 use crate::call::{Unwound, gvcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::{read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -162,12 +162,12 @@ pub fn rider_update_boost_timers(c: &mut Cpu, r: u32) -> R<()> {
 }
 
 fn a_rider_update_boost_timers(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_update_boost_timers(c, arg(c, 0));
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_rider_update_boost_timers)
+}
+
+fn e_rider_update_boost_timers(c: &mut Cpu, a: &Args) -> Done {
+    rider_update_boost_timers(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

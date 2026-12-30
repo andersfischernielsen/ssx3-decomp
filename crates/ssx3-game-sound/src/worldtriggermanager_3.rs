@@ -24,7 +24,6 @@
 //! them, FPU scratch residue (the `cfc2`/`mtc1` copies of the lengths in `v1` and `f0`), the VU0
 //! MAC/status flags and the `v0` leftovers of void functions. Kernel services: none.
 
-use crate::abi::arg;
 use crate::call::Unwound;
 use crate::ps2f::{FpuF32, Vec4, VuF32, mul4, sub4, vu0_scratch};
 use crate::sound_state::{WorldSoundList, WorldTriggerInstance, WorldTriggerManager};
@@ -33,6 +32,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::read_audio;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::{GameCamera, GameModule};
 use ssx3_game_base::scratch;
 use ssx3_game_intersect::cell_walk::cells_at;
@@ -668,30 +668,30 @@ pub fn world_trigger_manager_update(c: &mut Cpu, self_: u32) -> R<()> {
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_c_world_sound_process_emitter(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_world_sound_process_emitter(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_c_world_sound_process_emitter)
+}
+
+fn e_c_world_sound_process_emitter(c: &mut Cpu, a: &Args) -> Done {
+    c_world_sound_process_emitter(c, a.w(0), a.w(1), a.w(2), a.w(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_world_sound_refresh_nearby_emitters(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_sound_refresh_nearby_emitters(c, arg(c, 0), arg(c, 1));
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_world_sound_refresh_nearby_emitters)
+}
+
+fn e_world_sound_refresh_nearby_emitters(c: &mut Cpu, a: &Args) -> Done {
+    world_sound_refresh_nearby_emitters(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_world_trigger_manager_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_trigger_manager_update(c, arg(c, 0));
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_world_trigger_manager_update)
+}
+
+fn e_world_trigger_manager_update(c: &mut Cpu, a: &Args) -> Done {
+    world_trigger_manager_update(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

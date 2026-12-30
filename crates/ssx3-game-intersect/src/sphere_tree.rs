@@ -8,6 +8,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::record;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::{read_sphere_tree, with_sphere_tree};
 
 // RiderSphereTree (typed: `ssx3_game_base::race::RiderSphereTree`). A bone transform consists
@@ -166,11 +167,15 @@ fn sphere_tree_set_position(c: &mut Cpu, tree: Addr, input: Addr) -> Vec4 {
 }
 
 fn a_sphere_tree_set_position(c: &mut Cpu) {
-    let tree = Addr(abi::arg(c, 0));
-    let input = Addr(abi::arg(c, 1));
+    adapt(c, e_sphere_tree_set_position)
+}
+
+fn e_sphere_tree_set_position(c: &mut Cpu, a: &Args) -> Done {
+    let tree = Addr(a.w(0));
+    let input = Addr(a.w(1));
     let sum = sphere_tree_set_position(c, tree, input);
     abi::set_gpr128(c, V0, sum.to_bits());
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 fn sphere_tree_translate(c: &mut Cpu, tree: Addr, delta: Addr) {
@@ -183,10 +188,14 @@ fn sphere_tree_translate(c: &mut Cpu, tree: Addr, delta: Addr) {
 }
 
 fn a_sphere_tree_translate(c: &mut Cpu) {
-    let tree = Addr(abi::arg(c, 0));
-    let delta = Addr(abi::arg(c, 1));
+    adapt(c, e_sphere_tree_translate)
+}
+
+fn e_sphere_tree_translate(c: &mut Cpu, a: &Args) -> Done {
+    let tree = Addr(a.w(0));
+    let delta = Addr(a.w(1));
     sphere_tree_translate(c, tree, delta);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 /// RiderSphereTree_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or

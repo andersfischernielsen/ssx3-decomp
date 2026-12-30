@@ -1,9 +1,10 @@
 //! PATH, the interactive music library: a track's event queue and the choice
 //! of the current path map.
 
-use crate::abi::{arg, arg64, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use crate::guest::Addr;
 use ssx3_ee_rt::{Cpu, funcs::GuestFn};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 /// PATH_QueueAppend called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
 /// its slot when something re-hooked it after the ports were installed.
@@ -137,15 +138,19 @@ fn select_map(c: &mut Cpu, index: u64) -> u32 {
 }
 
 fn a_append_event(c: &mut Cpu) {
-    let slot = append_event(c, arg(c, 0), arg(c, 1));
-    set_ret(c, slot);
-    ret(c);
+    adapt(c, e_append_event)
+}
+
+fn e_append_event(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(append_event(c, a.w(0), a.w(1))))
 }
 
 fn a_select_map(c: &mut Cpu) {
-    let id = select_map(c, arg64(c, 0));
-    set_ret(c, id);
-    ret(c);
+    adapt(c, e_select_map)
+}
+
+fn e_select_map(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(select_map(c, a.d(0))))
 }
 
 #[cfg(test)]

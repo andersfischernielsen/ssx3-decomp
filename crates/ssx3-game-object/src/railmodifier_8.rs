@@ -19,11 +19,11 @@
 //! copies (their back-edge is never taken). Kernel services: none. No function is held out of
 //! `TYPED`.
 
-use crate::abi::{arg64, ret, set_ret};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::cpu::{Cpu, reg::*};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type V4 = [VuF32; 4];
 type Mat4 = [V4; 4];
@@ -634,16 +634,18 @@ pub fn defer_man_emit_material_setup(
 // --- Adapter. ----------------------------------------------------------------------------------
 
 fn a_defer_man_emit_material_setup(c: &mut Cpu) {
-    let vif = defer_man_emit_material_setup(
+    adapt(c, e_defer_man_emit_material_setup)
+}
+
+fn e_defer_man_emit_material_setup(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(defer_man_emit_material_setup(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-    );
-    set_ret(c, vif);
-    ret(c);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+    )))
 }
 
 /// The replacements of this unit: (address, adapter, name).

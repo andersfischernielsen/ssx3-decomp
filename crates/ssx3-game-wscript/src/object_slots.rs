@@ -28,11 +28,12 @@
 //! Not reproduced on purpose: cycle charges, the stack frame and `ra` save of the section lookup,
 //! `HI`/`LO` after the multiplies, and the scratch values the old bodies left in registers.
 
-use crate::abi::{arg, ret, set_ret};
+use crate::abi::{arg, ret};
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::world::world_script_cache;
 use ssx3_game_base::wscript_state::{read_cache, read_cache_entry};
 
@@ -119,9 +120,16 @@ fn a_world_get_section_script_func(c: &mut Cpu) {
 }
 
 fn a_wscript_cache_get_object_slot(c: &mut Cpu) {
-    let v = wscript_cache_get_object_slot(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_wscript_cache_get_object_slot)
+}
+
+fn e_wscript_cache_get_object_slot(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(wscript_cache_get_object_slot(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )))
 }
 
 /// Every replacement of this unit: (address, function, name).

@@ -27,7 +27,7 @@ use crate::ssxappdtor::set_hint_text;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::input::with_input;
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::replay::replay_state;
@@ -818,21 +818,6 @@ pub fn game_module_update_pause_and_ui(c: &mut Cpu, this_full: u64) -> R<u64> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done_opt_u64(c: &mut Cpu, ra: u64, r: R<Option<u64>>) {
     if let Ok(v) = r {
         if let Some(v) = v {
@@ -844,126 +829,188 @@ fn done_opt_u64(c: &mut Cpu, ra: u64, r: R<Option<u64>>) {
 }
 
 fn a_c_game_load_state_on_widget_created(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_game_load_state_on_widget_created(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_c_game_load_state_on_widget_created)
+}
+
+fn e_c_game_load_state_on_widget_created(c: &mut Cpu, a: &Args) -> Done {
+    c_game_load_state_on_widget_created(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_game_load_state_out_lodge_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_game_load_state_out_lodge_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_c_game_load_state_out_lodge_dtor)
+}
+
+fn e_c_game_load_state_out_lodge_dtor(c: &mut Cpu, a: &Args) -> Done {
+    c_game_load_state_out_lodge_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_game_load_state_out_lodge_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_game_load_state_out_lodge_init(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_c_game_load_state_out_lodge_init)
+}
+
+fn e_c_game_load_state_out_lodge_init(c: &mut Cpu, a: &Args) -> Done {
+    c_game_load_state_out_lodge_init(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_game_load_state_out_lodge_transition_in(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_game_load_state_out_lodge_transition_in(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_c_game_load_state_out_lodge_transition_in)
+}
+
+fn e_c_game_load_state_out_lodge_transition_in(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_game_load_state_out_lodge_transition_in(
+        c,
+        a.d(0),
+    )?))
 }
 
 fn a_c_game_load_state_conquer_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_game_load_state_conquer_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_c_game_load_state_conquer_dtor)
+}
+
+fn e_c_game_load_state_conquer_dtor(c: &mut Cpu, a: &Args) -> Done {
+    c_game_load_state_conquer_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_game_load_state_conquer_transition_in(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_game_load_state_conquer_transition_in(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_c_game_load_state_conquer_transition_in)
+}
+
+fn e_c_game_load_state_conquer_transition_in(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_game_load_state_conquer_transition_in(
+        c,
+        a.d(0),
+    )?))
 }
 
 fn a_c_fe_load_hint_state_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_fe_load_hint_state_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_c_fe_load_hint_state_dtor)
+}
+
+fn e_c_fe_load_hint_state_dtor(c: &mut Cpu, a: &Args) -> Done {
+    c_fe_load_hint_state_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_value_pair_set_first(c: &mut Cpu) {
-    value_pair_set_first(c, arg64(c, 0), arg64(c, 1));
-    ret(c);
+    adapt(c, e_value_pair_set_first)
+}
+
+fn e_value_pair_set_first(c: &mut Cpu, a: &Args) -> Done {
+    value_pair_set_first(c, a.d(0), a.d(1));
+    Ok(Out::VOID)
 }
 
 fn a_value_pair_set_second(c: &mut Cpu) {
-    value_pair_set_second(c, arg64(c, 0), arg64(c, 1));
-    ret(c);
+    adapt(c, e_value_pair_set_second)
+}
+
+fn e_value_pair_set_second(c: &mut Cpu, a: &Args) -> Done {
+    value_pair_set_second(c, a.d(0), a.d(1));
+    Ok(Out::VOID)
 }
 
 fn a_app_module_vt47d818_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = app_module_vt47d818_ctor(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_app_module_vt47d818_ctor)
+}
+
+fn e_app_module_vt47d818_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(app_module_vt47d818_ctor(c, a.d(0))?))
 }
 
 fn a_c_game_load_screen_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_game_load_screen_ctor(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_c_game_load_screen_ctor)
+}
+
+fn e_c_game_load_screen_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_game_load_screen_ctor(c, a.d(0))?))
 }
 
 fn a_cfe_load_screen_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cfe_load_screen_ctor(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_cfe_load_screen_ctor)
+}
+
+fn e_cfe_load_screen_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(cfe_load_screen_ctor(c, a.d(0))?))
 }
 
 fn a_gm_handler_call_hook78(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = gm_handler_call_hook78(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_gm_handler_call_hook78)
+}
+
+fn e_gm_handler_call_hook78(c: &mut Cpu, a: &Args) -> Done {
+    gm_handler_call_hook78(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_game_state_finish_clear_flag40(c: &mut Cpu) {
-    game_state_finish_clear_flag40(c, arg64(c, 0));
-    ret(c);
+    adapt(c, e_game_state_finish_clear_flag40)
+}
+
+fn e_game_state_finish_clear_flag40(c: &mut Cpu, a: &Args) -> Done {
+    game_state_finish_clear_flag40(c, a.d(0));
+    Ok(Out::VOID)
 }
 
 fn a_game_module_wait_views_ready(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_module_wait_views_ready(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_game_module_wait_views_ready)
+}
+
+fn e_game_module_wait_views_ready(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(game_module_wait_views_ready(c, a.d(0))?))
 }
 
 fn a_cgame_comm_update_if_active(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cgame_comm_update_if_active(c);
-    done_void(c, ra, r);
+    adapt(c, e_cgame_comm_update_if_active)
+}
+
+fn e_cgame_comm_update_if_active(c: &mut Cpu, _: &Args) -> Done {
+    cgame_comm_update_if_active(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_netconn_idle_if_active(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = netconn_idle_if_active(c);
-    done_u64(c, ra, r);
+    adapt(c, e_netconn_idle_if_active)
+}
+
+fn e_netconn_idle_if_active(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(netconn_idle_if_active(c)?))
 }
 
 fn a_app_module_poll_exit_request(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = app_module_poll_exit_request(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_app_module_poll_exit_request)
+}
+
+fn e_app_module_poll_exit_request(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(app_module_poll_exit_request(c, a.d(0))?))
 }
 
 fn a_game_module_reset_all_riders(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_module_reset_all_riders(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_game_module_reset_all_riders)
+}
+
+fn e_game_module_reset_all_riders(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(game_module_reset_all_riders(c, a.d(0))?))
 }
 
 fn a_cfe_state_progressive_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cfe_state_progressive_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_cfe_state_progressive_dtor)
+}
+
+fn e_cfe_state_progressive_dtor(c: &mut Cpu, a: &Args) -> Done {
+    cfe_state_progressive_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_game_module_update_sections(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_module_update_sections(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_game_module_update_sections)
+}
+
+fn e_game_module_update_sections(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(game_module_update_sections(c, a.d(0))?))
 }
 
 fn a_fe_state_progressive_on_widget_action(c: &mut Cpu) {
@@ -973,9 +1020,11 @@ fn a_fe_state_progressive_on_widget_action(c: &mut Cpu) {
 }
 
 fn a_game_module_update_pause_and_ui(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_module_update_pause_and_ui(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_game_module_update_pause_and_ui)
+}
+
+fn e_game_module_update_pause_and_ui(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(game_module_update_pause_and_ui(c, a.d(0))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

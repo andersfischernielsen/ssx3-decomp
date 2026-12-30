@@ -33,6 +33,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch::lend;
 
 /// The replacements of this unit: (address, register adapter, name).
@@ -3086,9 +3087,13 @@ fn adapt_lookup_request(c: &mut Cpu) {
 }
 
 fn adapt_calc_mem_size(c: &mut Cpu) {
-    let v = calc_mem_size(arg(c, 0), arg(c, 1), arg(c, 2));
+    adapt(c, adapt_calc_mem_size_entry)
+}
+
+fn adapt_calc_mem_size_entry(c: &mut Cpu, a: &Args) -> Done {
+    let v = calc_mem_size(a.w(0), a.w(1), a.w(2));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn adapt_create(c: &mut Cpu) {
@@ -3180,8 +3185,12 @@ fn adapt_get_request_status(c: &mut Cpu) {
 }
 
 fn adapt_timer_shutdown(c: &mut Cpu) {
+    adapt(c, adapt_timer_shutdown_entry)
+}
+
+fn adapt_timer_shutdown_entry(c: &mut Cpu, _: &Args) -> Done {
     timer_shutdown(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn adapt_timer_get_delta(c: &mut Cpu) {
@@ -3207,9 +3216,11 @@ fn adapt_timer_delay(c: &mut Cpu) {
 }
 
 fn adapt_timer_get_tick_rate(c: &mut Cpu) {
-    let v = timer_get_tick_rate(c);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, adapt_timer_get_tick_rate_entry)
+}
+
+fn adapt_timer_get_tick_rate_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(timer_get_tick_rate(c)))
 }
 
 fn adapt_thread_destroy_thunk(c: &mut Cpu) {
@@ -3222,9 +3233,13 @@ fn adapt_timer_clear_callbacks(c: &mut Cpu) {
 }
 
 fn adapt_timer_remove_callback(c: &mut Cpu) {
-    let function = arg(c, 0);
+    adapt(c, adapt_timer_remove_callback_entry)
+}
+
+fn adapt_timer_remove_callback_entry(c: &mut Cpu, a: &Args) -> Done {
+    let function = a.w(0);
     timer_remove_callback(c, function);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn adapt_timer_service_for(c: &mut Cpu) {
@@ -3233,9 +3248,13 @@ fn adapt_timer_service_for(c: &mut Cpu) {
 }
 
 fn adapt_timer_set_video_mode(c: &mut Cpu) {
-    let mode = arg(c, 0) as i32;
+    adapt(c, adapt_timer_set_video_mode_entry)
+}
+
+fn adapt_timer_set_video_mode_entry(c: &mut Cpu, a: &Args) -> Done {
+    let mode = a.w(0) as i32;
     timer_set_video_mode(c, mode);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn adapt_debug_set_channel_flag(c: &mut Cpu) {

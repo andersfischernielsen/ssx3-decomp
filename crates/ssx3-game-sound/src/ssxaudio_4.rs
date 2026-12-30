@@ -14,7 +14,7 @@
 //! bodies, event delivery inside structured loops beyond the old `event_due` back-edge check.
 //! Kernel services: none.
 
-use crate::abi::{arg, arg64, ret};
+use crate::abi::ret;
 use crate::call::{Unwound, gcall, gvcall};
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
@@ -22,6 +22,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{read_audio, with_audio};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::world::world_painter_man;
 
@@ -141,9 +142,12 @@ pub fn ssx_audio_system_setup_channel_gains(c: &mut Cpu, this: u32, mode: u64) -
 }
 
 fn a_ssx_audio_system_setup_channel_gains(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_setup_channel_gains(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_setup_channel_gains)
+}
+
+fn e_ssx_audio_system_setup_channel_gains(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_setup_channel_gains(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 // --- SSXAudioSystem_EnterGame (0x2867e8). ------------------------------------------------------
@@ -290,9 +294,12 @@ pub fn ssx_audio_system_enter_game(c: &mut Cpu, this: u32) -> R<()> {
 }
 
 fn a_ssx_audio_system_enter_game(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_enter_game(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_enter_game)
+}
+
+fn e_ssx_audio_system_enter_game(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_enter_game(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 // --- SSXAudioSystem_ResetRaceSounds (0x2871b0). -----------------------------------------------
@@ -359,9 +366,12 @@ pub fn ssx_audio_system_reset_race_sounds(c: &mut Cpu, this: u32) -> R<()> {
 }
 
 fn a_ssx_audio_system_reset_race_sounds(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_reset_race_sounds(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_reset_race_sounds)
+}
+
+fn e_ssx_audio_system_reset_race_sounds(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_reset_race_sounds(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 // --- SSXAudioSystem_RiderInitStub (0x289af0). --------------------------------------------------

@@ -17,6 +17,7 @@ use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
 
@@ -93,33 +94,43 @@ fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
 }
 
 fn a_vector_label_item_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_item_forward_dtor(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_vector_label_item_dtor)
+}
+
+fn e_vector_label_item_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_item_forward_dtor(c, a.w(0), a.w(1))?))
 }
 
 fn a_vector_item_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_vector_item_dtor(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_vector_item_dtor)
+}
+
+fn e_vector_item_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_vector_item_dtor(c, a.w(0), a.w(1))?))
 }
 
 fn a_point2d_item_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_item_forward_dtor(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_point2d_item_dtor)
+}
+
+fn e_point2d_item_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_item_forward_dtor(c, a.w(0), a.w(1))?))
 }
 
 fn a_message_page_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_message_page_dtor(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_message_page_dtor)
+}
+
+fn e_message_page_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_message_page_dtor(c, a.w(0), a.w(1))?))
 }
 
 fn a_page_sort_compare(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_page_sort_compare(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_page_sort_compare)
+}
+
+fn e_page_sort_compare(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_page_sort_compare(c, a.w(0), a.w(1))?))
 }
 
 fn a_debug_printf_4080(c: &mut Cpu) {

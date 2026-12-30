@@ -42,6 +42,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::input::{Input, read_input};
 use ssx3_game_base::obj_node::node_instance;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_player_fields};
@@ -858,9 +859,13 @@ adapter!(a_write_objects, |c| {
 });
 
 fn a_cache_reset(c: &mut Cpu) {
-    let a = arg(c, 0);
+    adapt(c, e_cache_reset)
+}
+
+fn e_cache_reset(c: &mut Cpu, args: &Args) -> Done {
+    let a = args.w(0);
     replay_cache_reset(c, a);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_cache_push_frame(c: &mut Cpu) {
@@ -1606,9 +1611,13 @@ adapter!(a_start_file_load, |c| {
 });
 
 fn a_clear_ws_saved(c: &mut Cpu) {
-    let a = arg(c, 0);
+    adapt(c, e_clear_ws_saved)
+}
+
+fn e_clear_ws_saved(c: &mut Cpu, args: &Args) -> Done {
+    let a = args.w(0);
     playback_man_clear_world_state_saved(c, a);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_find_file(c: &mut Cpu) {

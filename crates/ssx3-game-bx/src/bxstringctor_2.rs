@@ -28,7 +28,6 @@
 //! their pointer windows for register-level and by-address callers. The closest-point searches
 //! and the marker scan have no event back-edges.
 
-use crate::abi::{arg, arg64, farg};
 use crate::bxstringctor_3::load_raw_u32;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
@@ -36,7 +35,13 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+#[cfg(test)]
+use ssx3_game_base::abi::arg;
+#[cfg(test)]
+use ssx3_game_base::abi::arg64;
+#[cfg(test)]
+use ssx3_game_base::abi::farg;
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{read_path, read_path_info, read_track_path, with_path_info};
 
 type R<T> = Result<T, Unwound>;
@@ -961,130 +966,171 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     }
 }
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_f0(c: &mut Cpu, ra: u64, r: R<FpuF32>) {
-    if let Ok(v) = r {
-        c.f[0] = v.0;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_csetup_man_client_recv_msg11(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = csetup_man_client_recv_msg11(c, arg(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_csetup_man_client_recv_msg11)
+}
+
+fn e_csetup_man_client_recv_msg11(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(csetup_man_client_recv_msg11(c, a.w(0), a.w(1))?))
 }
 
 fn a_csetup_man_client_recv_msg12(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = csetup_man_client_recv_msg12(c, arg(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_csetup_man_client_recv_msg12)
+}
+
+fn e_csetup_man_client_recv_msg12(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(csetup_man_client_recv_msg12(c, a.w(0), a.w(1))?))
 }
 
 fn a_csetup_man_client_recv_msg13(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = csetup_man_client_recv_msg13(c, arg(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_csetup_man_client_recv_msg13)
+}
+
+fn e_csetup_man_client_recv_msg13(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(csetup_man_client_recv_msg13(c, a.w(0), a.w(1))?))
 }
 
 fn a_net_event_fd_clone(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = net_event_fd_clone(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_net_event_fd_clone)
+}
+
+fn e_net_event_fd_clone(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(net_event_fd_clone(c, a.d(0))?))
 }
 
 fn a_net_event_fe_clone(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = net_event_fe_clone(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_net_event_fe_clone)
+}
+
+fn e_net_event_fe_clone(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(net_event_fe_clone(c, a.d(0))?))
 }
 
 fn a_path_read_a_i_field(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_read_a_i_field(c, arg(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_path_read_a_i_field)
+}
+
+fn e_path_read_a_i_field(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(path_read_a_i_field(c, a.w(0), a.d(1), a.d(2))?))
 }
 
 fn a_path_find_marker_boundary(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_find_marker_boundary(c, arg64(c, 0), arg64(c, 1), arg(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_path_find_marker_boundary)
+}
+
+fn e_path_find_marker_boundary(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(path_find_marker_boundary(
+        c,
+        a.d(0),
+        a.d(1),
+        a.w(2),
+    )?))
 }
 
 fn a_path_read_track_field(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_read_track_field(c, arg(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_path_read_track_field)
+}
+
+fn e_path_read_track_field(c: &mut Cpu, a: &Args) -> Done {
+    path_read_track_field(c, a.w(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_path_query_events_reversed(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_query_events_reversed(
+    adapt(c, e_path_query_events_reversed)
+}
+
+fn e_path_query_events_reversed(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(path_query_events_reversed(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        farg(c, 0),
-        farg(c, 1),
-    );
-    done_u64(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.f(0),
+        a.f(1),
+    )?))
 }
 
 fn a_path_has_event_in_range_reversed(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_has_event_in_range_reversed(c, arg64(c, 0), farg(c, 0), farg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_path_has_event_in_range_reversed)
+}
+
+fn e_path_has_event_in_range_reversed(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(path_has_event_in_range_reversed(
+        c,
+        a.d(0),
+        a.f(0),
+        a.f(1),
+    )?))
 }
 
 fn a_path_read_event(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_read_event(c, arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_path_read_event)
+}
+
+fn e_path_read_event(c: &mut Cpu, a: &Args) -> Done {
+    path_read_event(c, a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_path_read_segment(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_read_segment(c, arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_path_read_segment)
+}
+
+fn e_path_read_segment(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(path_read_segment(c, a.d(1), a.d(2))?))
 }
 
 fn a_path_get_closest_point(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = path_get_closest_point(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), arg64(c, 4));
-    done_f0(c, ra, Ok(v));
+    adapt(c, e_path_get_closest_point)
+}
+
+fn e_path_get_closest_point(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(path_get_closest_point(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+        a.d(4),
+    )))
 }
 
 fn a_path_get_closest_point_from(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = path_get_closest_point_from(
+    adapt(c, e_path_get_closest_point_from)
+}
+
+fn e_path_get_closest_point_from(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(path_get_closest_point_from(
         c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-        arg64(c, 5),
-    );
-    done_f0(c, ra, Ok(v));
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+        a.w(4),
+        a.d(5),
+    )))
 }
 
 fn a_path_get_dir_at_distance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = path_get_dir_at_distance(c, arg64(c, 0), arg(c, 1), farg(c, 0));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_path_get_dir_at_distance)
+}
+
+fn e_path_get_dir_at_distance(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(path_get_dir_at_distance(
+        c,
+        a.d(0),
+        a.w(1),
+        a.f(0),
+    )))
 }
 
 fn a_path_bounds_distance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = path_bounds_distance(c, arg64(c, 0), arg64(c, 1));
-    done_f0(c, ra, Ok(v));
+    adapt(c, e_path_bounds_distance)
+}
+
+fn e_path_bounds_distance(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(path_bounds_distance(c, a.d(0), a.d(1))))
 }
 
 /// The replacements of this unit: (address, adapter, name).

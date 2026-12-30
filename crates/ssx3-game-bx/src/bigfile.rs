@@ -26,13 +26,13 @@
 //! charges no cycles so the 60 Hz boundary fixture never makes an event due. Floats: none.
 //! Kernel services: none.
 
-use crate::abi::{arg, arg64, div, mult, set_ret};
+use crate::abi::{div, mult, set_ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_sys::ealib::big_find_entry_value;
 
 type R<T> = Result<T, Unwound>;
@@ -543,136 +543,198 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_big_file_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = big_file_ctor(c, arg64(c, 0));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_big_file_ctor)
+}
+
+fn e_big_file_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(big_file_ctor(c, a.d(0))))
 }
 
 fn a_block_man_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = block_man_ctor(c, arg64(c, 0));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_block_man_ctor)
+}
+
+fn e_block_man_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(block_man_ctor(c, a.d(0))))
 }
 
 fn a_block_man_align_size(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = block_man_align_size(c, arg(c, 0), arg(c, 1));
-    done_u32(c, ra, Ok(r));
+    adapt(c, e_block_man_align_size)
+}
+
+fn e_block_man_align_size(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(block_man_align_size(c, a.w(0), a.w(1))))
 }
 
 fn a_big_file_get_header_size(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = big_file_get_header_size(c, arg64(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_big_file_get_header_size)
+}
+
+fn e_big_file_get_header_size(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(big_file_get_header_size(c, a.d(0))?))
 }
 
 fn a_big_file_get_footer(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = big_file_get_footer(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u32(c, ra, r);
+    adapt(c, e_big_file_get_footer)
+}
+
+fn e_big_file_get_footer(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(big_file_get_footer(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_big_file_get_footer_version(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = big_file_get_footer_version(c, arg64(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_big_file_get_footer_version)
+}
+
+fn e_big_file_get_footer_version(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(big_file_get_footer_version(c, a.d(0))?))
 }
 
 fn a_big_file_get_entry_offset(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = big_file_get_entry_offset(c, arg64(c, 0), arg64(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_big_file_get_entry_offset)
+}
+
+fn e_big_file_get_entry_offset(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(big_file_get_entry_offset(c, a.d(0), a.d(1))?))
 }
 
 fn a_big_file_get_entry_offset_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = big_file_get_entry_offset_2(c, arg64(c, 0), arg64(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_big_file_get_entry_offset_2)
+}
+
+fn e_big_file_get_entry_offset_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(big_file_get_entry_offset_2(c, a.d(0), a.d(1))?))
 }
 
 fn a_big_file_get_entry_data_by_index(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = big_file_get_entry_data_by_index(c, arg64(c, 0), arg64(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_big_file_get_entry_data_by_index)
+}
+
+fn e_big_file_get_entry_data_by_index(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(big_file_get_entry_data_by_index(
+        c,
+        a.d(0),
+        a.d(1),
+    )?))
 }
 
 fn a_big_file_get_entry_data_by_index_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = big_file_get_entry_data_by_index_2(c, arg64(c, 0), arg64(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_big_file_get_entry_data_by_index_2)
+}
+
+fn e_big_file_get_entry_data_by_index_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(big_file_get_entry_data_by_index_2(
+        c,
+        a.d(0),
+        a.d(1),
+    )?))
 }
 
 fn a_big_file_find_entry(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = big_file_find_entry(
+    adapt(c, e_big_file_find_entry)
+}
+
+fn e_big_file_find_entry(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(big_file_find_entry(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-    );
-    done_u64(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+    )?))
 }
 
 fn a_big_file_get_entry_data(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = big_file_get_entry_data(c, arg64(c, 0), arg64(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_big_file_get_entry_data)
+}
+
+fn e_big_file_get_entry_data(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(big_file_get_entry_data(c, a.d(0), a.d(1))?))
 }
 
 fn a_big_file_get_entry_data_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = big_file_get_entry_data_2(c, arg64(c, 0), arg64(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_big_file_get_entry_data_2)
+}
+
+fn e_big_file_get_entry_data_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(big_file_get_entry_data_2(c, a.d(0), a.d(1))?))
 }
 
 fn a_big_file_get_entry_data_list(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = big_file_get_entry_data_list(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_big_file_get_entry_data_list)
+}
+
+fn e_big_file_get_entry_data_list(c: &mut Cpu, a: &Args) -> Done {
+    big_file_get_entry_data_list(c, a.d(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_big_file_get_entry_count(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = big_file_get_entry_count(c, arg64(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_big_file_get_entry_count)
+}
+
+fn e_big_file_get_entry_count(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(big_file_get_entry_count(c, a.d(0))?))
 }
 
 fn a_big_file_get_entry_name(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = big_file_get_entry_name(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_big_file_get_entry_name)
+}
+
+fn e_big_file_get_entry_name(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(big_file_get_entry_name(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_big_file_get_entry_name_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = big_file_get_entry_name_2(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_big_file_get_entry_name_2)
+}
+
+fn e_big_file_get_entry_name_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(big_file_get_entry_name_2(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_big_file_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = big_file_ctor_2(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_big_file_ctor_2)
+}
+
+fn e_big_file_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(big_file_ctor_2(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_big_file_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = big_file_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_big_file_dtor)
+}
+
+fn e_big_file_dtor(c: &mut Cpu, a: &Args) -> Done {
+    big_file_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_big_file_unmount(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = big_file_unmount(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_big_file_unmount)
+}
+
+fn e_big_file_unmount(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(big_file_unmount(c, a.w(0))?))
 }
 
 fn a_big_file_mount(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = big_file_mount(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u32(c, ra, r);
+    adapt(c, e_big_file_mount)
+}
+
+fn e_big_file_mount(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(big_file_mount(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

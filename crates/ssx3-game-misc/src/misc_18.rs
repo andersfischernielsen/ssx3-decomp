@@ -25,12 +25,12 @@
 //! is entered only at its start through the override slot (the wrapper's resume-head entries are
 //! not part of the installed replacement).
 
-use crate::abi::{arg64, mult, ret, set_ret};
+use crate::abi::{mult, set_ret};
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -438,29 +438,35 @@ pub fn floor(c: &mut Cpu, x: u64) -> R<u64> {
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_execute_cfa_insn(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = execute_cfa_insn(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_execute_cfa_insn)
+}
+
+fn e_execute_cfa_insn(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(execute_cfa_insn(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_eofread(c: &mut Cpu) {
+    adapt(c, e_eofread)
+}
+
+fn e_eofread(c: &mut Cpu, _: &Args) -> Done {
     let r = eofread();
     set_ret(c, r);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_floor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = floor(c, arg64(c, 0));
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_floor)
+}
+
+fn e_floor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(floor(c, a.d(0))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

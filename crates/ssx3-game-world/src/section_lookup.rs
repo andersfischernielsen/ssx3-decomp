@@ -1,9 +1,10 @@
 //! `SectionMan_FindLogicalSection` (`SectionMan`, 0x22e0e0), native: the index of a world
 //! section in the table of the fifty logical sections.
 
-use crate::abi::{arg64, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 /// Fifty `{.., world section, ..}` records of 16 bytes (the id at `+4`).
 const SECTION_TABLE: u32 = 0x0044_2168;
@@ -22,9 +23,11 @@ pub fn section_man_find_logical_section(c: &mut Cpu, world_section: u64) -> u32 
 }
 
 fn a_section_man_find_logical_section(c: &mut Cpu) {
-    let v = section_man_find_logical_section(c, arg64(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_section_man_find_logical_section)
+}
+
+fn e_section_man_find_logical_section(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(section_man_find_logical_section(c, a.d(1))))
 }
 
 /// The replacements of this unit: (address, adapter, name).

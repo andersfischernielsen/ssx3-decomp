@@ -28,13 +28,14 @@
 //! (six entries at 0x456cc0) is a `match` on the event code: its arms are fixed. Kernel
 //! services: none.
 
-use crate::abi::{arg, farg, ret};
+use crate::abi::ret;
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::with_anim;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::{Ai, GameModule, read_rider, with_rider};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::tick;
@@ -491,9 +492,12 @@ fn pair_knock_down(c: &mut Cpu, p: Pair) -> R<()> {
 }
 
 fn a_rider_check_rider_collisions(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_check_rider_collisions(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_rider_check_rider_collisions)
+}
+
+fn e_rider_check_rider_collisions(c: &mut Cpu, a: &Args) -> Done {
+    rider_check_rider_collisions(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 // --- Rider_SetSlew5Target. -----------------------------------------------------------------------
@@ -521,9 +525,13 @@ pub fn rider_set_slew5_target(c: &mut Cpu, rider: u32, target: FpuF32) {
 }
 
 fn a_rider_set_slew5_target(c: &mut Cpu) {
-    let target = farg(c, 0);
-    rider_set_slew5_target(c, arg(c, 0), target);
-    ret(c);
+    adapt(c, e_rider_set_slew5_target)
+}
+
+fn e_rider_set_slew5_target(c: &mut Cpu, a: &Args) -> Done {
+    let target = a.f(0);
+    rider_set_slew5_target(c, a.w(0), target);
+    Ok(Out::VOID)
 }
 
 // --- Rider_UpdateTimedEventAnim. ------------------------------------------------------------------
@@ -637,9 +645,12 @@ pub fn rider_update_timed_event_anim(c: &mut Cpu, rider: u32) -> R<()> {
 }
 
 fn a_rider_update_timed_event_anim(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_update_timed_event_anim(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_rider_update_timed_event_anim)
+}
+
+fn e_rider_update_timed_event_anim(c: &mut Cpu, a: &Args) -> Done {
+    rider_update_timed_event_anim(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -32,7 +32,7 @@ use crate::tagsunk_2::call_wide;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -236,39 +236,51 @@ fn a_tag_field_get_encoded(c: &mut Cpu) {
 }
 
 fn a_tag_field_get_date(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = tag_field_get_date(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_tag_field_get_date)
+}
+
+fn e_tag_field_get_date(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(tag_field_get_date(c, a.d(0), a.d(1))?))
 }
 
 fn a_tag_field_get_date_ymdhms(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = tag_field_get_date_ymdhms(
+    adapt(c, e_tag_field_get_date_ymdhms)
+}
+
+fn e_tag_field_get_date_ymdhms(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(tag_field_get_date_ymdhms(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-        arg64(c, 5),
-        arg64(c, 6),
-        arg64(c, 7),
-    );
-    done_u64(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+        a.d(5),
+        a.d(6),
+        a.d(7),
+    )?))
 }
 
 fn a_tag_field_get_date_packed(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = tag_field_get_date_packed(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_tag_field_get_date_packed)
+}
+
+fn e_tag_field_get_date_packed(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(tag_field_get_date_packed(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_tag_field_parse_decimal(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = tag_field_parse_decimal(c, arg(c, 0), arg(c, 1));
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_tag_field_parse_decimal)
+}
+
+fn e_tag_field_parse_decimal(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(tag_field_parse_decimal(c, a.w(0), a.w(1))))
 }
 
 fn a_ds_secstotime(c: &mut Cpu) {

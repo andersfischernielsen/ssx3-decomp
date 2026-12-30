@@ -28,13 +28,12 @@
 //! event delivery at the loop back edges (native code charges no cycles, so the 60 Hz boundary
 //! fixtures never make an event due), and the incidental `v0` leftovers. Kernel services: none.
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -515,31 +514,22 @@ pub fn flex_rail_find_closest_point(
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_flex_rail_render(c: &mut Cpu) {
+    adapt(c, e_flex_rail_render)
 }
 
-fn a_flex_rail_render(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = flex_rail_render(c, arg64(c, 0));
-    done_void(c, ra, r);
+fn e_flex_rail_render(c: &mut Cpu, a: &Args) -> Done {
+    flex_rail_render(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_flex_rail_find_closest_point(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = flex_rail_find_closest_point(
-        c,
-        arg64(c, 0),
-        arg64(c, 3),
-        arg64(c, 4),
-        arg64(c, 5),
-        arg64(c, 6),
-        arg64(c, 7),
-    );
-    done_void(c, ra, r);
+    adapt(c, e_flex_rail_find_closest_point)
+}
+
+fn e_flex_rail_find_closest_point(c: &mut Cpu, a: &Args) -> Done {
+    flex_rail_find_closest_point(c, a.d(0), a.d(3), a.d(4), a.d(5), a.d(6), a.d(7))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

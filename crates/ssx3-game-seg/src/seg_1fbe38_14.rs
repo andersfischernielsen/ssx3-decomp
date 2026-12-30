@@ -22,7 +22,6 @@
 //! delivery timing (native code charges no cycles, so the 60 Hz boundary fixtures never make an
 //! event due). Kernel services: none. No function is held out of `TYPED`.
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
@@ -30,7 +29,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world::find_instance;
@@ -621,54 +620,90 @@ pub fn wscript_fn_check_rider_gate(c: &mut Cpu, out_full: u64, count: u64, param
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_wscript_set_avalanche_node_emitter(c: &mut Cpu) {
+    adapt(c, e_wscript_set_avalanche_node_emitter)
 }
 
-fn a_wscript_set_avalanche_node_emitter(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_set_avalanche_node_emitter(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+fn e_wscript_set_avalanche_node_emitter(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(wscript_set_avalanche_node_emitter(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_wscript_fn_career_action(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_fn_career_action(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_wscript_fn_career_action)
+}
+
+fn e_wscript_fn_career_action(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(wscript_fn_career_action(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_wscript_fn_add_danger(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_fn_add_danger(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_wscript_fn_add_danger)
+}
+
+fn e_wscript_fn_add_danger(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(wscript_fn_add_danger(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_wscript_fn_remove_danger(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_fn_remove_danger(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_wscript_fn_remove_danger)
+}
+
+fn e_wscript_fn_remove_danger(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(wscript_fn_remove_danger(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_wscript_fn_acquire_danger_zone(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_fn_acquire_danger_zone(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_wscript_fn_acquire_danger_zone)
+}
+
+fn e_wscript_fn_acquire_danger_zone(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(wscript_fn_acquire_danger_zone(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_wscript_fn_release_danger_zone(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_fn_release_danger_zone(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_wscript_fn_release_danger_zone)
+}
+
+fn e_wscript_fn_release_danger_zone(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(wscript_fn_release_danger_zone(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_wscript_fn_check_rider_gate(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_fn_check_rider_gate(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_wscript_fn_check_rider_gate)
+}
+
+fn e_wscript_fn_check_rider_gate(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(wscript_fn_check_rider_gate(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

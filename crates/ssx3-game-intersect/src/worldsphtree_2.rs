@@ -32,7 +32,6 @@
 //! the distance at `x3`), the VU0 registers, accumulator and `Q`, the FPU leftovers and condition
 //! bit, and the `v0` of the void functions. No kernel service is used.
 
-use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::Unwound;
 use crate::ps2f::{FpuF32, VuF32};
 use crate::worldsphtree::box_corners;
@@ -40,7 +39,11 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+#[cfg(test)]
+use ssx3_game_base::abi::arg;
+#[cfg(test)]
+use ssx3_game_base::abi::ret;
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::nash::{read_hash, with_hash};
 use ssx3_game_base::race::{OverlapKind, overlaps};
 
@@ -552,16 +555,6 @@ pub fn rail_find_nearest_point_at(
 
 // --- Adapters. ---------------------------------------------------------------------------------------
 
-/// Finish a function that made calls: put the result and the caller's return address back
-/// (nothing if a callee unwound).
-fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 /// As `done`, for a function with no result.
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     if r.is_ok() {
@@ -571,35 +564,45 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_nash_destroy_fwd_diff_cache(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = nash_destroy_fwd_diff_cache(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_nash_destroy_fwd_diff_cache)
+}
+
+fn e_nash_destroy_fwd_diff_cache(c: &mut Cpu, a: &Args) -> Done {
+    nash_destroy_fwd_diff_cache(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_nash_create_fwd_diff_cache(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = nash_create_fwd_diff_cache(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_nash_create_fwd_diff_cache)
+}
+
+fn e_nash_create_fwd_diff_cache(c: &mut Cpu, a: &Args) -> Done {
+    nash_create_fwd_diff_cache(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_overlap_list_collide_objects(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r =
-        overlap_list_collide_objects(c, arg(c, 0), arg64(c, 1), arg(c, 2), arg(c, 3), arg64(c, 4));
-    done(c, ra, r);
+    adapt(c, e_overlap_list_collide_objects)
+}
+
+fn e_overlap_list_collide_objects(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(overlap_list_collide_objects(
+        c,
+        a.w(0),
+        a.d(1),
+        a.w(2),
+        a.w(3),
+        a.d(4),
+    )?))
 }
 
 fn a_rail_find_nearest_point(c: &mut Cpu) {
-    rail_find_nearest_point(
-        c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-        arg(c, 5),
-    );
-    ret(c);
+    adapt(c, e_rail_find_nearest_point)
+}
+
+fn e_rail_find_nearest_point(c: &mut Cpu, a: &Args) -> Done {
+    rail_find_nearest_point(c, a.w(0), a.w(1), a.w(2), a.w(3), a.w(4), a.w(5));
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

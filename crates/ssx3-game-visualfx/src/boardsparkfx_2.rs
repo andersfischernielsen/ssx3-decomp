@@ -23,13 +23,12 @@
 //! copies (native code charges no cycles, so the 60 Hz boundary fixtures never make an event due).
 //! Kernel services: none.
 
-use crate::abi::{arg64, ret};
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::emitter::{PARTICLE_IN_DYNAMIC, read_particle_emitter};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::rider_handler::{read_board_spark_fx, with_board_spark_fx};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::{set_vbase, vbase};
@@ -541,31 +540,21 @@ fn copy_rider_tables(c: &mut Cpu, this: u32, frame: u32) {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        ret(c);
-    }
-}
-
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_board_spark_fx_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = board_spark_fx_ctor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_board_spark_fx_ctor)
+}
+
+fn e_board_spark_fx_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(board_spark_fx_ctor(c, a.d(0), a.d(1))?))
 }
 
 fn a_board_spark_fx_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = board_spark_fx_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_board_spark_fx_dtor)
+}
+
+fn e_board_spark_fx_dtor(c: &mut Cpu, a: &Args) -> Done {
+    board_spark_fx_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

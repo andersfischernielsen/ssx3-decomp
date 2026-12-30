@@ -57,13 +57,12 @@
 //! the two empty counted loops of `PS2GraphicsMan_ctor`, and the event checks of `RailTube_ctor`'s
 //! 262-vertex loop. No kernel service is used.
 
-use crate::abi::{arg64, ret};
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::obj_node::node_instance;
 use ssx3_game_base::scratch::lend;
 
@@ -390,68 +389,73 @@ pub fn rail_tube_ctor(c: &mut Cpu, this: u64, count: u64) -> u64 {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-/// Finish a function that made calls: the whole 64-bit result and the caller's return address
-/// back (nothing if a callee unwound).
-fn done64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_fence_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = fence_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_fence_dtor)
+}
+
+fn e_fence_dtor(c: &mut Cpu, a: &Args) -> Done {
+    fence_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_flex_bridge_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = flex_bridge_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_flex_bridge_dtor)
+}
+
+fn e_flex_bridge_dtor(c: &mut Cpu, a: &Args) -> Done {
+    flex_bridge_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_flex_rail_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = flex_rail_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_flex_rail_dtor)
+}
+
+fn e_flex_rail_dtor(c: &mut Cpu, a: &Args) -> Done {
+    flex_rail_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_flex_rail_node_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = flex_rail_node_ctor_2(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done64(c, ra, r);
+    adapt(c, e_flex_rail_node_ctor_2)
+}
+
+fn e_flex_rail_node_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(flex_rail_node_ctor_2(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_ps2_graphics_man_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_graphics_man_ctor(c, arg64(c, 0));
-    done64(c, ra, r);
+    adapt(c, e_ps2_graphics_man_ctor)
+}
+
+fn e_ps2_graphics_man_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_graphics_man_ctor(c, a.d(0))?))
 }
 
 fn a_graphics_man_destroy_grid_mesh(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = graphics_man_destroy_grid_mesh(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_graphics_man_destroy_grid_mesh)
+}
+
+fn e_graphics_man_destroy_grid_mesh(c: &mut Cpu, a: &Args) -> Done {
+    graphics_man_destroy_grid_mesh(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_deferred_delete_push(c: &mut Cpu) {
-    deferred_delete_push(c, arg64(c, 0));
-    ret(c);
+    adapt(c, e_deferred_delete_push)
+}
+
+fn e_deferred_delete_push(c: &mut Cpu, a: &Args) -> Done {
+    deferred_delete_push(c, a.d(0));
+    Ok(Out::VOID)
 }
 
 fn a_rail_tube_ctor(c: &mut Cpu) {
-    let this = rail_tube_ctor(c, arg64(c, 0), arg64(c, 1));
-    c.g[V0][0] = this;
-    ret(c);
+    adapt(c, e_rail_tube_ctor)
+}
+
+fn e_rail_tube_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(rail_tube_ctor(c, a.d(0), a.d(1))))
 }
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[

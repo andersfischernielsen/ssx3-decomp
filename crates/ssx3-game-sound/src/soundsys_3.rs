@@ -13,14 +13,13 @@
 //! `0`); no FPU arithmetic. Not reproduced on purpose: cycle charges, stack frames and saved registers,
 //! and stale argument registers for callees that do not read them. Kernel services: none.
 
-use crate::abi::{arg, arg64};
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{read_audio, with_audio};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::Ai;
 
 type R<T> = Result<T, Unwound>;
@@ -363,93 +362,138 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_dj_say_20c8(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dj_say_20c8(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_dj_say_20c8)
+}
+
+fn e_dj_say_20c8(c: &mut Cpu, a: &Args) -> Done {
+    dj_say_20c8(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_dj_say_20c9(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dj_say_20c9(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_dj_say_20c9)
+}
+
+fn e_dj_say_20c9(c: &mut Cpu, a: &Args) -> Done {
+    dj_say_20c9(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_dj_say_20ca(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_dj_say_20ca(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_dj_say_20ca)
+}
+
+fn e_ssx_audio_system_dj_say_20ca(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_dj_say_20ca(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_dj_say_20e7(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dj_say_20e7(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_dj_say_20e7)
+}
+
+fn e_dj_say_20e7(c: &mut Cpu, a: &Args) -> Done {
+    dj_say_20e7(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_dj_say_20e8(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dj_say_20e8(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_dj_say_20e8)
+}
+
+fn e_dj_say_20e8(c: &mut Cpu, a: &Args) -> Done {
+    dj_say_20e8(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_dj_say_20e9(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_dj_say_20e9(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_dj_say_20e9)
+}
+
+fn e_ssx_audio_system_dj_say_20e9(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_dj_say_20e9(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_dj_say_20cc(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_dj_say_20cc(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_dj_say_20cc)
+}
+
+fn e_ssx_audio_system_dj_say_20cc(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_dj_say_20cc(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_dj_say_20cc_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_dj_say_20cc_2(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_dj_say_20cc_2)
+}
+
+fn e_ssx_audio_system_dj_say_20cc_2(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_dj_say_20cc_2(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_dj_say_20ba(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dj_say_20ba(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_dj_say_20ba)
+}
+
+fn e_dj_say_20ba(c: &mut Cpu, a: &Args) -> Done {
+    dj_say_20ba(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_dj_say20e5(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_dj_say20e5(c, arg(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_dj_say20e5)
+}
+
+fn e_ssx_audio_system_dj_say20e5(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_dj_say20e5(c, a.w(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssxaudiosystem_djsay20e6(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssxaudiosystem_djsay20e6(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ssxaudiosystem_djsay20e6)
+}
+
+fn e_ssxaudiosystem_djsay20e6(c: &mut Cpu, a: &Args) -> Done {
+    ssxaudiosystem_djsay20e6(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_dj_say_20cf(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_dj_say_20cf(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_dj_say_20cf)
+}
+
+fn e_ssx_audio_system_dj_say_20cf(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_dj_say_20cf(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_dj_say_2102(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_dj_say_2102(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_dj_say_2102)
+}
+
+fn e_ssx_audio_system_dj_say_2102(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_dj_say_2102(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_dj_say_212b(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dj_say_212b(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_dj_say_212b)
+}
+
+fn e_dj_say_212b(c: &mut Cpu, a: &Args) -> Done {
+    dj_say_212b(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_dj_say_212c(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_dj_say_212c(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_dj_say_212c)
+}
+
+fn e_ssx_audio_system_dj_say_212c(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_dj_say_212c(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

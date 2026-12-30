@@ -31,12 +31,13 @@
 const ADD_BOOST: u32 = 0x0010_e098;
 /// `Rider_AwardBonusBoost(rider, int bonus)` (0x10e8b8).
 const AWARD_BONUS_BOOST: u32 = 0x0010_e8b8;
-use crate::abi::{arg, arg64, farg, set_fret};
+use crate::abi::{arg, set_fret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields};
 use ssx3_game_base::race::{Ai, GameModule, read_ai_path, read_rider};
 use ssx3_game_base::scratch::lend;
@@ -356,12 +357,12 @@ pub fn computer_actor_rider_score_path_branch(c: &mut Cpu, this: u32, path: u32)
 // --- Adapters. ---------------------------------------------------------------------------------------
 
 fn a_rider_dispatch_event_table(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_dispatch_event_table(c, arg(c, 0), arg64(c, 1), farg(c, 0));
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_rider_dispatch_event_table)
+}
+
+fn e_rider_dispatch_event_table(c: &mut Cpu, a: &Args) -> Done {
+    rider_dispatch_event_table(c, a.w(0), a.d(1), a.f(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_computer_actor_rider_score_path_branch(c: &mut Cpu) {

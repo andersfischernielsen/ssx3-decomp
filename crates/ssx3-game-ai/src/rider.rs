@@ -21,7 +21,7 @@
 //! read them. The three words of the impact record (`+0x34..+0x3f`) that the old body never wrote
 //! (stack garbage) are zeroed. Kernel services: none.
 
-use crate::abi::{arg, set_ret};
+use crate::abi::set_ret;
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
@@ -29,6 +29,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{BoneRecord, skel_bone};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::{read_rider, with_rider};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_intersect::worldsphtree_8::overlap_list_find_nearest_rail_at;
@@ -302,9 +303,12 @@ pub fn rider_place_at_start(c: &mut Cpu, this: u32) -> R<()> {
 }
 
 fn a_rider_place_at_start(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_place_at_start(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_rider_place_at_start)
+}
+
+fn e_rider_place_at_start(c: &mut Cpu, a: &Args) -> Done {
+    rider_place_at_start(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 // --- Rider_HandleWallRailContact. ---------------------------------------------------------------
@@ -527,9 +531,11 @@ fn wall_rail_contact(c: &mut Cpu, r: u32, contact: u32) -> R<u32> {
 }
 
 fn a_rider_handle_wall_rail_contact(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_handle_wall_rail_contact(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_rider_handle_wall_rail_contact)
+}
+
+fn e_rider_handle_wall_rail_contact(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_handle_wall_rail_contact(c, a.w(0))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

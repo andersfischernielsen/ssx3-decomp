@@ -24,7 +24,7 @@
 //! delivery in the list loops, and stale argument registers for callees that ignore them.
 //! Kernel services: none.
 
-use crate::abi::{arg, arg64, farg, set_ret};
+use crate::abi::{arg, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
@@ -36,6 +36,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
     BANK_MONITOR, CROWD_SYS, SsxAudio, audio_vbase, read_audio_base, with_audio_base,
 };
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
 
@@ -1051,116 +1052,172 @@ fn done_value(c: &mut Cpu, ra: u64, r: R<i32>) {
 }
 
 fn a_crowd_audio_instance_remove_source(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_audio_instance_remove_source(c, arg(c, 0), arg64(c, 1), farg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_crowd_audio_instance_remove_source)
+}
+
+fn e_crowd_audio_instance_remove_source(c: &mut Cpu, a: &Args) -> Done {
+    crowd_audio_instance_remove_source(c, a.w(0), a.d(1), a.f(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_crowd_audio_instance_remove_all_sources(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_audio_instance_remove_all_sources(c, arg(c, 0), farg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_crowd_audio_instance_remove_all_sources)
+}
+
+fn e_crowd_audio_instance_remove_all_sources(c: &mut Cpu, a: &Args) -> Done {
+    crowd_audio_instance_remove_all_sources(c, a.w(0), a.f(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_crowd_audio_instance_start_anticipate(c: &mut Cpu) {
-    let v = crowd_audio_instance_start_anticipate(c, arg(c, 0));
-    set_ret(c, v as u32);
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_crowd_audio_instance_start_anticipate)
+}
+
+fn e_crowd_audio_instance_start_anticipate(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        crowd_audio_instance_start_anticipate(c, a.w(0)) as u32
+    ))
 }
 
 fn a_crowd_audio_instance_stop_anticipate(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_audio_instance_stop_anticipate(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_crowd_audio_instance_stop_anticipate)
+}
+
+fn e_crowd_audio_instance_stop_anticipate(c: &mut Cpu, a: &Args) -> Done {
+    crowd_audio_instance_stop_anticipate(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_crowd_audio_instance_stop_sound(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_audio_instance_stop_sound(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_crowd_audio_instance_stop_sound)
+}
+
+fn e_crowd_audio_instance_stop_sound(c: &mut Cpu, a: &Args) -> Done {
+    crowd_audio_instance_stop_sound(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_crowd_audio_unload(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_audio_unload(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_crowd_audio_unload)
+}
+
+fn e_crowd_audio_unload(c: &mut Cpu, a: &Args) -> Done {
+    crowd_audio_unload(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_crowd_audio_decode_source_handle(c: &mut Cpu) {
-    crowd_audio_decode_source_handle(c, arg(c, 1), arg(c, 2), arg(c, 3));
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_crowd_audio_decode_source_handle)
+}
+
+fn e_crowd_audio_decode_source_handle(c: &mut Cpu, a: &Args) -> Done {
+    crowd_audio_decode_source_handle(c, a.w(1), a.w(2), a.w(3));
+    Ok(Out::VOID)
 }
 
 fn a_crowd_audio_remove_source(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_audio_remove_source(c, arg(c, 0), arg64(c, 1), farg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_crowd_audio_remove_source)
+}
+
+fn e_crowd_audio_remove_source(c: &mut Cpu, a: &Args) -> Done {
+    crowd_audio_remove_source(c, a.w(0), a.d(1), a.f(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_crowd_audio_set_source_param(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_audio_set_source_param(c, arg(c, 0), arg64(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_crowd_audio_set_source_param)
+}
+
+fn e_crowd_audio_set_source_param(c: &mut Cpu, a: &Args) -> Done {
+    crowd_audio_set_source_param(c, a.w(0), a.d(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_crowd_audio_play_trick(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_audio_play_trick(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_crowd_audio_play_trick)
+}
+
+fn e_crowd_audio_play_trick(c: &mut Cpu, a: &Args) -> Done {
+    crowd_audio_play_trick(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_crowd_audio_play_fall(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_audio_play_fall(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_crowd_audio_play_fall)
+}
+
+fn e_crowd_audio_play_fall(c: &mut Cpu, a: &Args) -> Done {
+    crowd_audio_play_fall(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_crowd_audio_stop_anticipate(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_audio_stop_anticipate(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_crowd_audio_stop_anticipate)
+}
+
+fn e_crowd_audio_stop_anticipate(c: &mut Cpu, a: &Args) -> Done {
+    crowd_audio_stop_anticipate(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_crowd_audio_push_play_params(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_audio_push_play_params(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_crowd_audio_push_play_params)
+}
+
+fn e_crowd_audio_push_play_params(c: &mut Cpu, a: &Args) -> Done {
+    crowd_audio_push_play_params(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_ini_parser_get_char(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ini_parser_get_char(c, arg(c, 0));
-    done_value(c, ra, r);
+    adapt(c, e_ini_parser_get_char)
+}
+
+fn e_ini_parser_get_char(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ini_parser_get_char(c, a.w(0))? as u32))
 }
 
 fn a_ini_parser_skip_comment(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ini_parser_skip_comment(c, arg(c, 0));
-    done_value(c, ra, r);
+    adapt(c, e_ini_parser_skip_comment)
+}
+
+fn e_ini_parser_skip_comment(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ini_parser_skip_comment(c, a.w(0))? as u32))
 }
 
 fn a_ini_parser_skip_section_headers(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ini_parser_skip_section_headers(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ini_parser_skip_section_headers)
+}
+
+fn e_ini_parser_skip_section_headers(c: &mut Cpu, a: &Args) -> Done {
+    ini_parser_skip_section_headers(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_ini_parser_skip_to_eol(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ini_parser_skip_to_eol(c, arg(c, 0));
-    done_value(c, ra, r);
+    adapt(c, e_ini_parser_skip_to_eol)
+}
+
+fn e_ini_parser_skip_to_eol(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ini_parser_skip_to_eol(c, a.w(0))? as u32))
 }
 
 fn a_ini_parser_find_section(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ini_parser_find_section(c, arg(c, 0), arg(c, 1));
-    done_value(c, ra, r);
+    adapt(c, e_ini_parser_find_section)
+}
+
+fn e_ini_parser_find_section(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ini_parser_find_section(c, a.w(0), a.w(1))? as u32))
 }
 
 fn a_ini_parser_find_section_prefix(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ini_parser_find_section_prefix(c, arg(c, 0), arg(c, 1));
-    done_value(c, ra, r);
+    adapt(c, e_ini_parser_find_section_prefix)
+}
+
+fn e_ini_parser_find_section_prefix(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        ini_parser_find_section_prefix(c, a.w(0), a.w(1))? as u32,
+    ))
 }
 
 fn a_ini_parser_read_quoted_string(c: &mut Cpu) {
@@ -1175,15 +1232,23 @@ fn a_ini_parser_read_quoted_string(c: &mut Cpu) {
 }
 
 fn a_ini_parser_get_float(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ini_parser_get_float(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_value(c, ra, r);
+    adapt(c, e_ini_parser_get_float)
+}
+
+fn e_ini_parser_get_float(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        ini_parser_get_float(c, a.w(0), a.w(1), a.w(2))? as u32
+    ))
 }
 
 fn a_ini_parser_get_int(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ini_parser_get_int(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_value(c, ra, r);
+    adapt(c, e_ini_parser_get_int)
+}
+
+fn e_ini_parser_get_int(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        ini_parser_get_int(c, a.w(0), a.w(1), a.w(2))? as u32
+    ))
 }
 
 /// The replacements of this unit: (address, adapter, name).

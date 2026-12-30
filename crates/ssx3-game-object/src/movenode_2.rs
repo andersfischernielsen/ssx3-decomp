@@ -31,7 +31,6 @@
 //! (native code charges no cycles; the 60 Hz boundary fixtures never make an event due). Kernel
 //! services: none.
 
-use crate::abi::{arg64, farg};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::multiparticle_state::{MANAGER_SLOTS, MultiParticle, MultiParticleMan, slot_index};
@@ -40,7 +39,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::emitter::{PARTICLE_IN_STATIC, read_particle_emitter};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::obj_node::{
     BLOCK_EFFECTS, MAGNET_BOX_AT, MODIFIER_BOX_AT, adopt_box, mod_link_next,
 };
@@ -1048,14 +1047,6 @@ pub fn multi_particle_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<()
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     if r.is_ok() {
         c.g[RA][0] = ra;
@@ -1064,182 +1055,257 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_object_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = object_ctor_2(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_object_ctor_2)
+}
+
+fn e_object_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(object_ctor_2(c, a.d(0), a.d(1), a.d(2), a.d(3))?))
 }
 
 fn a_position_modifier_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = position_modifier_ctor(c, arg64(c, 0), arg64(c, 1));
-    c.g[V0][0] = v;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_position_modifier_ctor)
+}
+
+fn e_position_modifier_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(position_modifier_ctor(c, a.d(0), a.d(1))))
 }
 
 fn a_position_modifier_update_transform(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    position_modifier_update_transform(c, arg64(c, 0));
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_position_modifier_update_transform)
+}
+
+fn e_position_modifier_update_transform(c: &mut Cpu, a: &Args) -> Done {
+    position_modifier_update_transform(c, a.d(0));
+    Ok(Out::VOID)
 }
 
 fn a_parent_modifier_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = parent_modifier_ctor(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_parent_modifier_ctor)
+}
+
+fn e_parent_modifier_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(parent_modifier_ctor(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_parent_modifier_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = parent_modifier_ctor_2(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_parent_modifier_ctor_2)
+}
+
+fn e_parent_modifier_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(parent_modifier_ctor_2(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_parent_modifier_v22(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = parent_modifier_v22(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_parent_modifier_v22)
+}
+
+fn e_parent_modifier_v22(c: &mut Cpu, a: &Args) -> Done {
+    parent_modifier_v22(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_parent_modifier_save(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = parent_modifier_save(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_parent_modifier_save)
+}
+
+fn e_parent_modifier_save(c: &mut Cpu, a: &Args) -> Done {
+    parent_modifier_save(c, a.d(0), a.d(1), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_magnet_modifier_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = magnet_modifier_ctor(
+    adapt(c, e_magnet_modifier_ctor)
+}
+
+fn e_magnet_modifier_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(magnet_modifier_ctor(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        farg(c, 0),
-        farg(c, 1),
-    );
-    c.g[V0][0] = v;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.f(0),
+        a.f(1),
+    )))
 }
 
 fn a_magnet_modifier_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = magnet_modifier_ctor_2(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_magnet_modifier_ctor_2)
+}
+
+fn e_magnet_modifier_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(magnet_modifier_ctor_2(c, a.d(0), a.d(1))?))
 }
 
 fn a_magnet_modifier_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = magnet_modifier_update(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_magnet_modifier_update)
+}
+
+fn e_magnet_modifier_update(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(magnet_modifier_update(c, a.d(0))?))
 }
 
 fn a_magnet_modifier_update_transform(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    magnet_modifier_update_transform(c, arg64(c, 0));
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_magnet_modifier_update_transform)
+}
+
+fn e_magnet_modifier_update_transform(c: &mut Cpu, a: &Args) -> Done {
+    magnet_modifier_update_transform(c, a.d(0));
+    Ok(Out::VOID)
 }
 
 fn a_magnet_modifier_v09(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = magnet_modifier_v09(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_magnet_modifier_v09)
+}
+
+fn e_magnet_modifier_v09(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(magnet_modifier_v09(c, a.d(0), a.d(1))?))
 }
 
 fn a_magnet_modifier_save(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = magnet_modifier_save(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_magnet_modifier_save)
+}
+
+fn e_magnet_modifier_save(c: &mut Cpu, a: &Args) -> Done {
+    magnet_modifier_save(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ava_spline_modifier_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = ava_spline_modifier_ctor(c, arg64(c, 0), arg64(c, 1));
-    c.g[V0][0] = v;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_ava_spline_modifier_ctor)
+}
+
+fn e_ava_spline_modifier_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ava_spline_modifier_ctor(c, a.d(0), a.d(1))))
 }
 
 fn a_ava_spline_modifier_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ava_spline_modifier_update(c, arg64(c, 0), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_ava_spline_modifier_update)
+}
+
+fn e_ava_spline_modifier_update(c: &mut Cpu, a: &Args) -> Done {
+    ava_spline_modifier_update(c, a.d(0), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_ava_spline_modifier_save(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ava_spline_modifier_save(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ava_spline_modifier_save)
+}
+
+fn e_ava_spline_modifier_save(c: &mut Cpu, a: &Args) -> Done {
+    ava_spline_modifier_save(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_particle_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = particle_ctor(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_particle_ctor)
+}
+
+fn e_particle_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(particle_ctor(c, a.d(0), a.d(1), a.d(2), a.d(3))?))
 }
 
 fn a_particle_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = particle_update(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_particle_update)
+}
+
+fn e_particle_update(c: &mut Cpu, a: &Args) -> Done {
+    particle_update(c, a.d(0), a.d(1), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_multi_particle_man_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = multi_particle_man_ctor(c, arg64(c, 0));
-    c.g[V0][0] = v;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_multi_particle_man_ctor)
+}
+
+fn e_multi_particle_man_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(multi_particle_man_ctor(c, a.d(0))))
 }
 
 fn a_multi_particle_man_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = multi_particle_man_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_multi_particle_man_dtor)
+}
+
+fn e_multi_particle_man_dtor(c: &mut Cpu, a: &Args) -> Done {
+    multi_particle_man_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_multi_particle_man_create_slot(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = multi_particle_man_create_slot(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_multi_particle_man_create_slot)
+}
+
+fn e_multi_particle_man_create_slot(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(multi_particle_man_create_slot(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_multi_particle_man_load(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = multi_particle_man_load(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_multi_particle_man_load)
+}
+
+fn e_multi_particle_man_load(c: &mut Cpu, a: &Args) -> Done {
+    multi_particle_man_load(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_multi_particle_man_clear(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = multi_particle_man_clear(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_multi_particle_man_clear)
+}
+
+fn e_multi_particle_man_clear(c: &mut Cpu, a: &Args) -> Done {
+    multi_particle_man_clear(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_multi_particle_man_on_section_unload(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = multi_particle_man_on_section_unload(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_multi_particle_man_on_section_unload)
+}
+
+fn e_multi_particle_man_on_section_unload(c: &mut Cpu, a: &Args) -> Done {
+    multi_particle_man_on_section_unload(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_multi_particle_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = multi_particle_ctor(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_multi_particle_ctor)
+}
+
+fn e_multi_particle_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(multi_particle_ctor(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_multi_particle_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = multi_particle_ctor_2(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_multi_particle_ctor_2)
+}
+
+fn e_multi_particle_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(multi_particle_ctor_2(c, a.d(0), a.d(1))?))
 }
 
 fn a_multi_particle_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = multi_particle_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_multi_particle_dtor)
+}
+
+fn e_multi_particle_dtor(c: &mut Cpu, a: &Args) -> Done {
+    multi_particle_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

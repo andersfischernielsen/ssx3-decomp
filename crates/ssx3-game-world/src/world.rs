@@ -34,7 +34,7 @@ use crate::wscriptcache::read_cache;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::section_cache::{SectionCache, streamer};
 use ssx3_game_base::world::{
     Resource, World, section_resource, world_cache, world_painter_man, world_script_cache,
@@ -565,101 +565,142 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_world_sdb_has_sections(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_sdb_has_sections(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_world_sdb_has_sections)
+}
+
+fn e_world_sdb_has_sections(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_sdb_has_sections(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_world_load(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_load(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_world_load)
+}
+
+fn e_world_load(c: &mut Cpu, a: &Args) -> Done {
+    world_load(c, a.d(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_world_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_ctor(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_world_ctor)
+}
+
+fn e_world_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_ctor(c, a.d(0))?))
 }
 
 fn a_world_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_world_dtor)
+}
+
+fn e_world_dtor(c: &mut Cpu, a: &Args) -> Done {
+    world_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_world_on_game_enter(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_on_game_enter(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_world_on_game_enter)
+}
+
+fn e_world_on_game_enter(c: &mut Cpu, a: &Args) -> Done {
+    world_on_game_enter(c, a.d(0), a.d(1), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_world_get_object_section_data(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = world_get_object_section_data(c, arg64(c, 1));
-    c.g[V0][0] = v;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_world_get_object_section_data)
+}
+
+fn e_world_get_object_section_data(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_get_object_section_data(c, a.d(1))))
 }
 
 fn a_world_get_object_section_data_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = world_get_object_section_data_2(c, arg64(c, 1));
-    c.g[V0][0] = v;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_world_get_object_section_data_2)
+}
+
+fn e_world_get_object_section_data_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_get_object_section_data_2(c, a.d(1))))
 }
 
 fn a_world_get_sphere_tree_at(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = world_get_sphere_tree_at(c, arg64(c, 0), arg64(c, 1));
-    c.g[V0][0] = v;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_world_get_sphere_tree_at)
+}
+
+fn e_world_get_sphere_tree_at(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_get_sphere_tree_at(c, a.d(0), a.d(1))))
 }
 
 fn a_world_get_table_entry(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = world_get_table_entry(c, arg64(c, 0), arg64(c, 1));
-    c.g[V0][0] = v;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_world_get_table_entry)
+}
+
+fn e_world_get_table_entry(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_get_table_entry(c, a.d(0), a.d(1))))
 }
 
 fn a_world_get_section_mission_count(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_get_section_mission_count(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_world_get_section_mission_count)
+}
+
+fn e_world_get_section_mission_count(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_get_section_mission_count(
+        c,
+        a.d(0),
+        a.d(1),
+    )?))
 }
 
 fn a_world_get_section_missions(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_get_section_missions(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_world_get_section_missions)
+}
+
+fn e_world_get_section_missions(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_get_section_missions(c, a.d(0), a.d(1))?))
 }
 
 fn a_world_get_section_shutdown_func_count(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_get_section_shutdown_func_count(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_world_get_section_shutdown_func_count)
+}
+
+fn e_world_get_section_shutdown_func_count(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_get_section_shutdown_func_count(
+        c,
+        a.d(0),
+        a.d(1),
+    )?))
 }
 
 fn a_world_get_section_shutdown_funcs(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_get_section_shutdown_funcs(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_world_get_section_shutdown_funcs)
+}
+
+fn e_world_get_section_shutdown_funcs(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_get_section_shutdown_funcs(
+        c,
+        a.d(0),
+        a.d(1),
+    )?))
 }
 
 fn a_world_get_section_process_count(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_get_section_process_count(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_world_get_section_process_count)
+}
+
+fn e_world_get_section_process_count(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_get_section_process_count(
+        c,
+        a.d(0),
+        a.d(1),
+    )?))
 }
 
 fn a_world_get_section_processes(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_get_section_processes(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_world_get_section_processes)
+}
+
+fn e_world_get_section_processes(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_get_section_processes(c, a.d(0), a.d(1))?))
 }
 
 fn a_world_reset_sections(c: &mut Cpu) {

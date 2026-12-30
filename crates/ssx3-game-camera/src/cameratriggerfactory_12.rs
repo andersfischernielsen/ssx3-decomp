@@ -18,14 +18,14 @@
 //! callee-saved register spills, and the leftover register / FPR values the old bodies leave.
 //! Kernel services: none.
 
-use crate::abi::{arg, arg64, ret, set_reg};
+use crate::abi::{arg, set_reg};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -418,14 +418,6 @@ pub fn direction_ne_chase_camera_algorithm_global_ctor(c: &mut Cpu) -> R<u64> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        set_reg(c, V0, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     if r.is_ok() {
         c.g[RA][0] = ra;
@@ -453,26 +445,46 @@ update_adapter!(
 );
 
 fn a_direction_ne_chase_camera_algorithm_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = direction_ne_chase_camera_algorithm_dtor(c, arg(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_direction_ne_chase_camera_algorithm_dtor)
+}
+
+fn e_direction_ne_chase_camera_algorithm_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(direction_ne_chase_camera_algorithm_dtor(
+        c,
+        a.w(0),
+        a.d(1),
+    )?))
 }
 
 fn a_direction_ne_chase_static_init(c: &mut Cpu) {
-    direction_ne_chase_static_init(c, arg64(c, 0), arg64(c, 1));
-    ret(c);
+    adapt(c, e_direction_ne_chase_static_init)
+}
+
+fn e_direction_ne_chase_static_init(c: &mut Cpu, a: &Args) -> Done {
+    direction_ne_chase_static_init(c, a.d(0), a.d(1));
+    Ok(Out::VOID)
 }
 
 fn a_direction_ne_chase_camera_algorithm_global_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = direction_ne_chase_camera_algorithm_global_ctor(c);
-    done_u64(c, ra, r);
+    adapt(c, e_direction_ne_chase_camera_algorithm_global_ctor)
+}
+
+fn e_direction_ne_chase_camera_algorithm_global_ctor(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(direction_ne_chase_camera_algorithm_global_ctor(
+        c,
+    )?))
 }
 
 fn a_spoke_chase_camera_algorithm_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = spoke_chase_camera_algorithm_dtor(c, arg(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_spoke_chase_camera_algorithm_dtor)
+}
+
+fn e_spoke_chase_camera_algorithm_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(spoke_chase_camera_algorithm_dtor(
+        c,
+        a.w(0),
+        a.d(1),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

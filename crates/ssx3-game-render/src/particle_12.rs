@@ -28,7 +28,7 @@ use crate::waits::wait_round;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -857,22 +857,6 @@ pub fn c_ps2_grid_mesh_v06(
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v as u64;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     if r.is_ok() {
         c.g[RA][0] = ra;
@@ -906,27 +890,46 @@ fn a_gs_upload_image(c: &mut Cpu) {
 }
 
 fn a_c_ps2_grid_mesh_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ps2_grid_mesh_ctor(c, arg64(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), arg64(c, 4));
-    done_u64(c, ra, r);
+    adapt(c, e_c_ps2_grid_mesh_ctor)
+}
+
+fn e_c_ps2_grid_mesh_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_ps2_grid_mesh_ctor(
+        c,
+        a.d(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+        a.d(4),
+    )?))
 }
 
 fn a_c_ps2_grid_mesh_v04(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ps2_grid_mesh_v04(c, arg64(c, 0), arg(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_c_ps2_grid_mesh_v04)
+}
+
+fn e_c_ps2_grid_mesh_v04(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_ps2_grid_mesh_v04(c, a.d(0), a.w(1))? as u64))
 }
 
 fn a_c_ps2_grid_mesh_v05(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ps2_grid_mesh_v05(c, arg64(c, 0), arg(c, 1), arg(c, 2));
-    done_u32(c, ra, r);
+    adapt(c, e_c_ps2_grid_mesh_v05)
+}
+
+fn e_c_ps2_grid_mesh_v05(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(
+        c_ps2_grid_mesh_v05(c, a.d(0), a.w(1), a.w(2))? as u64
+    ))
 }
 
 fn a_c_ps2_grid_mesh_v06(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ps2_grid_mesh_v06(c, arg64(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done_u32(c, ra, r);
+    adapt(c, e_c_ps2_grid_mesh_v06)
+}
+
+fn e_c_ps2_grid_mesh_v06(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(
+        c_ps2_grid_mesh_v06(c, a.d(0), a.w(1), a.w(2), a.w(3))? as u64,
+    ))
 }
 
 /// The replacements of this unit: (address, adapter, name).

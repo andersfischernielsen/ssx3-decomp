@@ -33,7 +33,7 @@ use ssx3_ee_rt::cpu::reg::{A0, T0};
 use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{GameModule, ai_table_word};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::splash::{
@@ -1898,14 +1898,15 @@ pub fn yn_dialog_on_widget_action(c: &mut Cpu, this: u64, widget: u64, event: u6
 }
 /// The adapter of the void function: nothing is left in `v0`.
 pub fn yn_dialog_on_widget_action_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = abi::arg64(c, 0);
-    let widget = abi::arg64(c, 1);
-    let event = abi::arg64(c, 2);
-    if yn_dialog_on_widget_action(c, this, widget, event).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, yn_dialog_on_widget_action_a_entry)
+}
+
+fn yn_dialog_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    let event = a.d(2);
+    yn_dialog_on_widget_action(c, this, widget, event)?;
+    Ok(Out::VOID)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2164,10 +2165,14 @@ pub fn splash_set_snow_amount(c: &mut Cpu, this: u64, amount: FpuF32) {
     with_splash(c, manager, |m| m.splashes_to_add = bf(remainder + delta));
 }
 pub fn splash_set_snow_amount_a(c: &mut Cpu) {
-    let this = abi::arg64(c, 0);
-    let amount = abi::farg(c, 0);
+    adapt(c, splash_set_snow_amount_a_entry)
+}
+
+fn splash_set_snow_amount_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let amount = a.f(0);
     splash_set_snow_amount(c, this, amount);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 /// The game module's view manager word (typed `GameModule` read).
@@ -2746,12 +2751,16 @@ pub fn splash_add_from_point(c: &mut Cpu, this: u64, point: u64, amount: FpuF32)
     result
 }
 pub fn splash_add_from_point_a(c: &mut Cpu) {
-    let this = abi::arg64(c, 0);
-    let point = abi::arg64(c, 1);
-    let amount = abi::farg(c, 0);
+    adapt(c, splash_add_from_point_a_entry)
+}
+
+fn splash_add_from_point_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let point = a.d(1);
+    let amount = a.f(0);
     let result = splash_add_from_point(c, this, point, amount);
     abi::set_gpr128(c, V0, result);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2871,11 +2880,13 @@ pub fn splash_update_crystal(c: &mut Cpu, crystal: u64, amount: FpuF32) -> u64 {
     result
 }
 pub fn splash_update_crystal_a(c: &mut Cpu) {
-    let crystal = abi::arg64(c, 0);
-    let amount = abi::farg(c, 0);
-    let result = splash_update_crystal(c, crystal, amount);
-    c.g[V0][0] = result;
-    abi::ret(c);
+    adapt(c, splash_update_crystal_a_entry)
+}
+
+fn splash_update_crystal_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let crystal = a.d(0);
+    let amount = a.f(0);
+    Ok(Out::raw(splash_update_crystal(c, crystal, amount)))
 }
 
 /// `cSplashManager_UpdateDrop` (0x2f2810): one step of a drop. The age grows by `gp - 0x3918`,
@@ -2989,11 +3000,13 @@ pub fn splash_update_drop(c: &mut Cpu, drop: u64, amount: FpuF32) -> u64 {
     s6 as u64
 }
 pub fn splash_update_drop_a(c: &mut Cpu) {
-    let drop = abi::arg64(c, 0);
-    let amount = abi::farg(c, 0);
-    let result = splash_update_drop(c, drop, amount);
-    c.g[V0][0] = result;
-    abi::ret(c);
+    adapt(c, splash_update_drop_a_entry)
+}
+
+fn splash_update_drop_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let drop = a.d(0);
+    let amount = a.f(0);
+    Ok(Out::raw(splash_update_drop(c, drop, amount)))
 }
 
 // ---------------------------------------------------------------------------------------------

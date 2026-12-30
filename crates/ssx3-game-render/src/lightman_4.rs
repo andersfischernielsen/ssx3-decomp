@@ -29,7 +29,6 @@
 //! buffers in `lightman_5`). The old bodies' `memset` and block-swizzler calls on stack scratch
 //! have no effect outside it and are not made.
 
-use crate::abi::{arg, arg64, farg};
 use crate::call::{Unwound, gvcall};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
@@ -38,7 +37,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::Font;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -594,64 +593,81 @@ fn done_v0(c: &mut Cpu, ra: u64, r: R<u64>) {
     }
 }
 
-/// Finish a void call-making function: restore the caller's return address (nothing if a
-/// callee unwound).
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_render2d_draw_filled_rect(c: &mut Cpu) {
+    adapt(c, e_render2d_draw_filled_rect)
 }
 
-fn a_render2d_draw_filled_rect(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let z = farg(c, 0);
-    let r = render2d_draw_filled_rect(c, arg(c, 1), arg(c, 2), arg(c, 3), z);
-    done_v0(c, ra, r);
+fn e_render2d_draw_filled_rect(c: &mut Cpu, a: &Args) -> Done {
+    let z = a.f(0);
+    Ok(Out::raw(render2d_draw_filled_rect(
+        c,
+        a.w(1),
+        a.w(2),
+        a.w(3),
+        z,
+    )?))
 }
 
 fn a_font_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = font_ctor(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_v0(c, ra, r);
+    adapt(c, e_font_ctor)
+}
+
+fn e_font_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(font_ctor(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_dma_send_gif_chain(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dma_send_gif_chain(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_dma_send_gif_chain)
+}
+
+fn e_dma_send_gif_chain(c: &mut Cpu, a: &Args) -> Done {
+    dma_send_gif_chain(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_render2d_draw_line(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = render2d_draw_line(c, arg(c, 1), arg(c, 2), arg(c, 3));
-    done_v0(c, ra, r);
+    adapt(c, e_render2d_draw_line)
+}
+
+fn e_render2d_draw_line(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(render2d_draw_line(c, a.w(1), a.w(2), a.w(3))?))
 }
 
 fn a_render2d_draw_sprite(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = render2d_draw_sprite(c, arg(c, 0), arg(c, 1), arg(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_render2d_draw_sprite)
+}
+
+fn e_render2d_draw_sprite(c: &mut Cpu, a: &Args) -> Done {
+    render2d_draw_sprite(c, a.w(0), a.w(1), a.w(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_tex_man_swizzle_t4_block(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = tex_man_swizzle_t4_block(c, arg(c, 1), arg(c, 2));
-    c.g[V0][0] = sx(v);
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_tex_man_swizzle_t4_block)
+}
+
+fn e_tex_man_swizzle_t4_block(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(tex_man_swizzle_t4_block(c, a.w(1), a.w(2))))
 }
 
 pub(crate) fn a_tex_man_swizzle_t4_page(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = tex_man_swizzle_t4_page(c, arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
-    done_v0(c, ra, r.map(|v| v as u64));
+    adapt(c, e_tex_man_swizzle_t4_page)
+}
+
+fn e_tex_man_swizzle_t4_page(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(
+        tex_man_swizzle_t4_page(c, a.w(1), a.w(2), a.w(3), a.w(4)).map(|v| v as u64)?,
+    ))
 }
 
 pub(crate) fn a_tex_man_swizzle_t8_page(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = tex_man_swizzle_t8_page(c, arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
-    done_v0(c, ra, r.map(|v| v as u64));
+    adapt(c, e_tex_man_swizzle_t8_page)
+}
+
+fn e_tex_man_swizzle_t8_page(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(
+        tex_man_swizzle_t8_page(c, a.w(1), a.w(2), a.w(3), a.w(4)).map(|v| v as u64)?,
+    ))
 }
 
 /// The replacements of this unit: (address, adapter, name).

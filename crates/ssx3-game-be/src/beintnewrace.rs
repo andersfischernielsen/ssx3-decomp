@@ -25,14 +25,14 @@
 //! loop heads with `deliver_event_here`). `SetEventType`'s row copy and `GetEventTarget`'s loops
 //! are otherwise branch-for-branch equivalents of the old bodies.
 
-use crate::abi::{arg, arg64, ret, set_ret};
+use crate::abi::{arg64, ret, set_ret};
 use crate::call::{Unwound, VSlot};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -761,13 +761,6 @@ pub fn be_new_race_int_get_special_event_value(c: &mut Cpu, event: u32, index: u
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     if let Ok(v) = r {
         c.g[V0][0] = v;
@@ -777,15 +770,19 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_be_new_race_int_commit(c: &mut Cpu) {
-    let v = be_new_race_int_commit(c);
-    c.g[V0][0] = v;
-    ret(c);
+    adapt(c, e_be_new_race_int_commit)
+}
+
+fn e_be_new_race_int_commit(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(be_new_race_int_commit(c)))
 }
 
 fn a_be_new_race_int_reset(c: &mut Cpu) {
-    let v = be_new_race_int_reset(c);
-    c.g[V0][0] = v;
-    ret(c);
+    adapt(c, e_be_new_race_int_reset)
+}
+
+fn e_be_new_race_int_reset(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(be_new_race_int_reset(c)))
 }
 
 fn a_be_new_race_int_set_num_human_players(c: &mut Cpu) {
@@ -795,153 +792,226 @@ fn a_be_new_race_int_set_num_human_players(c: &mut Cpu) {
 }
 
 fn a_be_new_race_int_set_track_strings(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_new_race_int_set_track_strings(c, arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_be_new_race_int_set_track_strings)
+}
+
+fn e_be_new_race_int_set_track_strings(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_new_race_int_set_track_strings(c, a.d(1))?))
 }
 
 fn a_be_new_race_int_get_track(c: &mut Cpu) {
-    let v = be_new_race_int_get_track(c);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_be_new_race_int_get_track)
+}
+
+fn e_be_new_race_int_get_track(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(be_new_race_int_get_track(c)))
 }
 
 fn a_be_new_race_int_get_track_name(c: &mut Cpu) {
-    let v = be_new_race_int_get_track_name(c);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_be_new_race_int_get_track_name)
+}
+
+fn e_be_new_race_int_get_track_name(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(be_new_race_int_get_track_name(c)))
 }
 
 fn a_be_new_race_int_get_track_code_by_index(c: &mut Cpu) {
-    let v = be_new_race_int_get_track_code_by_index(c, arg(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_be_new_race_int_get_track_code_by_index)
+}
+
+fn e_be_new_race_int_get_track_code_by_index(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_new_race_int_get_track_code_by_index(
+        c,
+        a.w(1),
+    )))
 }
 
 fn a_be_new_race_int_get_track_name_by_index(c: &mut Cpu) {
-    let v = be_new_race_int_get_track_name_by_index(c, arg(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_be_new_race_int_get_track_name_by_index)
+}
+
+fn e_be_new_race_int_get_track_name_by_index(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_new_race_int_get_track_name_by_index(
+        c,
+        a.w(1),
+    )))
 }
 
 fn a_be_new_race_int_get_track_peak_by_index(c: &mut Cpu) {
-    let v = be_new_race_int_get_track_peak_by_index(c, arg(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_be_new_race_int_get_track_peak_by_index)
+}
+
+fn e_be_new_race_int_get_track_peak_by_index(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_new_race_int_get_track_peak_by_index(
+        c,
+        a.w(1),
+    )))
 }
 
 fn a_benewraceint_is_station_track_by_index(c: &mut Cpu) {
-    let v = benewraceint_is_station_track_by_index(c, arg(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_benewraceint_is_station_track_by_index)
+}
+
+fn e_benewraceint_is_station_track_by_index(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(benewraceint_is_station_track_by_index(c, a.w(1))))
 }
 
 fn a_be_new_race_int_find_track_by_id(c: &mut Cpu) {
-    let v = be_new_race_int_find_track_by_id(c, arg64(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_be_new_race_int_find_track_by_id)
+}
+
+fn e_be_new_race_int_find_track_by_id(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_new_race_int_find_track_by_id(c, a.d(1))))
 }
 
 fn a_benewraceint_get_track_field60(c: &mut Cpu) {
-    let v = benewraceint_get_track_field60(c, arg(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_benewraceint_get_track_field60)
+}
+
+fn e_benewraceint_get_track_field60(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(benewraceint_get_track_field60(c, a.w(1))))
 }
 
 fn a_benewraceint_get_section_entry(c: &mut Cpu) {
-    let v = benewraceint_get_section_entry(c, arg(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_benewraceint_get_section_entry)
+}
+
+fn e_benewraceint_get_section_entry(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(benewraceint_get_section_entry(c, a.w(1))))
 }
 
 fn a_benewraceint_get_section_field10(c: &mut Cpu) {
-    let v = benewraceint_get_section_field10(c, arg(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_benewraceint_get_section_field10)
+}
+
+fn e_benewraceint_get_section_field10(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(benewraceint_get_section_field10(c, a.w(1))))
 }
 
 fn a_be_new_race_int_set_rider_slot(c: &mut Cpu) {
-    let v = be_new_race_int_set_rider_slot(c, arg64(c, 1), arg64(c, 2));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_be_new_race_int_set_rider_slot)
+}
+
+fn e_be_new_race_int_set_rider_slot(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_new_race_int_set_rider_slot(c, a.d(1), a.d(2))))
 }
 
 fn a_be_new_race_int_set_num_ai_riders(c: &mut Cpu) {
-    let v = be_new_race_int_set_num_ai_riders(c, arg64(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_be_new_race_int_set_num_ai_riders)
+}
+
+fn e_be_new_race_int_set_num_ai_riders(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_new_race_int_set_num_ai_riders(c, a.d(1))))
 }
 
 fn a_be_new_race_int_set_event_type(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_new_race_int_set_event_type(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_be_new_race_int_set_event_type)
+}
+
+fn e_be_new_race_int_set_event_type(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_new_race_int_set_event_type(c, a.d(0), a.d(1))?))
 }
 
 fn a_be_new_race_int_set_event(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_new_race_int_set_event(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_be_new_race_int_set_event)
+}
+
+fn e_be_new_race_int_set_event(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_new_race_int_set_event(c, a.d(0), a.d(1))?))
 }
 
 fn a_be_new_race_int_set_game_mode(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_new_race_int_set_game_mode(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_be_new_race_int_set_game_mode)
+}
+
+fn e_be_new_race_int_set_game_mode(c: &mut Cpu, a: &Args) -> Done {
+    be_new_race_int_set_game_mode(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_be_new_race_int_get_event_name(c: &mut Cpu) {
-    let v = be_new_race_int_get_event_name(c);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_be_new_race_int_get_event_name)
+}
+
+fn e_be_new_race_int_get_event_name(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(be_new_race_int_get_event_name(c)))
 }
 
 fn a_be_new_race_int_get_game_mode_name(c: &mut Cpu) {
-    let v = be_new_race_int_get_game_mode_name(c);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_be_new_race_int_get_game_mode_name)
+}
+
+fn e_be_new_race_int_get_game_mode_name(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(be_new_race_int_get_game_mode_name(c)))
 }
 
 fn a_be_new_race_int_get_event_type_name(c: &mut Cpu) {
-    let v = be_new_race_int_get_event_type_name(c);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_be_new_race_int_get_event_type_name)
+}
+
+fn e_be_new_race_int_get_event_type_name(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(be_new_race_int_get_event_type_name(c)))
 }
 
 fn a_be_new_race_int_get_event_type_name_by_index(c: &mut Cpu) {
-    let v = be_new_race_int_get_event_type_name_by_index(c, arg(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_be_new_race_int_get_event_type_name_by_index)
+}
+
+fn e_be_new_race_int_get_event_type_name_by_index(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_new_race_int_get_event_type_name_by_index(
+        c,
+        a.w(1),
+    )))
 }
 
 fn a_benewraceint_get_event_target(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = benewraceint_get_event_target(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_benewraceint_get_event_target)
+}
+
+fn e_benewraceint_get_event_target(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(benewraceint_get_event_target(c, a.d(0), a.d(1))?))
 }
 
 fn a_benew_race_int_get_special_event_field4(c: &mut Cpu) {
-    let v = benew_race_int_get_special_event_field4(c, arg(c, 1), arg(c, 2));
-    c.g[V0][0] = v as u64;
-    ret(c);
+    adapt(c, e_benew_race_int_get_special_event_field4)
+}
+
+fn e_benew_race_int_get_special_event_field4(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(
+        benew_race_int_get_special_event_field4(c, a.w(1), a.w(2)) as u64,
+    ))
 }
 
 fn a_benew_race_int_get_special_event_field6(c: &mut Cpu) {
-    let v = benew_race_int_get_special_event_field6(c, arg(c, 1), arg(c, 2));
-    c.g[V0][0] = v as u64;
-    ret(c);
+    adapt(c, e_benew_race_int_get_special_event_field6)
+}
+
+fn e_benew_race_int_get_special_event_field6(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(
+        benew_race_int_get_special_event_field6(c, a.w(1), a.w(2)) as u64,
+    ))
 }
 
 fn a_be_new_race_int_get_special_event_score(c: &mut Cpu) {
-    let v = be_new_race_int_get_special_event_score(c, arg(c, 1), arg(c, 2));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_be_new_race_int_get_special_event_score)
+}
+
+fn e_be_new_race_int_get_special_event_score(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_new_race_int_get_special_event_score(
+        c,
+        a.w(1),
+        a.w(2),
+    )))
 }
 
 fn a_be_new_race_int_get_special_event_value(c: &mut Cpu) {
-    let v = be_new_race_int_get_special_event_value(c, arg(c, 1), arg(c, 2), arg(c, 3));
-    c.g[V0][0] = v as u64;
-    ret(c);
+    adapt(c, e_be_new_race_int_get_special_event_value)
+}
+
+fn e_be_new_race_int_get_special_event_value(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(
+        be_new_race_int_get_special_event_value(c, a.w(1), a.w(2), a.w(3)) as u64,
+    ))
 }
 
 /// The replacements of this unit: (address, adapter, name).

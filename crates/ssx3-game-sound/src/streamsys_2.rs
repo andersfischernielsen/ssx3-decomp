@@ -20,7 +20,7 @@
 //! argument registers left behind for callees that do not read them, and the `v0`/FPU
 //! leftovers of void functions.
 
-use crate::abi::{arg, arg64, set_ret};
+use crate::abi::{arg, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::guest_call;
 use crate::ps2f::FpuF32;
@@ -32,6 +32,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
     BANK_MONITOR, SND_PLAY_OPTS, STREAM_SYS, SsxAudio, audio_of, read_audio_base, with_audio_base,
 };
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_sys::ealib::big_find_entry_value;
 
 type R<T> = Result<T, Unwound>;
@@ -685,15 +686,12 @@ void_adapter!(
 );
 
 fn a_bank_monitor_instance_fade_volume(c: &mut Cpu) {
-    let ra = c.g[ssx3_ee_rt::cpu::reg::RA][0];
-    let r = bank_monitor_instance_fade_volume(
-        c,
-        arg(c, 0),
-        arg64(c, 1) as i64,
-        arg64(c, 2) != 0,
-        crate::abi::farg(c, 0),
-    );
-    done_void(c, ra, r);
+    adapt(c, e_bank_monitor_instance_fade_volume)
+}
+
+fn e_bank_monitor_instance_fade_volume(c: &mut Cpu, a: &Args) -> Done {
+    bank_monitor_instance_fade_volume(c, a.w(0), a.d(1) as i64, a.d(2) != 0, a.f(0))?;
+    Ok(Out::VOID)
 }
 
 void_adapter!(a_stream_buffer_set_pan, stream_buffer_set_pan, 0, 1, 2);
@@ -711,19 +709,27 @@ i32_adapter!(
 void_adapter!(a_stream_buffer_set_pitch, stream_buffer_set_pitch, 0, 1);
 
 fn a_stream_buffer_queue(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = stream_buffer_queue(c, arg(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_stream_buffer_queue)
+}
+
+fn e_stream_buffer_queue(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(stream_buffer_queue(
+        c,
+        a.w(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_stream_array_queue(c: &mut Cpu) {
-    let ra = c.g[ssx3_ee_rt::cpu::reg::RA][0];
-    let r = stream_array_queue(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
-    done_i32(c, ra, r);
+    adapt(c, e_stream_array_queue)
+}
+
+fn e_stream_array_queue(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        stream_array_queue(c, a.w(0), a.w(1), a.w(2), a.w(3), a.w(4))? as u32,
+    ))
 }
 
 void_adapter!(
@@ -736,9 +742,15 @@ void_adapter!(
 );
 
 fn a_speech_system_clear_prebuffer_callback(c: &mut Cpu) {
-    let ra = c.g[ssx3_ee_rt::cpu::reg::RA][0];
-    let r = speech_system_clear_prebuffer_callback(c, arg(c, 0), arg(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_speech_system_clear_prebuffer_callback)
+}
+
+fn e_speech_system_clear_prebuffer_callback(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(speech_system_clear_prebuffer_callback(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 u32_adapter!(a_stream_buffer_ctor, stream_buffer_ctor, 0, 1, 2, 3);

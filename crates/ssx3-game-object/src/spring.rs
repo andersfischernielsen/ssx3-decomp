@@ -23,13 +23,13 @@
 //! A spring chain longer than the old fixed `F[16]`/`T[16]` arrays halts with a message rather
 //! than overrunning them silently; the old body would write past its stack frame.
 
-use crate::abi::{addu, arg, arg64};
+use crate::abi::addu;
 use crate::call::Unwound;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -465,37 +465,37 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     }
 }
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if let Ok(()) = r {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_flex_bridge_springs_step(c: &mut Cpu) {
+    adapt(c, e_flex_bridge_springs_step)
 }
 
-fn a_flex_bridge_springs_step(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = flex_bridge_springs_step(c, arg(c, 0));
-    c.g[V0][0] = v;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+fn e_flex_bridge_springs_step(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(flex_bridge_springs_step(c, a.w(0))))
 }
 
 fn a_flex_bridge_springs_save(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = flex_bridge_springs_save(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_flex_bridge_springs_save)
+}
+
+fn e_flex_bridge_springs_save(c: &mut Cpu, a: &Args) -> Done {
+    flex_bridge_springs_save(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_game_process_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_process_ctor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_game_process_ctor)
+}
+
+fn e_game_process_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(game_process_ctor(c, a.d(0), a.d(1))?))
 }
 
 fn a_flex_bridge_alloc_spring_nodes(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = flex_bridge_alloc_spring_nodes(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_flex_bridge_alloc_spring_nodes)
+}
+
+fn e_flex_bridge_alloc_spring_nodes(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(flex_bridge_alloc_spring_nodes(c, a.w(0))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -40,7 +40,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::GameModule;
 use ssx3_game_base::world::world_painter_man;
 use ssx3_game_base::world_painter::{
@@ -469,13 +469,6 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     }
 }
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_world_painter_query_update_at_pos(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let query = arg64(c, 0);
@@ -485,21 +478,28 @@ fn a_world_painter_query_update_at_pos(c: &mut Cpu) {
 }
 
 fn a_world_painter_query_lookup_cell(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_query_lookup_cell(c, arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_world_painter_query_lookup_cell)
+}
+
+fn e_world_painter_query_lookup_cell(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_painter_query_lookup_cell(c, a.d(1))?))
 }
 
 fn a_world_painter_query_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_query_ctor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_world_painter_query_ctor)
+}
+
+fn e_world_painter_query_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_painter_query_ctor(c, a.d(0), a.d(1))?))
 }
 
 fn a_world_painter_query_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_query_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_world_painter_query_dtor)
+}
+
+fn e_world_painter_query_dtor(c: &mut Cpu, a: &Args) -> Done {
+    world_painter_query_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

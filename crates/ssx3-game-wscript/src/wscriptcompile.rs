@@ -32,11 +32,12 @@ const BUILTIN_DELETE: u32 = 0x0031_7e50;
 /// The array delete (`__builtin_vec_delete(ptr)`, the engine's free).
 #[cfg(test)]
 const BUILTIN_VEC_DELETE: u32 = 0x0031_7e98;
-use crate::abi::{arg, ret, set_ret};
+use crate::abi::set_ret;
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
 
@@ -241,32 +242,45 @@ pub fn instances_man_ctor(c: &mut Cpu, this: u32, section_id: u32, count: u32) -
 // --- Register adapters. ------------------------------------------------------------------------
 
 fn a_instances_man_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = instances_man_dtor(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_instances_man_dtor)
+}
+
+fn e_instances_man_dtor(c: &mut Cpu, a: &Args) -> Done {
+    instances_man_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_instances_man_alloc(c: &mut Cpu) {
-    let v = instances_man_alloc(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_instances_man_alloc)
+}
+
+fn e_instances_man_alloc(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(instances_man_alloc(c, a.w(0))))
 }
 
 fn a_instances_man_alloc_by_handle(c: &mut Cpu) {
-    let v = instances_man_alloc_by_handle(c, arg(c, 0), arg(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_instances_man_alloc_by_handle)
+}
+
+fn e_instances_man_alloc_by_handle(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(instances_man_alloc_by_handle(c, a.w(0), a.w(1))))
 }
 
 fn a_instances_man_free(c: &mut Cpu) {
-    instances_man_free(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_instances_man_free)
+}
+
+fn e_instances_man_free(c: &mut Cpu, a: &Args) -> Done {
+    instances_man_free(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_instances_man_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = instances_man_ctor(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_instances_man_ctor)
+}
+
+fn e_instances_man_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(instances_man_ctor(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

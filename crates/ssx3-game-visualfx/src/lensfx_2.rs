@@ -26,14 +26,14 @@
 //! argument registers for callees that ignore them, and volatile FPU scratch leftovers. Kernel
 //! services: none.
 
-use crate::abi::{arg, arg64, farg, ret, set_fret};
+use crate::abi::{arg, farg, ret};
 use crate::call::{Unwound, VSlot, gcall};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world::{current_cache, patch_loaded};
 use ssx3_game_base::world_painter::{
@@ -516,168 +516,196 @@ pub fn world_painter_get_weather60(c: &mut Cpu, view: u32) -> FpuF32 {
 
 // --- Adapters. --------------------------------------------------------------------------------
 
-fn done_f0(c: &mut Cpu, ra: u64, r: R<FpuF32>) {
-    if let Ok(v) = r {
-        done_value(c, ra, v);
-    }
-}
-
-fn done_value(c: &mut Cpu, ra: u64, v: FpuF32) {
-    set_fret(c, v);
-    c.g[RA][0] = ra;
-    ret(c);
-}
-
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        ret(c);
-    }
-}
-
 fn a_world_painter_sun_flare_intensity(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_sun_flare_intensity(c, arg(c, 0));
-    done_value(c, ra, r);
+    adapt(c, e_world_painter_sun_flare_intensity)
+}
+
+fn e_world_painter_sun_flare_intensity(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(world_painter_sun_flare_intensity(c, a.w(0))))
 }
 
 fn a_irradiance_get_override(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = irradiance_get_override(c);
-    done_u64(c, ra, r);
+    adapt(c, e_irradiance_get_override)
+}
+
+fn e_irradiance_get_override(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(irradiance_get_override(c)?))
 }
 
 fn a_world_painter_get_irradiance0(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_get_irradiance0(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_world_painter_get_irradiance0)
+}
+
+fn e_world_painter_get_irradiance0(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_painter_get_irradiance0(c, a.d(0))?))
 }
 
 fn a_world_painter_get_irradiance1(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_get_irradiance1(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_world_painter_get_irradiance1)
+}
+
+fn e_world_painter_get_irradiance1(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_painter_get_irradiance1(c, a.d(0))?))
 }
 
 fn a_world_painter_get_irradiance2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_get_irradiance2(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_world_painter_get_irradiance2)
+}
+
+fn e_world_painter_get_irradiance2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_painter_get_irradiance2(c, a.d(0))?))
 }
 
 fn a_world_painter_get_weather30(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_get_weather30(c, arg(c, 0));
-    done_value(c, ra, r);
+    adapt(c, e_world_painter_get_weather30)
+}
+
+fn e_world_painter_get_weather30(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(world_painter_get_weather30(c, a.w(0))))
 }
 
 fn a_world_painter_get_sun_elevation(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_get_sun_elevation(c, arg(c, 0));
-    done_value(c, ra, r);
+    adapt(c, e_world_painter_get_sun_elevation)
+}
+
+fn e_world_painter_get_sun_elevation(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(world_painter_get_sun_elevation(c, a.w(0))))
 }
 
 fn a_world_painter_get_sun_azimuth(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_get_sun_azimuth(c, arg(c, 0));
-    done_value(c, ra, r);
+    adapt(c, e_world_painter_get_sun_azimuth)
+}
+
+fn e_world_painter_get_sun_azimuth(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(world_painter_get_sun_azimuth(c, a.w(0))))
 }
 
 fn a_world_painter_get_sun_red(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_get_sun_red(c, arg(c, 0));
-    done_value(c, ra, r);
+    adapt(c, e_world_painter_get_sun_red)
+}
+
+fn e_world_painter_get_sun_red(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(world_painter_get_sun_red(c, a.w(0))))
 }
 
 fn a_world_painter_get_sun_green(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_get_sun_green(c, arg(c, 0));
-    done_value(c, ra, r);
+    adapt(c, e_world_painter_get_sun_green)
+}
+
+fn e_world_painter_get_sun_green(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(world_painter_get_sun_green(c, a.w(0))))
 }
 
 fn a_world_painter_get_sun_blue(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_get_sun_blue(c, arg(c, 0));
-    done_value(c, ra, r);
+    adapt(c, e_world_painter_get_sun_blue)
+}
+
+fn e_world_painter_get_sun_blue(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(world_painter_get_sun_blue(c, a.w(0))))
 }
 
 fn a_world_painter_get_sun_intensity(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_get_sun_intensity(c, arg(c, 0));
-    done_value(c, ra, r);
+    adapt(c, e_world_painter_get_sun_intensity)
+}
+
+fn e_world_painter_get_sun_intensity(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(world_painter_get_sun_intensity(c, a.w(0))))
 }
 
 fn a_world_painter_get_sun_size(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_get_sun_size(c, arg(c, 0));
-    done_value(c, ra, r);
+    adapt(c, e_world_painter_get_sun_size)
+}
+
+fn e_world_painter_get_sun_size(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(world_painter_get_sun_size(c, a.w(0))))
 }
 
 fn a_world_painter_compute_colour_factor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_compute_colour_factor(c, arg(c, 0));
-    done_f0(c, ra, r);
+    adapt(c, e_world_painter_compute_colour_factor)
+}
+
+fn e_world_painter_compute_colour_factor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(world_painter_compute_colour_factor(c, a.w(0))?))
 }
 
 fn a_irradiance_ref_get_entry(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = irradiance_ref_get_entry(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_irradiance_ref_get_entry)
+}
+
+fn e_irradiance_ref_get_entry(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(irradiance_ref_get_entry(c, a.d(0))?))
 }
 
 fn a_world_painter_get_weather08(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_get_weather08(c, arg(c, 0));
-    done_value(c, ra, r);
+    adapt(c, e_world_painter_get_weather08)
+}
+
+fn e_world_painter_get_weather08(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(world_painter_get_weather08(c, a.w(0))))
 }
 
 fn a_world_painter_get_weather10(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_get_weather10(c, arg(c, 0));
-    done_value(c, ra, r);
+    adapt(c, e_world_painter_get_weather10)
+}
+
+fn e_world_painter_get_weather10(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(world_painter_get_weather10(c, a.w(0))))
 }
 
 fn a_world_painter_get_weather18(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_get_weather18(c, arg(c, 0));
-    done_value(c, ra, r);
+    adapt(c, e_world_painter_get_weather18)
+}
+
+fn e_world_painter_get_weather18(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(world_painter_get_weather18(c, a.w(0))))
 }
 
 fn a_world_painter_get_weather38(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_get_weather38(c, arg(c, 0));
-    done_value(c, ra, r);
+    adapt(c, e_world_painter_get_weather38)
+}
+
+fn e_world_painter_get_weather38(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(world_painter_get_weather38(c, a.w(0))))
 }
 
 fn a_world_painter_get_weather48(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_get_weather48(c, arg(c, 0));
-    done_value(c, ra, r);
+    adapt(c, e_world_painter_get_weather48)
+}
+
+fn e_world_painter_get_weather48(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(world_painter_get_weather48(c, a.w(0))))
 }
 
 fn a_world_painter_get_weather50(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_get_weather50(c, arg(c, 0));
-    done_value(c, ra, r);
+    adapt(c, e_world_painter_get_weather50)
+}
+
+fn e_world_painter_get_weather50(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(world_painter_get_weather50(c, a.w(0))))
 }
 
 fn a_world_painter_get_weather40(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_get_weather40(c, arg(c, 0));
-    done_value(c, ra, r);
+    adapt(c, e_world_painter_get_weather40)
+}
+
+fn e_world_painter_get_weather40(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(world_painter_get_weather40(c, a.w(0))))
 }
 
 fn a_world_painter_get_weather58(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_get_weather58(c, arg(c, 0));
-    done_value(c, ra, r);
+    adapt(c, e_world_painter_get_weather58)
+}
+
+fn e_world_painter_get_weather58(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(world_painter_get_weather58(c, a.w(0))))
 }
 
 fn a_world_painter_get_weather60(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_get_weather60(c, arg(c, 0));
-    done_value(c, ra, r);
+    adapt(c, e_world_painter_get_weather60)
+}
+
+fn e_world_painter_get_weather60(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(world_painter_get_weather60(c, a.w(0))))
 }
 
 /// The replacements of this unit: (address, adapter, name).

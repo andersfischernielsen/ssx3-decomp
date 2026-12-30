@@ -11,7 +11,7 @@ use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{read_audio, with_audio};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 mod state {
     pub const VTABLE: u32 = 0x08;
@@ -448,19 +448,27 @@ fn keyboard_ctor_a(c: &mut Cpu) {
 flow_adapter!(set_text_a, keyboard_popup_set_text, this = 0, text = 1);
 
 fn set_max_length_a(c: &mut Cpu) {
-    let this = abi::arg64(c, 0);
-    let maximum = abi::arg64(c, 1) as i64;
+    adapt(c, set_max_length_a_entry)
+}
+
+fn set_max_length_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let maximum = a.d(1) as i64;
     keyboard_popup_set_max_length(c, this, maximum);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 fn set_key_a(c: &mut Cpu) {
-    let this = abi::arg64(c, 0);
-    let index = abi::arg(c, 1);
-    let value = abi::arg64(c, 2);
-    let mode = abi::arg64(c, 3);
+    adapt(c, set_key_a_entry)
+}
+
+fn set_key_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let index = a.w(1);
+    let value = a.d(2);
+    let mode = a.d(3);
     keyboard_popup_set_key_enabled(c, this, index, value, mode);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 flow_adapter!(

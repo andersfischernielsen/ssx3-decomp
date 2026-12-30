@@ -21,6 +21,7 @@ use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
 
@@ -337,15 +338,25 @@ pub fn memchr(c: &mut Cpu, s: u32, ch: u32, n: u32) -> u32 {
 // --- Register adapters. ------------------------------------------------------------------------
 
 fn a_get_dynamic_handler_chain(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = get_dynamic_handler_chain(c);
-    done(c, ra, r);
+    adapt(c, e_get_dynamic_handler_chain)
+}
+
+fn e_get_dynamic_handler_chain(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(get_dynamic_handler_chain(c)?))
 }
 
 fn a_cplus_type_matcher(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cplus_type_matcher(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_cplus_type_matcher)
+}
+
+fn e_cplus_type_matcher(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(cplus_type_matcher(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_date_is_leap_year(c: &mut Cpu) {
@@ -359,19 +370,27 @@ fn a_time_add_seconds(c: &mut Cpu) {
 }
 
 fn a_memmove(c: &mut Cpu) {
-    let v = memmove(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    leaf(c, v);
+    adapt(c, e_memmove)
+}
+
+fn e_memmove(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(memmove(c, a.w(0), a.w(1), a.w(2))))
 }
 
 fn a_strcat(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = strcat(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_strcat)
+}
+
+fn e_strcat(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(strcat(c, a.w(0), a.w(1))?))
 }
 
 fn a_strncat(c: &mut Cpu) {
-    let v = strncat(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    leaf(c, v);
+    adapt(c, e_strncat)
+}
+
+fn e_strncat(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(strncat(c, a.w(0), a.w(1), a.w(2))))
 }
 
 fn a_atoi(c: &mut Cpu) {
@@ -381,57 +400,90 @@ fn a_atoi(c: &mut Cpu) {
 }
 
 fn a_bsearch(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bsearch(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
-    done(c, ra, r);
+    adapt(c, e_bsearch)
+}
+
+fn e_bsearch(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(bsearch(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+        a.w(4),
+    )?))
 }
 
 fn a_strtoul(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = strtoul(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_strtoul)
+}
+
+fn e_strtoul(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(strtoul(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 fn a_strcspn(c: &mut Cpu) {
-    let v = strcspn(c, arg(c, 0), arg(c, 1));
-    leaf(c, v);
+    adapt(c, e_strcspn)
+}
+
+fn e_strcspn(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(strcspn(c, a.w(0), a.w(1))))
 }
 
 fn a_strpbrk(c: &mut Cpu) {
-    let v = strpbrk(c, arg(c, 0), arg(c, 1));
-    leaf(c, v);
+    adapt(c, e_strpbrk)
+}
+
+fn e_strpbrk(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(strpbrk(c, a.w(0), a.w(1))))
 }
 
 fn a_strrchr(c: &mut Cpu) {
-    let v = strrchr(c, arg(c, 0), arg(c, 1));
-    leaf(c, v);
+    adapt(c, e_strrchr)
+}
+
+fn e_strrchr(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(strrchr(c, a.w(0), a.w(1))))
 }
 
 fn a_strspn(c: &mut Cpu) {
-    let v = strspn(c, arg(c, 0), arg(c, 1));
-    leaf(c, v);
+    adapt(c, e_strspn)
+}
+
+fn e_strspn(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(strspn(c, a.w(0), a.w(1))))
 }
 
 fn a_strstr(c: &mut Cpu) {
-    let v = strstr(c, arg(c, 0), arg(c, 1));
-    leaf(c, v);
+    adapt(c, e_strstr)
+}
+
+fn e_strstr(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(strstr(c, a.w(0), a.w(1))))
 }
 
 fn a_strtol(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = strtol(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_strtol)
+}
+
+fn e_strtol(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(strtol(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 fn a_localeconv(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = localeconv(c);
-    done(c, ra, r);
+    adapt(c, e_localeconv)
+}
+
+fn e_localeconv(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(localeconv(c)?))
 }
 
 fn a_memchr(c: &mut Cpu) {
-    let v = memchr(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    leaf(c, v);
+    adapt(c, e_memchr)
+}
+
+fn e_memchr(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(memchr(c, a.w(0), a.w(1), a.w(2))))
 }
 
 /// The replacements of this unit: (address, register adapter, name).

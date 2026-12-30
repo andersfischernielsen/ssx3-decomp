@@ -35,7 +35,7 @@ use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{read_audio, with_audio};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::GameModule;
 use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::wprintf::{WArg, ustr_sprintf_ascii_units, ustr_sprintf_guest_format};
@@ -2389,12 +2389,13 @@ pub fn ov_screen_pda_template_init(c: &mut Cpu, this: u64) -> R<()> {
 
 /// The thin adapter: `a0` is `this`, nothing is returned (`v0` stays whatever it was).
 pub fn ov_screen_pda_template_init_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = abi::arg64(c, 0);
-    if ov_screen_pda_template_init(c, this).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, ov_screen_pda_template_init_a_entry)
+}
+
+fn ov_screen_pda_template_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    ov_screen_pda_template_init(c, this)?;
+    Ok(Out::VOID)
 }
 
 // ---------------------------------------------------------------------------------------------

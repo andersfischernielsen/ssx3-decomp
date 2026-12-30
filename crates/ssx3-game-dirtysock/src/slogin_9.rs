@@ -40,7 +40,7 @@ use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -1008,97 +1008,114 @@ pub fn slogin_mc_sync_result_cmd12(c: &mut Cpu, result: u64) -> u64 {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_dnas_rel_call_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dnas_rel_call_init(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_dnas_rel_call_init)
+}
+
+fn e_dnas_rel_call_init(c: &mut Cpu, a: &Args) -> Done {
+    dnas_rel_call_init(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_dnas_rel_call_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dnas_rel_call_update(c);
-    done_void(c, ra, r);
+    adapt(c, e_dnas_rel_call_update)
+}
+
+fn e_dnas_rel_call_update(c: &mut Cpu, _: &Args) -> Done {
+    dnas_rel_call_update(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_dnas_rel_call_exit(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dnas_rel_call_exit(c);
-    done_void(c, ra, r);
+    adapt(c, e_dnas_rel_call_exit)
+}
+
+fn e_dnas_rel_call_exit(c: &mut Cpu, _: &Args) -> Done {
+    dnas_rel_call_exit(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_dnas_rel_run(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dnas_rel_run(c, arg64(c, 0), arg64(c, 1), arg(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_dnas_rel_run)
+}
+
+fn e_dnas_rel_run(c: &mut Cpu, a: &Args) -> Done {
+    dnas_rel_run(c, a.d(0), a.d(1), a.w(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_dnas_rel_is_elf(c: &mut Cpu) {
-    let v = dnas_rel_is_elf(c, arg(c, 0));
-    c.g[V0][0] = v;
-    ret(c);
+    adapt(c, e_dnas_rel_is_elf)
+}
+
+fn e_dnas_rel_is_elf(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(dnas_rel_is_elf(c, a.w(0))))
 }
 
 fn a_dnas_rel_get_section_header(c: &mut Cpu) {
-    let v = dnas_rel_get_section_header(c, arg(c, 0), arg(c, 1));
-    c.g[V0][0] = v;
-    ret(c);
+    adapt(c, e_dnas_rel_get_section_header)
+}
+
+fn e_dnas_rel_get_section_header(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(dnas_rel_get_section_header(c, a.w(0), a.w(1))))
 }
 
 fn a_dnas_rel_get_section_addr(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dnas_rel_get_section_addr(c, arg(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_dnas_rel_get_section_addr)
+}
+
+fn e_dnas_rel_get_section_addr(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(dnas_rel_get_section_addr(c, a.w(0), a.d(1))?))
 }
 
 fn a_dnas_rel_find_section(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dnas_rel_find_section(c, arg(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_dnas_rel_find_section)
+}
+
+fn e_dnas_rel_find_section(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(dnas_rel_find_section(c, a.w(0), a.w(1))?))
 }
 
 fn a_dnas_rel_elf_open(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dnas_rel_elf_open(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_dnas_rel_elf_open)
+}
+
+fn e_dnas_rel_elf_open(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(dnas_rel_elf_open(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 fn a_dnas_rel_relocate_all(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dnas_rel_relocate_all(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_dnas_rel_relocate_all)
+}
+
+fn e_dnas_rel_relocate_all(c: &mut Cpu, a: &Args) -> Done {
+    dnas_rel_relocate_all(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_dnas_rel_get_symbol(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dnas_rel_get_symbol(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_dnas_rel_get_symbol)
+}
+
+fn e_dnas_rel_get_symbol(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(dnas_rel_get_symbol(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 fn a_dnas_rel_relocate_section(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dnas_rel_relocate_section(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_dnas_rel_relocate_section)
+}
+
+fn e_dnas_rel_relocate_section(c: &mut Cpu, a: &Args) -> Done {
+    dnas_rel_relocate_section(c, a.w(0), a.w(1), a.w(2), a.w(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_dnas_rel_load(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dnas_rel_load(c, arg(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_dnas_rel_load)
+}
+
+fn e_dnas_rel_load(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(dnas_rel_load(c, a.w(0), a.w(1))?))
 }
 
 fn a_dnas_rel_find_symbol(c: &mut Cpu) {

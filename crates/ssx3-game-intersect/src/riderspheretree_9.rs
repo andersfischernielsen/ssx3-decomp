@@ -43,7 +43,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -624,9 +624,12 @@ fn a_sphere_tree_collide_triangle_node(c: &mut Cpu) {
 }
 
 fn a_world_free_sphere_tree_cache(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_free_sphere_tree_cache(c);
-    done_void(c, ra, r);
+    adapt(c, e_world_free_sphere_tree_cache)
+}
+
+fn e_world_free_sphere_tree_cache(c: &mut Cpu, _: &Args) -> Done {
+    world_free_sphere_tree_cache(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_sphere_tree_cache_get_masks(c: &mut Cpu) {
@@ -636,19 +639,21 @@ fn a_sphere_tree_cache_get_masks(c: &mut Cpu) {
 }
 
 fn a_coll_segment_collide_triangle_2sided(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = coll_segment_collide_triangle_2sided(
+    adapt(c, e_coll_segment_collide_triangle_2sided)
+}
+
+fn e_coll_segment_collide_triangle_2sided(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(coll_segment_collide_triangle_2sided(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-        arg64(c, 5),
-        arg64(c, 6),
-        arg64(c, 7),
-    );
-    done64(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+        a.d(5),
+        a.d(6),
+        a.d(7),
+    )?))
 }
 
 fn a_coll_sphere_collide_triangle(c: &mut Cpu) {

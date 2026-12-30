@@ -21,13 +21,14 @@
 //! and scratch GPR leftovers (`a1` masking, `v1`, `at`, `t0..t6` temporaries of the old
 //! bodies). Kernel services: none.
 
-use crate::abi::{arg, arg64, ret, set_fret, set_ret};
+use crate::abi::{arg64, ret, set_fret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
 
@@ -104,21 +105,6 @@ const DEC_TAIL_PAIRS: [(u32, u32); 12] = [
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 // --- EACoreGlobal_dtor (0x0031ff38). -----------------------------------------------------------
 
 /// `void EACoreGlobal_dtor(EACoreGlobal *self, int free)` (0x0031ff38): when bit 0 of `free`
@@ -131,9 +117,12 @@ pub fn eacore_global_dtor(c: &mut Cpu, this: u32, free: u32) -> R<()> {
 }
 
 fn a_eacore_global_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = eacore_global_dtor(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_eacore_global_dtor)
+}
+
+fn e_eacore_global_dtor(c: &mut Cpu, a: &Args) -> Done {
+    eacore_global_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 // --- EACore_GlobalCtors / EACore_GlobalDtors (0x00320b28 / 0x00320b48). -------------------------
@@ -145,9 +134,12 @@ pub fn eacore_global_ctors(c: &mut Cpu) -> R<()> {
 }
 
 fn a_eacore_global_ctors(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = eacore_global_ctors(c);
-    done_void(c, ra, r);
+    adapt(c, e_eacore_global_ctors)
+}
+
+fn e_eacore_global_ctors(c: &mut Cpu, _: &Args) -> Done {
+    eacore_global_ctors(c)?;
+    Ok(Out::VOID)
 }
 
 /// `void EACore_GlobalDtors()` (0x00320b48): run `EACore_StaticInitDestroy(0, 0xffff)`.
@@ -157,9 +149,12 @@ pub fn eacore_global_dtors(c: &mut Cpu) -> R<()> {
 }
 
 fn a_eacore_global_dtors(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = eacore_global_dtors(c);
-    done_void(c, ra, r);
+    adapt(c, e_eacore_global_dtors)
+}
+
+fn e_eacore_global_dtors(c: &mut Cpu, _: &Args) -> Done {
+    eacore_global_dtors(c)?;
+    Ok(Out::VOID)
 }
 
 // --- libc_EioStub_45a0 / 45c8 (0x004245a0 / 0x004245c8). ---------------------------------------
@@ -177,9 +172,11 @@ pub fn libc_eio_stub_45a0(c: &mut Cpu) -> R<u64> {
 }
 
 fn a_libc_eio_stub_45a0(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = libc_eio_stub_45a0(c);
-    done_u64(c, ra, r);
+    adapt(c, e_libc_eio_stub_45a0)
+}
+
+fn e_libc_eio_stub_45a0(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(libc_eio_stub_45a0(c)?))
 }
 
 /// `int libc_EioStub_45c8()` (0x004245c8).
@@ -188,9 +185,11 @@ pub fn libc_eio_stub_45c8(c: &mut Cpu) -> R<u64> {
 }
 
 fn a_libc_eio_stub_45c8(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = libc_eio_stub_45c8(c);
-    done_u64(c, ra, r);
+    adapt(c, e_libc_eio_stub_45c8)
+}
+
+fn e_libc_eio_stub_45c8(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(libc_eio_stub_45c8(c)?))
 }
 
 // --- libmpeg_SetupRefFrames (0x00407f20). ------------------------------------------------------
@@ -360,9 +359,11 @@ pub fn libmpeg_setup_ref_frames(c: &mut Cpu, state: u32, second_field: u64) -> b
 }
 
 fn a_libmpeg_setup_ref_frames(c: &mut Cpu) {
-    let v = libmpeg_setup_ref_frames(c, arg(c, 0), arg64(c, 1));
-    set_ret(c, v as u32);
-    ret(c);
+    adapt(c, e_libmpeg_setup_ref_frames)
+}
+
+fn e_libmpeg_setup_ref_frames(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(libmpeg_setup_ref_frames(c, a.w(0), a.d(1)) as u32))
 }
 
 // --- The integer leaves (0x0014583c .. 0x00145924, 0x001e0014). ---------------------------------
@@ -371,112 +372,168 @@ pub fn leaf_0014583c() -> u32 {
     4
 }
 fn a_leaf_0014583c(c: &mut Cpu) {
+    adapt(c, e_leaf_0014583c)
+}
+
+fn e_leaf_0014583c(c: &mut Cpu, _: &Args) -> Done {
     set_ret(c, leaf_0014583c());
-    ret(c);
+    Ok(Out::VOID)
 }
 
 pub fn leaf_00145844() -> u32 {
     0
 }
 fn a_leaf_00145844(c: &mut Cpu) {
+    adapt(c, e_leaf_00145844)
+}
+
+fn e_leaf_00145844(c: &mut Cpu, _: &Args) -> Done {
     set_ret(c, leaf_00145844());
-    ret(c);
+    Ok(Out::VOID)
 }
 
 pub fn leaf_0014584c() -> u32 {
     1
 }
 fn a_leaf_0014584c(c: &mut Cpu) {
+    adapt(c, e_leaf_0014584c)
+}
+
+fn e_leaf_0014584c(c: &mut Cpu, _: &Args) -> Done {
     set_ret(c, leaf_0014584c());
-    ret(c);
+    Ok(Out::VOID)
 }
 
 pub fn leaf_00145854() -> u32 {
     2
 }
 fn a_leaf_00145854(c: &mut Cpu) {
+    adapt(c, e_leaf_00145854)
+}
+
+fn e_leaf_00145854(c: &mut Cpu, _: &Args) -> Done {
     set_ret(c, leaf_00145854());
-    ret(c);
+    Ok(Out::VOID)
 }
 
 pub fn leaf_0014585c() -> u32 {
     3
 }
 fn a_leaf_0014585c(c: &mut Cpu) {
+    adapt(c, e_leaf_0014585c)
+}
+
+fn e_leaf_0014585c(c: &mut Cpu, _: &Args) -> Done {
     set_ret(c, leaf_0014585c());
-    ret(c);
+    Ok(Out::VOID)
 }
 
 pub fn leaf_001458ec() -> u32 {
     0
 }
 fn a_leaf_001458ec(c: &mut Cpu) {
+    adapt(c, e_leaf_001458ec)
+}
+
+fn e_leaf_001458ec(c: &mut Cpu, _: &Args) -> Done {
     set_ret(c, leaf_001458ec());
-    ret(c);
+    Ok(Out::VOID)
 }
 
 pub fn leaf_001458f4() -> u32 {
     1
 }
 fn a_leaf_001458f4(c: &mut Cpu) {
+    adapt(c, e_leaf_001458f4)
+}
+
+fn e_leaf_001458f4(c: &mut Cpu, _: &Args) -> Done {
     set_ret(c, leaf_001458f4());
-    ret(c);
+    Ok(Out::VOID)
 }
 
 pub fn leaf_001458fc() -> u32 {
     3
 }
 fn a_leaf_001458fc(c: &mut Cpu) {
+    adapt(c, e_leaf_001458fc)
+}
+
+fn e_leaf_001458fc(c: &mut Cpu, _: &Args) -> Done {
     set_ret(c, leaf_001458fc());
-    ret(c);
+    Ok(Out::VOID)
 }
 
 pub fn leaf_00145904() -> u32 {
     2
 }
 fn a_leaf_00145904(c: &mut Cpu) {
+    adapt(c, e_leaf_00145904)
+}
+
+fn e_leaf_00145904(c: &mut Cpu, _: &Args) -> Done {
     set_ret(c, leaf_00145904());
-    ret(c);
+    Ok(Out::VOID)
 }
 
 pub fn leaf_0014590c() -> u32 {
     5
 }
 fn a_leaf_0014590c(c: &mut Cpu) {
+    adapt(c, e_leaf_0014590c)
+}
+
+fn e_leaf_0014590c(c: &mut Cpu, _: &Args) -> Done {
     set_ret(c, leaf_0014590c());
-    ret(c);
+    Ok(Out::VOID)
 }
 
 pub fn leaf_00145914() -> u32 {
     6
 }
 fn a_leaf_00145914(c: &mut Cpu) {
+    adapt(c, e_leaf_00145914)
+}
+
+fn e_leaf_00145914(c: &mut Cpu, _: &Args) -> Done {
     set_ret(c, leaf_00145914());
-    ret(c);
+    Ok(Out::VOID)
 }
 
 pub fn leaf_0014591c() -> u32 {
     4
 }
 fn a_leaf_0014591c(c: &mut Cpu) {
+    adapt(c, e_leaf_0014591c)
+}
+
+fn e_leaf_0014591c(c: &mut Cpu, _: &Args) -> Done {
     set_ret(c, leaf_0014591c());
-    ret(c);
+    Ok(Out::VOID)
 }
 
 pub fn leaf_00145924() -> u32 {
     0
 }
 fn a_leaf_00145924(c: &mut Cpu) {
+    adapt(c, e_leaf_00145924)
+}
+
+fn e_leaf_00145924(c: &mut Cpu, _: &Args) -> Done {
     set_ret(c, leaf_00145924());
-    ret(c);
+    Ok(Out::VOID)
 }
 
 pub fn leaf_001e0014() -> u32 {
     1
 }
 fn a_leaf_001e0014(c: &mut Cpu) {
+    adapt(c, e_leaf_001e0014)
+}
+
+fn e_leaf_001e0014(c: &mut Cpu, _: &Args) -> Done {
     set_ret(c, leaf_001e0014());
-    ret(c);
+    Ok(Out::VOID)
 }
 
 // --- The power-curve leaves (0x00394a44 .. 0x00394a70). -----------------------------------------

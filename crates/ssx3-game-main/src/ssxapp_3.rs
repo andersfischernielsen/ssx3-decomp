@@ -39,13 +39,13 @@ use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_bx::bxstring as bx;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
 use crate::ps2f::VuF32;
 use crate::ssxapp::CrowdMan2d;
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::world::find_instance;
 
 type R<T> = Result<T, Unwound>;
@@ -598,30 +598,30 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     }
 }
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_ssx_app_apply_display_options(c: &mut Cpu) {
+    adapt(c, e_ssx_app_apply_display_options)
 }
 
-fn a_ssx_app_apply_display_options(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_app_apply_display_options(c);
-    done_void(c, ra, r);
+fn e_ssx_app_apply_display_options(c: &mut Cpu, _: &Args) -> Done {
+    ssx_app_apply_display_options(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_load_net_modules(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_load_net_modules(c);
-    done_void(c, ra, r);
+    adapt(c, e_ssx_load_net_modules)
+}
+
+fn e_ssx_load_net_modules(c: &mut Cpu, _: &Args) -> Done {
+    ssx_load_net_modules(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_app_flush_ticks(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_app_flush_ticks(c);
-    done_u64(c, ra, r);
+    adapt(c, e_ssx_app_flush_ticks)
+}
+
+fn e_ssx_app_flush_ticks(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(ssx_app_flush_ticks(c)?))
 }
 
 fn a_ssx_app_parse_command_line(c: &mut Cpu) {

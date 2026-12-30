@@ -16,13 +16,13 @@
 //! them, and scratch values the old body kept in its private stack frame. Floats: none. Kernel
 //! services: none.
 
-use crate::abi::{arg, arg64, ret, set_ret};
+use crate::abi::{arg, ret, set_ret};
 use crate::call::Unwound;
 use crate::seg_2fe810_7::dual_prime_value;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -98,14 +98,6 @@ const SETUP_ARGS: u32 = 0x20;
 /// whole 64-bit `v0`.
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(icall(c, target, &Args::whole(&regs))?.v0)
-}
-
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        ret(c);
-    }
 }
 
 /// Store `value` into a descriptor field word.
@@ -783,17 +775,21 @@ pub fn lib_mpeg_form_predictions(
 }
 
 fn a_lib_mpeg_form_predictions(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let dec = arg64(c, 0);
-    let bx = arg64(c, 1);
-    let by = arg64(c, 2);
-    let mbtype = arg(c, 3);
-    let mtype = arg64(c, 4);
-    let pmv = arg(c, 5);
-    let mvfs = arg(c, 6);
-    let dmv = arg64(c, 7);
-    let r = lib_mpeg_form_predictions(c, dec, bx, by, mbtype, mtype, pmv, mvfs, dmv);
-    done_u64(c, ra, r);
+    adapt(c, e_lib_mpeg_form_predictions)
+}
+
+fn e_lib_mpeg_form_predictions(c: &mut Cpu, a: &Args) -> Done {
+    let dec = a.d(0);
+    let bx = a.d(1);
+    let by = a.d(2);
+    let mbtype = a.w(3);
+    let mtype = a.d(4);
+    let pmv = a.w(5);
+    let mvfs = a.w(6);
+    let dmv = a.d(7);
+    Ok(Out::raw(lib_mpeg_form_predictions(
+        c, dec, bx, by, mbtype, mtype, pmv, mvfs, dmv,
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

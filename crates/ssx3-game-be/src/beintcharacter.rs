@@ -21,13 +21,13 @@
 //! function's `v0`), and stale argument registers for callees that ignore them (the call
 //! helper zeroes the lanes the typed body does not forward). Kernel services: none.
 
-use crate::abi::{arg64, ret, set_fret, set_ret};
+use crate::abi::{ret, set_fret, set_ret};
 use crate::call::Unwound;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -226,51 +226,67 @@ fn done_f0(c: &mut Cpu, ra: u64, r: R<FpuF32>) {
 }
 
 fn a_be_get_rider_char_db_weight(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_get_rider_char_db_weight(c, arg64(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_be_get_rider_char_db_weight)
+}
+
+fn e_be_get_rider_char_db_weight(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_get_rider_char_db_weight(c, a.d(1))?))
 }
 
 fn a_be_get_rider_size_scale(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_get_rider_size_scale(c, arg64(c, 1));
-    done_f0(c, ra, r);
+    adapt(c, e_be_get_rider_size_scale)
+}
+
+fn e_be_get_rider_size_scale(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(be_get_rider_size_scale(c, a.d(1))?))
 }
 
 fn a_be_get_rider_char_db_field_1c(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_get_rider_char_db_field_1c(c, arg64(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_be_get_rider_char_db_field_1c)
+}
+
+fn e_be_get_rider_char_db_field_1c(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_get_rider_char_db_field_1c(c, a.d(1))?))
 }
 
 fn a_be_get_rider_char_db_flag_2c(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_get_rider_char_db_flag_2c(c, arg64(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_be_get_rider_char_db_flag_2c)
+}
+
+fn e_be_get_rider_char_db_flag_2c(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_get_rider_char_db_flag_2c(c, a.d(1))?))
 }
 
 fn a_be_char_get_age(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_char_get_age(c, arg64(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_be_char_get_age)
+}
+
+fn e_be_char_get_age(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_char_get_age(c, a.d(1))?))
 }
 
 fn a_be_char_get_height(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_char_get_height(c, arg64(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_be_char_get_height)
+}
+
+fn e_be_char_get_height(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_char_get_height(c, a.d(1))?))
 }
 
 fn a_be_char_get_nationality(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_char_get_nationality(c, arg64(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_be_char_get_nationality)
+}
+
+fn e_be_char_get_nationality(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_char_get_nationality(c, a.d(1))?))
 }
 
 fn a_be_char_get_voice_id(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_char_get_voice_id(c, arg64(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_be_char_get_voice_id)
+}
+
+fn e_be_char_get_voice_id(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_char_get_voice_id(c, a.d(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

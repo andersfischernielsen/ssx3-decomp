@@ -27,7 +27,7 @@
 //! the loops, and the stale argument registers left for callees that do not read them. Kernel
 //! services: none (the sound lock calls are guest calls).
 
-use crate::abi::{arg, arg64};
+use crate::abi::arg;
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
 use crate::sound_state::BankMonitorInstance;
@@ -36,6 +36,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{STREAM_SYS, read_audio_base};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch;
 use ssx3_game_sys::sndstrm::RequestStatus;
 
@@ -496,14 +497,6 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     }
 }
 
-fn done_f(c: &mut Cpu, ra: u64, r: R<FpuF32>) {
-    if let Ok(v) = r {
-        c.f[0] = v.0;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 macro_rules! void_adapter {
     ($name:ident, $f:ident, $($i:expr),*) => {
         fn $name(c: &mut Cpu) {
@@ -537,9 +530,15 @@ u64_adapter!(
 );
 
 fn a_stream_array_get_request_length(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = stream_array_get_request_length(c, arg(c, 0), arg64(c, 1));
-    done_f(c, ra, r);
+    adapt(c, e_stream_array_get_request_length)
+}
+
+fn e_stream_array_get_request_length(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(stream_array_get_request_length(
+        c,
+        a.w(0),
+        a.d(1),
+    )?))
 }
 
 u64_adapter!(
@@ -557,15 +556,23 @@ u64_adapter!(
 );
 
 fn a_stream_array_is_request_done(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = stream_array_is_request_done(c, arg(c, 1));
-    done_u64(c, ra, r.map(u64::from));
+    adapt(c, e_stream_array_is_request_done)
+}
+
+fn e_stream_array_is_request_done(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(
+        stream_array_is_request_done(c, a.w(1)).map(u64::from)?,
+    ))
 }
 
 fn a_stream_array_is_request_playing(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = stream_array_is_request_playing(c, arg(c, 1));
-    done_u64(c, ra, r.map(u64::from));
+    adapt(c, e_stream_array_is_request_playing)
+}
+
+fn e_stream_array_is_request_playing(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(
+        stream_array_is_request_playing(c, a.w(1)).map(u64::from)?,
+    ))
 }
 
 void_adapter!(
@@ -597,8 +604,12 @@ u64_adapter!(
 );
 
 pub(crate) fn a_sound_request_set_bank_sample_2(c: &mut Cpu) {
-    sound_request_set_bank_sample_2(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_sound_request_set_bank_sample_2)
+}
+
+fn e_sound_request_set_bank_sample_2(c: &mut Cpu, a: &Args) -> Done {
+    sound_request_set_bank_sample_2(c, a.w(0), a.w(1), a.w(2));
+    Ok(Out::VOID)
 }
 
 void_adapter!(
@@ -608,15 +619,21 @@ void_adapter!(
 );
 
 fn a_stream_array_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = stream_array_dtor(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_stream_array_dtor)
+}
+
+fn e_stream_array_dtor(c: &mut Cpu, a: &Args) -> Done {
+    stream_array_dtor(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_base_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_base_dtor(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_base_dtor)
+}
+
+fn e_ssx_audio_system_base_dtor(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_base_dtor(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -22,13 +22,12 @@
 //! argument lanes for callees that ignore them, and incidental scratch register leftovers.
 //! Kernel services: none.
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
@@ -888,61 +887,68 @@ fn finish(c: &mut Cpu, this_full: u64, exit: Exit) -> R<()> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_c_ps2_mem_card_set_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ps2_mem_card_set_state(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_c_ps2_mem_card_set_state)
+}
+
+fn e_c_ps2_mem_card_set_state(c: &mut Cpu, a: &Args) -> Done {
+    c_ps2_mem_card_set_state(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_ps2_mem_card_v73(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ps2_mem_card_v73(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_c_ps2_mem_card_v73)
+}
+
+fn e_c_ps2_mem_card_v73(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_ps2_mem_card_v73(c, a.d(0))?))
 }
 
 fn a_c_ps2_mem_card_get_free_space(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ps2_mem_card_get_free_space(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_c_ps2_mem_card_get_free_space)
+}
+
+fn e_c_ps2_mem_card_get_free_space(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_ps2_mem_card_get_free_space(c, a.d(0))?))
 }
 
 fn a_c_ps2_mem_card_get_free_space_string(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ps2_mem_card_get_free_space_string(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_c_ps2_mem_card_get_free_space_string)
+}
+
+fn e_c_ps2_mem_card_get_free_space_string(c: &mut Cpu, a: &Args) -> Done {
+    c_ps2_mem_card_get_free_space_string(c, a.d(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_ps2_mem_card_get_save_name(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ps2_mem_card_get_save_name(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_c_ps2_mem_card_get_save_name)
+}
+
+fn e_c_ps2_mem_card_get_save_name(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_ps2_mem_card_get_save_name(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_c_ps2_mem_card_get_status_string(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ps2_mem_card_get_status_string(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_c_ps2_mem_card_get_status_string)
+}
+
+fn e_c_ps2_mem_card_get_status_string(c: &mut Cpu, a: &Args) -> Done {
+    c_ps2_mem_card_get_status_string(c, a.d(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_ps2_mem_card_v45(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ps2_mem_card_v45(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_c_ps2_mem_card_v45)
+}
+
+fn e_c_ps2_mem_card_v45(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_ps2_mem_card_v45(c, a.d(0), a.d(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -8,7 +8,7 @@ use ssx3_ee_rt::cpu::reg::V0;
 use ssx3_ee_rt::cpu::reg::{GP, RA};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 const WIDGET_VTABLE: u32 = 8;
 const WIDGET_SHOW: u32 = 0x48;
@@ -175,12 +175,13 @@ pub fn update_now_playing(c: &mut Cpu, this: u64, app_slot: u32) -> Flow {
 }
 
 fn song_names_adapter(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = abi::arg64(c, 0);
-    if update_song_names(c, this).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, song_names_adapter_entry)
+}
+
+fn song_names_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    update_song_names(c, this)?;
+    Ok(Out::VOID)
 }
 
 fn now_playing_adapter(c: &mut Cpu) {

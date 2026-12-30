@@ -12,9 +12,10 @@
 //! whose bytes overlap such that the old block structure smears them (destination above the
 //! source) keeps the old chunk widths exactly, on the bus path.
 
-use crate::abi::{arg, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 /// End of plain RAM (the 32 MiB at address 0; the other windows alias it).
 const RAM_END: u32 = 0x0200_0000;
@@ -348,36 +349,54 @@ pub fn ea_shell_sort_pairs(c: &mut Cpu, n: i32, keys: u32, vals: u32) {
 // --- Adapters. ----------------------------------------------------------------------------------
 
 fn a_memset(c: &mut Cpu) {
-    let r = memset(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    set_ret(c, r);
-    ret(c);
+    adapt(c, e_memset)
+}
+
+fn e_memset(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(memset(c, a.w(0), a.w(1), a.w(2))))
 }
 
 fn a_ea_mem_set(c: &mut Cpu) {
-    ea_mem_set(c, arg(c, 0), arg(c, 1), arg(c, 2) as i32);
-    ret(c);
+    adapt(c, e_ea_mem_set)
+}
+
+fn e_ea_mem_set(c: &mut Cpu, a: &Args) -> Done {
+    ea_mem_set(c, a.w(0), a.w(1), a.w(2) as i32);
+    Ok(Out::VOID)
 }
 
 fn a_ea_mem_copy(c: &mut Cpu) {
-    ea_mem_copy(c, arg(c, 0), arg(c, 1), arg(c, 2) as i32);
-    ret(c);
+    adapt(c, e_ea_mem_copy)
+}
+
+fn e_ea_mem_copy(c: &mut Cpu, a: &Args) -> Done {
+    ea_mem_copy(c, a.w(0), a.w(1), a.w(2) as i32);
+    Ok(Out::VOID)
 }
 
 fn a_strcpy(c: &mut Cpu) {
-    let r = strcpy(c, arg(c, 0), arg(c, 1));
-    set_ret(c, r);
-    ret(c);
+    adapt(c, e_strcpy)
+}
+
+fn e_strcpy(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(strcpy(c, a.w(0), a.w(1))))
 }
 
 fn a_strcmp(c: &mut Cpu) {
-    let r = strcmp(c, arg(c, 0), arg(c, 1));
-    set_ret(c, r);
-    ret(c);
+    adapt(c, e_strcmp)
+}
+
+fn e_strcmp(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(strcmp(c, a.w(0), a.w(1))))
 }
 
 fn a_ea_shell_sort_pairs(c: &mut Cpu) {
-    ea_shell_sort_pairs(c, arg(c, 0) as i32, arg(c, 1), arg(c, 2));
-    ret(c);
+    adapt(c, e_ea_shell_sort_pairs)
+}
+
+fn e_ea_shell_sort_pairs(c: &mut Cpu, a: &Args) -> Done {
+    ea_shell_sort_pairs(c, a.w(0) as i32, a.w(1), a.w(2));
+    Ok(Out::VOID)
 }
 
 /// strcmp called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or

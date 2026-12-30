@@ -36,7 +36,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::camera_target::target_rider;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -588,23 +588,25 @@ fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
     }
 }
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_camera_trigger_read_spline(c: &mut Cpu) {
+    adapt(c, e_camera_trigger_read_spline)
 }
 
-fn a_camera_trigger_read_spline(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_trigger_read_spline(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+fn e_camera_trigger_read_spline(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(camera_trigger_read_spline(c, a.w(0), a.w(1))?))
 }
 
 fn a_debug_menu_add_world_if_missing(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = debug_menu_add_world_if_missing(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_debug_menu_add_world_if_missing)
+}
+
+fn e_debug_menu_add_world_if_missing(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(debug_menu_add_world_if_missing(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 
 fn a_camera_trigger_find_boundary_point(c: &mut Cpu) {
@@ -620,15 +622,25 @@ fn a_camera_trigger_find_boundary_point(c: &mut Cpu) {
 }
 
 fn a_bounded_camera_algorithm_base_reset_for_rider(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bounded_camera_algorithm_base_reset_for_rider(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_bounded_camera_algorithm_base_reset_for_rider)
+}
+
+fn e_bounded_camera_algorithm_base_reset_for_rider(c: &mut Cpu, a: &Args) -> Done {
+    bounded_camera_algorithm_base_reset_for_rider(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_debug_menu_dispatch_item_op(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = debug_menu_dispatch_item_op(c, arg(c, 0), arg64(c, 1) as i64, arg64(c, 2));
-    done(c, ra, r);
+    adapt(c, e_debug_menu_dispatch_item_op)
+}
+
+fn e_debug_menu_dispatch_item_op(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(debug_menu_dispatch_item_op(
+        c,
+        a.w(0),
+        a.d(1) as i64,
+        a.d(2),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

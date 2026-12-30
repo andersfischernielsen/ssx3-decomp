@@ -8,7 +8,7 @@ use ssx3_ee_rt::cpu::reg::A0;
 use ssx3_ee_rt::cpu::reg::{RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 const STATE_VTABLE: u32 = 8;
 const STATE_ENGINE: u32 = 0x10;
@@ -127,8 +127,12 @@ fn init_a(c: &mut Cpu) {
 }
 
 fn transition_in_a(c: &mut Cpu) {
+    adapt(c, transition_in_a_entry)
+}
+
+fn transition_in_a_entry(c: &mut Cpu, _: &Args) -> Done {
     abi::set_ret(c, u32::from(autosave_popup_transition_in()));
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[

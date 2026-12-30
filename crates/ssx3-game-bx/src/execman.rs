@@ -16,12 +16,12 @@
 //! argument registers for callees that ignore them (the destructors' live `a2`/`a3` are forwarded
 //! because the old bodies leave them), and volatile scratch leftovers. Kernel services: none.
 
-use crate::abi::{arg, arg64, ret};
+use crate::abi::{arg, ret};
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::input::read_input;
 
 type R<T> = Result<T, Unwound>;
@@ -198,18 +198,18 @@ pub fn input_binding_eval_bool_args(
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_ps2_exec_man_v01(c: &mut Cpu) {
+    adapt(c, e_ps2_exec_man_v01)
 }
 
-fn a_ps2_exec_man_v01(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_exec_man_v01(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+fn e_ps2_exec_man_v01(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_exec_man_v01(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_math_ceil_log2(c: &mut Cpu) {
@@ -218,9 +218,17 @@ fn a_math_ceil_log2(c: &mut Cpu) {
 }
 
 fn a_exec_man_base_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = exec_man_base_dtor(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_exec_man_base_dtor)
+}
+
+fn e_exec_man_base_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(exec_man_base_dtor(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_exec_man_base_v11_00320950(c: &mut Cpu) {
@@ -234,15 +242,29 @@ fn a_exec_man_base_v12_00320958(c: &mut Cpu) {
 }
 
 fn a_input_binding_eval_float_args(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = input_binding_eval_float_args(c, arg(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_input_binding_eval_float_args)
+}
+
+fn e_input_binding_eval_float_args(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(input_binding_eval_float_args(
+        c,
+        a.w(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_input_binding_eval_bool_args(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = input_binding_eval_bool_args(c, arg(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_input_binding_eval_bool_args)
+}
+
+fn e_input_binding_eval_bool_args(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(input_binding_eval_bool_args(
+        c,
+        a.w(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

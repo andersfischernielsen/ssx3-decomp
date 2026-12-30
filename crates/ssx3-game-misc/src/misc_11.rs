@@ -28,7 +28,6 @@
 //! `StreamFile_StartNextRequest` stay `gcall`s by address. Kernel services: none (the mutex is
 //! the register-level `EAMutex_*` pair).
 
-use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
@@ -36,7 +35,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields};
 use ssx3_game_base::scratch::lend;
@@ -745,76 +744,105 @@ pub fn stream_file_queue_range(
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_world_obj_factory_add_dynamic_particle_data(c: &mut Cpu) {
+    adapt(c, e_world_obj_factory_add_dynamic_particle_data)
 }
 
-fn a_world_obj_factory_add_dynamic_particle_data(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_obj_factory_add_dynamic_particle_data(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+fn e_world_obj_factory_add_dynamic_particle_data(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_obj_factory_add_dynamic_particle_data(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_wscript_fn_play_object_sound(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_fn_play_object_sound(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_wscript_fn_play_object_sound)
+}
+
+fn e_wscript_fn_play_object_sound(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(wscript_fn_play_object_sound(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_wscript_fn_set_self_object(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_fn_set_self_object(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_wscript_fn_set_self_object)
+}
+
+fn e_wscript_fn_set_self_object(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(wscript_fn_set_self_object(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_refpack_unpack(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = refpack_unpack(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_refpack_unpack)
+}
+
+fn e_refpack_unpack(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(refpack_unpack(c, a.d(0), a.d(1))?))
 }
 
 fn a_path_remap_node(c: &mut Cpu) {
-    let v = path_remap_node(c, arg64(c, 0), arg64(c, 1));
-    c.g[V0][0] = v;
-    ret(c);
+    adapt(c, e_path_remap_node)
+}
+
+fn e_path_remap_node(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(path_remap_node(c, a.d(0), a.d(1))))
 }
 
 fn a_libm_log(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = libm_log(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_libm_log)
+}
+
+fn e_libm_log(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(libm_log(c, a.d(0))?))
 }
 
 fn a_computer_actor_rider_roll_skip_tricks(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = computer_actor_rider_roll_skip_tricks(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_computer_actor_rider_roll_skip_tricks)
+}
+
+fn e_computer_actor_rider_roll_skip_tricks(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(computer_actor_rider_roll_skip_tricks(c, a.d(0))?))
 }
 
 fn a_computer_actor_rider_roll_uber_trick(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = computer_actor_rider_roll_uber_trick(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_computer_actor_rider_roll_uber_trick)
+}
+
+fn e_computer_actor_rider_roll_uber_trick(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(computer_actor_rider_roll_uber_trick(c, a.d(0))?))
 }
 
 fn a_computer_actor_rider_roll_fitted_trick(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = computer_actor_rider_roll_fitted_trick(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_computer_actor_rider_roll_fitted_trick)
+}
+
+fn e_computer_actor_rider_roll_fitted_trick(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(computer_actor_rider_roll_fitted_trick(c, a.d(0))?))
 }
 
 fn a_stream_file_queue_range(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = stream_file_queue_range(c, arg64(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    if let Ok(id) = r {
-        set_ret(c, id);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_stream_file_queue_range)
+}
+
+fn e_stream_file_queue_range(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(stream_file_queue_range(
+        c,
+        a.d(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

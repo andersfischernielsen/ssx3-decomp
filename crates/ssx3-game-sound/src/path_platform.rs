@@ -6,14 +6,14 @@
 //! The old bodies' stack frames (they only saved `ra`), cycle charges and the scratch registers
 //! `v1`, `at` and `f0`..`f1` are not reproduced.
 
-use crate::abi::{arg64, ret};
+use crate::abi::ret;
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::pathfinder::read_track;
 
 type R<T> = Result<T, Unwound>;
@@ -76,22 +76,28 @@ fn done(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_path_plat_timer_callback(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_plat_timer_callback(c);
-    done(c, ra, r);
+    adapt(c, e_path_plat_timer_callback)
+}
+
+fn e_path_plat_timer_callback(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(path_plat_timer_callback(c)?))
 }
 
 fn a_path_plat_get_time_ms(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_plat_get_time_ms(c);
-    done(c, ra, r);
+    adapt(c, e_path_plat_get_time_ms)
+}
+
+fn e_path_plat_get_time_ms(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(path_plat_get_time_ms(c)?))
 }
 
 fn a_path_get_track_stream(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let track = arg64(c, 0);
-    let r = path_get_track_stream(c, track);
-    done(c, ra, r);
+    adapt(c, e_path_get_track_stream)
+}
+
+fn e_path_get_track_stream(c: &mut Cpu, a: &Args) -> Done {
+    let track = a.d(0);
+    Ok(Out::raw(path_get_track_stream(c, track)?))
 }
 
 /// Every replacement of this unit: (address, function, name).

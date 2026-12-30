@@ -24,7 +24,6 @@
 //! not read them, and the unreachable negative-duration conversion branch of the two ramp
 //! steppers (the 16-bit duration is zero-extended). Kernel services: none.
 
-use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
@@ -34,11 +33,11 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::{GuestFn, call_indirect};
 use ssx3_game_base::audio::{BANK_MONITOR, MUSIC_SYS, SsxAudio, read_audio_base, with_audio_base};
-use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::pathfinder::{PathTrack, read_track, with_track};
 use ssx3_game_base::scratch::lend;
 
 use crate::soundsys_10::set_position;
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -691,84 +690,111 @@ pub fn snd_enc_buffer_sizes(
 
 #[allow(dead_code)]
 fn a_path_track_update_aux_send_fade(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_track_update_aux_send_fade(c, arg(c, 0), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_path_track_update_aux_send_fade)
+}
+
+fn e_path_track_update_aux_send_fade(c: &mut Cpu, a: &Args) -> Done {
+    path_track_update_aux_send_fade(c, a.w(0), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 #[allow(dead_code)]
 fn a_path_track_update_fade3(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_track_update_fade3(c, arg(c, 0), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_path_track_update_fade3)
+}
+
+fn e_path_track_update_fade3(c: &mut Cpu, a: &Args) -> Done {
+    path_track_update_fade3(c, a.w(0), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 #[allow(dead_code)]
 fn a_music_player_get_song_stream_handle(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r =
-        music_player_get_song_stream_handle(c, arg(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_music_player_get_song_stream_handle)
+}
+
+fn e_music_player_get_song_stream_handle(c: &mut Cpu, a: &Args) -> Done {
+    music_player_get_song_stream_handle(c, a.w(0), a.d(1), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 #[allow(dead_code)]
 fn a_music_player_apply_delay_params(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = music_player_apply_delay_params(c, arg64(c, 0), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_music_player_apply_delay_params)
+}
+
+fn e_music_player_apply_delay_params(c: &mut Cpu, a: &Args) -> Done {
+    music_player_apply_delay_params(c, a.d(0), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 #[allow(dead_code)]
 fn a_path_plat_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_plat_init(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_path_plat_init)
+}
+
+fn e_path_plat_init(c: &mut Cpu, a: &Args) -> Done {
+    path_plat_init(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 #[allow(dead_code)]
 fn a_song_instance_create(c: &mut Cpu) {
-    let ra = c.g[RA][0];
+    adapt(c, e_song_instance_create)
+}
+
+fn e_song_instance_create(c: &mut Cpu, a: &Args) -> Done {
     let args = [
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-        arg64(c, 5),
-        arg64(c, 6),
-        arg64(c, 7),
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+        a.d(5),
+        a.d(6),
+        a.d(7),
     ];
-    let r = song_instance_create(c, args);
-    done_void(c, ra, r);
+    song_instance_create(c, args)?;
+    Ok(Out::VOID)
 }
 
 #[allow(dead_code)]
 fn a_bank_monitor_fade_step(c: &mut Cpu) {
-    let v = bank_monitor_fade_step(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_bank_monitor_fade_step)
+}
+
+fn e_bank_monitor_fade_step(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(bank_monitor_fade_step(c, a.w(0))))
 }
 
 #[allow(dead_code)]
 fn a_bank_monitor_init_current_play_params(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r =
-        bank_monitor_init_current_play_params(c, arg(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_bank_monitor_init_current_play_params)
+}
+
+fn e_bank_monitor_init_current_play_params(c: &mut Cpu, a: &Args) -> Done {
+    bank_monitor_init_current_play_params(c, a.w(0), a.d(1), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 #[allow(dead_code)]
 fn a_bank_monitor_reset_current_params(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bank_monitor_reset_current_params(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_bank_monitor_reset_current_params)
+}
+
+fn e_bank_monitor_reset_current_params(c: &mut Cpu, a: &Args) -> Done {
+    bank_monitor_reset_current_params(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 #[allow(dead_code)]
 fn a_bank_monitor_push_default_params(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bank_monitor_push_default_params(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_bank_monitor_push_default_params)
+}
+
+fn e_bank_monitor_push_default_params(c: &mut Cpu, a: &Args) -> Done {
+    bank_monitor_push_default_params(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 #[allow(dead_code)]
@@ -778,15 +804,17 @@ fn a_func_00325f44(c: &mut Cpu) {
 
 #[allow(dead_code)]
 fn a_snd_enc_buffer_sizes(c: &mut Cpu) {
-    let v = snd_enc_buffer_sizes(
+    adapt(c, e_snd_enc_buffer_sizes)
+}
+
+fn e_snd_enc_buffer_sizes(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(snd_enc_buffer_sizes(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2) as u32,
-        arg64(c, 3) as u32,
-    );
-    c.g[V0][0] = v;
-    ret(c);
+        a.d(0),
+        a.d(1),
+        a.d(2) as u32,
+        a.d(3) as u32,
+    )))
 }
 
 /// The replacements of this unit: (address, adapter, name).

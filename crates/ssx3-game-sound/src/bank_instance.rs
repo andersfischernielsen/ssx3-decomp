@@ -14,7 +14,7 @@
 //! other scratch registers, and the stack records of the stream status query and the 3D pan,
 //! which are Rust values here.
 
-use crate::abi::{arg, arg64, farg};
+use crate::abi::{arg, farg};
 use crate::call::Unwound;
 use crate::guest_call::{call_words, halt};
 use crate::ps2f::FpuF32;
@@ -28,6 +28,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
     BANK_MONITOR, GP_SSX_AUDIO, SsxAudio, read_audio_base, read_volume_at,
 };
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
 
@@ -559,15 +560,23 @@ fn finish(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_is_done(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bank_monitor_instance_is_done(c, arg(c, 0));
-    finish(c, ra, r.map(u64::from));
+    adapt(c, e_is_done)
+}
+
+fn e_is_done(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(
+        bank_monitor_instance_is_done(c, a.w(0)).map(u64::from)?,
+    ))
 }
 
 fn a_poll_free(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bank_monitor_instance_poll_free(c, arg64(c, 0));
-    finish(c, ra, r.map(u64::from));
+    adapt(c, e_poll_free)
+}
+
+fn e_poll_free(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(
+        bank_monitor_instance_poll_free(c, a.d(0)).map(u64::from)?,
+    ))
 }
 
 fn a_calc_falloff_volume(c: &mut Cpu) {
@@ -577,33 +586,66 @@ fn a_calc_falloff_volume(c: &mut Cpu) {
 }
 
 fn a_get_falloff_volume(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bank_monitor_instance_get_falloff_volume(c, arg64(c, 1), farg(c, 0), farg(c, 1));
-    finish(c, ra, r);
+    adapt(c, e_get_falloff_volume)
+}
+
+fn e_get_falloff_volume(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(bank_monitor_instance_get_falloff_volume(
+        c,
+        a.d(1),
+        a.f(0),
+        a.f(1),
+    )?))
 }
 
 fn a_set_pan(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bank_monitor_instance_set_pan(c, arg(c, 0), arg64(c, 1), arg64(c, 2));
-    finish(c, ra, r);
+    adapt(c, e_set_pan)
+}
+
+fn e_set_pan(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(bank_monitor_instance_set_pan(
+        c,
+        a.w(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_set_pitch(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bank_monitor_instance_set_pitch(c, arg(c, 0), arg64(c, 1));
-    finish(c, ra, r);
+    adapt(c, e_set_pitch)
+}
+
+fn e_set_pitch(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(bank_monitor_instance_set_pitch(
+        c,
+        a.w(0),
+        a.d(1),
+    )?))
 }
 
 fn a_set_volume(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bank_monitor_instance_set_volume(c, arg(c, 0), arg64(c, 1));
-    finish(c, ra, r);
+    adapt(c, e_set_volume)
+}
+
+fn e_set_volume(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(bank_monitor_instance_set_volume(
+        c,
+        a.w(0),
+        a.d(1),
+    )?))
 }
 
 fn a_update_3d(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bank_monitor_instance_update_3d(c, arg64(c, 0), arg64(c, 1), farg(c, 0));
-    finish(c, ra, r);
+    adapt(c, e_update_3d)
+}
+
+fn e_update_3d(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(bank_monitor_instance_update_3d(
+        c,
+        a.d(0),
+        a.d(1),
+        a.f(0),
+    )?))
 }
 
 /// The replacements of this unit: (address, register adapter, name).

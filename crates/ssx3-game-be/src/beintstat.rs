@@ -23,14 +23,14 @@
 //! 0xa28-byte block copy (the unaligned loop is unreachable with the real 8-byte-aligned bases).
 //! Kernel services: none.
 
-use crate::abi::{arg64, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use crate::beintoption::str_hash;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_sys::printf::{Arg, sprintf_bytes};
 
 type R<T> = Result<T, Unwound>;
@@ -656,13 +656,6 @@ pub fn be_library_reset_player_profile(c: &mut Cpu, index: u64) -> R<u64> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
     if let Ok(v) = r {
         set_ret(c, v);
@@ -671,24 +664,26 @@ fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
     }
 }
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_bechar_int_is_trick_score_above_rating(c: &mut Cpu) {
+    adapt(c, e_bechar_int_is_trick_score_above_rating)
 }
 
-fn a_bechar_int_is_trick_score_above_rating(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bechar_int_is_trick_score_above_rating(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u32(c, ra, r);
+fn e_bechar_int_is_trick_score_above_rating(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(bechar_int_is_trick_score_above_rating(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_belibrary_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = belibrary_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_belibrary_dtor)
+}
+
+fn e_belibrary_dtor(c: &mut Cpu, a: &Args) -> Done {
+    belibrary_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_be_empty_stub_a078(c: &mut Cpu) {
@@ -697,21 +692,28 @@ fn a_be_empty_stub_a078(c: &mut Cpu) {
 }
 
 fn a_be_library_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_library_ctor(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_be_library_ctor)
+}
+
+fn e_be_library_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_library_ctor(c, a.d(0))?))
 }
 
 fn a_be_library_reset_player_profile(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_library_reset_player_profile(c, arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_be_library_reset_player_profile)
+}
+
+fn e_be_library_reset_player_profile(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_library_reset_player_profile(c, a.d(1))?))
 }
 
 fn a_belibrary_load_char_db(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = belibrary_load_char_db(c);
-    done_void(c, ra, r);
+    adapt(c, e_belibrary_load_char_db)
+}
+
+fn e_belibrary_load_char_db(c: &mut Cpu, _: &Args) -> Done {
+    belibrary_load_char_db(c)?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

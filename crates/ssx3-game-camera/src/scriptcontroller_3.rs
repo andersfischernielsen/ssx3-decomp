@@ -33,13 +33,13 @@
 //! leftovers, the stale `a1`..`a3` lanes a callee does not take, and the volatile `v0` the
 //! void update leaves on an empty list. Kernel services: none.
 
-use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32};
 use crate::scriptcontroller::{mat4_to_pos_quat, sin_cos, wobble_offset};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::script_engine::read_script_obj_camera;
 
 type R<T> = Result<T, Unwound>;
@@ -367,60 +367,72 @@ pub fn script_cam_controller_update(c: &mut Cpu, this: u32) -> R<()> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_subject_script_camera_get_view(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = subject_script_camera_get_view(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_subject_script_camera_get_view)
+}
+
+fn e_subject_script_camera_get_view(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(subject_script_camera_get_view(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_algorithmic_script_camera_algo_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = algorithmic_script_camera_algo_ctor(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_algorithmic_script_camera_algo_ctor)
+}
+
+fn e_algorithmic_script_camera_algo_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(algorithmic_script_camera_algo_ctor(c, a.w(0))?))
 }
 
 fn a_algorithmic_script_camera_algo_reset(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = algorithmic_script_camera_algo_reset(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_algorithmic_script_camera_algo_reset)
+}
+
+fn e_algorithmic_script_camera_algo_reset(c: &mut Cpu, a: &Args) -> Done {
+    algorithmic_script_camera_algo_reset(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_algorithmic_script_camera_get_view(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = algorithmic_script_camera_get_view(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_algorithmic_script_camera_get_view)
+}
+
+fn e_algorithmic_script_camera_get_view(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(algorithmic_script_camera_get_view(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_camera_trigger_list_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_trigger_list_dtor(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_camera_trigger_list_dtor)
+}
+
+fn e_camera_trigger_list_dtor(c: &mut Cpu, a: &Args) -> Done {
+    camera_trigger_list_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_math_wrap_angle_clamp_half_pi(c: &mut Cpu) {
-    math_wrap_angle_clamp_half_pi(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_math_wrap_angle_clamp_half_pi)
+}
+
+fn e_math_wrap_angle_clamp_half_pi(c: &mut Cpu, a: &Args) -> Done {
+    math_wrap_angle_clamp_half_pi(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_script_cam_controller_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_cam_controller_update(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_script_cam_controller_update)
+}
+
+fn e_script_cam_controller_update(c: &mut Cpu, a: &Args) -> Done {
+    script_cam_controller_update(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

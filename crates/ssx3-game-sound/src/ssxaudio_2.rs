@@ -32,7 +32,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
     ASYNC_SYS, SsxAudio, read_audio, read_audio_base, with_audio, with_audio_base,
 };
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -169,14 +169,6 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     }
 }
 
-fn done_v0(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done_v0_64(c: &mut Cpu, ra: u64, r: R<u64>) {
     if let Ok(v) = r {
         c.g[V0][0] = v;
@@ -252,9 +244,11 @@ pub fn ssx_audio_system_get_listener_count(c: &mut Cpu, _this: u32) -> R<u64> {
 }
 
 fn a_get_listener_count(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_get_listener_count(c, arg(c, 0));
-    done_v0_64(c, ra, r);
+    adapt(c, e_get_listener_count)
+}
+
+fn e_get_listener_count(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ssx_audio_system_get_listener_count(c, a.w(0))?))
 }
 
 /// `void cSSXAudio_HandleUserChunk(self, int *state)` (0x289650): when `*state == 3`, forwards
@@ -269,9 +263,12 @@ pub fn ssx_audio_system_crowd_state_callback(c: &mut Cpu, state: u32) -> R<()> {
 }
 
 fn a_crowd_state_callback(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_crowd_state_callback(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_crowd_state_callback)
+}
+
+fn e_crowd_state_callback(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_crowd_state_callback(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// `void cSSXAudio_DuckByRMS(self, float v)` (0x289830): when `v` differs from the stored duck
@@ -286,9 +283,12 @@ pub fn ssx_audio_system_set_duck_gain(c: &mut Cpu, this: u32, v: FpuF32) -> R<()
 }
 
 fn a_set_duck_gain(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_set_duck_gain(c, arg(c, 0), farg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_set_duck_gain)
+}
+
+fn e_set_duck_gain(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_set_duck_gain(c, a.w(0), a.f(0))?;
+    Ok(Out::VOID)
 }
 
 /// `bool cSSXAudio_IsSoundMode2(self)` (0x2899e8): `mAudioMode` (`+0x608c`) equals 2.
@@ -297,9 +297,11 @@ pub fn ssx_audio_system_is_sound_mode2(c: &mut Cpu, this: u32) -> u32 {
 }
 
 fn a_is_sound_mode2(c: &mut Cpu) {
-    let v = ssx_audio_system_is_sound_mode2(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_is_sound_mode2)
+}
+
+fn e_is_sound_mode2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ssx_audio_system_is_sound_mode2(c, a.w(0))))
 }
 
 /// `void cSSXAudio_PlayAniTag(a0, a1, int type)` (0x289b18): dispatches animation sound event
@@ -317,9 +319,12 @@ pub fn ssx_audio_system_on_anim_sound_event(c: &mut Cpu, a0: u64, a1: u64, kind:
 }
 
 fn a_on_anim_sound_event(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_on_anim_sound_event(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_on_anim_sound_event)
+}
+
+fn e_on_anim_sound_event(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_on_anim_sound_event(c, a.d(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 /// `int cSSXAudio_BEAudioModeToAudioMode(int option)` (0x289d08): maps the low byte of `option`
@@ -335,9 +340,13 @@ pub fn ssx_audio_system_option_to_output_mode(option: u64) -> u32 {
 }
 
 fn a_option_to_output_mode(c: &mut Cpu) {
-    let v = ssx_audio_system_option_to_output_mode(arg64(c, 1));
+    adapt(c, e_option_to_output_mode)
+}
+
+fn e_option_to_output_mode(c: &mut Cpu, a: &Args) -> Done {
+    let v = ssx_audio_system_option_to_output_mode(a.d(1));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 /// `int cSSXAudio_AudioModeToBEAudioMode(int mode)` (0x289d60): maps the mode enum (1→0, 2→1,
@@ -357,9 +366,13 @@ pub fn ssx_audio_system_output_mode_to_option(mode: u64) -> u32 {
 }
 
 fn a_output_mode_to_option(c: &mut Cpu) {
-    let v = ssx_audio_system_output_mode_to_option(arg64(c, 1));
+    adapt(c, e_output_mode_to_option)
+}
+
+fn e_output_mode_to_option(c: &mut Cpu, a: &Args) -> Done {
+    let v = ssx_audio_system_output_mode_to_option(a.d(1));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 // --- SndLoadQueue ctor / dtor. -----------------------------------------------------------------
@@ -426,9 +439,11 @@ pub fn sndloadqueue_ctor(c: &mut Cpu, this: u64) -> R<u64> {
 }
 
 fn a_sndloadqueue_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sndloadqueue_ctor(c, arg64(c, 0));
-    done_v0_64(c, ra, r);
+    adapt(c, e_sndloadqueue_ctor)
+}
+
+fn e_sndloadqueue_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(sndloadqueue_ctor(c, a.d(0))?))
 }
 
 /// `cAsyncSys::~cAsyncSys(this, flags)` (0x28a148): installs the base vtable, calls
@@ -466,9 +481,12 @@ pub fn snd_load_queue_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
 }
 
 fn a_snd_load_queue_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = snd_load_queue_dtor(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_snd_load_queue_dtor)
+}
+
+fn e_snd_load_queue_dtor(c: &mut Cpu, a: &Args) -> Done {
+    snd_load_queue_dtor(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 // --- FileParser ctor / AssignString. ------------------------------------------------------------
@@ -511,9 +529,11 @@ impl IniParser {
 }
 
 fn a_ini_parser_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ini_parser_ctor(c, arg64(c, 0), arg(c, 1), arg64(c, 2));
-    done_v0_64(c, ra, r);
+    adapt(c, e_ini_parser_ctor)
+}
+
+fn e_ini_parser_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ini_parser_ctor(c, a.d(0), a.w(1), a.d(2))?))
 }
 
 /// `bool FileParser::AssignString(this, const char* name, char* out)` (0x2a7ff8): accepts when
@@ -540,9 +560,11 @@ pub fn ini_parser_get_string(c: &mut Cpu, this: u32, name: u32, out: u32) -> R<u
 }
 
 fn a_ini_parser_get_string(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ini_parser_get_string(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_v0(c, ra, r);
+    adapt(c, e_ini_parser_get_string)
+}
+
+fn e_ini_parser_get_string(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ini_parser_get_string(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 // --- Mix preset. --------------------------------------------------------------------------------
@@ -642,9 +664,12 @@ pub fn ssx_audio_system_set_mix_preset(c: &mut Cpu, this: u32, id: u64) -> R<()>
 }
 
 fn a_set_mix_preset(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_set_mix_preset(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_set_mix_preset)
+}
+
+fn e_set_mix_preset(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_set_mix_preset(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 // --- Duck fade update. -------------------------------------------------------------------------
@@ -721,8 +746,12 @@ pub fn ssx_audio_system_update_fade_2(c: &mut Cpu, this: u32) {
 }
 
 fn a_update_fade(c: &mut Cpu) {
-    ssx_audio_system_update_fade_2(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_update_fade)
+}
+
+fn e_update_fade(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_update_fade_2(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 // --- Replacements of this unit. -----------------------------------------------------------------

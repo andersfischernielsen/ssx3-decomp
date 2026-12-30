@@ -29,14 +29,13 @@
 //! `Math_SinCos` outputs, and stale argument registers for callees that ignore them. Kernel
 //! services: none.
 
-use crate::abi::{arg, arg64};
 use crate::call::{Unwound, gcall};
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::eafile::{ea_file_close, ea_file_open_value, ea_file_read};
@@ -654,33 +653,46 @@ pub fn avalanche_debug_draw_instance(c: &mut Cpu, node: u32) -> R<u64> {
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_avalanche_stop(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = avalanche_stop(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_avalanche_stop)
+}
+
+fn e_avalanche_stop(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(avalanche_stop(c, a.w(0))?))
 }
 
 fn a_avalanche_export_history_files(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = avalanche_export_history_files(c);
-    done_void(c, ra, r);
+    adapt(c, e_avalanche_export_history_files)
+}
+
+fn e_avalanche_export_history_files(c: &mut Cpu, _: &Args) -> Done {
+    avalanche_export_history_files(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_avalanche_write_history_file(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = avalanche_write_history_file(c, arg64(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_avalanche_write_history_file)
+}
+
+fn e_avalanche_write_history_file(c: &mut Cpu, a: &Args) -> Done {
+    avalanche_write_history_file(c, a.d(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_avalanche_load_history_file(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = avalanche_load_history_file(c);
-    done_void(c, ra, r);
+    adapt(c, e_avalanche_load_history_file)
+}
+
+fn e_avalanche_load_history_file(c: &mut Cpu, _: &Args) -> Done {
+    avalanche_load_history_file(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_avalanche_debug_draw_instance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = avalanche_debug_draw_instance(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_avalanche_debug_draw_instance)
+}
+
+fn e_avalanche_debug_draw_instance(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(avalanche_debug_draw_instance(c, a.w(0))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

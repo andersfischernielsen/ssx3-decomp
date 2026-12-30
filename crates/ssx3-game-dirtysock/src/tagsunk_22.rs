@@ -32,7 +32,7 @@
 //! and the stale argument registers for callees that take no such argument. Kernel services:
 //! none.
 
-use crate::abi::{arg, arg64};
+use crate::abi::arg64;
 use crate::buddyapi::guest_text;
 use crate::call::Unwound;
 use crate::events::back_edge_unwinds;
@@ -41,7 +41,7 @@ use crate::tagsunk_2::call_wide;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -539,9 +539,11 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_lobby_man_on_rank_reply(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_on_rank_reply(c, arg(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_on_rank_reply)
+}
+
+fn e_lobby_man_on_rank_reply(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_on_rank_reply(c, a.w(0), a.w(1))?))
 }
 
 fn a_buddy_man_add_message_senders_to_roster(c: &mut Cpu) {
@@ -559,27 +561,35 @@ fn a_buddy_man_add_message_senders_to_roster(c: &mut Cpu) {
 }
 
 fn a_buddy_man_on_connect_event(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_man_on_connect_event(c, arg64(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_buddy_man_on_connect_event)
+}
+
+fn e_buddy_man_on_connect_event(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(buddy_man_on_connect_event(c, a.d(0), a.w(1))?))
 }
 
 fn a_buddy_man_on_roster_event(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_man_on_roster_event(c, arg(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_buddy_man_on_roster_event)
+}
+
+fn e_buddy_man_on_roster_event(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(buddy_man_on_roster_event(c, a.w(0), a.w(1))?))
 }
 
 fn a_buddy_man_on_roster_add_reply(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_man_on_roster_add_reply(c);
-    done_u64(c, ra, r);
+    adapt(c, e_buddy_man_on_roster_add_reply)
+}
+
+fn e_buddy_man_on_roster_add_reply(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(buddy_man_on_roster_add_reply(c)?))
 }
 
 fn a_buddy_man_on_roster_remove_reply(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_man_on_roster_remove_reply(c);
-    done_u64(c, ra, r);
+    adapt(c, e_buddy_man_on_roster_remove_reply)
+}
+
+fn e_buddy_man_on_roster_remove_reply(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(buddy_man_on_roster_remove_reply(c)?))
 }
 
 fn a_buddy_man_connect(c: &mut Cpu) {

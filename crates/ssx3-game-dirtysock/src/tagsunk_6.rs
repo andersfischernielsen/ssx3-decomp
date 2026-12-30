@@ -17,7 +17,7 @@
 //! stale argument registers for callees that ignore them, and event delivery (none of these
 //! functions loop). Kernel services: none.
 
-use crate::abi::{arg, arg64, set_ret};
+use crate::abi::{arg, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
@@ -25,6 +25,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
 
@@ -880,9 +881,11 @@ u32_adapter!(
     0
 );
 fn a_c_shared_login_man_mc_seek(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_shared_login_man_mc_seek(c, arg(c, 1), arg64(c, 2));
-    done_u32(c, ra, r);
+    adapt(c, e_c_shared_login_man_mc_seek)
+}
+
+fn e_c_shared_login_man_mc_seek(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(c_shared_login_man_mc_seek(c, a.w(1), a.d(2))?))
 }
 u64_adapter!(a_c_usb_keyboard_create, c_usb_keyboard_create);
 void_adapter!(a_c_usb_keyboard_destroy, c_usb_keyboard_destroy);

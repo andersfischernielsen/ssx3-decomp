@@ -27,7 +27,7 @@
 //! make an event due), and stale argument lanes for callees that ignore them.
 //! Kernel services: none.
 
-use crate::abi::{arg, arg64};
+use crate::abi::arg;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{self, FpuF32, Vec4, VuF32, vu0_scratch};
@@ -36,7 +36,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{MODEL_SKEL, skel_matrix};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::{read_speed_boost_fx, with_speed_boost_fx};
 use ssx3_game_base::scratch::lend;
@@ -770,10 +770,12 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_snow_box_wrap_offset(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    snow_box_wrap_offset(c, arg(c, 0), arg(c, 1));
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_snow_box_wrap_offset)
+}
+
+fn e_snow_box_wrap_offset(c: &mut Cpu, a: &Args) -> Done {
+    snow_box_wrap_offset(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_snow_box_render(c: &mut Cpu) {
@@ -790,29 +792,35 @@ fn a_snow_box_render(c: &mut Cpu) {
 }
 
 fn a_snow_fall_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = snow_fall_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_snow_fall_dtor)
+}
+
+fn e_snow_fall_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(snow_fall_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_snow_fall_reset_boxes(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = snow_fall_reset_boxes(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_snow_fall_reset_boxes)
+}
+
+fn e_snow_fall_reset_boxes(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(snow_fall_reset_boxes(c, a.w(0))?))
 }
 
 fn a_c_speed_boost_streamer_fx_reset(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = c_speed_boost_streamer_fx_reset(c, arg(c, 0));
-    c.g[V0][0] = v;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_c_speed_boost_streamer_fx_reset)
+}
+
+fn e_c_speed_boost_streamer_fx_reset(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_speed_boost_streamer_fx_reset(c, a.w(0))))
 }
 
 fn a_c_speed_boost_streamer_fx_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_speed_boost_streamer_fx_update(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_c_speed_boost_streamer_fx_update)
+}
+
+fn e_c_speed_boost_streamer_fx_update(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_speed_boost_streamer_fx_update(c, a.d(0))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -23,19 +23,23 @@
 //! beyond the old back-edge checks, and the stale FPU register residue of the constructors.
 //! Kernel services: none (all callees are guest functions).
 
-use crate::abi::{arg, arg64, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use crate::sound_state::{WorldSoundList, WorldTriggerInstance};
 use ssx3_ee_rt::Cpu;
 use ssx3_game_base::audio::{SsxAudio, audio_vbase};
-use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::vbase::vbase;
 
 type Wtm = crate::sound_state::WorldTriggerManager;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+#[cfg(test)]
+use ssx3_game_base::abi::arg;
+#[cfg(test)]
+use ssx3_game_base::abi::arg64;
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -152,14 +156,6 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
     if let Ok(v) = r {
         set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
         c.g[RA][0] = ra;
         c.pc = ra as u32;
     }
@@ -1158,233 +1154,352 @@ pub fn c_world_sound_remove_emitter(c: &mut Cpu, this: u32, inst: u64) {
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_world_trigger_instance_ctor(c: &mut Cpu) {
-    let v = world_trigger_instance_ctor(c, arg64(c, 0));
-    c.g[V0][0] = v;
-    ret(c);
+    adapt(c, e_world_trigger_instance_ctor)
+}
+
+fn e_world_trigger_instance_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_trigger_instance_ctor(c, a.d(0))))
 }
 
 fn a_world_trigger_instance_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_trigger_instance_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_world_trigger_instance_dtor)
+}
+
+fn e_world_trigger_instance_dtor(c: &mut Cpu, a: &Args) -> Done {
+    world_trigger_instance_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_world_trigger_instance_matches(c: &mut Cpu) {
-    let v = world_trigger_instance_matches(c, arg(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_world_trigger_instance_matches)
+}
+
+fn e_world_trigger_instance_matches(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(world_trigger_instance_matches(
+        c,
+        a.w(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )))
 }
 
 fn a_world_trigger_get_info(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_trigger_get_info(
+    adapt(c, e_world_trigger_get_info)
+}
+
+fn e_world_trigger_get_info(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_trigger_get_info(
         c,
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-        arg64(c, 5),
-        arg64(c, 6),
-        arg64(c, 7),
-    );
-    done_u64(c, ra, r);
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+        a.d(5),
+        a.d(6),
+        a.d(7),
+    )?))
 }
 
 fn a_world_trigger_get_name(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_trigger_get_name(
+    adapt(c, e_world_trigger_get_name)
+}
+
+fn e_world_trigger_get_name(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_trigger_get_name(
         c,
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-        arg64(c, 5),
-        arg64(c, 6),
-        arg64(c, 7),
-    );
-    done_u64(c, ra, r);
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+        a.d(5),
+        a.d(6),
+        a.d(7),
+    )?))
 }
 
 fn a_world_trigger_instance_reset(c: &mut Cpu) {
-    let v = world_trigger_instance_reset(c, arg64(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_world_trigger_instance_reset)
+}
+
+fn e_world_trigger_instance_reset(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(world_trigger_instance_reset(c, a.d(0))))
 }
 
 fn a_world_trigger_manager_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_trigger_manager_ctor(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_world_trigger_manager_ctor)
+}
+
+fn e_world_trigger_manager_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_trigger_manager_ctor(c, a.d(0))?))
 }
 
 fn a_world_trigger_manager_find_free_instance(c: &mut Cpu) {
-    let v = world_trigger_manager_find_free_instance(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_world_trigger_manager_find_free_instance)
+}
+
+fn e_world_trigger_manager_find_free_instance(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(world_trigger_manager_find_free_instance(
+        c,
+        a.w(0),
+    )))
 }
 
 fn a_world_trigger_manager_find_instance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r =
-        world_trigger_manager_find_instance(c, arg(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u32(c, ra, r);
+    adapt(c, e_world_trigger_manager_find_instance)
+}
+
+fn e_world_trigger_manager_find_instance(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(world_trigger_manager_find_instance(
+        c,
+        a.w(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_world_trigger_manager_add_trigger(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_trigger_manager_add_trigger(
+    adapt(c, e_world_trigger_manager_add_trigger)
+}
+
+fn e_world_trigger_manager_add_trigger(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(world_trigger_manager_add_trigger(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg(c, 4),
-        arg(c, 5),
-        arg(c, 6),
-        crate::abi::farg(c, 0),
-    );
-    done_u32(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.w(4),
+        a.w(5),
+        a.w(6),
+        a.f(0),
+    )?))
 }
 
 fn a_world_trigger_manager_stop_all(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_trigger_manager_stop_all(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_world_trigger_manager_stop_all)
+}
+
+fn e_world_trigger_manager_stop_all(c: &mut Cpu, a: &Args) -> Done {
+    world_trigger_manager_stop_all(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_world_trigger_manager_get_trigger_info(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_trigger_manager_trigger_to_patch(
+    adapt(c, e_world_trigger_manager_get_trigger_info)
+}
+
+fn e_world_trigger_manager_get_trigger_info(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_trigger_manager_trigger_to_patch(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-        arg64(c, 5),
-        arg64(c, 6),
-    );
-    done_u64(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+        a.d(5),
+        a.d(6),
+    )?))
 }
 
 fn a_world_trigger_manager_get_special_trigger_info(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_trigger_manager_get_special_trigger_info(
+    adapt(c, e_world_trigger_manager_get_special_trigger_info)
+}
+
+fn e_world_trigger_manager_get_special_trigger_info(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_trigger_manager_get_special_trigger_info(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-        arg64(c, 5),
-    );
-    done_u64(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+        a.d(5),
+    )?))
 }
 
 fn a_world_trigger_manager_count_active_others(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_trigger_manager_count_active_others(c, arg(c, 0), arg64(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_world_trigger_manager_count_active_others)
+}
+
+fn e_world_trigger_manager_count_active_others(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(world_trigger_manager_count_active_others(
+        c,
+        a.w(0),
+        a.d(1),
+    )?))
 }
 
 fn a_world_trigger_manager_is_duplicate_active(c: &mut Cpu) {
-    let v = world_trigger_manager_is_duplicate_active(
+    adapt(c, e_world_trigger_manager_is_duplicate_active)
+}
+
+fn e_world_trigger_manager_is_duplicate_active(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(world_trigger_manager_is_duplicate_active(
         c,
-        arg(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-    );
-    set_ret(c, v);
-    ret(c);
+        a.w(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )))
 }
 
 fn a_world_trigger_manager_is_trigger_flag4(c: &mut Cpu) {
-    let v = world_trigger_manager_is_trigger_flag4(c, arg(c, 0), arg64(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_world_trigger_manager_is_trigger_flag4)
+}
+
+fn e_world_trigger_manager_is_trigger_flag4(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(world_trigger_manager_is_trigger_flag4(
+        c,
+        a.w(0),
+        a.d(1),
+    )))
 }
 
 fn a_world_trigger_manager_was_played(c: &mut Cpu) {
-    let v = world_trigger_manager_was_played(c, arg(c, 0), arg64(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_world_trigger_manager_was_played)
+}
+
+fn e_world_trigger_manager_was_played(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(world_trigger_manager_was_played(
+        c,
+        a.w(0),
+        a.d(1),
+    )))
 }
 
 fn a_world_trigger_manager_mark_played(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_trigger_manager_mark_played(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_world_trigger_manager_mark_played)
+}
+
+fn e_world_trigger_manager_mark_played(c: &mut Cpu, a: &Args) -> Done {
+    world_trigger_manager_mark_played(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_world_trigger_manager_reset_played_list(c: &mut Cpu) {
-    world_trigger_manager_reset_played_list(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_world_trigger_manager_reset_played_list)
+}
+
+fn e_world_trigger_manager_reset_played_list(c: &mut Cpu, a: &Args) -> Done {
+    world_trigger_manager_reset_played_list(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_world_trigger_manager_is_trigger_flag8(c: &mut Cpu) {
-    let v = world_trigger_manager_is_trigger_flag8(c, arg(c, 0), arg64(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_world_trigger_manager_is_trigger_flag8)
+}
+
+fn e_world_trigger_manager_is_trigger_flag8(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(world_trigger_manager_is_trigger_flag8(
+        c,
+        a.w(0),
+        a.d(1),
+    )))
 }
 
 fn a_world_trigger_manager_check_crossing(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_trigger_manager_check_crossing(c, arg(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u32(c, ra, r);
+    adapt(c, e_world_trigger_manager_check_crossing)
+}
+
+fn e_world_trigger_manager_check_crossing(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(world_trigger_manager_check_crossing(
+        c,
+        a.w(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_world_trigger_manager_flag_all_active(c: &mut Cpu) {
-    world_trigger_manager_flag_all_active(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_world_trigger_manager_flag_all_active)
+}
+
+fn e_world_trigger_manager_flag_all_active(c: &mut Cpu, a: &Args) -> Done {
+    world_trigger_manager_flag_all_active(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_c_world_sound_ctor(c: &mut Cpu) {
-    let v = c_world_sound_ctor(c, arg64(c, 0));
-    c.g[V0][0] = v;
-    ret(c);
+    adapt(c, e_c_world_sound_ctor)
+}
+
+fn e_c_world_sound_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_world_sound_ctor(c, a.d(0))))
 }
 
 fn a_c_world_sound_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_world_sound_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_c_world_sound_dtor)
+}
+
+fn e_c_world_sound_dtor(c: &mut Cpu, a: &Args) -> Done {
+    c_world_sound_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_world_sound_on_section_loaded(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_world_sound_on_section_loaded(c, arg64(c, 0), arg64(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_c_world_sound_on_section_loaded)
+}
+
+fn e_c_world_sound_on_section_loaded(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(c_world_sound_on_section_loaded(
+        c,
+        a.d(0),
+        a.d(1),
+    )?))
 }
 
 fn a_c_world_sound_on_section_unloaded(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_world_sound_on_section_unloaded(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_c_world_sound_on_section_unloaded)
+}
+
+fn e_c_world_sound_on_section_unloaded(c: &mut Cpu, a: &Args) -> Done {
+    c_world_sound_on_section_unloaded(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_world_sound_insert_emitters(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_world_sound_insert_emitters(c, arg64(c, 0), arg64(c, 2), arg64(c, 3));
-    done_u32(c, ra, r);
+    adapt(c, e_c_world_sound_insert_emitters)
+}
+
+fn e_c_world_sound_insert_emitters(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(c_world_sound_insert_emitters(
+        c,
+        a.d(0),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_c_world_sound_remove_emitter(c: &mut Cpu) {
-    c_world_sound_remove_emitter(c, arg(c, 0), arg64(c, 1));
-    ret(c);
+    adapt(c, e_c_world_sound_remove_emitter)
+}
+
+fn e_c_world_sound_remove_emitter(c: &mut Cpu, a: &Args) -> Done {
+    c_world_sound_remove_emitter(c, a.w(0), a.d(1));
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).
 fn a_world_trigger_is_type5(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_trigger_is_type5(c, arg64(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_world_trigger_is_type5)
+}
+
+fn e_world_trigger_is_type5(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(world_trigger_is_type5(c, a.d(1))?))
 }
 
 fn a_world_trigger_manager_any_trigger_flagged(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_trigger_manager_any_trigger_flagged(c, arg(c, 0), arg(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_world_trigger_manager_any_trigger_flagged)
+}
+
+fn e_world_trigger_manager_any_trigger_flagged(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(world_trigger_manager_any_trigger_flagged(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 /// WorldTriggerManager_ResetPlayedList called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or

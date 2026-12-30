@@ -23,13 +23,14 @@
 //! No tick-rate conversion applies to these bodies (the boost countdown is a count of calls, not
 //! of ticks).
 
-use crate::abi::{arg, farg, set_ret};
+use crate::abi::{arg, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::gamemode::read_game_mode_man;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::rider_handler::{RIDER_HANDLER_STATE, read_rider_handler_state};
 use ssx3_game_base::race::{Ai, GameModule, read_rider, with_rider};
 use ssx3_game_base::vbase::vbase;
@@ -553,51 +554,75 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_rider_add_boost(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_add_boost(c, arg(c, 0), arg(c, 1), farg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_rider_add_boost)
+}
+
+fn e_rider_add_boost(c: &mut Cpu, a: &Args) -> Done {
+    rider_add_boost(c, a.w(0), a.w(1), a.f(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_on_split_marker(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_on_split_marker(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_rider_on_split_marker)
+}
+
+fn e_rider_on_split_marker(c: &mut Cpu, a: &Args) -> Done {
+    rider_on_split_marker(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_handle_race_path_event(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_handle_race_path_event(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_rider_handle_race_path_event)
+}
+
+fn e_rider_handle_race_path_event(c: &mut Cpu, a: &Args) -> Done {
+    rider_handle_race_path_event(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_v15(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_v15(c, arg(c, 0), farg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_rider_v15)
+}
+
+fn e_rider_v15(c: &mut Cpu, a: &Args) -> Done {
+    rider_v15(c, a.w(0), a.f(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_award_bonus_boost(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_award_bonus_boost(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_rider_award_bonus_boost)
+}
+
+fn e_rider_award_bonus_boost(c: &mut Cpu, a: &Args) -> Done {
+    rider_award_bonus_boost(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_on_mission_completed(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_on_mission_completed(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_rider_on_mission_completed)
+}
+
+fn e_rider_on_mission_completed(c: &mut Cpu, a: &Args) -> Done {
+    rider_on_mission_completed(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_on_item_collected(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_on_item_collected(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_rider_on_item_collected)
+}
+
+fn e_rider_on_item_collected(c: &mut Cpu, a: &Args) -> Done {
+    rider_on_item_collected(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_ai_reset_rider_relations_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ai_reset_rider_relations_2(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ai_reset_rider_relations_2)
+}
+
+fn e_ai_reset_rider_relations_2(c: &mut Cpu, a: &Args) -> Done {
+    ai_reset_rider_relations_2(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_ai_count_riders_on_path(c: &mut Cpu) {
@@ -610,39 +635,57 @@ fn a_ai_count_riders_on_path(c: &mut Cpu) {
 }
 
 fn a_rider_base_exit_main_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_base_exit_main_state(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_rider_base_exit_main_state)
+}
+
+fn e_rider_base_exit_main_state(c: &mut Cpu, a: &Args) -> Done {
+    rider_base_exit_main_state(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_base_enter_main_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_base_enter_main_state(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_rider_base_enter_main_state)
+}
+
+fn e_rider_base_enter_main_state(c: &mut Cpu, a: &Args) -> Done {
+    rider_base_enter_main_state(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_base_update_main_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_base_update_main_state(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_rider_base_update_main_state)
+}
+
+fn e_rider_base_update_main_state(c: &mut Cpu, a: &Args) -> Done {
+    rider_base_update_main_state(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_base_post_update_main_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_base_post_update_main_state(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_rider_base_post_update_main_state)
+}
+
+fn e_rider_base_post_update_main_state(c: &mut Cpu, a: &Args) -> Done {
+    rider_base_post_update_main_state(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_base_handle_sub_state_input(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_base_handle_sub_state_input(c, arg(c, 0), arg(c, 1), arg(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_rider_base_handle_sub_state_input)
+}
+
+fn e_rider_base_handle_sub_state_input(c: &mut Cpu, a: &Args) -> Done {
+    rider_base_handle_sub_state_input(c, a.w(0), a.w(1), a.w(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_base_reset_fx(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_base_reset_fx(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_rider_base_reset_fx)
+}
+
+fn e_rider_base_reset_fx(c: &mut Cpu, a: &Args) -> Done {
+    rider_base_reset_fx(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

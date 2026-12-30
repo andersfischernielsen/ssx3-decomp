@@ -42,14 +42,18 @@
 //! beyond the 24 the frame holds, or a part whose parent is not an earlier part (the old bodies
 //! read or write past their frames) stop the machine with a message.
 
-use crate::abi::{arg64, farg, set_fret};
+use crate::abi::set_fret;
 use crate::call::{Unwound, VSlot};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+#[cfg(test)]
+use ssx3_game_base::abi::arg64;
+#[cfg(test)]
+use ssx3_game_base::abi::farg;
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{OverlapKind, overlaps};
 use ssx3_game_base::scratch::lend;
 
@@ -810,40 +814,47 @@ fn done(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_overlap_list_find_closest_contact(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r =
-        overlap_list_find_closest_contact(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    if let Ok(v) = r {
-        set_fret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_overlap_list_find_closest_contact)
+}
+
+fn e_overlap_list_find_closest_contact(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(overlap_list_find_closest_contact(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_overlap_list_find_nearest_rail(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = overlap_list_find_nearest_rail(
+    adapt(c, e_overlap_list_find_nearest_rail)
+}
+
+fn e_overlap_list_find_nearest_rail(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(overlap_list_find_nearest_rail(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        farg(c, 0),
-    );
-    done(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.f(0),
+    )?))
 }
 
 fn a_collide_volume_object(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = collide_volume_object(
+    adapt(c, e_collide_volume_object)
+}
+
+fn e_collide_volume_object(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(collide_volume_object(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-    );
-    done(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

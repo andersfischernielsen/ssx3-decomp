@@ -29,7 +29,7 @@
 //!
 //! Kernel services: none.
 
-use crate::abi::{arg, arg64, farg, ret, set_ret};
+use crate::abi::{arg, arg64, set_ret};
 use crate::call::{Unwound, VSlot};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, Vec4, VuF32, floats, lanes, vu0_scratch};
@@ -38,7 +38,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::call::typed_vcall;
 use ssx3_game_base::fog::{MAX_SPRITES, read_fog_man, sort_fog_keys, with_fog_keys, with_fog_man};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::rider_handler::SPIN_CONTROL;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_computer_fields};
 use ssx3_game_base::race::{GameModule, read_path, read_rider, with_rider};
@@ -568,55 +568,58 @@ pub fn sndmidi_service(c: &mut Cpu) -> R<()> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        ret(c);
-    }
-}
-
-fn done_bool(c: &mut Cpu, ra: u64, r: R<bool>) {
-    if let Ok(v) = r {
-        set_ret(c, v as u32);
-        c.g[RA][0] = ra;
-        ret(c);
-    }
-}
-
 fn a_rider_turn_around_if_backward(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_turn_around_if_backward(c, arg64(c, 0));
-    done_bool(c, ra, r);
+    adapt(c, e_rider_turn_around_if_backward)
+}
+
+fn e_rider_turn_around_if_backward(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_turn_around_if_backward(c, a.d(0))? as u32))
 }
 
 fn a_rider_try_enter_board_press(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_try_enter_board_press(c, arg64(c, 0), farg(c, 0));
-    done_bool(c, ra, r);
+    adapt(c, e_rider_try_enter_board_press)
+}
+
+fn e_rider_try_enter_board_press(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        rider_try_enter_board_press(c, a.d(0), a.f(0))? as u32
+    ))
 }
 
 fn a_ps2_fog_particle_man_render(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_fog_particle_man_render(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ps2_fog_particle_man_render)
+}
+
+fn e_ps2_fog_particle_man_render(c: &mut Cpu, a: &Args) -> Done {
+    ps2_fog_particle_man_render(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_ps2_visual_effects_man_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_visual_effects_man_update(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ps2_visual_effects_man_update)
+}
+
+fn e_ps2_visual_effects_man_update(c: &mut Cpu, a: &Args) -> Done {
+    ps2_visual_effects_man_update(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_ps2_visual_effects_man_render(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_visual_effects_man_render(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ps2_visual_effects_man_render)
+}
+
+fn e_ps2_visual_effects_man_render(c: &mut Cpu, a: &Args) -> Done {
+    ps2_visual_effects_man_render(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_sndmidi_service(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sndmidi_service(c);
-    done_void(c, ra, r);
+    adapt(c, e_sndmidi_service)
+}
+
+fn e_sndmidi_service(c: &mut Cpu, _: &Args) -> Done {
+    sndmidi_service(c)?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).
@@ -756,12 +759,12 @@ pub fn computer_actor_rider_update_spin_plan(c: &mut Cpu, ai_full: u64, height: 
 }
 
 fn a_computer_actor_rider_update_spin_plan(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = computer_actor_rider_update_spin_plan(c, arg64(c, 0), farg(c, 0));
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_computer_actor_rider_update_spin_plan)
+}
+
+fn e_computer_actor_rider_update_spin_plan(c: &mut Cpu, a: &Args) -> Done {
+    computer_actor_rider_update_spin_plan(c, a.d(0), a.f(0))?;
+    Ok(Out::VOID)
 }
 
 // --- The rider's course query (shared with misc_5's FindBoardPressMarker). ----------------------

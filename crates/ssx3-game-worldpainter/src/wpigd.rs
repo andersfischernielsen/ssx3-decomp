@@ -11,13 +11,13 @@
 //! leftovers of the constructors, and stale argument registers for callees that ignore them.
 //! Kernel services: none.
 
-use crate::abi::{arg64, farg, ret};
+use crate::abi::{arg64, ret};
 use crate::call::Unwound;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::world_painter::{
     WpAmbience, WpCamera, WpDanger, WpFog, WpKind, WpLightGlow, WpMix, WpMusicTrigger,
     WpScreenTint, WpSkyBox, WpSpeech, WpSun, WpSurface, WpWeather, read_kind, with_kind,
@@ -441,23 +441,22 @@ ctor_adapter!(a_twpigd_surface_ctor, twpigd_surface_ctor);
 ctor_adapter!(a_twpigd_weather_ctor, twpigd_weather_ctor);
 ctor_adapter!(a_twpigd_danger_ctor, twpigd_danger_ctor);
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_weather_save_state(c: &mut Cpu) {
+    adapt(c, e_weather_save_state)
 }
 
-fn a_weather_save_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = weather_save_state(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+fn e_weather_save_state(c: &mut Cpu, a: &Args) -> Done {
+    weather_save_state(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_twpigd_weather_blend(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = twpigd_weather_blend(c, arg64(c, 0), arg64(c, 1), farg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_twpigd_weather_blend)
+}
+
+fn e_twpigd_weather_blend(c: &mut Cpu, a: &Args) -> Done {
+    twpigd_weather_blend(c, a.d(0), a.d(1), a.f(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

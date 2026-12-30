@@ -20,14 +20,14 @@
 //! not triggered by the 60 Hz boundary fixtures), and stale argument lanes for callees that do
 //! not read them. Kernel services: none.
 
-use crate::abi::{arg, arg64, ret};
+use crate::abi::{arg, ret};
 use crate::call::Unwound;
 use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
 use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -515,32 +515,48 @@ fn a_dnas_auth_run_blocking(c: &mut Cpu) {
 }
 
 fn a_dnas_auth_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dnas_auth_dtor(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_dnas_auth_dtor)
+}
+
+fn e_dnas_auth_dtor(c: &mut Cpu, a: &Args) -> Done {
+    dnas_auth_dtor(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_dnas_auth_empty_hook(c: &mut Cpu) {
+    adapt(c, e_dnas_auth_empty_hook)
+}
+
+fn e_dnas_auth_empty_hook(c: &mut Cpu, _: &Args) -> Done {
     dnas_auth_empty_hook(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_dnas_auth_start(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dnas_auth_start(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_dnas_auth_start)
+}
+
+fn e_dnas_auth_start(c: &mut Cpu, a: &Args) -> Done {
+    dnas_auth_start(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_dnas_auth_begin_auth(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dnas_auth_begin_auth(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_dnas_auth_begin_auth)
+}
+
+fn e_dnas_auth_begin_auth(c: &mut Cpu, a: &Args) -> Done {
+    dnas_auth_begin_auth(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_dnas_auth_free_buffers(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dnas_auth_free_buffers(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_dnas_auth_free_buffers)
+}
+
+fn e_dnas_auth_free_buffers(c: &mut Cpu, a: &Args) -> Done {
+    dnas_auth_free_buffers(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_dnas_auth_update(c: &mut Cpu) {
@@ -555,21 +571,30 @@ fn a_dnas_auth_update(c: &mut Cpu) {
 }
 
 fn a_dnas_auth_update_load_overlay(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dnas_auth_update_load_overlay(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_dnas_auth_update_load_overlay)
+}
+
+fn e_dnas_auth_update_load_overlay(c: &mut Cpu, a: &Args) -> Done {
+    dnas_auth_update_load_overlay(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_dnas_auth_update_load_config(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dnas_auth_update_load_config(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_dnas_auth_update_load_config)
+}
+
+fn e_dnas_auth_update_load_config(c: &mut Cpu, a: &Args) -> Done {
+    dnas_auth_update_load_config(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_dnas_auth_update_auth(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dnas_auth_update_auth(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_dnas_auth_update_auth)
+}
+
+fn e_dnas_auth_update_auth(c: &mut Cpu, a: &Args) -> Done {
+    dnas_auth_update_auth(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

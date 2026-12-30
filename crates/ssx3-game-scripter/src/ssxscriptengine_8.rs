@@ -58,13 +58,14 @@ const FIND_BANK_SLOT_BY_ID: u32 = 0x0027_b578;
 /// `ScriptEngine_UnloadBank(engine, slot)`.
 #[cfg(test)]
 const UNLOAD_BANK: u32 = 0x0027_b410;
-use crate::abi::{arg, ret, set_ret};
+use crate::abi::ret;
 use crate::call::{Unwound, gcall, gvcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::gamemode::read_game_mode_man;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::script_engine::{
     ScriptEngine, ScriptObjCamMgr, read_script_engine, read_script_obj_camera, script_engine,
@@ -844,139 +845,234 @@ pub fn script_engine_queue_race_cutscene(c: &mut Cpu) -> R<()> {
 
 // --- Adapters for the override table. ------------------------------------------------------------
 
-/// Finish a function that made calls: its result and the caller's return address back (nothing
-/// if a callee unwound).
-fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-/// As [`done`], for a function with no result (`v0` is the last callee's).
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_clear_skip_delay_on_enter(c: &mut Cpu) {
-    script_engine_clear_skip_delay_on_enter(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_clear_skip_delay_on_enter)
+}
+
+fn e_clear_skip_delay_on_enter(c: &mut Cpu, a: &Args) -> Done {
+    script_engine_clear_skip_delay_on_enter(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_clear_skip_delay_on_exit(c: &mut Cpu) {
-    script_engine_clear_skip_delay_on_exit(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_clear_skip_delay_on_exit)
+}
+
+fn e_clear_skip_delay_on_exit(c: &mut Cpu, a: &Args) -> Done {
+    script_engine_clear_skip_delay_on_exit(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_set_skip_delay(c: &mut Cpu) {
-    script_engine_set_skip_delay(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_set_skip_delay)
+}
+
+fn e_set_skip_delay(c: &mut Cpu, a: &Args) -> Done {
+    script_engine_set_skip_delay(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_cam_set_owner(c: &mut Cpu) {
-    script_obj_cam_set_owner(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_cam_set_owner)
+}
+
+fn e_cam_set_owner(c: &mut Cpu, a: &Args) -> Done {
+    script_obj_cam_set_owner(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_view_set_view_index(c: &mut Cpu) {
-    script_view_obj_set_view_index(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_view_set_view_index)
+}
+
+fn e_view_set_view_index(c: &mut Cpu, a: &Args) -> Done {
+    script_view_obj_set_view_index(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_list_transfer(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_list_transfer(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_list_transfer)
+}
+
+fn e_list_transfer(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_engine_list_transfer(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 
 fn a_list_get_entry_ext_type(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_list_get_entry_ext_type(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_list_get_entry_ext_type)
+}
+
+fn e_list_get_entry_ext_type(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_engine_list_get_entry_ext_type(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_list_get_entry_script_index(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r =
-        script_engine_list_get_entry_script_index(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_list_get_entry_script_index)
+}
+
+fn e_list_get_entry_script_index(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_engine_list_get_entry_script_index(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_list_is_next_ready(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_list_is_next_ready(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_list_is_next_ready)
+}
+
+fn e_list_is_next_ready(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_engine_list_is_next_ready(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_aux_list_add(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let t = [arg(c, 4), arg(c, 5), arg(c, 6)];
-    let r = script_engine_aux_list_add(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), t);
-    done(c, ra, r);
+    adapt(c, e_aux_list_add)
+}
+
+fn e_aux_list_add(c: &mut Cpu, a: &Args) -> Done {
+    let t = [a.w(4), a.w(5), a.w(6)];
+    Ok(Out::word(script_engine_aux_list_add(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+        t,
+    )?))
 }
 
 fn a_aux_list_prepare(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_aux_list_prepare(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_aux_list_prepare)
+}
+
+fn e_aux_list_prepare(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_engine_aux_list_prepare(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_aux_list_start(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_aux_list_start(c, arg(c, 0), arg(c, 1), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_aux_list_start)
+}
+
+fn e_aux_list_start(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_engine_aux_list_start(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(3),
+    )?))
 }
 
 fn a_aux_list_stop(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_aux_list_stop(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_aux_list_stop)
+}
+
+fn e_aux_list_stop(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_engine_aux_list_stop(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_aux_list_get_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_aux_list_get_state(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_aux_list_get_state)
+}
+
+fn e_aux_list_get_state(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_engine_aux_list_get_state(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_spawn_script_by_id(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_spawn_script_by_id(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_spawn_script_by_id)
+}
+
+fn e_spawn_script_by_id(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_engine_spawn_script_by_id(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_v03(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_v03(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_v03)
+}
+
+fn e_v03(c: &mut Cpu, a: &Args) -> Done {
+    script_engine_v03(c, a.w(0), a.w(1), a.w(2), a.w(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_unload_script_bank(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_unload_script_bank(c, arg(c, 0), arg(c, 1), arg(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_unload_script_bank)
+}
+
+fn e_unload_script_bank(c: &mut Cpu, a: &Args) -> Done {
+    script_engine_unload_script_bank(c, a.w(0), a.w(1), a.w(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_view_activate(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_view_obj_activate(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_view_activate)
+}
+
+fn e_view_activate(c: &mut Cpu, a: &Args) -> Done {
+    script_view_obj_activate(c, a.w(0), a.w(1), a.w(2), a.w(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_shutdown(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_shutdown(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_shutdown)
+}
+
+fn e_shutdown(c: &mut Cpu, a: &Args) -> Done {
+    script_engine_shutdown(c, a.w(0), a.w(1), a.w(2), a.w(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_queue_race_cutscene(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_queue_race_cutscene(c);
-    done_void(c, ra, r);
+    adapt(c, e_queue_race_cutscene)
+}
+
+fn e_queue_race_cutscene(c: &mut Cpu, _: &Args) -> Done {
+    script_engine_queue_race_cutscene(c)?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

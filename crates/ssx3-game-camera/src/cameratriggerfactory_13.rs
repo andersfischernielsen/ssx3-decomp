@@ -23,14 +23,14 @@
 //! Not reproduced on purpose: cycle charges, stack frames, register leftovers (`v1`/`s0`), and
 //! the stale argument registers the base destructor does not read. Kernel services: none.
 
-use crate::abi::{arg, arg64, set_reg};
+use crate::abi::{arg, set_reg};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{read_chase, with_chase};
 use ssx3_game_base::scratch::lend;
 
@@ -321,17 +321,25 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_superpipe_chase_camera_algorithm_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg(c, 0);
-    let r = superpipe_chase_camera_algorithm_dtor(c, this, arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_superpipe_chase_camera_algorithm_dtor)
+}
+
+fn e_superpipe_chase_camera_algorithm_dtor(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    Ok(Out::raw(superpipe_chase_camera_algorithm_dtor(
+        c,
+        this,
+        a.d(1),
+    )?))
 }
 
 fn a_post_race_1_chase_camera_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg(c, 0);
-    let r = post_race_1_chase_camera_dtor(c, this, arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_post_race_1_chase_camera_dtor)
+}
+
+fn e_post_race_1_chase_camera_dtor(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    Ok(Out::raw(post_race_1_chase_camera_dtor(c, this, a.d(1))?))
 }
 
 fn a_superpipe_chase_camera_algorithm_compute_desired_eye(c: &mut Cpu) {
@@ -349,19 +357,23 @@ fn a_superpipe_chase_camera_algorithm_compute_look_at(c: &mut Cpu) {
 }
 
 fn a_superpipe_chase_camera_algorithm_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = superpipe_chase_camera_algorithm_update(c, arg(c, 0));
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_superpipe_chase_camera_algorithm_update)
+}
+
+fn e_superpipe_chase_camera_algorithm_update(c: &mut Cpu, a: &Args) -> Done {
+    superpipe_chase_camera_algorithm_update(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_post_race_1_chase_camera_algorithm_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this_raw = arg64(c, 0);
-    let r = post_race_1_chase_camera_algorithm_ctor(c, this_raw as u32, arg(c, 1));
-    done_u64(c, ra, r.map(|()| this_raw));
+    adapt(c, e_post_race_1_chase_camera_algorithm_ctor)
+}
+
+fn e_post_race_1_chase_camera_algorithm_ctor(c: &mut Cpu, a: &Args) -> Done {
+    let this_raw = a.d(0);
+    Ok(Out::raw(
+        post_race_1_chase_camera_algorithm_ctor(c, this_raw as u32, a.w(1)).map(|()| this_raw)?,
+    ))
 }
 
 /// The replacements of this unit: (address, adapter, name).

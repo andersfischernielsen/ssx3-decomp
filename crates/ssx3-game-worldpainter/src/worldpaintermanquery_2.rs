@@ -27,13 +27,13 @@
 //! initializers are preserved in their adapters. Unreachable branches: none (the boundary
 //! fixtures unwind the virtual calls to reach the early-return paths). Kernel services: none.
 
-use crate::abi::{arg, arg64, farg, ret, set_ret};
+use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, VSlot};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::world_painter::{
     WpAmbience, WpCamera, WpDanger, WpFog, WpKind, WpLightGlow, WpMix, WpMusicTrigger,
     WpScreenTint, WpSkyBox, WpSpeech, WpSun, WpSurface, read_kind, with_kind,
@@ -582,13 +582,6 @@ pub fn twpigd_screen_tint_load_state(c: &mut Cpu, state_full: u64, frame_full: u
 
 // --- Adapters. --------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 macro_rules! zero_adapter {
     ($name:ident, $body:ident) => {
         fn $name(c: &mut Cpu) {
@@ -713,21 +706,30 @@ zero_adapter!(
 );
 
 fn a_wp_igd_ambience_blend(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wp_igd_ambience_blend(c, arg(c, 0), arg(c, 1), farg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_wp_igd_ambience_blend)
+}
+
+fn e_wp_igd_ambience_blend(c: &mut Cpu, a: &Args) -> Done {
+    wp_igd_ambience_blend(c, a.w(0), a.w(1), a.f(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_wp_igd_speech_blend(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wp_igd_speech_blend(c, arg(c, 0), arg(c, 1), farg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_wp_igd_speech_blend)
+}
+
+fn e_wp_igd_speech_blend(c: &mut Cpu, a: &Args) -> Done {
+    wp_igd_speech_blend(c, a.w(0), a.w(1), a.f(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_wp_igd_danger_blend(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wp_igd_danger_blend(c, arg(c, 0), arg(c, 1), farg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_wp_igd_danger_blend)
+}
+
+fn e_wp_igd_danger_blend(c: &mut Cpu, a: &Args) -> Done {
+    wp_igd_danger_blend(c, a.w(0), a.w(1), a.f(0))?;
+    Ok(Out::VOID)
 }
 
 empty_adapter!(
@@ -831,27 +833,39 @@ defaults_adapter!(
 );
 
 fn a_twpigd_music_trigger_load_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = twpigd_music_trigger_load_state(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_twpigd_music_trigger_load_state)
+}
+
+fn e_twpigd_music_trigger_load_state(c: &mut Cpu, a: &Args) -> Done {
+    twpigd_music_trigger_load_state(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_twpigd_fog_load_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = twpigd_fog_load_state(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_twpigd_fog_load_state)
+}
+
+fn e_twpigd_fog_load_state(c: &mut Cpu, a: &Args) -> Done {
+    twpigd_fog_load_state(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_twpigd_light_glow_load_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = twpigd_light_glow_load_state(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_twpigd_light_glow_load_state)
+}
+
+fn e_twpigd_light_glow_load_state(c: &mut Cpu, a: &Args) -> Done {
+    twpigd_light_glow_load_state(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_twpigd_screen_tint_load_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = twpigd_screen_tint_load_state(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_twpigd_screen_tint_load_state)
+}
+
+fn e_twpigd_screen_tint_load_state(c: &mut Cpu, a: &Args) -> Done {
+    twpigd_screen_tint_load_state(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

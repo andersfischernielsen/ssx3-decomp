@@ -37,6 +37,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_computer_fields};
 use ssx3_game_base::race::{Ai, GameModule, read_air_predictor, read_rider, with_rider};
 use ssx3_game_base::tick;
@@ -743,31 +744,42 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_computer_actor_rider_compute_steer(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = computer_actor_rider_compute_steer(c, arg(c, 0), arg(c, 1));
-    if let Ok(v) = r {
-        set_fret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_computer_actor_rider_compute_steer)
+}
+
+fn e_computer_actor_rider_compute_steer(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(computer_actor_rider_compute_steer(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_computer_actor_rider_cruise_follow_path(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = computer_actor_rider_cruise_follow_path(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_computer_actor_rider_cruise_follow_path)
+}
+
+fn e_computer_actor_rider_cruise_follow_path(c: &mut Cpu, a: &Args) -> Done {
+    computer_actor_rider_cruise_follow_path(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_computer_actor_rider_get_control_input(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = computer_actor_rider_get_control_input(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_computer_actor_rider_get_control_input)
+}
+
+fn e_computer_actor_rider_get_control_input(c: &mut Cpu, a: &Args) -> Done {
+    computer_actor_rider_get_control_input(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_computer_actor_rider_think_spin(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = computer_actor_rider_think_spin(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_computer_actor_rider_think_spin)
+}
+
+fn e_computer_actor_rider_think_spin(c: &mut Cpu, a: &Args) -> Done {
+    computer_actor_rider_think_spin(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_computer_actor_rider_init_2(c: &mut Cpu) {

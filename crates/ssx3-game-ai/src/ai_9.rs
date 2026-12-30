@@ -39,6 +39,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::{
     SpinControl, read_spin_control, read_wipeout_control, with_wipeout_control,
@@ -570,10 +571,12 @@ fn a_rider_prewind_sub_get_hud_angle(c: &mut Cpu) {
 }
 
 fn a_rider_spin_sub_get_spin_factor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let sub = arg(c, 0);
-    let r = rider_spin_sub_get_spin_factor(c, sub);
-    done_float(c, ra, r);
+    adapt(c, e_rider_spin_sub_get_spin_factor)
+}
+
+fn e_rider_spin_sub_get_spin_factor(c: &mut Cpu, a: &Args) -> Done {
+    let sub = a.w(0);
+    Ok(Out::fpu(rider_spin_sub_get_spin_factor(c, sub)?))
 }
 
 fn a_rider_spin_sub_get_flip_progress(c: &mut Cpu) {

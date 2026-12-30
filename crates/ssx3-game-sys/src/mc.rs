@@ -23,6 +23,7 @@ use crate::waits::pass_scanlines;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{self, Args, Done, Out};
 use ssx3_game_base::scratch::lend;
 
 /// The command lock: true from a successful `PollSema` of the old code until its `SignalSema`
@@ -681,9 +682,13 @@ fn sce_mc_write_a(c: &mut Cpu) {
 }
 /// Void: `v0` (the old body's `WaitSema` answer) is not written.
 fn libmc_delay_thread_a(c: &mut Cpu) {
-    let a0 = abi::arg(c, 0);
+    icall::adapt(c, libmc_delay_thread_a_entry)
+}
+
+fn libmc_delay_thread_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.w(0);
     libmc_delay_thread(c, a0);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 fn sce_mc_sync_a(c: &mut Cpu) {
     let (a0, a1, a2) = (abi::arg(c, 0), abi::arg(c, 1), abi::arg(c, 2));

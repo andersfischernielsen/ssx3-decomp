@@ -20,12 +20,13 @@
 //! in registers. The stale `a1` of the `operator delete` calls (a value the callee does not
 //! take) is not passed.
 
-use crate::abi::{arg, farg, set_ret};
+use crate::abi::set_ret;
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
 
@@ -194,21 +195,29 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_algorithm_list_push(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = algorithm_list_push(c, arg(c, 0), arg(c, 1), arg(c, 2), farg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_algorithm_list_push)
+}
+
+fn e_algorithm_list_push(c: &mut Cpu, a: &Args) -> Done {
+    algorithm_list_push(c, a.w(0), a.w(1), a.w(2), a.f(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_algorithm_list_remove(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = algorithm_list_remove(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_algorithm_list_remove)
+}
+
+fn e_algorithm_list_remove(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(algorithm_list_remove(c, a.w(0), a.w(1))?))
 }
 
 fn a_algorithm_list_clear(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = algorithm_list_clear(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_algorithm_list_clear)
+}
+
+fn e_algorithm_list_clear(c: &mut Cpu, a: &Args) -> Done {
+    algorithm_list_clear(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -18,13 +18,13 @@
 //! frames and saved registers, and event back-edge delivery timing in loops (native code charges
 //! no cycles, so the 60 Hz boundary fixtures never make an event due). Kernel services: none.
 
-use crate::abi::{arg64, ret, set_ret};
+use crate::abi::set_ret;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch;
 
 type R<T> = Result<T, Unwound>;
@@ -872,94 +872,106 @@ pub fn shp_relocate(c: &mut Cpu, dst_full: u64, src_full: u64) -> R<()> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_shp_unpack(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = shp_unpack(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_shp_unpack)
+}
+
+fn e_shp_unpack(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(shp_unpack(c, a.d(0))?))
 }
 
 fn a_shp_palette_format_for_bpp(c: &mut Cpu) {
-    let v = shp_palette_format_for_bpp(arg64(c, 0));
+    adapt(c, e_shp_palette_format_for_bpp)
+}
+
+fn e_shp_palette_format_for_bpp(c: &mut Cpu, a: &Args) -> Done {
+    let v = shp_palette_format_for_bpp(a.d(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_shp_find_long_name(c: &mut Cpu) {
-    let v = shp_find_long_name(c, arg64(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_shp_find_long_name)
+}
+
+fn e_shp_find_long_name(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(shp_find_long_name(c, a.d(0))))
 }
 
 fn a_shp_calc_pixel_data_size(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = shp_calc_pixel_data_size(
+    adapt(c, e_shp_calc_pixel_data_size)
+}
+
+fn e_shp_calc_pixel_data_size(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(shp_calc_pixel_data_size(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-    );
-    done_u32(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+    )?))
 }
 
 fn a_shp_find_info_data(c: &mut Cpu) {
-    let v = shp_find_info_data(c, arg64(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_shp_find_info_data)
+}
+
+fn e_shp_find_info_data(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(shp_find_info_data(c, a.d(0))))
 }
 
 fn a_shp_get_pixel_ptr(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = shp_get_pixel_ptr(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u32(c, ra, r);
+    adapt(c, e_shp_get_pixel_ptr)
+}
+
+fn e_shp_get_pixel_ptr(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(shp_get_pixel_ptr(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_shp_swizzle_addr(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = shp_swizzle_addr(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 4));
-    done_u64(c, ra, r);
+    adapt(c, e_shp_swizzle_addr)
+}
+
+fn e_shp_swizzle_addr(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(shp_swizzle_addr(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(4),
+    )?))
 }
 
 fn a_shp_calc_total_size(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = shp_calc_total_size(c, arg64(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_shp_calc_total_size)
+}
+
+fn e_shp_calc_total_size(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(shp_calc_total_size(c, a.d(0))?))
 }
 
 fn a_shp_get_block_size(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = shp_get_block_size(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_shp_get_block_size)
+}
+
+fn e_shp_get_block_size(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(shp_get_block_size(c, a.d(0))?))
 }
 
 fn a_shp_relocate(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = shp_relocate(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_shp_relocate)
+}
+
+fn e_shp_relocate(c: &mut Cpu, a: &Args) -> Done {
+    shp_relocate(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

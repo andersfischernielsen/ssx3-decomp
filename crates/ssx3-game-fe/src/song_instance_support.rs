@@ -35,15 +35,16 @@
 //! The orchestrator supplied no-read proofs for 0x2b4aa0/0x2b4ae8, stream-handle
 //! descendants 0x3d3030/0x2adfb0, and AttachLoopBank's incoming a2/a3.
 
-use crate::abi;
 use crate::call::{Flow, Unwound};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{GP, RA};
+use ssx3_ee_rt::cpu::reg::GP;
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::RA;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::read_volume_at;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 const SONG_CONFIG: u32 = 0;
@@ -251,24 +252,26 @@ pub fn update(c: &mut Cpu, song: u64, force: u64) -> Flow {
 }
 
 fn post_event_adapter(c: &mut Cpu) {
-    let return_address = c.g[RA][0];
-    let song = abi::arg64(c, 0);
-    let event = abi::arg64(c, 1);
-    let force = abi::arg64(c, 2);
-    if post_event(c, song, event, force).is_ok() {
-        c.g[RA][0] = return_address;
-        abi::ret(c);
-    }
+    adapt(c, post_event_adapter_entry)
+}
+
+fn post_event_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let song = a.d(0);
+    let event = a.d(1);
+    let force = a.d(2);
+    post_event(c, song, event, force)?;
+    Ok(Out::VOID)
 }
 
 fn update_adapter(c: &mut Cpu) {
-    let return_address = c.g[RA][0];
-    let song = abi::arg64(c, 0);
-    let force = abi::arg64(c, 1);
-    if update(c, song, force).is_ok() {
-        c.g[RA][0] = return_address;
-        abi::ret(c);
-    }
+    adapt(c, update_adapter_entry)
+}
+
+fn update_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let song = a.d(0);
+    let force = a.d(1);
+    update(c, song, force)?;
+    Ok(Out::VOID)
 }
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[

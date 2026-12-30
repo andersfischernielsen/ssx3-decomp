@@ -27,7 +27,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{Ai, GameModule, Rider, read_rider, with_metrix, with_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -608,25 +608,33 @@ fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
 }
 
 fn a_get_human_rider(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg(c, 0);
-    let r = computer_actor_rider_get_human_rider(c, this);
-    done_u32(c, ra, r);
+    adapt(c, e_get_human_rider)
+}
+
+fn e_get_human_rider(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    Ok(Out::word(computer_actor_rider_get_human_rider(c, this)?))
 }
 
 fn a_update_rivals(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let ai = arg(c, 0);
-    let r = ai_update_rivals(c, ai);
-    done_void(c, ra, r);
+    adapt(c, e_update_rivals)
+}
+
+fn e_update_rivals(c: &mut Cpu, a: &Args) -> Done {
+    let ai = a.w(0);
+    ai_update_rivals(c, ai)?;
+    Ok(Out::VOID)
 }
 
 fn a_tick_animation(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let rider = arg(c, 0);
-    let dt = farg(c, 0);
-    let r = rider_tick_animation(c, rider, dt);
-    done_void(c, ra, r);
+    adapt(c, e_tick_animation)
+}
+
+fn e_tick_animation(c: &mut Cpu, a: &Args) -> Done {
+    let rider = a.w(0);
+    let dt = a.f(0);
+    rider_tick_animation(c, rider, dt)?;
+    Ok(Out::VOID)
 }
 
 fn a_translate(c: &mut Cpu) {
@@ -652,10 +660,13 @@ fn a_quantize_stick_direction(c: &mut Cpu) {
 }
 
 fn a_reset_trick(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let m = arg(c, 0);
-    let r = rider_metrix_reset_trick(c, m);
-    done_void(c, ra, r);
+    adapt(c, e_reset_trick)
+}
+
+fn e_reset_trick(c: &mut Cpu, a: &Args) -> Done {
+    let m = a.w(0);
+    rider_metrix_reset_trick(c, m)?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

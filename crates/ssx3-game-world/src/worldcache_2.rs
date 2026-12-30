@@ -22,7 +22,6 @@
 //! event delivery in loops (the 60 Hz boundary fixtures never make an event due). Kernel
 //! services: none.
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
@@ -31,7 +30,7 @@ use crate::worldcache::{SlotWord, hull_page, peek_lh, peek_lhu, peek_lw, slot_ge
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::section_cache::{
     FILE_SECTION_SIZE, MAX_SECTIONS, SECTION_STATE_SIZE, SECTION_STATES, SectionCache,
     StreamReader, StreamView, Streamer, stream_reader, streamer, streamer_mut,
@@ -822,22 +821,6 @@ pub fn cworld_cache_release_resource(
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v as u64;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     if r.is_ok() {
         c.g[RA][0] = ra;
@@ -846,77 +829,82 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_world_cache_streamer_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_cache_streamer_update(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_world_cache_streamer_update)
+}
+
+fn e_world_cache_streamer_update(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_cache_streamer_update(c, a.d(0))?))
 }
 
 fn a_world_cache_streamer_are_node_hulls_free(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_cache_streamer_are_node_hulls_free(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_world_cache_streamer_are_node_hulls_free)
+}
+
+fn e_world_cache_streamer_are_node_hulls_free(c: &mut Cpu, a: &Args) -> Done {
+    world_cache_streamer_are_node_hulls_free(c, a.d(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_world_cache_streamer_get_view_clearance_all(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_world_cache_streamer_get_view_clearance_all(
-        c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-    );
-    done_u32(c, ra, r);
+    adapt(c, e_c_world_cache_streamer_get_view_clearance_all)
+}
+
+fn e_c_world_cache_streamer_get_view_clearance_all(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(
+        c_world_cache_streamer_get_view_clearance_all(c, a.d(0), a.d(1), a.d(2), a.d(3))? as u64,
+    ))
 }
 
 fn a_world_cache_update_hull_lru(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_cache_update_hull_lru(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_world_cache_update_hull_lru)
+}
+
+fn e_world_cache_update_hull_lru(c: &mut Cpu, a: &Args) -> Done {
+    world_cache_update_hull_lru(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_world_cache_streamer_get_view_clearance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_cache_streamer_get_view_clearance(
-        c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-    );
-    done_u32(c, ra, r);
+    adapt(c, e_world_cache_streamer_get_view_clearance)
+}
+
+fn e_world_cache_streamer_get_view_clearance(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(
+        world_cache_streamer_get_view_clearance(c, a.d(0), a.d(1), a.d(2), a.d(3))? as u64,
+    ))
 }
 
 fn a_c_world_cache_alloc_resource(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_world_cache_alloc_resource(
+    adapt(c, e_c_world_cache_alloc_resource)
+}
+
+fn e_c_world_cache_alloc_resource(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_world_cache_alloc_resource(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-    );
-    done_u64(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+    )?))
 }
 
 fn a_world_cache_resolve_resource(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_cache_resolve_resource(
-        c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-    );
-    done_void(c, ra, r);
+    adapt(c, e_world_cache_resolve_resource)
+}
+
+fn e_world_cache_resolve_resource(c: &mut Cpu, a: &Args) -> Done {
+    world_cache_resolve_resource(c, a.d(0), a.d(1), a.d(2), a.d(3), a.d(4))?;
+    Ok(Out::VOID)
 }
 
 fn a_cworld_cache_release_resource(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cworld_cache_release_resource(c, arg64(c, 0), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_cworld_cache_release_resource)
+}
+
+fn e_cworld_cache_release_resource(c: &mut Cpu, a: &Args) -> Done {
+    cworld_cache_release_resource(c, a.d(0), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

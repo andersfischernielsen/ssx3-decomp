@@ -15,14 +15,14 @@
 //! `__errno`), and event back-edge delivery timing in the pow2 growth loop and binary search
 //! (still delivered when already due). Kernel services: none.
 
-use crate::abi::{arg, arg64, farg};
+use crate::abi::{arg, arg64};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -676,44 +676,55 @@ fn a_dlheap_large_bin_index(c: &mut Cpu) {
 }
 
 fn a_dlheap_usable_size(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let block = arg64(c, 1);
-    let v = dlheap_usable_size(c, block);
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_dlheap_usable_size)
+}
+
+fn e_dlheap_usable_size(c: &mut Cpu, a: &Args) -> Done {
+    let block = a.d(1);
+    Ok(Out::raw(dlheap_usable_size(c, block)))
 }
 
 fn a_dl_heap_init_arena(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let heap = arg64(c, 0);
-    let base = arg64(c, 1);
-    let size = arg64(c, 2);
-    let r = dl_heap_init_arena(c, heap, base, size);
-    done_u64(c, ra, r);
+    adapt(c, e_dl_heap_init_arena)
+}
+
+fn e_dl_heap_init_arena(c: &mut Cpu, a: &Args) -> Done {
+    let heap = a.d(0);
+    let base = a.d(1);
+    let size = a.d(2);
+    Ok(Out::raw(dl_heap_init_arena(c, heap, base, size)?))
 }
 
 fn a_c_csi_cubic_spline_evaluate(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let t = farg(c, 0);
-    let r = c_csi_cubic_spline_evaluate(c, this, t);
-    done_void(c, ra, r);
+    adapt(c, e_c_csi_cubic_spline_evaluate)
+}
+
+fn e_c_csi_cubic_spline_evaluate(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let t = a.f(0);
+    c_csi_cubic_spline_evaluate(c, this, t)?;
+    Ok(Out::VOID)
 }
 
 fn a_mem_pool_alloc(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let size = arg64(c, 0);
-    let align = arg64(c, 1);
-    let r = mem_pool_alloc(c, size, align);
-    done_u64(c, ra, r);
+    adapt(c, e_mem_pool_alloc)
+}
+
+fn e_mem_pool_alloc(c: &mut Cpu, a: &Args) -> Done {
+    let size = a.d(0);
+    let align = a.d(1);
+    Ok(Out::raw(mem_pool_alloc(c, size, align)?))
 }
 
 fn a_dlheap_memalign(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let heap = arg64(c, 0);
-    let align = arg64(c, 1);
-    let size = arg64(c, 2);
-    let r = dlheap_memalign(c, heap, align, size);
-    done_u64(c, ra, r);
+    adapt(c, e_dlheap_memalign)
+}
+
+fn e_dlheap_memalign(c: &mut Cpu, a: &Args) -> Done {
+    let heap = a.d(0);
+    let align = a.d(1);
+    let size = a.d(2);
+    Ok(Out::raw(dlheap_memalign(c, heap, align, size)?))
 }
 
 fn a_dlheap_free(c: &mut Cpu) {
@@ -725,28 +736,34 @@ fn a_dlheap_free(c: &mut Cpu) {
 }
 
 fn a_c_csi_cubic_spline_add_point(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let x = farg(c, 0);
-    let y = farg(c, 1);
-    let r = c_csi_cubic_spline_add_point(c, this, x, y);
-    done_u64(c, ra, r);
+    adapt(c, e_c_csi_cubic_spline_add_point)
+}
+
+fn e_c_csi_cubic_spline_add_point(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let x = a.f(0);
+    let y = a.f(1);
+    Ok(Out::raw(c_csi_cubic_spline_add_point(c, this, x, y)?))
 }
 
 fn a_mem_pool64_alloc(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let pool = arg64(c, 0);
-    let a1 = arg64(c, 1);
-    let r = mem_pool64_alloc(c, pool, a1);
-    done_u64(c, ra, r);
+    adapt(c, e_mem_pool64_alloc)
+}
+
+fn e_mem_pool64_alloc(c: &mut Cpu, a: &Args) -> Done {
+    let pool = a.d(0);
+    let a1 = a.d(1);
+    Ok(Out::raw(mem_pool64_alloc(c, pool, a1)?))
 }
 
 fn a_mem_pool256_alloc(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let pool = arg64(c, 0);
-    let a1 = arg64(c, 1);
-    let r = mem_pool256_alloc(c, pool, a1);
-    done_u64(c, ra, r);
+    adapt(c, e_mem_pool256_alloc)
+}
+
+fn e_mem_pool256_alloc(c: &mut Cpu, a: &Args) -> Done {
+    let pool = a.d(0);
+    let a1 = a.d(1);
+    Ok(Out::raw(mem_pool256_alloc(c, pool, a1)?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

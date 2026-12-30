@@ -26,7 +26,7 @@
 //! them (`Path_GetLength`, `Path_GetPointAtDistance`, `Rider_SelectRacePath`,
 //! `Rider_SelectAIPath`, `Rider_OnSplitMarker`, `AirPredictor_Reset`, `Math_Atan`, `RandU`).
 
-use crate::abi::{arg, arg64, set_fret, set_ret};
+use crate::abi::{set_fret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
@@ -34,6 +34,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_computer_fields};
 use ssx3_game_base::race::{
     Ai, GameModule, path_vcall, read_rider, read_track_path, with_air_predictor, with_path_info,
@@ -872,77 +873,112 @@ fn done_ret(c: &mut Cpu, ra: u64, r: R<u32>) {
 }
 
 fn a_rider_update_race_progress(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_update_race_progress(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_rider_update_race_progress)
+}
+
+fn e_rider_update_race_progress(c: &mut Cpu, a: &Args) -> Done {
+    rider_update_race_progress(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_get_ai_path_look_ahead_dist(c: &mut Cpu) {
-    let v = rider_get_ai_path_look_ahead_dist(arg(c, 0), arg64(c, 1));
+    adapt(c, e_rider_get_ai_path_look_ahead_dist)
+}
+
+fn e_rider_get_ai_path_look_ahead_dist(c: &mut Cpu, a: &Args) -> Done {
+    let v = rider_get_ai_path_look_ahead_dist(a.w(0), a.d(1));
     set_fret(c, v);
-    c.pc = c.g[RA][0] as u32;
+    Ok(Out::VOID)
 }
 
 fn a_rider_save_ai_path_look_ahead(c: &mut Cpu) {
-    rider_save_ai_path_look_ahead(c, arg(c, 0));
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_rider_save_ai_path_look_ahead)
+}
+
+fn e_rider_save_ai_path_look_ahead(c: &mut Cpu, a: &Args) -> Done {
+    rider_save_ai_path_look_ahead(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_rider_return_zero_25b8(c: &mut Cpu) {
+    adapt(c, e_rider_return_zero_25b8)
+}
+
+fn e_rider_return_zero_25b8(c: &mut Cpu, _: &Args) -> Done {
     let v = rider_return_zero_25b8();
     set_ret(c, v);
-    c.pc = c.g[RA][0] as u32;
+    Ok(Out::VOID)
 }
 
 fn a_rider_update_ai_path_progress(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_update_ai_path_progress(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_rider_update_ai_path_progress)
+}
+
+fn e_rider_update_ai_path_progress(c: &mut Cpu, a: &Args) -> Done {
+    rider_update_ai_path_progress(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_get_dist_to_finish(c: &mut Cpu) {
-    let v = rider_get_dist_to_finish(c, arg(c, 0));
-    set_fret(c, v);
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_rider_get_dist_to_finish)
+}
+
+fn e_rider_get_dist_to_finish(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(rider_get_dist_to_finish(c, a.w(0))))
 }
 
 fn a_air_predictor_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = air_predictor_ctor(c, arg(c, 0));
-    done_ret(c, ra, r);
+    adapt(c, e_air_predictor_ctor)
+}
+
+fn e_air_predictor_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(air_predictor_ctor(c, a.w(0))?))
 }
 
 fn a_rider_dtor_free(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_dtor_free(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_rider_dtor_free)
+}
+
+fn e_rider_dtor_free(c: &mut Cpu, a: &Args) -> Done {
+    rider_dtor_free(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_update_dist_to_finish(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_update_dist_to_finish(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_rider_update_dist_to_finish)
+}
+
+fn e_rider_update_dist_to_finish(c: &mut Cpu, a: &Args) -> Done {
+    rider_update_dist_to_finish(c, a.w(0), a.w(1), a.w(2), a.w(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_computer_actor_rider_find_jump_marker(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = computer_actor_rider_find_jump_marker(
+    adapt(c, e_computer_actor_rider_find_jump_marker)
+}
+
+fn e_computer_actor_rider_find_jump_marker(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(computer_actor_rider_find_jump_marker(
         c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-        arg(c, 5),
-        arg(c, 6),
-    );
-    done_ret(c, ra, r);
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+        a.w(4),
+        a.w(5),
+        a.w(6),
+    )?))
 }
 
 fn a_computer_actor_rider_should_attack_back(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = computer_actor_rider_should_attack_back(c, arg(c, 0));
-    done_ret(c, ra, r);
+    adapt(c, e_computer_actor_rider_should_attack_back)
+}
+
+fn e_computer_actor_rider_should_attack_back(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(computer_actor_rider_should_attack_back(
+        c,
+        a.w(0),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

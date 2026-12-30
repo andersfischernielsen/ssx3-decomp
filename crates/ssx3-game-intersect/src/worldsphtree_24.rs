@@ -13,14 +13,14 @@
 //! and `Q`, the FPU condition bit, the stack copies of the vectors, `v0`, and the stale `a2`/`a3`
 //! of the matrix getter.
 
-use crate::abi::arg;
 use crate::call::Unwound;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::*;
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::obj_node::node_instance;
 
 type R<T> = Result<T, Unwound>;
@@ -193,17 +193,13 @@ pub fn anim_teeter_v43(c: &mut Cpu, this: u32, hit: u32, force: u32) -> R<()> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_anim_teeter_v43(c: &mut Cpu) {
+    adapt(c, e_anim_teeter_v43)
 }
 
-fn a_anim_teeter_v43(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = anim_teeter_v43(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+fn e_anim_teeter_v43(c: &mut Cpu, a: &Args) -> Done {
+    anim_teeter_v43(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0034_2538, a_anim_teeter_v43, "AnimTeeter_v43")];

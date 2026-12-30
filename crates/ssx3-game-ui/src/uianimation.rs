@@ -22,14 +22,15 @@
 //! code charges no cycles, so the 60 Hz boundary fixtures never make an event due; the loop
 //! heads are kept). Kernel services: none.
 
-use crate::abi::{arg, arg64, set_ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
+use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -109,21 +110,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(icall(c, target, &Args::whole(&regs))?.v0)
 }
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 // --- UIAnimSet_CreateAnim (0x397140). ----------------------------------------------------------
 
 /// `UIAnim* UIAnimSet_CreateAnim(UIAnimSet* self, u32 id)` (0x397140): find the bank entry
@@ -174,9 +160,11 @@ pub fn ui_anim_set_create_anim(c: &mut Cpu, set: u32, id: u64) -> R<u64> {
 }
 
 fn a_ui_anim_set_create_anim(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_anim_set_create_anim(c, arg(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_anim_set_create_anim)
+}
+
+fn e_ui_anim_set_create_anim(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_anim_set_create_anim(c, a.w(0), a.d(1))?))
 }
 
 // --- UIAnim_EvalChannel (0x3971c8). ------------------------------------------------------------
@@ -231,11 +219,11 @@ pub fn uianim_eval_channel(c: &mut Cpu, slot: u32, t_full: u64) -> FpuF32 {
 }
 
 fn a_uianim_eval_channel(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = uianim_eval_channel(c, arg(c, 0), arg64(c, 1));
-    c.f[0] = v.0;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_uianim_eval_channel)
+}
+
+fn e_uianim_eval_channel(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(uianim_eval_channel(c, a.w(0), a.d(1))))
 }
 
 // --- UIAnim_GetFrameCountSafe (0x397278). ------------------------------------------------------
@@ -251,11 +239,11 @@ pub fn uianim_get_frame_count_safe(c: &mut Cpu, slot: u32) -> u32 {
 }
 
 fn a_uianim_get_frame_count_safe(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = uianim_get_frame_count_safe(c, arg(c, 0));
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_uianim_get_frame_count_safe)
+}
+
+fn e_uianim_get_frame_count_safe(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(uianim_get_frame_count_safe(c, a.w(0))))
 }
 
 // --- UIAnim_dtor (0x3973a8). -------------------------------------------------------------------
@@ -298,9 +286,12 @@ pub fn ui_anim_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<()> {
 }
 
 fn a_ui_anim_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_anim_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ui_anim_dtor)
+}
+
+fn e_ui_anim_dtor(c: &mut Cpu, a: &Args) -> Done {
+    ui_anim_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 // --- UIAnim_IsDone (0x397440). -----------------------------------------------------------------
@@ -319,11 +310,11 @@ pub fn uianim_is_done(c: &mut Cpu, this: u32) -> u32 {
 }
 
 fn a_uianim_is_done(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = uianim_is_done(c, arg(c, 0));
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_uianim_is_done)
+}
+
+fn e_uianim_is_done(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(uianim_is_done(c, a.w(0))))
 }
 
 // --- UIAnim_GetFrameCount (0x397458). ----------------------------------------------------------
@@ -335,11 +326,11 @@ pub fn uianim_get_frame_count(c: &mut Cpu, this: u32) -> i32 {
 }
 
 fn a_uianim_get_frame_count(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = uianim_get_frame_count(c, arg(c, 0));
-    set_ret(c, v as u32);
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_uianim_get_frame_count)
+}
+
+fn e_uianim_get_frame_count(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(uianim_get_frame_count(c, a.w(0)) as u32))
 }
 
 // --- UIAnim_SetPlayMode (0x397468). ------------------------------------------------------------
@@ -368,11 +359,11 @@ pub fn uianim_set_play_mode(c: &mut Cpu, this: u32, mode: u32, loops: u32) -> u3
 }
 
 fn a_uianim_set_play_mode(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = uianim_set_play_mode(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_uianim_set_play_mode)
+}
+
+fn e_uianim_set_play_mode(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(uianim_set_play_mode(c, a.w(0), a.w(1), a.w(2))))
 }
 
 // --- UIAnim_Advance (0x3974b0). ----------------------------------------------------------------
@@ -475,10 +466,12 @@ pub fn ui_anim_advance(c: &mut Cpu, anim: u32, flags: u64) {
 }
 
 fn a_ui_anim_advance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    ui_anim_advance(c, arg(c, 0), arg64(c, 1));
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_ui_anim_advance)
+}
+
+fn e_ui_anim_advance(c: &mut Cpu, a: &Args) -> Done {
+    ui_anim_advance(c, a.w(0), a.d(1));
+    Ok(Out::VOID)
 }
 
 // --- UIAnim_Apply (0x3975e0). ------------------------------------------------------------------
@@ -724,9 +717,12 @@ pub fn ui_anim_apply(c: &mut Cpu, anim: u32, target: u32, mode: u64, clock: u64)
 }
 
 fn a_ui_anim_apply(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_anim_apply(c, arg(c, 0), arg(c, 1), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_ui_anim_apply)
+}
+
+fn e_ui_anim_apply(c: &mut Cpu, a: &Args) -> Done {
+    ui_anim_apply(c, a.w(0), a.w(1), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 // --- UIAnim_SetData (0x397298). ----------------------------------------------------------------
@@ -738,10 +734,12 @@ pub fn ui_anim_set_data(c: &mut Cpu, ptr: u32, value: u64) {
 }
 
 fn a_ui_anim_set_data(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    ui_anim_set_data(c, arg(c, 0), arg64(c, 1));
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_ui_anim_set_data)
+}
+
+fn e_ui_anim_set_data(c: &mut Cpu, a: &Args) -> Done {
+    ui_anim_set_data(c, a.w(0), a.d(1));
+    Ok(Out::VOID)
 }
 
 // --- UIAnim_ctor (0x3972a0). -------------------------------------------------------------------
@@ -819,9 +817,11 @@ pub fn ui_anim_ctor(c: &mut Cpu, this_full: u64, desc_full: u64) -> R<u64> {
 }
 
 fn a_ui_anim_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_anim_ctor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_anim_ctor)
+}
+
+fn e_ui_anim_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_anim_ctor(c, a.d(0), a.d(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

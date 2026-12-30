@@ -44,7 +44,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -630,9 +630,12 @@ pub fn quat_slerp_value(c: &mut Cpu, a: V4, b: V4, t: FpuF32) -> R<V4> {
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_mat4_adjoint(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mat4_adjoint(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_mat4_adjoint)
+}
+
+fn e_mat4_adjoint(c: &mut Cpu, a: &Args) -> Done {
+    mat4_adjoint(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_mat4_determinant(c: &mut Cpu) {
@@ -646,27 +649,39 @@ fn a_mat4_determinant(c: &mut Cpu) {
 }
 
 fn a_ssx_system_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_system_init(c);
-    done_void(c, ra, r);
+    adapt(c, e_ssx_system_init)
+}
+
+fn e_ssx_system_init(c: &mut Cpu, _: &Args) -> Done {
+    ssx_system_init(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_main(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_main(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_main)
+}
+
+fn e_ssx_main(c: &mut Cpu, a: &Args) -> Done {
+    ssx_main(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_load_exec_ps2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_load_exec_ps2(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_load_exec_ps2)
+}
+
+fn e_ssx_load_exec_ps2(c: &mut Cpu, a: &Args) -> Done {
+    ssx_load_exec_ps2(c, a.d(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_quat_rotate_towards(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = quat_rotate_towards(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_quat_rotate_towards)
+}
+
+fn e_quat_rotate_towards(c: &mut Cpu, a: &Args) -> Done {
+    quat_rotate_towards(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_quat_slerp(c: &mut Cpu) {

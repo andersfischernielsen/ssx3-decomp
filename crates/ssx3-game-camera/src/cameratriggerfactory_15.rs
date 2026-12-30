@@ -24,7 +24,7 @@
 //! argument registers the old bodies leave for callees that do not read them. Kernel services:
 //! none.
 
-use crate::abi::{arg, arg64, ret, set_reg, set_ret};
+use crate::abi::{ret, set_ret};
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -100,6 +100,7 @@ enum Value {
 }
 
 use Value::{Bits, Pool};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 const ONE: Value = Bits(0x3f80_0000);
 const HALF: Value = Bits(0x3f00_0000);
@@ -269,13 +270,6 @@ pub fn camera_line_bound_obj_read(c: &mut Cpu, reader: u32, obj: u32) -> R<u32> 
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
     if let Ok(v) = r {
         set_ret(c, v);
@@ -284,47 +278,54 @@ fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
     }
 }
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        set_reg(c, V0, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_camera_consts_static_init_9798(c: &mut Cpu) {
+    adapt(c, e_camera_consts_static_init_9798)
 }
 
-fn a_camera_consts_static_init_9798(c: &mut Cpu) {
-    camera_consts_static_init_9798(c, arg64(c, 0), arg64(c, 1));
-    ret(c);
+fn e_camera_consts_static_init_9798(c: &mut Cpu, a: &Args) -> Done {
+    camera_consts_static_init_9798(c, a.d(0), a.d(1));
+    Ok(Out::VOID)
 }
 
 fn a_camera_consts_global_ctor_9fa8(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_consts_global_ctor_9fa8(c);
-    done_void(c, ra, r);
+    adapt(c, e_camera_consts_global_ctor_9fa8)
+}
+
+fn e_camera_consts_global_ctor_9fa8(c: &mut Cpu, _: &Args) -> Done {
+    camera_consts_global_ctor_9fa8(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_debug_menu_v01(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = debug_menu_v01(c, arg(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_debug_menu_v01)
+}
+
+fn e_debug_menu_v01(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(debug_menu_v01(c, a.w(0), a.w(1))?))
 }
 
 fn a_camera_ellipse_bound_obj_read(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_ellipse_bound_obj_read(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_camera_ellipse_bound_obj_read)
+}
+
+fn e_camera_ellipse_bound_obj_read(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(camera_ellipse_bound_obj_read(c, a.w(0), a.w(1))?))
 }
 
 fn a_camera_box_bound_obj_read_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_box_bound_obj_read_2(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_camera_box_bound_obj_read_2)
+}
+
+fn e_camera_box_bound_obj_read_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(camera_box_bound_obj_read_2(c, a.w(0), a.w(1))?))
 }
 
 fn a_camera_line_bound_obj_read(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_line_bound_obj_read(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_camera_line_bound_obj_read)
+}
+
+fn e_camera_line_bound_obj_read(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(camera_line_bound_obj_read(c, a.w(0), a.w(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

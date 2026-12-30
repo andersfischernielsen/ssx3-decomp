@@ -49,6 +49,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
     GP_SSX_AUDIO, SOUND_SYS, STREAM_SYS, SsxAudio, read_audio_base, read_volume_at, with_audio_base,
 };
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch;
 use ssx3_game_base::vbase::vbase;
 use ssx3_game_sys::sndstrm::{
@@ -907,61 +908,95 @@ fn a_femodule_load(c: &mut Cpu) {
 }
 
 fn a_stream_buffer_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = stream_buffer_dtor(c, arg(c, 0), arg64(c, 1));
-    finish(c, ra, r);
+    adapt(c, e_stream_buffer_dtor)
+}
+
+fn e_stream_buffer_dtor(c: &mut Cpu, a: &Args) -> Done {
+    stream_buffer_dtor(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_stream_buffer_set_file(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = stream_buffer_set_file(c, arg(c, 0), arg(c, 1));
-    finish(c, ra, r);
+    adapt(c, e_stream_buffer_set_file)
+}
+
+fn e_stream_buffer_set_file(c: &mut Cpu, a: &Args) -> Done {
+    stream_buffer_set_file(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_stream_buffer_set_base_volume(c: &mut Cpu) {
-    stream_buffer_set_base_volume(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_stream_buffer_set_base_volume)
+}
+
+fn e_stream_buffer_set_base_volume(c: &mut Cpu, a: &Args) -> Done {
+    stream_buffer_set_base_volume(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_stream_buffer_get_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = stream_buffer_get_state(c, arg(c, 0));
-    finish_u32(c, ra, r);
+    adapt(c, e_stream_buffer_get_state)
+}
+
+fn e_stream_buffer_get_state(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(stream_buffer_get_state(c, a.w(0))?))
 }
 
 fn a_stream_array_create_stream(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = stream_array_create_stream(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    finish_u32(c, ra, r);
+    adapt(c, e_stream_array_create_stream)
+}
+
+fn e_stream_array_create_stream(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(stream_array_create_stream(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_stream_array_set_stream_file(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = stream_array_set_stream_file(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    finish(c, ra, r);
+    adapt(c, e_stream_array_set_stream_file)
+}
+
+fn e_stream_array_set_stream_file(c: &mut Cpu, a: &Args) -> Done {
+    stream_array_set_stream_file(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_stream_array_destroy_stream(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = stream_array_destroy_stream(c, arg(c, 0), arg(c, 1));
-    finish(c, ra, r);
+    adapt(c, e_stream_array_destroy_stream)
+}
+
+fn e_stream_array_destroy_stream(c: &mut Cpu, a: &Args) -> Done {
+    stream_array_destroy_stream(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_stream_array_set_volume_scale_ptr(c: &mut Cpu) {
-    stream_array_set_volume_scale_ptr(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    ret(c);
+    adapt(c, e_stream_array_set_volume_scale_ptr)
+}
+
+fn e_stream_array_set_volume_scale_ptr(c: &mut Cpu, a: &Args) -> Done {
+    stream_array_set_volume_scale_ptr(c, a.w(0), a.w(1), a.w(2));
+    Ok(Out::VOID)
 }
 
 fn a_stream_array_get_stream_handle(c: &mut Cpu) {
-    let v = stream_array_get_stream_handle(c, arg(c, 0), arg(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_stream_array_get_stream_handle)
+}
+
+fn e_stream_array_get_stream_handle(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(stream_array_get_stream_handle(c, a.w(0), a.w(1))))
 }
 
 fn a_stream_array_get_stream(c: &mut Cpu) {
-    let v = stream_array_get_stream(c, arg(c, 0), arg(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_stream_array_get_stream)
+}
+
+fn e_stream_array_get_stream(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(stream_array_get_stream(c, a.w(0), a.w(1))))
 }
 
 fn a_bank_monitor_instance_ctor(c: &mut Cpu) {
@@ -974,9 +1009,12 @@ fn a_bank_monitor_instance_ctor(c: &mut Cpu) {
 }
 
 fn a_bank_monitor_instance_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bank_monitor_instance_dtor(c, arg(c, 0), arg64(c, 1));
-    finish(c, ra, r);
+    adapt(c, e_bank_monitor_instance_dtor)
+}
+
+fn e_bank_monitor_instance_dtor(c: &mut Cpu, a: &Args) -> Done {
+    bank_monitor_instance_dtor(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_bank_monitor_calc_doppler_pitch(c: &mut Cpu) {
@@ -992,8 +1030,12 @@ fn a_bank_monitor_calc_doppler_pitch(c: &mut Cpu) {
 }
 
 fn a_sound_request_set_bank_sample(c: &mut Cpu) {
-    sound_request_set_bank_sample(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    ret(c);
+    adapt(c, e_sound_request_set_bank_sample)
+}
+
+fn e_sound_request_set_bank_sample(c: &mut Cpu, a: &Args) -> Done {
+    sound_request_set_bank_sample(c, a.w(0), a.w(1), a.w(2));
+    Ok(Out::VOID)
 }
 
 fn a_sound_manager_ref_ctor(c: &mut Cpu) {
@@ -1016,87 +1058,128 @@ fn a_sound_manager_ref_dtor(c: &mut Cpu) {
 }
 
 fn a_bank_monitor_instance_update_range(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bank_monitor_instance_update_range(c, arg(c, 0), arg(c, 1), farg(c, 0));
-    finish_u32(c, ra, r);
+    adapt(c, e_bank_monitor_instance_update_range)
+}
+
+fn e_bank_monitor_instance_update_range(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(bank_monitor_instance_update_range(
+        c,
+        a.w(0),
+        a.w(1),
+        a.f(0),
+    )?))
 }
 
 fn a_stream_buffer_update_volume(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = stream_buffer_update_volume(c, arg(c, 0));
-    finish(c, ra, r);
+    adapt(c, e_stream_buffer_update_volume)
+}
+
+fn e_stream_buffer_update_volume(c: &mut Cpu, a: &Args) -> Done {
+    stream_buffer_update_volume(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_stream_buffer_get_status(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = stream_buffer_get_status(c, arg(c, 0), arg(c, 1));
-    finish_u32(c, ra, r);
+    adapt(c, e_stream_buffer_get_status)
+}
+
+fn e_stream_buffer_get_status(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(stream_buffer_get_status(c, a.w(0), a.w(1))?))
 }
 
 fn a_stream_array_update_all(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = stream_array_update_all(c, arg(c, 0));
-    finish(c, ra, r);
+    adapt(c, e_stream_array_update_all)
+}
+
+fn e_stream_array_update_all(c: &mut Cpu, a: &Args) -> Done {
+    stream_array_update_all(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_stream_buffer_get_request_status(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = stream_buffer_get_request_status(c, arg(c, 0), arg64(c, 1), arg64(c, 2));
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_stream_buffer_get_request_status)
+}
+
+fn e_stream_buffer_get_request_status(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(stream_buffer_get_request_status(
+        c,
+        a.w(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_stream_array_get_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = stream_array_get_state(c, arg(c, 0), arg(c, 1));
-    finish_u32(c, ra, r);
+    adapt(c, e_stream_array_get_state)
+}
+
+fn e_stream_array_get_state(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(stream_array_get_state(c, a.w(0), a.w(1))?))
 }
 
 fn a_stream_buffer_get_time_remaining(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = stream_buffer_get_time_remaining(c, arg(c, 0));
-    finish_f(c, ra, r);
+    adapt(c, e_stream_buffer_get_time_remaining)
+}
+
+fn e_stream_buffer_get_time_remaining(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(stream_buffer_get_time_remaining(c, a.w(0))?))
 }
 
 fn a_stream_buffer_is_playing(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = stream_buffer_is_playing(c, arg(c, 0));
-    finish_u32(c, ra, r.map(u32::from));
+    adapt(c, e_stream_buffer_is_playing)
+}
+
+fn e_stream_buffer_is_playing(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        stream_buffer_is_playing(c, a.w(0)).map(u32::from)?,
+    ))
 }
 
 fn a_stream_array_get_time_remaining(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let index = arg(c, 0);
-    let index64 = arg64(c, 1);
-    let r = stream_array_get_time_remaining(c, index, index64);
-    finish_f(c, ra, r);
+    adapt(c, e_stream_array_get_time_remaining)
+}
+
+fn e_stream_array_get_time_remaining(c: &mut Cpu, a: &Args) -> Done {
+    let index = a.w(0);
+    let index64 = a.d(1);
+    Ok(Out::fpu(stream_array_get_time_remaining(
+        c, index, index64,
+    )?))
 }
 
 fn a_stream_array_is_playing(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = stream_array_is_playing(c, arg(c, 0), arg(c, 1));
-    finish_u32(c, ra, r);
+    adapt(c, e_stream_array_is_playing)
+}
+
+fn e_stream_array_is_playing(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(stream_array_is_playing(c, a.w(0), a.w(1))?))
 }
 
 fn a_bank_monitor_instance_reset(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bank_monitor_instance_reset(c, arg(c, 0));
-    finish(c, ra, r);
+    adapt(c, e_bank_monitor_instance_reset)
+}
+
+fn e_bank_monitor_instance_reset(c: &mut Cpu, a: &Args) -> Done {
+    bank_monitor_instance_reset(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_bank_monitor_instance_fade_out(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bank_monitor_instance_fade_out(c, arg(c, 0));
-    finish(c, ra, r);
+    adapt(c, e_bank_monitor_instance_fade_out)
+}
+
+fn e_bank_monitor_instance_fade_out(c: &mut Cpu, a: &Args) -> Done {
+    bank_monitor_instance_fade_out(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_bank_monitor_instance_update_distance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bank_monitor_instance_update_distance(c, arg(c, 0), arg(c, 1));
-    finish(c, ra, r);
+    adapt(c, e_bank_monitor_instance_update_distance)
+}
+
+fn e_bank_monitor_instance_update_distance(c: &mut Cpu, a: &Args) -> Done {
+    bank_monitor_instance_update_distance(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, register adapter, name).

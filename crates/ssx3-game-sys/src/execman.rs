@@ -25,6 +25,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::exec::{Ctx, JobFn};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 // -- The object's fields -----------------------------------------------------------------------
 
@@ -374,62 +375,80 @@ pub async fn worker_thread(cx: &mut Ctx, this: u32, natives: &[(u32, JobFn)]) {
 
 // -- Register adapters -------------------------------------------------------------------------
 
-/// Return to the caller after a body that made guest calls (they overwrote `ra`); an unwound
-/// body returns nothing (its callee set `pc`).
-fn finish(c: &mut Cpu, ra: u64, flow: Flow) {
-    if flow.is_ok() {
-        c.g[RA][0] = ra;
-        ret(c);
-    }
-}
-
 fn halt_runs_as_job(c: &mut Cpu, what: &str) {
     let pc = c.pc;
     (c.hooks.fatal)(c, pc, what);
 }
 
 fn init_adapter(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let flow = ps2_exec_man_init(c, abi::arg(c, 0));
-    finish(c, ra, flow);
+    adapt(c, init_adapter_entry)
+}
+
+fn init_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    ps2_exec_man_init(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn v03_adapter(c: &mut Cpu) {
-    ps2_exec_man_v03(c, abi::arg(c, 0));
-    ret(c);
+    adapt(c, v03_adapter_entry)
+}
+
+fn v03_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    ps2_exec_man_v03(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn v05_adapter(c: &mut Cpu) {
-    ps2_exec_man_v05(c, abi::arg(c, 0));
-    ret(c);
+    adapt(c, v05_adapter_entry)
+}
+
+fn v05_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    ps2_exec_man_v05(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn v09_adapter(c: &mut Cpu) {
-    ps2_exec_man_v09(c, abi::arg(c, 0), abi::arg(c, 1));
-    ret(c);
+    adapt(c, v09_adapter_entry)
+}
+
+fn v09_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    ps2_exec_man_v09(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn v10_adapter(c: &mut Cpu) {
-    let idle = ps2_exec_man_v10(c, abi::arg(c, 0));
-    abi::set_ret(c, idle as u32);
-    ret(c);
+    adapt(c, v10_adapter_entry)
+}
+
+fn v10_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ps2_exec_man_v10(c, a.w(0)) as u32))
 }
 
 fn vblank_signal_adapter(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let flow = ps2_exec_man_vblank_signal(c);
-    finish(c, ra, flow);
+    adapt(c, vblank_signal_adapter_entry)
+}
+
+fn vblank_signal_adapter_entry(c: &mut Cpu, _: &Args) -> Done {
+    ps2_exec_man_vblank_signal(c)?;
+    Ok(Out::VOID)
 }
 
 fn wait_sema_adapter(c: &mut Cpu) {
-    ps2_exec_man_wait_sema(c, abi::arg(c, 0));
-    ret(c);
+    adapt(c, wait_sema_adapter_entry)
+}
+
+fn wait_sema_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    ps2_exec_man_wait_sema(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn run_callback_sync_adapter(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let flow = ps2exec_run_callback_sync(c, abi::arg(c, 0));
-    finish(c, ra, flow);
+    adapt(c, run_callback_sync_adapter_entry)
+}
+
+fn run_callback_sync_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    ps2exec_run_callback_sync(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn v14_adapter(c: &mut Cpu) {
@@ -437,15 +456,21 @@ fn v14_adapter(c: &mut Cpu) {
 }
 
 fn v11_adapter(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let flow = ps2_exec_man_v11(c, abi::arg(c, 0));
-    finish(c, ra, flow);
+    adapt(c, v11_adapter_entry)
+}
+
+fn v11_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    ps2_exec_man_v11(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn v12_adapter(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let flow = ps2_exec_man_v12(c, abi::arg(c, 0));
-    finish(c, ra, flow);
+    adapt(c, v12_adapter_entry)
+}
+
+fn v12_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    ps2_exec_man_v12(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// `SSXApp_SetMainThreadPriority` (0x31a6b8): there is no thread priority.
@@ -480,9 +505,11 @@ pub fn ps2_exec_man_v06(c: &mut Cpu) -> u32 {
 }
 
 fn v06_adapter(c: &mut Cpu) {
-    let id = ps2_exec_man_v06(c);
-    abi::set_ret(c, id);
-    ret(c);
+    adapt(c, v06_adapter_entry)
+}
+
+fn v06_adapter_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(ps2_exec_man_v06(c)))
 }
 
 /// `ssx_PowerOffThread` (0x3198a0): never started. `ssx_InstallPowerOffHandler` registers the

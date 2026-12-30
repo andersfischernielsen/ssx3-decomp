@@ -15,12 +15,11 @@
 //! argument registers for callees that ignore them, and stale `v1`/`v0` scratch values at the
 //! call sites. Kernel services: none. No function is held out of `TYPED`.
 
-use crate::abi::arg64;
 use crate::call::{Unwound, VSlot};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -264,59 +263,70 @@ pub fn twpigd_fog_save_state(c: &mut Cpu, state_full: u64, frame_full: u64) -> R
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_twpigd_sun_load_state(c: &mut Cpu) {
+    adapt(c, e_twpigd_sun_load_state)
 }
 
-fn a_twpigd_sun_load_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let state = arg64(c, 0);
-    let frame = arg64(c, 1);
-    let r = twpigd_sun_load_state(c, state, frame);
-    done_void(c, ra, r);
+fn e_twpigd_sun_load_state(c: &mut Cpu, a: &Args) -> Done {
+    let state = a.d(0);
+    let frame = a.d(1);
+    twpigd_sun_load_state(c, state, frame)?;
+    Ok(Out::VOID)
 }
 
 fn a_twpigd_lighting_load_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let state = arg64(c, 0);
-    let frame = arg64(c, 1);
-    let r = twpigd_lighting_load_state(c, state, frame);
-    done_void(c, ra, r);
+    adapt(c, e_twpigd_lighting_load_state)
+}
+
+fn e_twpigd_lighting_load_state(c: &mut Cpu, a: &Args) -> Done {
+    let state = a.d(0);
+    let frame = a.d(1);
+    twpigd_lighting_load_state(c, state, frame)?;
+    Ok(Out::VOID)
 }
 
 fn a_twpigd_weather_load_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let state = arg64(c, 0);
-    let frame = arg64(c, 1);
-    let r = twpigd_weather_load_state(c, state, frame);
-    done_void(c, ra, r);
+    adapt(c, e_twpigd_weather_load_state)
+}
+
+fn e_twpigd_weather_load_state(c: &mut Cpu, a: &Args) -> Done {
+    let state = a.d(0);
+    let frame = a.d(1);
+    twpigd_weather_load_state(c, state, frame)?;
+    Ok(Out::VOID)
 }
 
 fn a_twpigd_danger_load_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let state = arg64(c, 0);
-    let frame = arg64(c, 1);
-    let r = twpigd_danger_load_state(c, state, frame);
-    done_void(c, ra, r);
+    adapt(c, e_twpigd_danger_load_state)
+}
+
+fn e_twpigd_danger_load_state(c: &mut Cpu, a: &Args) -> Done {
+    let state = a.d(0);
+    let frame = a.d(1);
+    twpigd_danger_load_state(c, state, frame)?;
+    Ok(Out::VOID)
 }
 
 fn a_twpigd_music_trigger_save_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let state = arg64(c, 0);
-    let frame = arg64(c, 1);
-    let r = twpigd_music_trigger_save_state(c, state, frame);
-    done_void(c, ra, r);
+    adapt(c, e_twpigd_music_trigger_save_state)
+}
+
+fn e_twpigd_music_trigger_save_state(c: &mut Cpu, a: &Args) -> Done {
+    let state = a.d(0);
+    let frame = a.d(1);
+    twpigd_music_trigger_save_state(c, state, frame)?;
+    Ok(Out::VOID)
 }
 
 fn a_twpigd_fog_save_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let state = arg64(c, 0);
-    let frame = arg64(c, 1);
-    let r = twpigd_fog_save_state(c, state, frame);
-    done_void(c, ra, r);
+    adapt(c, e_twpigd_fog_save_state)
+}
+
+fn e_twpigd_fog_save_state(c: &mut Cpu, a: &Args) -> Done {
+    let state = a.d(0);
+    let frame = a.d(1);
+    twpigd_fog_save_state(c, state, frame)?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

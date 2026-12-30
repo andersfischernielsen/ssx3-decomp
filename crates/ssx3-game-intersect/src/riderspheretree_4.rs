@@ -39,14 +39,14 @@
 //! stale argument registers the old bodies leave for callees that do not read them (`a2`/`a3`
 //! of the negated dot product, `t2`/`t3` of the box test), and `v0` of the void functions.
 
-use crate::abi::{arg, arg64, farg, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use crate::call::Unwound;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -375,55 +375,95 @@ fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
 }
 
 fn a_coll_hull_collide_sphere_tree(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = coll_hull_collide_sphere_tree(c, arg(c, 0), arg64(c, 1), arg64(c, 2));
-    done(c, ra, r.map(u32::from));
+    adapt(c, e_coll_hull_collide_sphere_tree)
+}
+
+fn e_coll_hull_collide_sphere_tree(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        coll_hull_collide_sphere_tree(c, a.w(0), a.d(1), a.d(2)).map(u32::from)?,
+    ))
 }
 
 fn a_coll_sphere_ctor(c: &mut Cpu) {
-    let v = coll_sphere_ctor(c, arg64(c, 0), arg(c, 1), arg64(c, 2), farg(c, 0));
-    c.g[V0][0] = v;
-    ret(c);
+    adapt(c, e_coll_sphere_ctor)
+}
+
+fn e_coll_sphere_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(coll_sphere_ctor(
+        c,
+        a.d(0),
+        a.w(1),
+        a.d(2),
+        a.f(0),
+    )))
 }
 
 fn a_coll_sphere_overlaps_aabb(c: &mut Cpu) {
-    let v = coll_sphere_overlaps_aabb(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    set_ret(c, v as u32);
-    ret(c);
+    adapt(c, e_coll_sphere_overlaps_aabb)
+}
+
+fn e_coll_sphere_overlaps_aabb(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        coll_sphere_overlaps_aabb(c, a.w(0), a.w(1), a.w(2)) as u32,
+    ))
 }
 
 fn a_coll_sphere_transform(c: &mut Cpu) {
-    coll_sphere_transform(c, arg(c, 0), arg(c, 1), farg(c, 0));
-    ret(c);
+    adapt(c, e_coll_sphere_transform)
+}
+
+fn e_coll_sphere_transform(c: &mut Cpu, a: &Args) -> Done {
+    coll_sphere_transform(c, a.w(0), a.w(1), a.f(0));
+    Ok(Out::VOID)
 }
 
 fn a_coll_sphere_reset_transform(c: &mut Cpu) {
-    coll_sphere_reset_transform(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_coll_sphere_reset_transform)
+}
+
+fn e_coll_sphere_reset_transform(c: &mut Cpu, a: &Args) -> Done {
+    coll_sphere_reset_transform(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_coll_sphere_collide_sphere_tree(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = coll_sphere_collide_sphere_tree(c, arg(c, 0), arg64(c, 1), arg64(c, 2));
-    done(c, ra, r.map(u32::from));
+    adapt(c, e_coll_sphere_collide_sphere_tree)
+}
+
+fn e_coll_sphere_collide_sphere_tree(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        coll_sphere_collide_sphere_tree(c, a.w(0), a.d(1), a.d(2)).map(u32::from)?,
+    ))
 }
 
 fn a_coll_sphere_collide_aabb(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = coll_sphere_collide_aabb(c, arg(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done(c, ra, r.map(u32::from));
+    adapt(c, e_coll_sphere_collide_aabb)
+}
+
+fn e_coll_sphere_collide_aabb(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        coll_sphere_collide_aabb(c, a.w(0), a.d(1), a.d(2), a.d(3)).map(u32::from)?,
+    ))
 }
 
 fn a_coll_sphere_hits_triangle_edges(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = coll_sphere_hits_triangle_edges(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r.map(u32::from));
+    adapt(c, e_coll_sphere_hits_triangle_edges)
+}
+
+fn e_coll_sphere_hits_triangle_edges(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        coll_sphere_hits_triangle_edges(c, a.w(0), a.w(1), a.w(2), a.w(3)).map(u32::from)?,
+    ))
 }
 
 fn a_coll_sphere_plane_distance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = coll_sphere_plane_distance(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r.map(u32::from));
+    adapt(c, e_coll_sphere_plane_distance)
+}
+
+fn e_coll_sphere_plane_distance(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        coll_sphere_plane_distance(c, a.w(0), a.w(1), a.w(2), a.w(3)).map(u32::from)?,
+    ))
 }
 
 /// CollSphere_HitsTriangleEdges called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or

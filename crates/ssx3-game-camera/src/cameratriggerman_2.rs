@@ -9,12 +9,12 @@
 //! The manager, its lists and the triggers are in guest RAM. The list, the stack and the actions are
 //! still called by address.
 
-use crate::abi::arg;
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::RA;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::{GameModule, read_rider};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_intersect::cell_walk::touched_cells;
@@ -246,12 +246,12 @@ fn update_for_rider(c: &mut Cpu, this: u32, cam: u32) -> R<()> {
 // --- Adapter. ----------------------------------------------------------------------------------
 
 fn a_camera_trigger_man_update_for_rider(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = update_for_rider(c, arg(c, 0), arg(c, 1));
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_camera_trigger_man_update_for_rider)
+}
+
+fn e_camera_trigger_man_update_for_rider(c: &mut Cpu, a: &Args) -> Done {
+    update_for_rider(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

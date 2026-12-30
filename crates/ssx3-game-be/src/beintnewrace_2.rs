@@ -20,14 +20,13 @@
 //! event back-edge unwind/resume (native code charges no cycles, so the 60 Hz boundary fixtures
 //! never make an event due). Kernel services: none.
 
-use crate::abi::{arg64, ret, set_ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -292,59 +291,65 @@ pub fn be_new_race_int_get_target_score(
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u32(c: &mut Cpu, ra: u64, value: u32) {
-    set_ret(c, value);
-    c.g[RA][0] = ra;
-    ret(c);
-}
-
-fn done_u32_result(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(value) = r {
-        done_u32(c, ra, value);
-    }
-}
-
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        ret(c);
-    }
-}
-
 fn a_benew_race_int_get_event_record_target(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let value = benew_race_int_get_event_record_target(c, arg64(c, 1), arg64(c, 2));
-    done_u32(c, ra, value);
+    adapt(c, e_benew_race_int_get_event_record_target)
+}
+
+fn e_benew_race_int_get_event_record_target(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(benew_race_int_get_event_record_target(
+        c,
+        a.d(1),
+        a.d(2),
+    )))
 }
 
 fn a_benew_race_int_get_peak_rival_character(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = benew_race_int_get_peak_rival_character(c, arg64(c, 0));
-    done_u32_result(c, ra, r);
+    adapt(c, e_benew_race_int_get_peak_rival_character)
+}
+
+fn e_benew_race_int_get_peak_rival_character(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(benew_race_int_get_peak_rival_character(
+        c,
+        a.d(0),
+    )?))
 }
 
 fn a_be_new_race_int_destroy_instance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_new_race_int_destroy_instance(c);
-    done_void(c, ra, r);
+    adapt(c, e_be_new_race_int_destroy_instance)
+}
+
+fn e_be_new_race_int_destroy_instance(c: &mut Cpu, _: &Args) -> Done {
+    be_new_race_int_destroy_instance(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_be_new_race_int_set_num_extra_riders(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let value = be_new_race_int_set_num_extra_riders(c, arg64(c, 1));
-    done_u32(c, ra, value);
+    adapt(c, e_be_new_race_int_set_num_extra_riders)
+}
+
+fn e_be_new_race_int_set_num_extra_riders(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_new_race_int_set_num_extra_riders(c, a.d(1))))
 }
 
 fn a_be_new_race_int_map_event_type(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_new_race_int_map_event_type(c, arg64(c, 1));
-    done_u32_result(c, ra, r);
+    adapt(c, e_be_new_race_int_map_event_type)
+}
+
+fn e_be_new_race_int_map_event_type(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_new_race_int_map_event_type(c, a.d(1))?))
 }
 
 fn a_be_new_race_int_get_target_score(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_new_race_int_get_target_score(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u32_result(c, ra, r);
+    adapt(c, e_be_new_race_int_get_target_score)
+}
+
+fn e_be_new_race_int_get_target_score(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_new_race_int_get_target_score(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

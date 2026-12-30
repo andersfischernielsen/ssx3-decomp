@@ -27,7 +27,7 @@
 //! stale argument registers for callees that ignore them, and the `v0` leftovers of void functions
 //! (except where the twin returns a value). Kernel services: none.
 
-use crate::abi::{arg, arg64, div as abi_div, divu as abi_divu, mult as abi_mult, ret, set_ret};
+use crate::abi::{arg64, div as abi_div, divu as abi_divu, mult as abi_mult, ret, set_ret};
 use crate::bankmonitor_14::{float_from_u32, track_position};
 use crate::bankmonitor_20::path_track_status;
 use crate::call::{Unwound, gcall};
@@ -39,7 +39,9 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+#[cfg(test)]
+use ssx3_game_base::abi::arg;
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::pathfinder::{PathTrack, read_track, with_track};
 use ssx3_game_base::scratch::lend;
 
@@ -713,21 +715,29 @@ fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
 }
 
 fn a_path_track_get_beat_pos(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_track_get_beat_pos(c, arg(c, 0), arg(c, 1));
-    done_u32(c, ra, r.map(|beat| beat as u32));
+    adapt(c, e_path_track_get_beat_pos)
+}
+
+fn e_path_track_get_beat_pos(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        path_track_get_beat_pos(c, a.w(0), a.w(1)).map(|beat| beat as u32)?,
+    ))
 }
 
 fn a_path_track_get_beat(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_track_get_beat(c, arg(c, 0), arg(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_path_track_get_beat)
+}
+
+fn e_path_track_get_beat(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(path_track_get_beat(c, a.w(0), a.w(1))?))
 }
 
 fn a_path_find_playing_track_id(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_find_playing_track_id(c, arg(c, 0), arg(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_path_find_playing_track_id)
+}
+
+fn e_path_find_playing_track_id(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(path_find_playing_track_id(c, a.w(0), a.w(1))?))
 }
 
 fn a_path_post_node_events(c: &mut Cpu) {
@@ -741,61 +751,96 @@ fn a_path_post_node_events(c: &mut Cpu) {
 }
 
 fn a_path_calc_node_repeat_count(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_calc_node_repeat_count(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_u32(c, ra, r);
+    adapt(c, e_path_calc_node_repeat_count)
+}
+
+fn e_path_calc_node_repeat_count(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(path_calc_node_repeat_count(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 
 fn a_path_find_track_info(c: &mut Cpu) {
-    let v = path_find_track_info(c, arg64(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_path_find_track_info)
+}
+
+fn e_path_find_track_info(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(path_find_track_info(c, a.d(0))))
 }
 
 fn a_path_set_fade_time(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_set_fade_time(c, arg64(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_path_set_fade_time)
+}
+
+fn e_path_set_fade_time(c: &mut Cpu, a: &Args) -> Done {
+    path_set_fade_time(c, a.d(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_path_set_fade_curve(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_set_fade_curve(c, arg64(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_path_set_fade_curve)
+}
+
+fn e_path_set_fade_curve(c: &mut Cpu, a: &Args) -> Done {
+    path_set_fade_curve(c, a.d(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_path_track_fade_volume(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_track_fade_volume(c, arg(c, 0), arg(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_path_track_fade_volume)
+}
+
+fn e_path_track_fade_volume(c: &mut Cpu, a: &Args) -> Done {
+    path_track_fade_volume(c, a.w(0), a.w(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_path_track_set_aux_send_fade(c: &mut Cpu) {
-    path_track_set_aux_send_fade(c, arg(c, 0), arg(c, 1), arg64(c, 3));
-    ret(c);
+    adapt(c, e_path_track_set_aux_send_fade)
+}
+
+fn e_path_track_set_aux_send_fade(c: &mut Cpu, a: &Args) -> Done {
+    path_track_set_aux_send_fade(c, a.w(0), a.w(1), a.d(3));
+    Ok(Out::VOID)
 }
 
 fn a_path_track_start_volume_fade(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_track_start_volume_fade(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_path_track_start_volume_fade)
+}
+
+fn e_path_track_start_volume_fade(c: &mut Cpu, a: &Args) -> Done {
+    path_track_start_volume_fade(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_path_track_start_aux_send_fade(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_track_start_aux_send_fade(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_path_track_start_aux_send_fade)
+}
+
+fn e_path_track_start_aux_send_fade(c: &mut Cpu, a: &Args) -> Done {
+    path_track_start_aux_send_fade(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_path_track_start_fade3(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_track_start_fade3(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_path_track_start_fade3)
+}
+
+fn e_path_track_start_fade3(c: &mut Cpu, a: &Args) -> Done {
+    path_track_start_fade3(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_path_skip_remaining_actions(c: &mut Cpu) {
-    path_skip_remaining_actions(c, arg(c, 0), arg64(c, 1));
-    ret(c);
+    adapt(c, e_path_skip_remaining_actions)
+}
+
+fn e_path_skip_remaining_actions(c: &mut Cpu, a: &Args) -> Done {
+    path_skip_remaining_actions(c, a.w(0), a.d(1));
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

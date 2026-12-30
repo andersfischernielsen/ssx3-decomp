@@ -31,7 +31,7 @@ use ssx3_game_base::audio::{
     with_audio_base,
 };
 use ssx3_game_base::gamemode::read_game_mode_man;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
 use ssx3_game_base::vbase::vbase;
 
@@ -858,9 +858,11 @@ void_adapter!(
 );
 
 fn a_ssx_audio_system_trigger_timer_callback(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_trigger_timer_callback(c);
-    done_u32(c, ra, r);
+    adapt(c, e_ssx_audio_system_trigger_timer_callback)
+}
+
+fn e_ssx_audio_system_trigger_timer_callback(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(ssx_audio_system_trigger_timer_callback(c)?))
 }
 
 fn a_ssx_audio_system_empty_crowd_handler(c: &mut Cpu) {
@@ -871,11 +873,11 @@ fn a_ssx_audio_system_empty_crowd_handler(c: &mut Cpu) {
 }
 
 fn a_ssx_audio_system_take_boot_movie_flag(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let flag = ssx_audio_system_take_boot_movie_flag(c, arg(c, 0));
-    set_ret(c, flag);
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_ssx_audio_system_take_boot_movie_flag)
+}
+
+fn e_ssx_audio_system_take_boot_movie_flag(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ssx_audio_system_take_boot_movie_flag(c, a.w(0))))
 }
 
 /// The replacements of this unit: (address, adapter, name).

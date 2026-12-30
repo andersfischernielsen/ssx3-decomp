@@ -30,15 +30,18 @@
 //! ignore them, and event back-edge delivery timing (native code charges no cycles; the 60 Hz
 //! boundary fixtures never make an event due). Kernel services: none.
 
-use crate::abi::{arg, arg64, farg, set_ret};
 use crate::call::Unwound;
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+#[cfg(test)]
+use ssx3_game_base::abi::arg;
+#[cfg(test)]
+use ssx3_game_base::abi::set_ret;
 use ssx3_game_base::emitter::{read_particle_emitter, with_particle_emitter};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -597,80 +600,113 @@ pub fn advance_desc_time(c: &mut Cpu, d: u32, dt: f32) {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_ps2_graphics_man_match_blended_matrix(c: &mut Cpu) {
+    adapt(c, e_ps2_graphics_man_match_blended_matrix)
 }
 
-fn a_ps2_graphics_man_match_blended_matrix(c: &mut Cpu) {
-    let v = ps2_graphics_man_match_blended_matrix(
+fn e_ps2_graphics_man_match_blended_matrix(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ps2_graphics_man_match_blended_matrix(
         c,
-        arg(c, 0),
-        arg(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-    );
-    set_ret(c, v);
-    c.pc = c.g[RA][0] as u32;
+        a.w(0),
+        a.w(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+    )))
 }
 
 fn a_ps2_graphics_man_v94(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_graphics_man_v94(c, arg(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_ps2_graphics_man_v94)
+}
+
+fn e_ps2_graphics_man_v94(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_graphics_man_v94(c, a.w(0), a.w(1))?))
 }
 
 fn a_ps2_graphics_man_emit_depth_fog_clut_upload(c: &mut Cpu) {
-    let v = ps2_graphics_man_emit_depth_fog_clut_upload(c, arg(c, 1), arg(c, 2), arg(c, 3));
-    set_ret(c, v);
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_ps2_graphics_man_emit_depth_fog_clut_upload)
+}
+
+fn e_ps2_graphics_man_emit_depth_fog_clut_upload(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ps2_graphics_man_emit_depth_fog_clut_upload(
+        c,
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )))
 }
 
 fn a_ps2_graphics_man_reset_depth_fog_params(c: &mut Cpu) {
-    ps2_graphics_man_reset_depth_fog_params(c, arg(c, 0), arg(c, 1));
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_ps2_graphics_man_reset_depth_fog_params)
+}
+
+fn e_ps2_graphics_man_reset_depth_fog_params(c: &mut Cpu, a: &Args) -> Done {
+    ps2_graphics_man_reset_depth_fog_params(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_emitter_set_desc_curve_a(c: &mut Cpu) {
-    let v = [farg(c, 0), farg(c, 1), farg(c, 2)].map(|f| f32::from_bits(f.0));
-    curve_a(c, arg(c, 0), v);
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_emitter_set_desc_curve_a)
+}
+
+fn e_emitter_set_desc_curve_a(c: &mut Cpu, a: &Args) -> Done {
+    let v = [a.f(0), a.f(1), a.f(2)].map(|f| f32::from_bits(f.0));
+    curve_a(c, a.w(0), v);
+    Ok(Out::VOID)
 }
 
 fn a_emitter_set_desc_curve_b(c: &mut Cpu) {
-    let v = [farg(c, 0), farg(c, 1)].map(|f| f32::from_bits(f.0));
-    curve_b(c, arg(c, 0), v);
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_emitter_set_desc_curve_b)
+}
+
+fn e_emitter_set_desc_curve_b(c: &mut Cpu, a: &Args) -> Done {
+    let v = [a.f(0), a.f(1)].map(|f| f32::from_bits(f.0));
+    curve_b(c, a.w(0), v);
+    Ok(Out::VOID)
 }
 
 fn a_emitter_set_desc_path_coeffs(c: &mut Cpu) {
-    emitter_set_desc_path_coeffs(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_emitter_set_desc_path_coeffs)
+}
+
+fn e_emitter_set_desc_path_coeffs(c: &mut Cpu, a: &Args) -> Done {
+    emitter_set_desc_path_coeffs(c, a.w(0), a.w(1), a.w(2), a.w(3));
+    Ok(Out::VOID)
 }
 
 fn a_emitter_reset_desc_accel(c: &mut Cpu) {
-    let v = emitter_reset_desc_accel(c, arg(c, 0));
-    set_ret(c, v);
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_emitter_reset_desc_accel)
+}
+
+fn e_emitter_reset_desc_accel(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(emitter_reset_desc_accel(c, a.w(0))))
 }
 
 fn a_emitter_set_desc_path_coeffs_scaled(c: &mut Cpu) {
-    emitter_set_desc_path_coeffs_scaled(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_emitter_set_desc_path_coeffs_scaled)
+}
+
+fn e_emitter_set_desc_path_coeffs_scaled(c: &mut Cpu, a: &Args) -> Done {
+    emitter_set_desc_path_coeffs_scaled(c, a.w(0), a.w(1), a.w(2), a.w(3), a.w(4));
+    Ok(Out::VOID)
 }
 
 fn a_emitter_set_desc_time(c: &mut Cpu) {
-    set_desc_time(c, arg(c, 0), f32::from_bits(farg(c, 0).0));
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_emitter_set_desc_time)
+}
+
+fn e_emitter_set_desc_time(c: &mut Cpu, a: &Args) -> Done {
+    set_desc_time(c, a.w(0), f32::from_bits(a.f(0).0));
+    Ok(Out::VOID)
 }
 
 fn a_emitter_advance_desc_time(c: &mut Cpu) {
-    advance_desc_time(c, arg(c, 0), f32::from_bits(farg(c, 0).0));
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_emitter_advance_desc_time)
+}
+
+fn e_emitter_advance_desc_time(c: &mut Cpu, a: &Args) -> Done {
+    advance_desc_time(c, a.w(0), f32::from_bits(a.f(0).0));
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

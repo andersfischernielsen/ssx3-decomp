@@ -17,11 +17,10 @@
 //! observe the same writes. No calls; kernel services: none. Not reproduced on purpose:
 //! cycle charges, FPU/GPR scratch leftovers and stack frames (the function has none).
 
-use crate::abi::{arg, set_ret};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::RA;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 /// `cPS2GraphicsMan` clip-box fields (`min` xyzw at `+0x6b70`, `max` xyzw at `+0x6b80`).
 const GM_CLIP_MIN_X: u32 = 0x6b70;
@@ -391,9 +390,17 @@ pub fn ps2_graphics_man_clip_line_segment(
 }
 
 fn a_ps2_graphics_man_clip_line_segment(c: &mut Cpu) {
-    let v = ps2_graphics_man_clip_line_segment(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    set_ret(c, v);
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_ps2_graphics_man_clip_line_segment)
+}
+
+fn e_ps2_graphics_man_clip_line_segment(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ps2_graphics_man_clip_line_segment(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )))
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -10,9 +10,9 @@
 //! Not reproduced on purpose: the cycle charge and the `v0` the old body left behind (the
 //! original tree pointer; the method is `void` and nothing reads it).
 
-use crate::abi::{arg, ret};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 // --- `cWorldRider` fields. -----------------------------------------------------------------------
 
@@ -33,9 +33,13 @@ fn world_rider_untransform(c: &mut Cpu, this: u32) {
 // --- Adapters. -----------------------------------------------------------------------------------
 
 fn a_coll_hull_reset_transform(c: &mut Cpu) {
-    let this = arg(c, 0);
+    adapt(c, e_coll_hull_reset_transform)
+}
+
+fn e_coll_hull_reset_transform(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
     world_rider_untransform(c, this);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

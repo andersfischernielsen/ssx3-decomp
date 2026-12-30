@@ -24,13 +24,12 @@
 //! value, as in `ps2_sony_codec_internal_free_frame` and `rcmp_static_init_destroy`). Kernel
 //! services: none.
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -940,208 +939,295 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     }
 }
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_f0(c: &mut Cpu, ra: u64, r: R<FpuF32>) {
-    if let Ok(v) = r {
-        c.f[0] = v.0;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_rcmp_decoder_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rcmp_decoder_dtor(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_rcmp_decoder_dtor)
+}
+
+fn e_rcmp_decoder_dtor(c: &mut Cpu, a: &Args) -> Done {
+    rcmp_decoder_dtor(c, a.d(0), a.d(1), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_rcmp_decoder_set_codec(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rcmp_decoder_set_codec(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_rcmp_decoder_set_codec)
+}
+
+fn e_rcmp_decoder_set_codec(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(rcmp_decoder_set_codec(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_rcmp_decoder_release_codec(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rcmp_decoder_release_codec(c, arg64(c, 0), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_rcmp_decoder_release_codec)
+}
+
+fn e_rcmp_decoder_release_codec(c: &mut Cpu, a: &Args) -> Done {
+    rcmp_decoder_release_codec(c, a.d(0), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_rcmp_decoder_get_frame_number(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rcmp_decoder_get_frame_number(c, arg64(c, 0), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_rcmp_decoder_get_frame_number)
+}
+
+fn e_rcmp_decoder_get_frame_number(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(rcmp_decoder_get_frame_number(
+        c,
+        a.d(0),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_rcmp_decoder_get_frame_rate(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rcmp_decoder_get_frame_rate(c, arg64(c, 0), arg64(c, 2), arg64(c, 3));
-    done_f0(c, ra, r);
+    adapt(c, e_rcmp_decoder_get_frame_rate)
+}
+
+fn e_rcmp_decoder_get_frame_rate(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(rcmp_decoder_get_frame_rate(
+        c,
+        a.d(0),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_rcmp_decoder_decode_frame(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rcmp_decoder_decode_frame(c, arg64(c, 0), arg64(c, 1), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_rcmp_decoder_decode_frame)
+}
+
+fn e_rcmp_decoder_decode_frame(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(rcmp_decoder_decode_frame(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(3),
+    )?))
 }
 
 fn a_av_chunk_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = av_chunk_init(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_av_chunk_init)
+}
+
+fn e_av_chunk_init(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(av_chunk_init(c, a.d(0))?))
 }
 
 fn a_rcmp_decoder_init_callbacks(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rcmp_decoder_init_callbacks(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_rcmp_decoder_init_callbacks)
+}
+
+fn e_rcmp_decoder_init_callbacks(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(rcmp_decoder_init_callbacks(c, a.d(0))?))
 }
 
 fn a_rcmp_make_callbacks(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rcmp_make_callbacks(
+    adapt(c, e_rcmp_make_callbacks)
+}
+
+fn e_rcmp_make_callbacks(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(rcmp_make_callbacks(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-    );
-    done_u64(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+    )?))
 }
 
 fn a_rcmp_static_init_destroy(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rcmp_static_init_destroy(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_rcmp_static_init_destroy)
+}
+
+fn e_rcmp_static_init_destroy(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(rcmp_static_init_destroy(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_ps2_sony_codec_internal_free_frame(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r =
-        ps2_sony_codec_internal_free_frame(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_ps2_sony_codec_internal_free_frame)
+}
+
+fn e_ps2_sony_codec_internal_free_frame(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_sony_codec_internal_free_frame(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_ps2_sony_codec_internal_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_sony_codec_internal_ctor(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_ps2_sony_codec_internal_ctor)
+}
+
+fn e_ps2_sony_codec_internal_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_sony_codec_internal_ctor(c, a.d(0))?))
 }
 
 fn a_ps2_sony_codec_internal_nodata_callback(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_sony_codec_internal_nodata_callback(
+    adapt(c, e_ps2_sony_codec_internal_nodata_callback)
+}
+
+fn e_ps2_sony_codec_internal_nodata_callback(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_sony_codec_internal_nodata_callback(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-    );
-    done_u64(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_ps2_sony_codec_internal_v06(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_sony_codec_internal_v06(c);
-    done_f0(c, ra, r);
+    adapt(c, e_ps2_sony_codec_internal_v06)
+}
+
+fn e_ps2_sony_codec_internal_v06(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::fpu(ps2_sony_codec_internal_v06(c)?))
 }
 
 fn a_ps2_sony_codec_internal_get_picture(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r =
-        ps2_sony_codec_internal_get_picture(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_ps2_sony_codec_internal_get_picture)
+}
+
+fn e_ps2_sony_codec_internal_get_picture(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_sony_codec_internal_get_picture(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_ps2_sony_codec_internal_decode_frame(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_sony_codec_internal_decode_frame(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_ps2_sony_codec_internal_decode_frame)
+}
+
+fn e_ps2_sony_codec_internal_decode_frame(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_sony_codec_internal_decode_frame(
+        c,
+        a.d(0),
+        a.d(1),
+    )?))
 }
 
 fn a_ps2_sony_codec_internal_pop_free_frame(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_sony_codec_internal_pop_free_frame(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_ps2_sony_codec_internal_pop_free_frame)
+}
+
+fn e_ps2_sony_codec_internal_pop_free_frame(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_sony_codec_internal_pop_free_frame(c, a.d(0))?))
 }
 
 fn a_ps2_sony_codec_internal_create(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_sony_codec_internal_create(c);
-    done_u64(c, ra, r);
+    adapt(c, e_ps2_sony_codec_internal_create)
+}
+
+fn e_ps2_sony_codec_internal_create(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(ps2_sony_codec_internal_create(c)?))
 }
 
 fn a_rcmp_is_mpeg_chunk_tag(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rcmp_is_mpeg_chunk_tag(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_rcmp_is_mpeg_chunk_tag)
+}
+
+fn e_rcmp_is_mpeg_chunk_tag(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(rcmp_is_mpeg_chunk_tag(c, a.d(0))?))
 }
 
 fn a_mpeg2_initialize_buffer(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mpeg2_initialize_buffer(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_mpeg2_initialize_buffer)
+}
+
+fn e_mpeg2_initialize_buffer(c: &mut Cpu, a: &Args) -> Done {
+    mpeg2_initialize_buffer(c, a.d(0), a.d(1), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_mpeg2_show_bits(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mpeg2_show_bits(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_mpeg2_show_bits)
+}
+
+fn e_mpeg2_show_bits(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(mpeg2_show_bits(c, a.d(0))?))
 }
 
 fn a_mpeg2_flush_buffer(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mpeg2_flush_buffer(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_mpeg2_flush_buffer)
+}
+
+fn e_mpeg2_flush_buffer(c: &mut Cpu, a: &Args) -> Done {
+    mpeg2_flush_buffer(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_mpeg2_get_bits(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mpeg2_get_bits(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_mpeg2_get_bits)
+}
+
+fn e_mpeg2_get_bits(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(mpeg2_get_bits(c, a.d(0), a.d(1), a.d(2), a.d(3))?))
 }
 
 fn a_mpeg2_flush_buffer32(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mpeg2_flush_buffer32(c);
-    done_void(c, ra, r);
+    adapt(c, e_mpeg2_flush_buffer32)
+}
+
+fn e_mpeg2_flush_buffer32(c: &mut Cpu, _: &Args) -> Done {
+    mpeg2_flush_buffer32(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_mpeg2_get_bits32(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mpeg2_get_bits32(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_mpeg2_get_bits32)
+}
+
+fn e_mpeg2_get_bits32(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(mpeg2_get_bits32(c, a.d(1), a.d(2), a.d(3))?))
 }
 
 fn a_mpeg2_sequence_extension(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mpeg2_sequence_extension(c);
-    done_void(c, ra, r);
+    adapt(c, e_mpeg2_sequence_extension)
+}
+
+fn e_mpeg2_sequence_extension(c: &mut Cpu, _: &Args) -> Done {
+    mpeg2_sequence_extension(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_mpeg2_picture_display_extension(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mpeg2_picture_display_extension(c);
-    done_void(c, ra, r);
+    adapt(c, e_mpeg2_picture_display_extension)
+}
+
+fn e_mpeg2_picture_display_extension(c: &mut Cpu, _: &Args) -> Done {
+    mpeg2_picture_display_extension(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_mpeg2_picture_spatial_scalable_extension(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mpeg2_picture_spatial_scalable_extension(c);
-    done_void(c, ra, r);
+    adapt(c, e_mpeg2_picture_spatial_scalable_extension)
+}
+
+fn e_mpeg2_picture_spatial_scalable_extension(c: &mut Cpu, _: &Args) -> Done {
+    mpeg2_picture_spatial_scalable_extension(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_mpeg2_picture_temporal_scalable_extension(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mpeg2_picture_temporal_scalable_extension(c);
-    done_void(c, ra, r);
+    adapt(c, e_mpeg2_picture_temporal_scalable_extension)
+}
+
+fn e_mpeg2_picture_temporal_scalable_extension(c: &mut Cpu, _: &Args) -> Done {
+    mpeg2_picture_temporal_scalable_extension(c)?;
+    Ok(Out::VOID)
 }
 
 fn finish_extra_bits(c: &mut Cpu, count: u64) {

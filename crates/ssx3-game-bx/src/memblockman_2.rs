@@ -15,10 +15,13 @@
 //! reads only `a0`), incidental dead GPR leftovers, and the MAC/status flags the old `vaddax`
 //! set before the status word is restored. Kernel services: none.
 
-use crate::abi::{arg, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use crate::call::Unwound;
-use ssx3_ee_rt::cpu::{Cpu, reg::RA};
+use ssx3_ee_rt::cpu::Cpu;
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::RA;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::ps2f::{Vec4, VuF32, add4, vu0_scratch};
 
 type R<T> = Result<T, Unwound>;
@@ -66,13 +69,6 @@ fn load_vfs(c: &mut Cpu, ctx: u32, regs: std::ops::RangeInclusive<usize>) {
     }
 }
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 // --- 1. VU0_RestoreContext. --------------------------------------------------------------------
 
 /// `void VU0_RestoreContext(void* ctx)` (0x0031a3c0): reload VU0 from a context record:
@@ -100,9 +96,12 @@ pub fn vu0_restore_context(c: &mut Cpu, ctx: u32) -> R<()> {
 }
 
 fn a_vu0_restore_context(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vu0_restore_context(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_vu0_restore_context)
+}
+
+fn e_vu0_restore_context(c: &mut Cpu, a: &Args) -> Done {
+    vu0_restore_context(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 // --- 2. PS2ExecMan_v07. ------------------------------------------------------------------------
@@ -125,8 +124,12 @@ pub fn ps2_exec_man_get_frame_rate_0031abc8() -> u32 {
 }
 
 fn a_ps2_exec_man_get_frame_rate_0031abc8(c: &mut Cpu) {
+    adapt(c, e_ps2_exec_man_get_frame_rate_0031abc8)
+}
+
+fn e_ps2_exec_man_get_frame_rate_0031abc8(c: &mut Cpu, _: &Args) -> Done {
     set_ret(c, ps2_exec_man_get_frame_rate_0031abc8());
-    ret(c);
+    Ok(Out::VOID)
 }
 
 // --- Replacements. ------------------------------------------------------------------------------

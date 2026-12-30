@@ -42,7 +42,6 @@
 //! The boundary tests' fixture and journal words live in `DATA + 0x7_0000 ..= DATA + 0x7_5fff`;
 //! the fakes' gate is the word at `DATA + 0x8340` (magic `0x5e0a_0034`).
 
-use crate::abi::{arg, arg64, farg, ret, set_ret};
 use crate::call::Unwound;
 use crate::ps2f::FpuF32;
 use crate::transform_modifiers::with_spline_modifier;
@@ -50,7 +49,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::obj_node::{node_flags, node_instance, read_anim_node};
 
 type R<T> = Result<T, Unwound>;
@@ -204,50 +203,47 @@ pub fn mod_obj_get_matrix_at(c: &mut Cpu, this: u32, index: u32) -> R<u32> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-/// Finish a function that made calls: the caller's return address back (nothing if a callee
-/// unwound).
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-/// Finish a function that made calls and answers a 32-bit value (sign-extended into `v0`).
-fn done32(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_spline_modifier_set_speed(c: &mut Cpu) {
-    spline_modifier_set_speed(c, arg(c, 0), farg(c, 0));
-    ret(c);
+    adapt(c, e_spline_modifier_set_speed)
+}
+
+fn e_spline_modifier_set_speed(c: &mut Cpu, a: &Args) -> Done {
+    spline_modifier_set_speed(c, a.w(0), a.f(0));
+    Ok(Out::VOID)
 }
 
 fn a_tex_flip_modifier_set_frame(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = tex_flip_modifier_set_frame(c, arg64(c, 0), arg64(c, 1) as i64);
-    done_void(c, ra, r);
+    adapt(c, e_tex_flip_modifier_set_frame)
+}
+
+fn e_tex_flip_modifier_set_frame(c: &mut Cpu, a: &Args) -> Done {
+    tex_flip_modifier_set_frame(c, a.d(0), a.d(1) as i64)?;
+    Ok(Out::VOID)
 }
 
 fn a_tex_flip_modifier_apply_frame(c: &mut Cpu) {
-    tex_flip_modifier_apply_frame(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_tex_flip_modifier_apply_frame)
+}
+
+fn e_tex_flip_modifier_apply_frame(c: &mut Cpu, a: &Args) -> Done {
+    tex_flip_modifier_apply_frame(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_anim_object_fire_end_script(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = anim_object_fire_end_script(c, arg(c, 0));
-    done32(c, ra, r);
+    adapt(c, e_anim_object_fire_end_script)
+}
+
+fn e_anim_object_fire_end_script(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(anim_object_fire_end_script(c, a.w(0))?))
 }
 
 fn a_mod_obj_get_matrix_at(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_get_matrix_at(c, arg(c, 0), arg(c, 1));
-    done32(c, ra, r);
+    adapt(c, e_mod_obj_get_matrix_at)
+}
+
+fn e_mod_obj_get_matrix_at(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(mod_obj_get_matrix_at(c, a.w(0), a.w(1))?))
 }
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[

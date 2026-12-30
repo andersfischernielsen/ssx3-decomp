@@ -41,6 +41,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::{with_anim, with_sequence};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::rider_handler::{
     UBER_GRIND_CONTROL, read_board_press_control, read_railslide_control, read_spin_control,
     read_wipeout_control, with_board_press_control, with_railslide_control, with_reset_control,
@@ -673,15 +674,21 @@ macro_rules! leaf_adapter {
 }
 
 fn a_rider_prewind_sub_exit(c: &mut Cpu) {
+    adapt(c, e_rider_prewind_sub_exit)
+}
+
+fn e_rider_prewind_sub_exit(c: &mut Cpu, _: &Args) -> Done {
     rider_prewind_sub_exit(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_rider_reset_sub_is_local_player(c: &mut Cpu) {
-    let this = arg(c, 0);
-    let v = rider_reset_sub_is_local_player(c, this);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_rider_reset_sub_is_local_player)
+}
+
+fn e_rider_reset_sub_is_local_player(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    Ok(Out::word(rider_reset_sub_is_local_player(c, this)))
 }
 
 fn a_rider_board_press_sub_check_release(c: &mut Cpu) {

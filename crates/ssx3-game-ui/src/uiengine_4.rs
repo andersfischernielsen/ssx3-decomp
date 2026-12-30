@@ -19,12 +19,11 @@
 //! registers, and stale argument registers for callees that ignore them. Kernel services: none.
 //! No function is held out.
 
-use crate::abi::arg64;
 use crate::call::{Unwound, VSlot};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -65,14 +64,6 @@ const SLOT_LISTENER_NOTIFY: u32 = 0x10;
 /// whole 64-bit `v0`.
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(icall(c, target, &Args::whole(&regs))?.v0)
-}
-
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
 }
 
 /// Input virtual slot `off` with unary `(this = input + delta)`, re-reading the vtable pointer
@@ -309,9 +300,11 @@ pub fn ui_list_box_handle_input(c: &mut Cpu, this_full: u64, input_full: u64) ->
 }
 
 fn a_ui_list_box_handle_input(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_list_box_handle_input(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_list_box_handle_input)
+}
+
+fn e_ui_list_box_handle_input(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_list_box_handle_input(c, a.d(0), a.d(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

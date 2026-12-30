@@ -16,14 +16,13 @@
 //! event back-edge delivery in the 60 Hz boundary fixtures (native code charges no cycles), and
 //! the stale argument lanes of callees that ignore them. Kernel services: none.
 
-use crate::abi::{arg, arg64, set_ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -627,60 +626,78 @@ pub fn slogin_mc_start_seek(c: &mut Cpu, file: u32, offset: u64, mode: u64) -> R
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_slogin_mc_init(c: &mut Cpu) {
+    adapt(c, e_slogin_mc_init)
 }
 
-fn a_slogin_mc_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_mc_init(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_u32(c, ra, r);
+fn e_slogin_mc_init(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(slogin_mc_init(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 fn a_slogin_mc_shutdown(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_mc_shutdown(c);
-    done_u32(c, ra, r);
+    adapt(c, e_slogin_mc_shutdown)
+}
+
+fn e_slogin_mc_shutdown(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(slogin_mc_shutdown(c)?))
 }
 
 fn a_slogin_mc_get_file_state(c: &mut Cpu) {
-    let v = slogin_mc_get_file_state(c, arg(c, 0));
-    set_ret(c, v);
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_slogin_mc_get_file_state)
+}
+
+fn e_slogin_mc_get_file_state(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(slogin_mc_get_file_state(c, a.w(0))))
 }
 
 fn a_slogin_mc_start_create(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_mc_start_create(c, arg(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u32(c, ra, r);
+    adapt(c, e_slogin_mc_start_create)
+}
+
+fn e_slogin_mc_start_create(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(slogin_mc_start_create(
+        c,
+        a.w(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_slogin_mc_start_delete(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_mc_start_delete(c, arg(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u32(c, ra, r);
+    adapt(c, e_slogin_mc_start_delete)
+}
+
+fn e_slogin_mc_start_delete(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(slogin_mc_start_delete(
+        c,
+        a.w(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_slogin_mc_start_open(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_mc_start_open(c, arg(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u32(c, ra, r);
+    adapt(c, e_slogin_mc_start_open)
+}
+
+fn e_slogin_mc_start_open(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(slogin_mc_start_open(c, a.w(0), a.d(1), a.d(2))?))
 }
 
 fn a_slogin_mc_start_close(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_mc_start_close(c, arg(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_slogin_mc_start_close)
+}
+
+fn e_slogin_mc_start_close(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(slogin_mc_start_close(c, a.w(0))?))
 }
 
 fn a_slogin_mc_start_seek(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_mc_start_seek(c, arg(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u32(c, ra, r);
+    adapt(c, e_slogin_mc_start_seek)
+}
+
+fn e_slogin_mc_start_seek(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(slogin_mc_start_seek(c, a.w(0), a.d(1), a.d(2))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -22,12 +22,11 @@
 //! for the race-DB header is converted explicitly; the trailing 12 bytes are always the
 //! unaligned copy. Kernel services: none.
 
-use crate::abi::arg;
 use crate::call::{Unwound, gvcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -357,17 +356,13 @@ pub fn be_network_int_unpack_player_data(c: &mut Cpu, player: u32, data: u32) ->
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_be_network_int_unpack_player_data(c: &mut Cpu) {
+    adapt(c, e_be_network_int_unpack_player_data)
 }
 
-fn a_be_network_int_unpack_player_data(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_network_int_unpack_player_data(c, arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+fn e_be_network_int_unpack_player_data(c: &mut Cpu, a: &Args) -> Done {
+    be_network_int_unpack_player_data(c, a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -25,13 +25,12 @@
 //! back-edge timing (native code charges no cycles; the 60 Hz boundary fixtures never make an
 //! event due).
 
-use crate::abi::{arg, arg64};
 use crate::call::Unwound;
 use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::profile_bolts::bolt_slot;
 
 type R<T> = Result<T, Unwound>;
@@ -811,86 +810,133 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_be_reward_int_pick_random_bolt_flag800(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_pick_random_bolt_flag800(c, arg(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_be_reward_int_pick_random_bolt_flag800)
+}
+
+fn e_be_reward_int_pick_random_bolt_flag800(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_reward_int_pick_random_bolt_flag800(
+        c,
+        a.w(1),
+        a.d(2),
+    )?))
 }
 
 fn a_be_reward_int_is_peak_gold_complete(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r =
-        be_reward_int_is_peak_gold_complete(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_be_reward_int_is_peak_gold_complete)
+}
+
+fn e_be_reward_int_is_peak_gold_complete(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_reward_int_is_peak_gold_complete(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_be_reward_int_unlock_video(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_unlock_video(
+    adapt(c, e_be_reward_int_unlock_video)
+}
+
+fn e_be_reward_int_unlock_video(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_reward_int_unlock_video(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-    );
-    done_u64(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+    )?))
 }
 
 fn a_be_reward_int_unlock_rider_item(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_unlock_rider_item(
+    adapt(c, e_be_reward_int_unlock_rider_item)
+}
+
+fn e_be_reward_int_unlock_rider_item(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_reward_int_unlock_rider_item(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-    );
-    done_u64(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+    )?))
 }
 
 fn a_be_reward_int_add_points_for_rider(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_add_points_for_rider(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_be_reward_int_add_points_for_rider)
+}
+
+fn e_be_reward_int_add_points_for_rider(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_reward_int_add_points_for_rider(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_be_reward_int_add_points(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_add_points(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_be_reward_int_add_points)
+}
+
+fn e_be_reward_int_add_points(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_reward_int_add_points(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_be_reward_int_find_requirement_tier(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = be_reward_int_find_requirement_tier_2(c, arg64(c, 1), arg64(c, 2));
-    c.g[V0][0] = v;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_be_reward_int_find_requirement_tier)
+}
+
+fn e_be_reward_int_find_requirement_tier(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_reward_int_find_requirement_tier_2(
+        c,
+        a.d(1),
+        a.d(2),
+    )))
 }
 
 fn a_be_reward_int_load_rewards_file(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_load_rewards_file_3(c);
-    done_u64(c, ra, r);
+    adapt(c, e_be_reward_int_load_rewards_file)
+}
+
+fn e_be_reward_int_load_rewards_file(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(be_reward_int_load_rewards_file_3(c)?))
 }
 
 fn a_be_reward_int_pick_random_bolt(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_pick_random_bolt(c, arg(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_be_reward_int_pick_random_bolt)
+}
+
+fn e_be_reward_int_pick_random_bolt(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_reward_int_pick_random_bolt(
+        c,
+        a.w(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_be_reward_int_pick_random_locked_reward(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_pick_random_locked_reward(
+    adapt(c, e_be_reward_int_pick_random_locked_reward)
+}
+
+fn e_be_reward_int_pick_random_locked_reward(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_reward_int_pick_random_locked_reward(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-    );
-    done_u64(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

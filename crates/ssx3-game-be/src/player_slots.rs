@@ -1,7 +1,8 @@
 //! Who rides in a race: each player's slot, and the rider record of that slot.
 
-use crate::abi::{arg, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use ssx3_ee_rt::{Cpu, funcs::GuestFn};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 /// BE_GetRiderCharacter called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
 /// its slot when something re-hooked it after the ports were installed.
@@ -78,21 +79,27 @@ fn rider_profile(c: &mut Cpu, player: u32) -> u32 {
 }
 
 fn a_player_slot(c: &mut Cpu) {
-    let slot = player_slot(c, arg(c, 0));
-    set_ret(c, slot);
-    ret(c);
+    adapt(c, e_player_slot)
+}
+
+fn e_player_slot(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(player_slot(c, a.w(0))))
 }
 
 fn a_rider_character(c: &mut Cpu) {
-    let character = rider_character(c, arg(c, 0));
-    set_ret(c, character as u32);
-    ret(c);
+    adapt(c, e_rider_character)
+}
+
+fn e_rider_character(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_character(c, a.w(0)) as u32))
 }
 
 fn a_rider_profile(c: &mut Cpu) {
-    let profile = rider_profile(c, arg(c, 0));
-    set_ret(c, profile);
-    ret(c);
+    adapt(c, e_rider_profile)
+}
+
+fn e_rider_profile(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_profile(c, a.w(0))))
 }
 
 #[cfg(test)]

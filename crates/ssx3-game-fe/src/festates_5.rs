@@ -28,7 +28,6 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::profile_bolts::bolt_slot;
 use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::printf::{Arg as PrintfArg, sprintf_guest_format};
@@ -489,6 +488,7 @@ nop_adapter!(options_hud_on_deactivate_a);
 use crate::ps2f::FpuF32;
 #[cfg(test)]
 use ssx3_ee_rt::cpu::reg::{A0, T0};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 /// `cFEStateCharEquip` vtable (`D_0046A548`) and the base `cUIState` vtable the destructor ends
 /// with.
@@ -2433,13 +2433,14 @@ pub fn char_equip_set_equip_row(c: &mut Cpu, this: u64, row: u64) -> R<()> {
     Ok(())
 }
 pub fn char_equip_set_equip_row_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = abi::arg64(c, 0);
-    let row = abi::arg64(c, 1);
-    if char_equip_set_equip_row(c, this, row).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, char_equip_set_equip_row_a_entry)
+}
+
+fn char_equip_set_equip_row_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let row = a.d(1);
+    char_equip_set_equip_row(c, this, row)?;
+    Ok(Out::VOID)
 }
 
 const CE_GET_PREVIEW_TEXTURE: u32 = 0x0019_a098;

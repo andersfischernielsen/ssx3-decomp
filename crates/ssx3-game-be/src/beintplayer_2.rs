@@ -24,13 +24,13 @@
 //! Kernel services: none (the singleton deletes reach `operator delete`
 //! through the function table).
 
-use crate::abi::{arg, arg64, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -506,217 +506,272 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_be_new_player_int_get_inbox(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let index = arg64(c, 1);
-    let r = be_new_player_int_get_inbox(c, index);
-    done_u32(c, ra, r);
+    adapt(c, e_be_new_player_int_get_inbox)
+}
+
+fn e_be_new_player_int_get_inbox(c: &mut Cpu, a: &Args) -> Done {
+    let index = a.d(1);
+    Ok(Out::word(be_new_player_int_get_inbox(c, index)?))
 }
 
 fn a_benew_player_int_is_message_flag_set(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let index = arg64(c, 1);
-    let bit = arg64(c, 2);
-    let r = benew_player_int_is_message_flag_set(c, index, bit);
-    done_u32(c, ra, r);
+    adapt(c, e_benew_player_int_is_message_flag_set)
+}
+
+fn e_benew_player_int_is_message_flag_set(c: &mut Cpu, a: &Args) -> Done {
+    let index = a.d(1);
+    let bit = a.d(2);
+    Ok(Out::word(benew_player_int_is_message_flag_set(
+        c, index, bit,
+    )?))
 }
 
 fn a_be_new_player_int_get_difficulty(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let which = arg64(c, 1);
-    let r = be_new_player_int_get_difficulty(c, which);
-    done_u32(c, ra, r);
+    adapt(c, e_be_new_player_int_get_difficulty)
+}
+
+fn e_be_new_player_int_get_difficulty(c: &mut Cpu, a: &Args) -> Done {
+    let which = a.d(1);
+    Ok(Out::word(be_new_player_int_get_difficulty(c, which)?))
 }
 
 fn a_benewplayerint_raise_difficulty(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let which = arg64(c, 1);
-    let r = benewplayerint_raise_difficulty(c, which);
-    done_u32(c, ra, r);
+    adapt(c, e_benewplayerint_raise_difficulty)
+}
+
+fn e_benewplayerint_raise_difficulty(c: &mut Cpu, a: &Args) -> Done {
+    let which = a.d(1);
+    Ok(Out::word(benewplayerint_raise_difficulty(c, which)?))
 }
 
 fn a_benewplayerint_lower_difficulty(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let which = arg64(c, 1);
-    let r = benewplayerint_lower_difficulty(c, which);
-    done_u32(c, ra, r);
+    adapt(c, e_benewplayerint_lower_difficulty)
+}
+
+fn e_benewplayerint_lower_difficulty(c: &mut Cpu, a: &Args) -> Done {
+    let which = a.d(1);
+    Ok(Out::word(benewplayerint_lower_difficulty(c, which)?))
 }
 
 fn a_be_char_int_commit(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = be_char_int_commit(c);
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    ret(c);
+    adapt(c, e_be_char_int_commit)
+}
+
+fn e_be_char_int_commit(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(be_char_int_commit(c)))
 }
 
 fn a_be_char_int_reset(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = be_char_int_reset(c);
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    ret(c);
+    adapt(c, e_be_char_int_reset)
+}
+
+fn e_be_char_int_reset(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(be_char_int_reset(c)))
 }
 
 fn a_be_char_int_set_attrib0(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let rider = arg64(c, 1);
-    let value = arg(c, 2) as u8;
-    let r = be_char_int_set_attrib0(c, rider, value);
-    done_u32(c, ra, r);
+    adapt(c, e_be_char_int_set_attrib0)
+}
+
+fn e_be_char_int_set_attrib0(c: &mut Cpu, a: &Args) -> Done {
+    let rider = a.d(1);
+    let value = a.w(2) as u8;
+    Ok(Out::word(be_char_int_set_attrib0(c, rider, value)?))
 }
 
 fn a_be_char_int_set_attrib1(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let rider = arg64(c, 1);
-    let value = arg(c, 2) as u8;
-    let r = be_char_int_set_attrib1(c, rider, value);
-    done_u32(c, ra, r);
+    adapt(c, e_be_char_int_set_attrib1)
+}
+
+fn e_be_char_int_set_attrib1(c: &mut Cpu, a: &Args) -> Done {
+    let rider = a.d(1);
+    let value = a.w(2) as u8;
+    Ok(Out::word(be_char_int_set_attrib1(c, rider, value)?))
 }
 
 fn a_be_char_int_set_attrib2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let rider = arg64(c, 1);
-    let value = arg(c, 2) as u8;
-    let r = be_char_int_set_attrib2(c, rider, value);
-    done_u32(c, ra, r);
+    adapt(c, e_be_char_int_set_attrib2)
+}
+
+fn e_be_char_int_set_attrib2(c: &mut Cpu, a: &Args) -> Done {
+    let rider = a.d(1);
+    let value = a.w(2) as u8;
+    Ok(Out::word(be_char_int_set_attrib2(c, rider, value)?))
 }
 
 fn a_be_char_int_set_attrib3(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let rider = arg64(c, 1);
-    let value = arg(c, 2) as u8;
-    let r = be_char_int_set_attrib3(c, rider, value);
-    done_u32(c, ra, r);
+    adapt(c, e_be_char_int_set_attrib3)
+}
+
+fn e_be_char_int_set_attrib3(c: &mut Cpu, a: &Args) -> Done {
+    let rider = a.d(1);
+    let value = a.w(2) as u8;
+    Ok(Out::word(be_char_int_set_attrib3(c, rider, value)?))
 }
 
 fn a_be_char_int_set_attrib4(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let rider = arg64(c, 1);
-    let value = arg(c, 2) as u8;
-    let r = be_char_int_set_attrib4(c, rider, value);
-    done_u32(c, ra, r);
+    adapt(c, e_be_char_int_set_attrib4)
+}
+
+fn e_be_char_int_set_attrib4(c: &mut Cpu, a: &Args) -> Done {
+    let rider = a.d(1);
+    let value = a.w(2) as u8;
+    Ok(Out::word(be_char_int_set_attrib4(c, rider, value)?))
 }
 
 fn a_be_char_int_set_attrib5(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let rider = arg64(c, 1);
-    let value = arg(c, 2) as u8;
-    let r = be_char_int_set_attrib5(c, rider, value);
-    done_u32(c, ra, r);
+    adapt(c, e_be_char_int_set_attrib5)
+}
+
+fn e_be_char_int_set_attrib5(c: &mut Cpu, a: &Args) -> Done {
+    let rider = a.d(1);
+    let value = a.w(2) as u8;
+    Ok(Out::word(be_char_int_set_attrib5(c, rider, value)?))
 }
 
 fn a_be_char_int_set_attrib6(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let rider = arg64(c, 1);
-    let value = arg(c, 2) as u8;
-    let r = be_char_int_set_attrib6(c, rider, value);
-    done_u32(c, ra, r);
+    adapt(c, e_be_char_int_set_attrib6)
+}
+
+fn e_be_char_int_set_attrib6(c: &mut Cpu, a: &Args) -> Done {
+    let rider = a.d(1);
+    let value = a.w(2) as u8;
+    Ok(Out::word(be_char_int_set_attrib6(c, rider, value)?))
 }
 
 fn a_be_char_int_set_all_attribs(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let rider = arg64(c, 1);
-    let value = arg64(c, 2);
-    let r = be_char_int_set_all_attribs(c, this, rider, value);
-    done_void(c, ra, r);
+    adapt(c, e_be_char_int_set_all_attribs)
+}
+
+fn e_be_char_int_set_all_attribs(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let rider = a.d(1);
+    let value = a.d(2);
+    be_char_int_set_all_attribs(c, this, rider, value)?;
+    Ok(Out::VOID)
 }
 
 fn a_be_char_int_get_attrib0_by_char(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let profile = arg(c, 1);
-    let character = arg(c, 2);
-    let v = be_char_int_get_attrib0_by_char(c, profile, character);
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    ret(c);
+    adapt(c, e_be_char_int_get_attrib0_by_char)
+}
+
+fn e_be_char_int_get_attrib0_by_char(c: &mut Cpu, a: &Args) -> Done {
+    let profile = a.w(1);
+    let character = a.w(2);
+    Ok(Out::word(be_char_int_get_attrib0_by_char(
+        c, profile, character,
+    )))
 }
 
 fn a_be_char_int_get_attrib1_by_char(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let profile = arg(c, 1);
-    let character = arg(c, 2);
-    let v = be_char_int_get_attrib1_by_char(c, profile, character);
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    ret(c);
+    adapt(c, e_be_char_int_get_attrib1_by_char)
+}
+
+fn e_be_char_int_get_attrib1_by_char(c: &mut Cpu, a: &Args) -> Done {
+    let profile = a.w(1);
+    let character = a.w(2);
+    Ok(Out::word(be_char_int_get_attrib1_by_char(
+        c, profile, character,
+    )))
 }
 
 fn a_be_char_int_get_attrib2_by_char(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let profile = arg(c, 1);
-    let character = arg(c, 2);
-    let v = be_char_int_get_attrib2_by_char(c, profile, character);
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    ret(c);
+    adapt(c, e_be_char_int_get_attrib2_by_char)
+}
+
+fn e_be_char_int_get_attrib2_by_char(c: &mut Cpu, a: &Args) -> Done {
+    let profile = a.w(1);
+    let character = a.w(2);
+    Ok(Out::word(be_char_int_get_attrib2_by_char(
+        c, profile, character,
+    )))
 }
 
 fn a_be_char_int_get_attrib3_by_char(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let profile = arg(c, 1);
-    let character = arg(c, 2);
-    let v = be_char_int_get_attrib3_by_char(c, profile, character);
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    ret(c);
+    adapt(c, e_be_char_int_get_attrib3_by_char)
+}
+
+fn e_be_char_int_get_attrib3_by_char(c: &mut Cpu, a: &Args) -> Done {
+    let profile = a.w(1);
+    let character = a.w(2);
+    Ok(Out::word(be_char_int_get_attrib3_by_char(
+        c, profile, character,
+    )))
 }
 
 fn a_be_char_int_get_attrib4_by_char(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let profile = arg(c, 1);
-    let character = arg(c, 2);
-    let v = be_char_int_get_attrib4_by_char(c, profile, character);
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    ret(c);
+    adapt(c, e_be_char_int_get_attrib4_by_char)
+}
+
+fn e_be_char_int_get_attrib4_by_char(c: &mut Cpu, a: &Args) -> Done {
+    let profile = a.w(1);
+    let character = a.w(2);
+    Ok(Out::word(be_char_int_get_attrib4_by_char(
+        c, profile, character,
+    )))
 }
 
 fn a_be_char_int_get_attrib5_by_char(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let profile = arg(c, 1);
-    let character = arg(c, 2);
-    let v = be_char_int_get_attrib5_by_char(c, profile, character);
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    ret(c);
+    adapt(c, e_be_char_int_get_attrib5_by_char)
+}
+
+fn e_be_char_int_get_attrib5_by_char(c: &mut Cpu, a: &Args) -> Done {
+    let profile = a.w(1);
+    let character = a.w(2);
+    Ok(Out::word(be_char_int_get_attrib5_by_char(
+        c, profile, character,
+    )))
 }
 
 fn a_be_char_int_get_attrib6_by_char(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let profile = arg(c, 1);
-    let character = arg(c, 2);
-    let v = be_char_int_get_attrib6_by_char(c, profile, character);
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    ret(c);
+    adapt(c, e_be_char_int_get_attrib6_by_char)
+}
+
+fn e_be_char_int_get_attrib6_by_char(c: &mut Cpu, a: &Args) -> Done {
+    let profile = a.w(1);
+    let character = a.w(2);
+    Ok(Out::word(be_char_int_get_attrib6_by_char(
+        c, profile, character,
+    )))
 }
 
 fn a_be_new_player_int_destroy_instance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_new_player_int_destroy_instance(c);
-    done_void(c, ra, r);
+    adapt(c, e_be_new_player_int_destroy_instance)
+}
+
+fn e_be_new_player_int_destroy_instance(c: &mut Cpu, _: &Args) -> Done {
+    be_new_player_int_destroy_instance(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_be_char_int_destroy_instance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_char_int_destroy_instance(c);
-    done_void(c, ra, r);
+    adapt(c, e_be_char_int_destroy_instance)
+}
+
+fn e_be_char_int_destroy_instance(c: &mut Cpu, _: &Args) -> Done {
+    be_char_int_destroy_instance(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_be_new_player_int_is_sharing_char_record(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let player = arg64(c, 0);
-    let r = be_new_player_int_is_sharing_char_record(c, player);
-    done_u32(c, ra, r);
+    adapt(c, e_be_new_player_int_is_sharing_char_record)
+}
+
+fn e_be_new_player_int_is_sharing_char_record(c: &mut Cpu, a: &Args) -> Done {
+    let player = a.d(0);
+    Ok(Out::word(be_new_player_int_is_sharing_char_record(
+        c, player,
+    )?))
 }
 
 fn a_be_char_int_get_overall_rating(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let rider = arg64(c, 1);
-    let r = be_char_int_get_overall_rating(c, this, rider);
-    done_u32(c, ra, r);
+    adapt(c, e_be_char_int_get_overall_rating)
+}
+
+fn e_be_char_int_get_overall_rating(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let rider = a.d(1);
+    Ok(Out::word(be_char_int_get_overall_rating(c, this, rider)?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -24,7 +24,7 @@ use ssx3_ee_rt::cpu::reg::{A0, T0};
 use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 use ssx3_game_sys::wprintf::{WArg, ustr_sprintf_ascii_checked, ustr_sprintf_guest_format};
@@ -630,9 +630,13 @@ flow_adapter!(
 );
 value_adapter!(async_file_pool_pop_a, async_file_pool_pop, list = 0);
 pub fn async_file_assign_serial_a(c: &mut Cpu) {
-    let request = abi::arg64(c, 0);
+    adapt(c, async_file_assign_serial_a_entry)
+}
+
+fn async_file_assign_serial_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let request = a.d(0);
     async_file_assign_serial(c, request);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 flow_adapter!(async_file_free_a, async_file_free, request = 0);
 flow_adapter!(async_file_finish_a, async_file_finish, request = 0);
@@ -1596,9 +1600,13 @@ flow_adapter!(
     a3 = 3
 );
 pub fn net_config_set_state6_a(c: &mut Cpu) {
-    let this = abi::arg64(c, 0);
+    adapt(c, net_config_set_state6_a_entry)
+}
+
+fn net_config_set_state6_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
     net_config_set_state6(c, this);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 flow_adapter!(net_config_update_a, net_config_update, this = 0);
 flow_adapter!(net_config_check_card_a, net_config_check_card, this = 0);

@@ -26,7 +26,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::GameModule;
 use ssx3_game_base::replay::read_replay;
 use ssx3_game_base::scratch::lend;
@@ -4864,9 +4864,13 @@ pub fn load_indicator_clear(c: &mut Cpu, this: u64) {
 }
 /// `jr ra` with the store in its delay slot: `v0` stays as the caller had it.
 pub fn load_indicator_clear_a(c: &mut Cpu) {
-    let this = abi::arg64(c, 0);
+    adapt(c, load_indicator_clear_a_entry)
+}
+
+fn load_indicator_clear_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
     load_indicator_clear(c, this);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 /// `LoadIndicator_Update(this)` (0x1f3188): while a busy bit is set, adds the frame step (the

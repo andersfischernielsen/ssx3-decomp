@@ -25,13 +25,12 @@
 //! `ldl`/`ldr` scratch registers), stale argument lanes for callees that ignore them, and the
 //! old `v0` of `RestoreRenderTarget`'s intermediate values (it returns 0). Kernel services: none.
 
-use crate::abi::{arg, arg64, ret, set_ret};
+use crate::abi::{arg, ret, set_ret};
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::RA;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -265,13 +264,16 @@ pub fn ps2_graphics_man_fill_render_target(c: &mut Cpu, gm: u32, id: u64, argb: 
 }
 
 fn a_ps2_graphics_man_fill_render_target(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_graphics_man_fill_render_target(c, arg(c, 0), arg64(c, 1), arg64(c, 2));
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_ps2_graphics_man_fill_render_target)
+}
+
+fn e_ps2_graphics_man_fill_render_target(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ps2_graphics_man_fill_render_target(
+        c,
+        a.w(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

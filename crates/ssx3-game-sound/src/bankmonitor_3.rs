@@ -41,6 +41,7 @@ use ssx3_game_base::audio::{
     BANK_MONITOR, MUSIC_SYS, MemberFn, SPEECH_SYS, SsxAudio, read_audio, read_audio_base,
     with_audio_base,
 };
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::pathfinder::{read_player, read_request, with_player};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::vbase;
@@ -893,45 +894,63 @@ fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
 }
 
 fn a_music_player_load_loop_bank(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = music_player_load_loop_bank(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_music_player_load_loop_bank)
+}
+
+fn e_music_player_load_loop_bank(c: &mut Cpu, a: &Args) -> Done {
+    music_player_load_loop_bank(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_music_player_set_song_field50(c: &mut Cpu) {
-    let v = music_player_set_song_field50(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_music_player_set_song_field50)
+}
+
+fn e_music_player_set_song_field50(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(music_player_set_song_field50(c, a.w(0))))
 }
 
 fn a_music_player_are_loops_active(c: &mut Cpu) {
-    let v = music_player_are_loops_active(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_music_player_are_loops_active)
+}
+
+fn e_music_player_are_loops_active(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(music_player_are_loops_active(c, a.w(0))))
 }
 
 fn a_song_instance_get_duck_to_loops(c: &mut Cpu) {
-    let v = song_instance_get_duck_to_loops(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_song_instance_get_duck_to_loops)
+}
+
+fn e_song_instance_get_duck_to_loops(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(song_instance_get_duck_to_loops(c, a.w(0))))
 }
 
 fn a_music_player_get_duck_to_loops(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = music_player_get_duck_to_loops(c, arg(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_music_player_get_duck_to_loops)
+}
+
+fn e_music_player_get_duck_to_loops(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(music_player_get_duck_to_loops(c, a.w(0))?))
 }
 
 fn a_song_instance_get_sed_value(c: &mut Cpu) {
-    let v = song_instance_get_sed_value(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_song_instance_get_sed_value)
+}
+
+fn e_song_instance_get_sed_value(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(song_instance_get_sed_value(c, a.w(0))))
 }
 
 fn a_music_player_get_selected_song_sed_value(c: &mut Cpu) {
-    let v = music_player_get_selected_song_sed_value(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_music_player_get_selected_song_sed_value)
+}
+
+fn e_music_player_get_selected_song_sed_value(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(music_player_get_selected_song_sed_value(
+        c,
+        a.w(0),
+    )))
 }
 
 fn a_music_player_get_ms_to_next_beat(c: &mut Cpu) {
@@ -944,42 +963,67 @@ fn a_music_player_get_ms_to_next_beat(c: &mut Cpu) {
 }
 
 fn a_music_player_set_song_tag(c: &mut Cpu) {
-    music_player_set_song_tag(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_music_player_set_song_tag)
+}
+
+fn e_music_player_set_song_tag(c: &mut Cpu, a: &Args) -> Done {
+    music_player_set_song_tag(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_music_player_get_song_tag(c: &mut Cpu) {
-    let v = music_player_get_song_tag(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_music_player_get_song_tag)
+}
+
+fn e_music_player_get_song_tag(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(music_player_get_song_tag(c, a.w(0))))
 }
 
 fn a_music_player_set_song_field5c(c: &mut Cpu) {
-    music_player_set_song_field5c(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_music_player_set_song_field5c)
+}
+
+fn e_music_player_set_song_field5c(c: &mut Cpu, a: &Args) -> Done {
+    music_player_set_song_field5c(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_music_player_load_song_data(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = music_player_load_song_data(c, arg(c, 0), arg(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_music_player_load_song_data)
+}
+
+fn e_music_player_load_song_data(c: &mut Cpu, a: &Args) -> Done {
+    music_player_load_song_data(c, a.w(0), a.w(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_music_player_is_song_data_loaded(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = music_player_is_song_data_loaded(c, arg(c, 0), arg64(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_music_player_is_song_data_loaded)
+}
+
+fn e_music_player_is_song_data_loaded(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(music_player_is_song_data_loaded(
+        c,
+        a.w(0),
+        a.d(1),
+    )?))
 }
 
 fn a_music_player_is_current_song_enabled(c: &mut Cpu) {
-    let v = music_player_is_current_song_enabled(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_music_player_is_current_song_enabled)
+}
+
+fn e_music_player_is_current_song_enabled(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(music_player_is_current_song_enabled(c, a.w(0))))
 }
 
 fn a_bank_monitor_set_param_callback(c: &mut Cpu) {
-    bank_monitor_set_param_callback(c, arg(c, 0), arg64(c, 1));
-    ret(c);
+    adapt(c, e_bank_monitor_set_param_callback)
+}
+
+fn e_bank_monitor_set_param_callback(c: &mut Cpu, a: &Args) -> Done {
+    bank_monitor_set_param_callback(c, a.w(0), a.d(1));
+    Ok(Out::VOID)
 }
 
 fn a_spch_notify_part_callback(c: &mut Cpu) {
@@ -994,21 +1038,28 @@ fn a_spch_notify_part_callback(c: &mut Cpu) {
 }
 
 fn a_path_plat_set_volume(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_plat_set_volume(c, arg(c, 0), arg64(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_path_plat_set_volume)
+}
+
+fn e_path_plat_set_volume(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(path_plat_set_volume(c, a.w(0), a.d(1))?))
 }
 
 fn a_speech_instance_is_stream_ready(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = speech_instance_is_stream_ready(c, arg(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_speech_instance_is_stream_ready)
+}
+
+fn e_speech_instance_is_stream_ready(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(speech_instance_is_stream_ready(c, a.w(0))?))
 }
 
 fn a_speech_system_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = speech_system_update(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_speech_system_update)
+}
+
+fn e_speech_system_update(c: &mut Cpu, a: &Args) -> Done {
+    speech_system_update(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_path_service_queues(c: &mut Cpu) {
@@ -1023,21 +1074,37 @@ fn a_path_service_queues(c: &mut Cpu) {
 }
 
 fn a_path_find_track(c: &mut Cpu) {
-    let v = path_find_track(c, arg64(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_path_find_track)
+}
+
+fn e_path_find_track(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(path_find_track(c, a.d(0))))
 }
 
 fn a_bank_monitor_add_instance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bank_monitor_add_instance(c, arg(c, 0), arg64(c, 1), arg(c, 2), arg64(c, 3));
-    done_u32(c, ra, r);
+    adapt(c, e_bank_monitor_add_instance)
+}
+
+fn e_bank_monitor_add_instance(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(bank_monitor_add_instance(
+        c,
+        a.w(0),
+        a.d(1),
+        a.w(2),
+        a.d(3),
+    )?))
 }
 
 fn a_path_plat_get_queued_entry_value(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_plat_get_queued_entry_value(c, arg(c, 0), arg64(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_path_plat_get_queued_entry_value)
+}
+
+fn e_path_plat_get_queued_entry_value(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(path_plat_get_queued_entry_value(
+        c,
+        a.w(0),
+        a.d(1),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

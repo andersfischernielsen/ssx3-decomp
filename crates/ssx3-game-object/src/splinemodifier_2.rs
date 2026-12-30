@@ -33,13 +33,13 @@
 //! (void), stale argument registers for callees that ignore them, and the event back-edges
 //! (native code charges no cycles). Kernel services: none. No function is held out of `TYPED`.
 
-use crate::abi::{arg, arg64};
+use crate::abi::arg;
 use crate::call::{JOB_RA, Unwound};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::nash::{NashCell, read_cell, with_cell};
 use ssx3_game_base::world_tables::table_word;
 use ssx3_game_intersect::object_spline_segment::spline_eval_segment;
@@ -713,14 +713,6 @@ pub fn multi_spline_modifier_add_ref(c: &mut Cpu, this: u32) -> u64 {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     if r.is_ok() {
         c.g[RA][0] = ra;
@@ -729,9 +721,12 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_spline_modifier_update_transform(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = spline_modifier_update_transform(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_spline_modifier_update_transform)
+}
+
+fn e_spline_modifier_update_transform(c: &mut Cpu, a: &Args) -> Done {
+    spline_modifier_update_transform(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_spatial_hash_remove(c: &mut Cpu) {
@@ -751,27 +746,36 @@ fn a_spatial_hash_remove(c: &mut Cpu) {
 }
 
 fn a_spline_modifier_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = spline_modifier_update(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_spline_modifier_update)
+}
+
+fn e_spline_modifier_update(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(spline_modifier_update(c, a.w(0))?))
 }
 
 fn a_multi_spline_modifier_save(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = multi_spline_modifier_save(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_multi_spline_modifier_save)
+}
+
+fn e_multi_spline_modifier_save(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(multi_spline_modifier_save(c, a.d(0), a.d(1))?))
 }
 
 fn a_spline_modifier_save(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = spline_modifier_save(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_spline_modifier_save)
+}
+
+fn e_spline_modifier_save(c: &mut Cpu, a: &Args) -> Done {
+    spline_modifier_save(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_multi_spline_modifier_add_ref(c: &mut Cpu) {
-    let v = multi_spline_modifier_add_ref(c, arg(c, 0));
-    c.g[V0][0] = v;
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_multi_spline_modifier_add_ref)
+}
+
+fn e_multi_spline_modifier_add_ref(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(multi_spline_modifier_add_ref(c, a.w(0))))
 }
 
 /// The replacements of this unit: (address, adapter, name).

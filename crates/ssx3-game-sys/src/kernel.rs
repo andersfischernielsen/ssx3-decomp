@@ -21,7 +21,6 @@
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::{Cpu, Firmware};
-use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch::lend;
 
 use crate::abi;
@@ -32,6 +31,7 @@ use crate::snd_state::{
     render_mode, spdif_mode, voices_iop, voices_main,
 };
 use crate::waits::{At, pass_scanline};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -145,8 +145,12 @@ pub fn init_exec_ps2(c: &mut Cpu) {
 }
 
 fn init_exec_ps2_a(c: &mut Cpu) {
+    adapt(c, init_exec_ps2_a_entry)
+}
+
+fn init_exec_ps2_a_entry(c: &mut Cpu, _: &Args) -> Done {
     init_exec_ps2(c);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 /// `libkernl_InitSyscallTable` (0x42c1f0): installed two syscall handlers and searched kernel
@@ -158,8 +162,12 @@ pub fn libkernl_init_syscall_table(c: &mut Cpu) {
 }
 
 fn libkernl_init_syscall_table_a(c: &mut Cpu) {
+    adapt(c, libkernl_init_syscall_table_a_entry)
+}
+
+fn libkernl_init_syscall_table_a_entry(c: &mut Cpu, _: &Args) -> Done {
     libkernl_init_syscall_table(c);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 /// The id the interrupt helper "thread" has: no thread is created (the helper is inert), the
@@ -179,9 +187,11 @@ pub fn libkernl_init_thread_helper(c: &mut Cpu) -> u32 {
 }
 
 fn libkernl_init_thread_helper_a(c: &mut Cpu) {
-    let r = libkernl_init_thread_helper(c);
-    abi::set_ret(c, r);
-    abi::ret(c);
+    adapt(c, libkernl_init_thread_helper_a_entry)
+}
+
+fn libkernl_init_thread_helper_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(libkernl_init_thread_helper(c)))
 }
 
 /// `libkernl_IsOldOsdConfig` (0x42c3a8): wrote a version pattern through `SetOsdConfigParam`,
@@ -193,8 +203,12 @@ pub fn libkernl_is_old_osd_config() -> u32 {
 }
 
 fn libkernl_is_old_osd_config_a(c: &mut Cpu) {
+    adapt(c, libkernl_is_old_osd_config_a_entry)
+}
+
+fn libkernl_is_old_osd_config_a_entry(c: &mut Cpu, _: &Args) -> Done {
     abi::set_ret(c, libkernl_is_old_osd_config());
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 // =============================================================================================
@@ -298,8 +312,12 @@ pub fn snd_mutex_init(c: &mut Cpu) {
 }
 
 fn snd_mutex_init_a(c: &mut Cpu) {
+    adapt(c, snd_mutex_init_a_entry)
+}
+
+fn snd_mutex_init_a_entry(c: &mut Cpu, _: &Args) -> Done {
     snd_mutex_init(c);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 /// `SND_MutexDelete` (0x3c3358): `DeleteSema` of the lock; the lock has no semaphore: nothing.
@@ -556,9 +574,11 @@ fn snd_iop_init_in(c: &mut Cpu, sp: u32) -> R<u32> {
 }
 
 fn snd_iop_init_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = snd_iop_init(c);
-    done(c, ra, r);
+    adapt(c, snd_iop_init_a_entry)
+}
+
+fn snd_iop_init_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(snd_iop_init(c)?))
 }
 
 /// `SND_IopShutdown` (0x3c2268, `SNDPLATFORM_restore`): unlock the driver lock, run the service
@@ -660,9 +680,11 @@ pub fn snd_iop_shutdown(c: &mut Cpu) -> R<u32> {
 }
 
 fn snd_iop_shutdown_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = snd_iop_shutdown(c);
-    done(c, ra, r);
+    adapt(c, snd_iop_shutdown_a_entry)
+}
+
+fn snd_iop_shutdown_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(snd_iop_shutdown(c)?))
 }
 
 // =============================================================================================
@@ -747,9 +769,11 @@ pub fn sce_sif_init_cmd(c: &mut Cpu) -> R<u32> {
 }
 
 fn sce_sif_init_cmd_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sce_sif_init_cmd(c);
-    done(c, ra, r);
+    adapt(c, sce_sif_init_cmd_a_entry)
+}
+
+fn sce_sif_init_cmd_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(sce_sif_init_cmd(c)?))
 }
 
 /// `sceSifExitCmd` (0x425fb8): stop DMA channel 5, drop its handler, clear the init flag.
@@ -762,9 +786,11 @@ pub fn sce_sif_exit_cmd(c: &mut Cpu) -> R<u32> {
 }
 
 fn sce_sif_exit_cmd_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sce_sif_exit_cmd(c);
-    done(c, ra, r);
+    adapt(c, sce_sif_exit_cmd_a_entry)
+}
+
+fn sce_sif_exit_cmd_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(sce_sif_exit_cmd(c)?))
 }
 
 /// `sceSifRpc_RetrySendAlarm(id, time, pkt)` (0x4267c0): the alarm handler that re-sends the
@@ -791,10 +817,12 @@ pub fn sce_sif_rpc_retry_send_alarm(c: &mut Cpu, pkt: u32) -> R<u32> {
 }
 
 fn sce_sif_rpc_retry_send_alarm_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let pkt = abi::arg(c, 2);
-    let r = sce_sif_rpc_retry_send_alarm(c, pkt);
-    done(c, ra, r);
+    adapt(c, sce_sif_rpc_retry_send_alarm_a_entry)
+}
+
+fn sce_sif_rpc_retry_send_alarm_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let pkt = a.w(2);
+    Ok(Out::word(sce_sif_rpc_retry_send_alarm(c, pkt)?))
 }
 
 /// `sceSifRpc_RequestRData(req, client)` (0x426820): build the reply packet of an RPC request
@@ -894,31 +922,41 @@ pub fn dirty_rpc_startup(c: &mut Cpu) -> R<u32> {
 }
 
 fn dirty_rpc_startup_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dirty_rpc_startup(c);
-    done(c, ra, r);
+    adapt(c, dirty_rpc_startup_a_entry)
+}
+
+fn dirty_rpc_startup_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(dirty_rpc_startup(c)?))
 }
 
 /// `DirtyRpc_ThreadMain` (0x3f44f8): the transport thread's body; the thread is never created
 /// (`DirtyRpc_Startup` starts no transport; replies are taken by `DirtyRpc_ProcessReplies`
 /// from `NetConnIdle` and the senders).
 fn dirty_rpc_thread_main_a(c: &mut Cpu) {
+    adapt(c, dirty_rpc_thread_main_a_entry)
+}
+
+fn dirty_rpc_thread_main_a_entry(c: &mut Cpu, _: &Args) -> Done {
     halt(
         c,
         0x003f_44f8,
         "DirtyRpc_ThreadMain: the online transport thread is never created",
     );
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 /// `DirtyRpc_AlarmHandler` (0x3f4448): the transport's alarm callback; no alarm is ever set.
 fn dirty_rpc_alarm_handler_a(c: &mut Cpu) {
+    adapt(c, dirty_rpc_alarm_handler_a_entry)
+}
+
+fn dirty_rpc_alarm_handler_a_entry(c: &mut Cpu, _: &Args) -> Done {
     halt(
         c,
         0x003f_4448,
         "DirtyRpc_AlarmHandler: the online transport sets no alarm",
     );
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, register adapter, name).
@@ -1048,9 +1086,11 @@ pub fn start_thread(c: &mut Cpu) -> u32 {
 }
 
 fn start_thread_a(c: &mut Cpu) {
-    let r = start_thread(c);
-    abi::set_ret(c, r);
-    abi::ret(c);
+    adapt(c, start_thread_a_entry)
+}
+
+fn start_thread_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(start_thread(c)))
 }
 
 /// `GetThreadId()` (0x423c90): the id of the job being polled.
@@ -1059,9 +1099,11 @@ pub fn get_thread_id(c: &mut Cpu) -> u32 {
 }
 
 fn get_thread_id_a(c: &mut Cpu) {
-    let r = get_thread_id(c);
-    abi::set_ret(c, r);
-    abi::ret(c);
+    adapt(c, get_thread_id_a_entry)
+}
+
+fn get_thread_id_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(get_thread_id(c)))
 }
 
 /// `_iWakeupThread(id)` and `_iSuspendThread(id)` (0x423ce0, 0x423d20): the interrupt helper
@@ -1071,8 +1113,12 @@ pub fn i_wakeup_suspend_thread() -> u32 {
 }
 
 fn i_wakeup_suspend_thread_a(c: &mut Cpu) {
+    adapt(c, i_wakeup_suspend_thread_a_entry)
+}
+
+fn i_wakeup_suspend_thread_a_entry(c: &mut Cpu, _: &Args) -> Done {
     abi::set_ret(c, i_wakeup_suspend_thread());
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 /// `SignalSema(id)`, `iSignalSema(id)`, `WaitSema(id)` (0x423dc0, 0x423dd0, 0x423de0): no
@@ -1191,8 +1237,12 @@ firmware_fn!(
 /// `FlushCache(mode)` (0x424020), `_SyncDCache` (0x4245f0), `_InvalidDCache` (0x424730): the
 /// machine has no data cache; answers 0.
 fn cache_nothing_a(c: &mut Cpu) {
+    adapt(c, cache_nothing_a_entry)
+}
+
+fn cache_nothing_a_entry(c: &mut Cpu, _: &Args) -> Done {
     abi::set_ret(c, 0);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 /// `SyncDCache(start, end)` (0x424698) and `InvalidDCache(start, end)` (0x4247d8): with
@@ -1208,9 +1258,11 @@ pub fn dcache_guarded(c: &mut Cpu) -> R<u32> {
 }
 
 fn dcache_guarded_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dcache_guarded(c);
-    done(c, ra, r);
+    adapt(c, dcache_guarded_a_entry)
+}
+
+fn dcache_guarded_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(dcache_guarded(c)?))
 }
 
 /// `InitTLB()` (0x42cd58): a 32 MB machine sets up the kernel TLB tables, any other writes the
@@ -1269,14 +1321,18 @@ pub fn get_syscall_handler(c: &mut Cpu, n: u32) -> R<u32> {
 }
 
 fn init_tlb_main_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = init_tlb_main(c);
-    done(c, ra, r);
+    adapt(c, init_tlb_main_a_entry)
+}
+
+fn init_tlb_main_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(init_tlb_main(c)?))
 }
 fn init_tlb_forward_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = init_tlb_forward(c);
-    done(c, ra, r);
+    adapt(c, init_tlb_forward_a_entry)
+}
+
+fn init_tlb_forward_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(init_tlb_forward(c)?))
 }
 fn load_exec_ps2_kernel_a(c: &mut Cpu) {
     let ra = c.g[RA][0];
@@ -1285,10 +1341,12 @@ fn load_exec_ps2_kernel_a(c: &mut Cpu) {
     done(c, ra, r);
 }
 fn exit_kernel_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let s = abi::arg(c, 0);
-    let r = exit_kernel(c, s);
-    done(c, ra, r);
+    adapt(c, exit_kernel_a_entry)
+}
+
+fn exit_kernel_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let s = a.w(0);
+    Ok(Out::word(exit_kernel(c, s)?))
 }
 fn exec_osd_kernel_a(c: &mut Cpu) {
     let ra = c.g[RA][0];
@@ -1297,15 +1355,19 @@ fn exec_osd_kernel_a(c: &mut Cpu) {
     done(c, ra, r);
 }
 fn crt_exit_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crt_exit(c);
-    done(c, ra, r);
+    adapt(c, crt_exit_a_entry)
+}
+
+fn crt_exit_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(crt_exit(c)?))
 }
 fn get_syscall_handler_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let n = abi::arg(c, 0);
-    let r = get_syscall_handler(c, n);
-    done(c, ra, r);
+    adapt(c, get_syscall_handler_a_entry)
+}
+
+fn get_syscall_handler_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let n = a.w(0);
+    Ok(Out::word(get_syscall_handler(c, n)?))
 }
 
 // =============================================================================================
@@ -1437,11 +1499,12 @@ pub fn init_osd(c: &mut Cpu) -> R<()> {
 }
 
 fn init_osd_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if init_osd(c).is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, init_osd_a_entry)
+}
+
+fn init_osd_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    init_osd(c)?;
+    Ok(Out::VOID)
 }
 
 /// `libkernl_CopyArgsToKernel(name, argc, argv)` (0x42c510): copies the boot argument strings
@@ -1496,10 +1559,12 @@ pub fn libkernl_install_tlb_refill_handlers(c: &mut Cpu, handler: u32) -> R<u32>
 }
 
 fn libkernl_install_tlb_refill_handlers_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let h = abi::arg(c, 0);
-    let r = libkernl_install_tlb_refill_handlers(c, h);
-    done(c, ra, r);
+    adapt(c, libkernl_install_tlb_refill_handlers_a_entry)
+}
+
+fn libkernl_install_tlb_refill_handlers_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let h = a.w(0);
+    Ok(Out::word(libkernl_install_tlb_refill_handlers(c, h)?))
 }
 
 /// `SetTLBEntry(index, ..)` (0x42ccc8): for `index - 13 < 35` the result of the TLB event flag
@@ -1619,9 +1684,11 @@ pub fn libkernl_setup_tlb(c: &mut Cpu) -> R<u32> {
 }
 
 fn libkernl_setup_tlb_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = libkernl_setup_tlb(c);
-    done(c, ra, r);
+    adapt(c, libkernl_setup_tlb_a_entry)
+}
+
+fn libkernl_setup_tlb_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(libkernl_setup_tlb(c)?))
 }
 
 /// `_InitSys` (0x42c300): kernel start-up: the heap semaphore, the syscall table, the alarm,
@@ -1640,9 +1707,11 @@ pub fn init_sys(c: &mut Cpu) -> R<u32> {
 }
 
 fn init_sys_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = init_sys(c);
-    done(c, ra, r);
+    adapt(c, init_sys_a_entry)
+}
+
+fn init_sys_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(init_sys(c)?))
 }
 
 /// `RCMP_AV_MS_TIMER_Update(timer)` (0x42e508): folds the ticks since the last update (`[timer]`)
@@ -1664,12 +1733,13 @@ pub fn rcmp_av_ms_timer_update(c: &mut Cpu, timer: u32) -> R<()> {
 }
 
 fn rcmp_av_ms_timer_update_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let t = abi::arg(c, 0);
-    if rcmp_av_ms_timer_update(c, t).is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, rcmp_av_ms_timer_update_a_entry)
+}
+
+fn rcmp_av_ms_timer_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let t = a.w(0);
+    rcmp_av_ms_timer_update(c, t)?;
+    Ok(Out::VOID)
 }
 
 /// `exit(status)` (0x411310): the global destructors, the stdio cleanup, then the reset vector
@@ -1681,10 +1751,12 @@ pub fn exit_3(c: &mut Cpu, _status: u32) -> R<u32> {
 }
 
 fn exit_3_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let s = abi::arg(c, 0);
-    let r = exit_3(c, s);
-    done(c, ra, r);
+    adapt(c, exit_3_a_entry)
+}
+
+fn exit_3_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let s = a.w(0);
+    Ok(Out::word(exit_3(c, s)?))
 }
 
 /// `libkernl_ResetTtyInit` (0x424220): clears the TTY-init flag word.
@@ -1693,8 +1765,12 @@ pub fn libkernl_reset_tty_init(c: &mut Cpu) {
 }
 
 fn libkernl_reset_tty_init_a(c: &mut Cpu) {
+    adapt(c, libkernl_reset_tty_init_a_entry)
+}
+
+fn libkernl_reset_tty_init_a_entry(c: &mut Cpu, _: &Args) -> Done {
     libkernl_reset_tty_init(c);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 /// `libkernl_TtyRingInit(capacity)` (0x424e00): the fixed ring: the capacity word, head and tail
@@ -1708,10 +1784,12 @@ pub fn libkernl_tty_ring_init(c: &mut Cpu, capacity: u32) -> u32 {
 }
 
 fn libkernl_tty_ring_init_a(c: &mut Cpu) {
-    let cap = abi::arg(c, 0);
-    let r = libkernl_tty_ring_init(c, cap);
-    abi::set_ret(c, r);
-    abi::ret(c);
+    adapt(c, libkernl_tty_ring_init_a_entry)
+}
+
+fn libkernl_tty_ring_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let cap = a.w(0);
+    Ok(Out::word(libkernl_tty_ring_init(c, cap)))
 }
 
 /// `libkernl_TtyRingPush(ring)` (0x424e28): counts one more byte and advances the tail, which
@@ -1734,10 +1812,12 @@ pub fn libkernl_tty_ring_push(c: &mut Cpu, ring: u32) -> u32 {
 }
 
 fn libkernl_tty_ring_push_a(c: &mut Cpu) {
-    let ring = abi::arg(c, 0);
-    let r = libkernl_tty_ring_push(c, ring);
-    abi::set_ret(c, r);
-    abi::ret(c);
+    adapt(c, libkernl_tty_ring_push_a_entry)
+}
+
+fn libkernl_tty_ring_push_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let ring = a.w(0);
+    Ok(Out::word(libkernl_tty_ring_push(c, ring)))
 }
 
 // =============================================================================================
@@ -1849,10 +1929,12 @@ pub fn libkernl_tty_ring_pop(c: &mut Cpu, ring: u32) -> u32 {
 }
 
 fn libkernl_tty_ring_pop_a(c: &mut Cpu) {
-    let ring = abi::arg(c, 0);
-    let r = libkernl_tty_ring_pop(c, ring);
-    abi::set_ret(c, r);
-    abi::ret(c);
+    adapt(c, libkernl_tty_ring_pop_a_entry)
+}
+
+fn libkernl_tty_ring_pop_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let ring = a.w(0);
+    Ok(Out::word(libkernl_tty_ring_pop(c, ring)))
 }
 
 /// `libkernl_SioPutc(ch)` (0x425320): wait for the SIO port to go idle, then send the byte.
@@ -1872,9 +1954,13 @@ pub fn libkernl_sio_putc(c: &mut Cpu, ch: u32) {
 }
 
 fn libkernl_sio_putc_a(c: &mut Cpu) {
-    let ch = abi::arg(c, 0);
+    adapt(c, libkernl_sio_putc_a_entry)
+}
+
+fn libkernl_sio_putc_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let ch = a.w(0);
     libkernl_sio_putc(c, ch);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 /// `libkernl_SioPutcCRLF(ch)` (0x425408): a `\r` first when the byte is `\n`, then the byte.
@@ -1906,19 +1992,13 @@ pub fn libkernl_printf(c: &mut Cpu, fmt: u32, va: [u64; 7]) -> R<u32> {
 }
 
 fn libkernl_printf_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let fmt = abi::arg(c, 0);
-    let va = [
-        ssx3_game_base::abi::arg64(c, 1),
-        ssx3_game_base::abi::arg64(c, 2),
-        ssx3_game_base::abi::arg64(c, 3),
-        ssx3_game_base::abi::arg64(c, 4),
-        ssx3_game_base::abi::arg64(c, 5),
-        ssx3_game_base::abi::arg64(c, 6),
-        ssx3_game_base::abi::arg64(c, 7),
-    ];
-    let r = libkernl_printf(c, fmt, va);
-    done(c, ra, r);
+    adapt(c, libkernl_printf_a_entry)
+}
+
+fn libkernl_printf_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let fmt = a.w(0);
+    let va = [a.d(1), a.d(2), a.d(3), a.d(4), a.d(5), a.d(6), a.d(7)];
+    Ok(Out::word(libkernl_printf(c, fmt, va)?))
 }
 
 // `WakeupThread(id)` (0x423cd0) and `SuspendThread(id)` (0x423d10): the helper threads are
@@ -2276,9 +2356,11 @@ pub fn libkernl_tty_init(c: &mut Cpu) -> R<u32> {
 }
 
 fn libkernl_tty_init_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = libkernl_tty_init(c);
-    done(c, ra, r);
+    adapt(c, libkernl_tty_init_a_entry)
+}
+
+fn libkernl_tty_init_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(libkernl_tty_init(c)?))
 }
 
 /// `libkernl_TtyWrite(src, count)` (0x425040): with interrupts off, stages up to `count` bytes of

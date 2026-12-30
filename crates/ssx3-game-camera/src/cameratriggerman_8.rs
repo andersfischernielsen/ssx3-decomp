@@ -30,12 +30,13 @@
 //! stale `a3`/`t` register lanes the old bodies leave for callees that do not read them.
 //! Kernel services: none.
 
-use crate::abi::{arg, set_reg};
+use crate::abi::set_reg;
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::{GameCamera, GameModule, read_rider};
 use ssx3_game_base::view_man::view_camera;
 
@@ -305,47 +306,65 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_camera_trigger_apply_action(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let action = arg(c, 0);
-    let rider = arg(c, 1);
-    let r = camera_trigger_apply_action(c, action, rider);
-    done_u64(c, ra, r);
+    adapt(c, e_camera_trigger_apply_action)
+}
+
+fn e_camera_trigger_apply_action(c: &mut Cpu, a: &Args) -> Done {
+    let action = a.w(0);
+    let rider = a.w(1);
+    Ok(Out::raw(camera_trigger_apply_action(c, action, rider)?))
 }
 
 fn a_camera_trigger_man_read_trigger(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let buffer = arg(c, 0);
-    let trigger = arg(c, 1);
-    let cookie = arg(c, 2);
-    let r = camera_trigger_man_read_trigger(c, buffer, trigger, cookie);
-    done_u64(c, ra, r);
+    adapt(c, e_camera_trigger_man_read_trigger)
+}
+
+fn e_camera_trigger_man_read_trigger(c: &mut Cpu, a: &Args) -> Done {
+    let buffer = a.w(0);
+    let trigger = a.w(1);
+    let cookie = a.w(2);
+    Ok(Out::raw(camera_trigger_man_read_trigger(
+        c, buffer, trigger, cookie,
+    )?))
 }
 
 fn a_camera_trigger_man_read_trigger_volume(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let reader = arg(c, 0);
-    let out = arg(c, 1);
-    let cookie = arg(c, 2);
-    let r = camera_trigger_man_read_trigger_volume(c, reader, out, cookie);
-    done_u64(c, ra, r);
+    adapt(c, e_camera_trigger_man_read_trigger_volume)
+}
+
+fn e_camera_trigger_man_read_trigger_volume(c: &mut Cpu, a: &Args) -> Done {
+    let reader = a.w(0);
+    let out = a.w(1);
+    let cookie = a.w(2);
+    Ok(Out::raw(camera_trigger_man_read_trigger_volume(
+        c, reader, out, cookie,
+    )?))
 }
 
 fn a_camera_trigger_man_read_bound_obj_action(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let reader = arg(c, 0);
-    let out = arg(c, 1);
-    let cookie = arg(c, 2);
-    let r = camera_trigger_man_read_bound_obj_action(c, reader, out, cookie);
-    done_u64(c, ra, r);
+    adapt(c, e_camera_trigger_man_read_bound_obj_action)
+}
+
+fn e_camera_trigger_man_read_bound_obj_action(c: &mut Cpu, a: &Args) -> Done {
+    let reader = a.w(0);
+    let out = a.w(1);
+    let cookie = a.w(2);
+    Ok(Out::raw(camera_trigger_man_read_bound_obj_action(
+        c, reader, out, cookie,
+    )?))
 }
 
 fn a_camera_trigger_man_read_trigger_action(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let cursor = arg(c, 0);
-    let action_out = arg(c, 1);
-    let cookie = arg(c, 2);
-    let r = camera_trigger_man_read_trigger_action(c, cursor, action_out, cookie);
-    done_u64(c, ra, r);
+    adapt(c, e_camera_trigger_man_read_trigger_action)
+}
+
+fn e_camera_trigger_man_read_trigger_action(c: &mut Cpu, a: &Args) -> Done {
+    let cursor = a.w(0);
+    let action_out = a.w(1);
+    let cookie = a.w(2);
+    Ok(Out::raw(camera_trigger_man_read_trigger_action(
+        c, cursor, action_out, cookie,
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

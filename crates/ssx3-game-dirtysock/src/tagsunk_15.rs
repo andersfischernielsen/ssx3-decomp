@@ -15,17 +15,16 @@
 //! never make an event due), and the unreachable placement-new `node + 8 == 0` branch of
 //! `LobbyMan_PostChatEvent`. Kernel services: none.
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::tags::TagRecord;
 use crate::tagsunk_2::call_wide;
 use crate::tagsunk_17::{event_list, queue_event};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{RA, V0};
+use ssx3_ee_rt::cpu::reg::V0;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_bx::bxstring as bx;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
@@ -217,33 +216,29 @@ pub fn lobby_man_post_chat_event(c: &mut Cpu, this: u64, name: u64, text: u64) -
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_lobby_man_create_lists(c: &mut Cpu) {
+    adapt(c, e_lobby_man_create_lists)
 }
 
-fn a_lobby_man_create_lists(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_create_lists(c, arg64(c, 0));
-    done_u64(c, ra, r);
+fn e_lobby_man_create_lists(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_create_lists(c, a.d(0))?))
 }
 
 fn a_lobby_man_create_lobby_api(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_create_lobby_api(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_create_lobby_api)
+}
+
+fn e_lobby_man_create_lobby_api(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_create_lobby_api(c, a.d(0))?))
 }
 
 fn a_lobby_man_post_chat_event(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_post_chat_event(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_lobby_man_post_chat_event)
+}
+
+fn e_lobby_man_post_chat_event(c: &mut Cpu, a: &Args) -> Done {
+    lobby_man_post_chat_event(c, a.d(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

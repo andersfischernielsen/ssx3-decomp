@@ -20,13 +20,13 @@
 //! 60 Hz boundary fixtures never make an event due), and stale argument registers for callees
 //! that ignore them. Kernel services: none.
 
-use crate::abi::{arg, arg64};
+use crate::abi::arg;
 use crate::call::Unwound;
 use crate::tagsunk_2::{call_through, call_wide};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -821,170 +821,247 @@ fn run_callback(c: &mut Cpu, field: u32) -> R<Option<u64>> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_slogin_set_active(c: &mut Cpu) {
+    adapt(c, e_slogin_set_active)
 }
 
-fn a_slogin_set_active(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = slogin_set_active(c);
-    c.g[V0][0] = v;
-    c.pc = ra as u32;
+fn e_slogin_set_active(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(slogin_set_active(c)))
 }
 
 fn a_slogin_clear_active(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = slogin_clear_active(c);
-    c.g[V0][0] = v;
-    c.pc = ra as u32;
+    adapt(c, e_slogin_clear_active)
+}
+
+fn e_slogin_clear_active(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(slogin_clear_active(c)))
 }
 
 fn a_slogin_alloc_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_alloc_state(c, arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_alloc_state)
+}
+
+fn e_slogin_alloc_state(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_alloc_state(c, a.d(3))?))
 }
 
 fn a_slogin_free_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_free_state(c);
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_free_state)
+}
+
+fn e_slogin_free_state(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(slogin_free_state(c)?))
 }
 
 fn a_slogin_init_store(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_init_store(c);
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_init_store)
+}
+
+fn e_slogin_init_store(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(slogin_init_store(c)?))
 }
 
 fn a_slogin_shutdown_store(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_shutdown_store(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_shutdown_store)
+}
+
+fn e_slogin_shutdown_store(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_shutdown_store(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_slogin_start_op(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_start_op(c, arg64(c, 0), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_start_op)
+}
+
+fn e_slogin_start_op(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_start_op(c, a.d(0), a.d(2), a.d(3))?))
 }
 
 fn a_slogin_on_step_error(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_on_step_error(c, arg(c, 0), arg64(c, 1), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_on_step_error)
+}
+
+fn e_slogin_on_step_error(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_on_step_error(c, a.w(0), a.d(1), a.d(3))?))
 }
 
 fn a_slogin_on_final_error(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_on_final_error(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_on_final_error)
+}
+
+fn e_slogin_on_final_error(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_on_final_error(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_slogin_on_step_done(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_on_step_done(c, arg64(c, 0), arg(c, 1), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_on_step_done)
+}
+
+fn e_slogin_on_step_done(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_on_step_done(c, a.d(0), a.w(1), a.d(3))?))
 }
 
 fn a_slogin_on_final_done(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_on_final_done(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_on_final_done)
+}
+
+fn e_slogin_on_final_done(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_on_final_done(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_slogin_on_error_close_done(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_on_error_close_done(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_on_error_close_done)
+}
+
+fn e_slogin_on_error_close_done(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_on_error_close_done(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_slogin_begin_sequence(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_begin_sequence(c, arg(c, 0), arg(c, 1), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_begin_sequence)
+}
+
+fn e_slogin_begin_sequence(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_begin_sequence(c, a.w(0), a.w(1), a.d(3))?))
 }
 
 fn a_slogin_step_create(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_step_create(c, arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_step_create)
+}
+
+fn e_slogin_step_create(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_step_create(c, a.d(3))?))
 }
 
 fn a_slogin_step_open(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_step_open(c, arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_step_open)
+}
+
+fn e_slogin_step_open(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_step_open(c, a.d(3))?))
 }
 
 fn a_slogin_step_delete(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_step_delete(c, arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_step_delete)
+}
+
+fn e_slogin_step_delete(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_step_delete(c, a.d(3))?))
 }
 
 fn a_slogin_step_write_acct(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_step_write_acct(c);
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_step_write_acct)
+}
+
+fn e_slogin_step_write_acct(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(slogin_step_write_acct(c)?))
 }
 
 fn a_slogin_step_write_pass(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_step_write_pass(c);
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_step_write_pass)
+}
+
+fn e_slogin_step_write_pass(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(slogin_step_write_pass(c)?))
 }
 
 fn a_slogin_step_read_acct(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_step_read_acct(c);
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_step_read_acct)
+}
+
+fn e_slogin_step_read_acct(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(slogin_step_read_acct(c)?))
 }
 
 fn a_slogin_step_read_pass(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_step_read_pass(c);
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_step_read_pass)
+}
+
+fn e_slogin_step_read_pass(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(slogin_step_read_pass(c)?))
 }
 
 fn a_slogin_step_close(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_step_close(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_step_close)
+}
+
+fn e_slogin_step_close(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_step_close(c, a.d(1), a.d(2), a.d(3))?))
 }
 
 fn a_slogin_fetch_store_info(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_fetch_store_info(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_fetch_store_info)
+}
+
+fn e_slogin_fetch_store_info(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_fetch_store_info(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_slogin_on_open_done(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_on_open_done(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_on_open_done)
+}
+
+fn e_slogin_on_open_done(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_on_open_done(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_slogin_op_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_op_update(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_op_update)
+}
+
+fn e_slogin_op_update(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_op_update(c, a.d(0))?))
 }
 
 fn a_slogin_step_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_step_update(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_step_update)
+}
+
+fn e_slogin_step_update(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_step_update(c, a.d(0))?))
 }
 
 fn a_slogin_step_poll(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_step_poll(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_step_poll)
+}
+
+fn e_slogin_step_poll(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_step_poll(c, a.d(0))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

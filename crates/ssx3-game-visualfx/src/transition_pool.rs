@@ -10,6 +10,7 @@
 use crate::abi::{ret, set_ret};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 const GP_BASE: u32 = 0x004a_30f0;
 
@@ -48,9 +49,11 @@ pub fn transition_alloc_data(c: &mut Cpu) -> u32 {
 // --- Adapters. -----------------------------------------------------------------------------------
 
 fn a_transition_alloc(c: &mut Cpu) {
-    let data = transition_alloc_data(c);
-    set_ret(c, data);
-    ret(c);
+    adapt(c, e_transition_alloc)
+}
+
+fn e_transition_alloc(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(transition_alloc_data(c)))
 }
 
 /// The replacements of this unit: (address, adapter, name).

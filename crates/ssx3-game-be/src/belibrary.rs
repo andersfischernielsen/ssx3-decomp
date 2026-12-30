@@ -28,13 +28,13 @@
 //! its out-pointer store) and calls the typed `be_bolt_int_get_bolt_states` directly: no stack
 //! word is lent to a register-level callee. No kernel services are used by the converted bodies.
 
-use crate::abi::{arg, arg64, ret, set_ret};
+use crate::abi::ret;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::profile_bolts::bolt_slot;
 
 type R<T> = Result<T, Unwound>;
@@ -863,22 +863,10 @@ pub fn bolts_find_bolt_index(c: &mut Cpu, self_: u32, group: u32, key: u64) -> u
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u32(c: &mut Cpu, ra: u64, v: u32) {
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    ret(c);
-}
-
 fn done_u64(c: &mut Cpu, ra: u64, v: u64) {
     c.g[V0][0] = v;
     c.g[RA][0] = ra;
     ret(c);
-}
-
-fn done_u32_result(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        done_u32(c, ra, v);
-    }
 }
 
 fn done_u64_result(c: &mut Cpu, ra: u64, r: R<u64>) {
@@ -888,141 +876,223 @@ fn done_u64_result(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_bolts_load_db(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bolts_load_db(c, arg64(c, 0));
-    done_u64_result(c, ra, r);
+    adapt(c, e_bolts_load_db)
+}
+
+fn e_bolts_load_db(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(bolts_load_db(c, a.d(0))?))
 }
 
 fn a_be_find_rider_by_profile(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = be_find_rider_by_profile(c, arg64(c, 0));
-    done_u64(c, ra, v);
+    adapt(c, e_be_find_rider_by_profile)
+}
+
+fn e_be_find_rider_by_profile(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_find_rider_by_profile(c, a.d(0))))
 }
 
 fn a_be_score_int_get_high_score_table(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_score_int_get_high_score_table(c, arg64(c, 0), arg64(c, 1));
-    done_u32_result(c, ra, r);
+    adapt(c, e_be_score_int_get_high_score_table)
+}
+
+fn e_be_score_int_get_high_score_table(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_score_int_get_high_score_table(
+        c,
+        a.d(0),
+        a.d(1),
+    )?))
 }
 
 fn a_be_get_event_record_index(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = be_get_event_record_index(c, arg64(c, 0), arg64(c, 1));
-    done_u32(c, ra, v);
+    adapt(c, e_be_get_event_record_index)
+}
+
+fn e_be_get_event_record_index(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_get_event_record_index(c, a.d(0), a.d(1))))
 }
 
 fn a_be_bolt_int_get_instance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_bolt_int_get_instance(c);
-    done_u32_result(c, ra, r);
+    adapt(c, e_be_bolt_int_get_instance)
+}
+
+fn e_be_bolt_int_get_instance(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(be_bolt_int_get_instance(c)?))
 }
 
 fn a_beb_bolt_int_get_rider_character(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = beb_bolt_int_get_rider_character(c, arg64(c, 0));
-    done_u64_result(c, ra, r);
+    adapt(c, e_beb_bolt_int_get_rider_character)
+}
+
+fn e_beb_bolt_int_get_rider_character(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(beb_bolt_int_get_rider_character(c, a.d(0))?))
 }
 
 fn a_beb_bolt_int_get_rider_profile(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = beb_bolt_int_get_rider_profile(c, arg64(c, 0));
-    done_u64_result(c, ra, r);
+    adapt(c, e_beb_bolt_int_get_rider_profile)
+}
+
+fn e_beb_bolt_int_get_rider_profile(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(beb_bolt_int_get_rider_profile(c, a.d(0))?))
 }
 
 fn a_beb_bolt_int_get_rider_profile_and_char(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = beb_bolt_int_get_rider_profile_and_char(c, arg64(c, 1), arg(c, 2));
-    done_u64_result(c, ra, r);
+    adapt(c, e_beb_bolt_int_get_rider_profile_and_char)
+}
+
+fn e_beb_bolt_int_get_rider_profile_and_char(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(beb_bolt_int_get_rider_profile_and_char(
+        c,
+        a.d(1),
+        a.w(2),
+    )?))
 }
 
 fn a_beb_bolt_int_get_rider_bolt_states(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = beb_bolt_int_get_rider_bolt_states(c, arg64(c, 1), arg(c, 2));
-    done_u32_result(c, ra, r);
+    adapt(c, e_beb_bolt_int_get_rider_bolt_states)
+}
+
+fn e_beb_bolt_int_get_rider_bolt_states(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(beb_bolt_int_get_rider_bolt_states(
+        c,
+        a.d(1),
+        a.w(2),
+    )?))
 }
 
 fn a_beb_bolt_int_set_bolt_states(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = beb_bolt_int_set_bolt_states(c, arg(c, 1), arg(c, 2), arg64(c, 3));
-    done_u64_result(c, ra, r);
+    adapt(c, e_beb_bolt_int_set_bolt_states)
+}
+
+fn e_beb_bolt_int_set_bolt_states(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(beb_bolt_int_set_bolt_states(
+        c,
+        a.w(1),
+        a.w(2),
+        a.d(3),
+    )?))
 }
 
 fn a_beb_bolt_int_get_rider_profile_data(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = beb_bolt_int_get_rider_profile_data(c, arg64(c, 0), arg64(c, 1));
-    done_u64_result(c, ra, r);
+    adapt(c, e_beb_bolt_int_get_rider_profile_data)
+}
+
+fn e_beb_bolt_int_get_rider_profile_data(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(beb_bolt_int_get_rider_profile_data(
+        c,
+        a.d(0),
+        a.d(1),
+    )?))
 }
 
 fn a_be_bolt_int_get_bolt_states(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = be_bolt_int_get_bolt_states(c, arg(c, 1), arg(c, 2), arg(c, 3));
-    done_u32(c, ra, v);
+    adapt(c, e_be_bolt_int_get_bolt_states)
+}
+
+fn e_be_bolt_int_get_bolt_states(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_bolt_int_get_bolt_states(
+        c,
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )))
 }
 
 fn a_be_bolt_int_save_equip_flags(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = be_bolt_int_save_equip_flags(c, arg(c, 1), arg(c, 2));
-    done_u64(c, ra, v);
+    adapt(c, e_be_bolt_int_save_equip_flags)
+}
+
+fn e_be_bolt_int_save_equip_flags(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_bolt_int_save_equip_flags(c, a.w(1), a.w(2))))
 }
 
 fn a_be_bolt_int_sum_equipped_bolt_value(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_bolt_int_sum_equipped_bolt_value(c, arg(c, 1), arg64(c, 2));
-    done_u32_result(c, ra, r);
+    adapt(c, e_be_bolt_int_sum_equipped_bolt_value)
+}
+
+fn e_be_bolt_int_sum_equipped_bolt_value(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_bolt_int_sum_equipped_bolt_value(
+        c,
+        a.w(1),
+        a.d(2),
+    )?))
 }
 
 fn a_be_bolt_int_unlock_bolt(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_bolt_int_unlock_bolt(c, arg64(c, 1), arg64(c, 2), arg64(c, 3), arg64(c, 4));
-    done_u64_result(c, ra, r);
+    adapt(c, e_be_bolt_int_unlock_bolt)
+}
+
+fn e_be_bolt_int_unlock_bolt(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_bolt_int_unlock_bolt(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+    )?))
 }
 
 fn a_bolts_index_bolts_by_char(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = bolts_index_bolts_by_char(c, arg(c, 0));
-    done_u64(c, ra, v);
+    adapt(c, e_bolts_index_bolts_by_char)
+}
+
+fn e_bolts_index_bolts_by_char(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(bolts_index_bolts_by_char(c, a.w(0))))
 }
 
 fn a_bolts_index_table2_by_char(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bolts_index_table2_by_char(c, arg(c, 0));
-    done_u64_result(c, ra, r);
+    adapt(c, e_bolts_index_table2_by_char)
+}
+
+fn e_bolts_index_table2_by_char(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(bolts_index_table2_by_char(c, a.w(0))?))
 }
 
 fn a_bolts_index_table3_by_char(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bolts_index_table3_by_char(c, arg(c, 0));
-    done_u64_result(c, ra, r);
+    adapt(c, e_bolts_index_table3_by_char)
+}
+
+fn e_bolts_index_table3_by_char(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(bolts_index_table3_by_char(c, a.w(0))?))
 }
 
 fn a_bolts_index_table4_by_char(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bolts_index_table4_by_char(c, arg(c, 0));
-    done_u64_result(c, ra, r);
+    adapt(c, e_bolts_index_table4_by_char)
+}
+
+fn e_bolts_index_table4_by_char(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(bolts_index_table4_by_char(c, a.w(0))?))
 }
 
 fn a_bolts_init_db(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = bolts_init_db(c, arg64(c, 0));
-    done_u64(c, ra, v);
+    adapt(c, e_bolts_init_db)
+}
+
+fn e_bolts_init_db(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(bolts_init_db(c, a.d(0))))
 }
 
 fn a_bolts_destroy_db(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bolts_destroy_db(c, arg64(c, 0), arg64(c, 1));
-    done_u64_result(c, ra, r);
+    adapt(c, e_bolts_destroy_db)
+}
+
+fn e_bolts_destroy_db(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(bolts_destroy_db(c, a.d(0), a.d(1))?))
 }
 
 fn a_bolts_free_db(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bolts_free_db(c, arg(c, 0));
-    done_u64_result(c, ra, r);
+    adapt(c, e_bolts_free_db)
+}
+
+fn e_bolts_free_db(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(bolts_free_db(c, a.w(0))?))
 }
 
 fn a_bolts_find_bolt_index(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = bolts_find_bolt_index(c, arg(c, 0), arg(c, 1), arg64(c, 2));
-    done_u64(c, ra, v);
+    adapt(c, e_bolts_find_bolt_index)
+}
+
+fn e_bolts_find_bolt_index(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(bolts_find_bolt_index(c, a.w(0), a.w(1), a.d(2))))
 }
 
 /// The replacements of this unit: (address, adapter, name).

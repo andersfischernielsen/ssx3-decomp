@@ -20,14 +20,13 @@
 //! timing (native code charges no cycles; the 60 Hz boundary fixtures never make an event due).
 //! Kernel services: none.
 
-use crate::abi::{arg, arg64, ret, set_fret, set_ret};
 use crate::call::{Unwound, VSlot};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::GameModule;
 use ssx3_game_base::world::{
     Resource, current_world, world_painter_man, world_resource, world_script_cache,
@@ -687,56 +686,67 @@ pub fn cps2_chunk_resolve_resolve(c: &mut Cpu, this: u64, ty: u64, rid: u64, dat
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_word(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        ret(c);
-    }
-}
-
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        ret(c);
-    }
-}
-
 fn a_cps2chunkresolve_v05(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cps2chunkresolve_v05(c, arg64(c, 0), arg64(c, 1));
-    done_word(c, ra, r);
+    adapt(c, e_cps2chunkresolve_v05)
+}
+
+fn e_cps2chunkresolve_v05(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(cps2chunkresolve_v05(c, a.d(0), a.d(1))?))
 }
 
 fn a_cps2_chunk_resolve_v13(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cps2_chunk_resolve_v13(c, arg64(c, 0), arg64(c, 1));
-    done_word(c, ra, r);
+    adapt(c, e_cps2_chunk_resolve_v13)
+}
+
+fn e_cps2_chunk_resolve_v13(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(cps2_chunk_resolve_v13(c, a.d(0), a.d(1))?))
 }
 
 fn a_cps2chunkresolve_relocate_instance_dma(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cps2chunkresolve_relocate_instance_dma(c, arg64(c, 0), arg64(c, 1));
-    done_word(c, ra, r);
+    adapt(c, e_cps2chunkresolve_relocate_instance_dma)
+}
+
+fn e_cps2chunkresolve_relocate_instance_dma(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(cps2chunkresolve_relocate_instance_dma(
+        c,
+        a.d(0),
+        a.d(1),
+    )?))
 }
 
 fn a_cw_script_cache_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cw_script_cache_ctor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_cw_script_cache_ctor)
+}
+
+fn e_cw_script_cache_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(cw_script_cache_ctor(c, a.d(0), a.d(1))?))
 }
 
 fn a_cps2_chunk_resolve_resolve(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cps2_chunk_resolve_resolve(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_cps2_chunk_resolve_resolve)
+}
+
+fn e_cps2_chunk_resolve_resolve(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(cps2_chunk_resolve_resolve(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_world_cache_point_box_distance(c: &mut Cpu) {
-    let v = world_cache_point_box_distance(c, arg(c, 1), arg(c, 2), arg(c, 3));
-    set_fret(c, v);
-    ret(c);
+    adapt(c, e_world_cache_point_box_distance)
+}
+
+fn e_world_cache_point_box_distance(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(world_cache_point_box_distance(
+        c,
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )))
 }
 
 /// The replacements of this unit: (address, adapter, name).

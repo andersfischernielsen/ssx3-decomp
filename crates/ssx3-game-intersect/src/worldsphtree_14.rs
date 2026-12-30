@@ -25,7 +25,7 @@
 //! registers and the condition flag the old bodies leave, the registers the callees do not read
 //! and the `v0` of the void functions.
 
-use crate::abi::{arg, arg64, ret, set_ret};
+use crate::abi::{arg64, ret};
 use crate::call::Unwound;
 use crate::cell_walk::collide_column;
 use crate::ps2f::FpuF32;
@@ -33,7 +33,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::nash::read_hash;
 use ssx3_game_base::scratch::lend;
 
@@ -218,23 +218,14 @@ pub fn boost_v01(c: &mut Cpu, this: u64, flags: u64) -> R<()> {
 
 // --- The override-table adapters. -------------------------------------------------------------
 
-/// Finish a function that made calls: put the caller's return address back (nothing if a callee
-/// unwound).
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_nash_probe_vertical(c: &mut Cpu) {
+    adapt(c, e_nash_probe_vertical)
 }
 
-fn a_nash_probe_vertical(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = nash_probe_vertical(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    if let Ok(hit) = r {
-        set_ret(c, hit as u32);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn e_nash_probe_vertical(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        nash_probe_vertical(c, a.w(0), a.w(1), a.w(2), a.w(3))? as u32,
+    ))
 }
 
 fn a_ai_fwd_diff_cache_entry_ctor(c: &mut Cpu) {
@@ -244,9 +235,12 @@ fn a_ai_fwd_diff_cache_entry_ctor(c: &mut Cpu) {
 }
 
 fn a_boost_v01(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = boost_v01(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_boost_v01)
+}
+
+fn e_boost_v01(c: &mut Cpu, a: &Args) -> Done {
+    boost_v01(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

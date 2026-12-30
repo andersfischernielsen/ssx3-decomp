@@ -24,7 +24,7 @@ use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -830,21 +830,27 @@ deactivate_adapters!(
 );
 
 fn a_visual_effects_menus_global_ctors(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = visual_effects_menus_global_ctors(c);
-    done_u64(c, ra, r);
+    adapt(c, e_visual_effects_menus_global_ctors)
+}
+
+fn e_visual_effects_menus_global_ctors(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(visual_effects_menus_global_ctors(c)?))
 }
 
 fn a_visual_effects_menus_global_dtors(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = visual_effects_menus_global_dtors(c);
-    done_u64(c, ra, r);
+    adapt(c, e_visual_effects_menus_global_dtors)
+}
+
+fn e_visual_effects_menus_global_dtors(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(visual_effects_menus_global_dtors(c)?))
 }
 
 fn a_avalanche_menu_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = avalanche_menu_ctor(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_avalanche_menu_ctor)
+}
+
+fn e_avalanche_menu_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(avalanche_menu_ctor(c, a.d(0))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

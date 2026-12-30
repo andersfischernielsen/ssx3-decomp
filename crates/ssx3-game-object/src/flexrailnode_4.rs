@@ -25,14 +25,14 @@
 //! registers for callees that ignore them, and incidental `v0` leftovers on void paths. Kernel
 //! services: none. No function is held out of `TYPED`.
 
-use crate::abi::{arg, arg64};
+use crate::abi::arg;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::VuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world::{Resource, world_resource};
 
@@ -332,17 +332,13 @@ pub fn flag_render() {}
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_spring_rail_init_pos_from_instance(c: &mut Cpu) {
+    adapt(c, e_spring_rail_init_pos_from_instance)
 }
 
-fn a_spring_rail_init_pos_from_instance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = spring_rail_init_pos_from_instance(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+fn e_spring_rail_init_pos_from_instance(c: &mut Cpu, a: &Args) -> Done {
+    spring_rail_init_pos_from_instance(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_spring_rail_v48(c: &mut Cpu) {

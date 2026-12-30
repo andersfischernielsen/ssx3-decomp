@@ -34,7 +34,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::with_font;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{Ai, GameCamera, GameModule};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::view_man::{RECT_STRIDE, VIEW_RECT, current_camera, view_count, with_view_man};
@@ -818,18 +818,12 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     }
 }
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_section_man_apply_sky(c: &mut Cpu) {
+    adapt(c, e_section_man_apply_sky)
 }
 
-fn a_section_man_apply_sky(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = section_man_apply_sky(c, arg64(c, 0));
-    done_u64(c, ra, r);
+fn e_section_man_apply_sky(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(section_man_apply_sky(c, a.d(0))?))
 }
 
 fn a_oc436_section_man_advance_event_switch_sync(c: &mut Cpu) {
@@ -839,39 +833,62 @@ fn a_oc436_section_man_advance_event_switch_sync(c: &mut Cpu) {
 }
 
 fn a_game_module_render_ui(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_module_render_ui(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_game_module_render_ui)
+}
+
+fn e_game_module_render_ui(c: &mut Cpu, a: &Args) -> Done {
+    game_module_render_ui(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_section_man_is_event_switch_overlay_done(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = section_man_is_event_switch_overlay_done(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_section_man_is_event_switch_overlay_done)
+}
+
+fn e_section_man_is_event_switch_overlay_done(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(section_man_is_event_switch_overlay_done(
+        c,
+        a.w(0),
+    )?))
 }
 
 fn a_section_man_reload_event_and_restart(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = section_man_reload_event_and_restart(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_section_man_reload_event_and_restart)
+}
+
+fn e_section_man_reload_event_and_restart(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(section_man_reload_event_and_restart(
+        c,
+        a.d(0),
+        a.d(1),
+    )?))
 }
 
 fn a_oc681_section_man_request_event(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = oc681_section_man_request_event(c, arg64(c, 0), arg(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_oc681_section_man_request_event)
+}
+
+fn e_oc681_section_man_request_event(c: &mut Cpu, a: &Args) -> Done {
+    oc681_section_man_request_event(c, a.d(0), a.w(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_section_man_request_load(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = section_man_request_load(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_section_man_request_load)
+}
+
+fn e_section_man_request_load(c: &mut Cpu, a: &Args) -> Done {
+    section_man_request_load(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_section_man_on_event_trigger_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = section_man_on_event_trigger_2(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_section_man_on_event_trigger_2)
+}
+
+fn e_section_man_on_event_trigger_2(c: &mut Cpu, a: &Args) -> Done {
+    section_man_on_event_trigger_2(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

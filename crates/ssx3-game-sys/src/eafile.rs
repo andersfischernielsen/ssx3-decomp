@@ -41,6 +41,7 @@ use ssx3_ee_rt::cpu::{UNWIND, sx};
 use ssx3_ee_rt::exec::Ctx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::{TickTimer, Time};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch::lend;
 
 /// The replacements of this unit: (address, register adapter, name).
@@ -3182,8 +3183,12 @@ fn adapt_cd_init(c: &mut Cpu) {
 }
 
 fn adapt_cd_signal(c: &mut Cpu) {
+    adapt(c, adapt_cd_signal_entry)
+}
+
+fn adapt_cd_signal_entry(c: &mut Cpu, _: &Args) -> Done {
     ea_file_cd_signal(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn adapt_cd_read(c: &mut Cpu) {
@@ -3202,8 +3207,12 @@ fn adapt_cd_shutdown(c: &mut Cpu) {
 }
 
 fn adapt_alarm_handler(c: &mut Cpu) {
+    adapt(c, adapt_alarm_handler_entry)
+}
+
+fn adapt_alarm_handler_entry(c: &mut Cpu, _: &Args) -> Done {
     ea_file_alarm_handler(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn adapt_cd_issue_read(c: &mut Cpu) {
@@ -3211,16 +3220,22 @@ fn adapt_cd_issue_read(c: &mut Cpu) {
 }
 
 fn adapt_mutex_init(c: &mut Cpu) {
-    let m = arg(c, 0);
-    let v = ea_mutex_init(c, m);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, adapt_mutex_init_entry)
+}
+
+fn adapt_mutex_init_entry(c: &mut Cpu, a: &Args) -> Done {
+    let m = a.w(0);
+    Ok(Out::word(ea_mutex_init(c, m)))
 }
 
 fn adapt_mutex_destroy(c: &mut Cpu) {
-    let m = arg(c, 0);
+    adapt(c, adapt_mutex_destroy_entry)
+}
+
+fn adapt_mutex_destroy_entry(c: &mut Cpu, a: &Args) -> Done {
+    let m = a.w(0);
     ea_mutex_destroy(c, m);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn adapt_thread_init_main(c: &mut Cpu) {
@@ -3232,17 +3247,21 @@ fn adapt_thread_shutdown(c: &mut Cpu) {
 }
 
 fn adapt_thread_create(c: &mut Cpu) {
+    adapt(c, adapt_thread_create_entry)
+}
+
+fn adapt_thread_create_entry(c: &mut Cpu, args: &Args) -> Done {
     let a: [u32; 6] = [
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-        arg(c, 5),
+        args.w(0),
+        args.w(1),
+        args.w(2),
+        args.w(3),
+        args.w(4),
+        args.w(5),
     ];
-    let v = ea_thread_create(c, a[0], a[1], a[2], a[3], a[4], a[5]);
-    set_ret(c, v);
-    ret(c);
+    Ok(Out::word(ea_thread_create(
+        c, a[0], a[1], a[2], a[3], a[4], a[5],
+    )))
 }
 
 /// Ending the caller's own job unwinds instead of returning.
@@ -3262,8 +3281,12 @@ fn adapt_yieldticks(c: &mut Cpu) {
 }
 
 fn adapt_wakeup_alarm(c: &mut Cpu) {
+    adapt(c, adapt_wakeup_alarm_entry)
+}
+
+fn adapt_wakeup_alarm_entry(c: &mut Cpu, _: &Args) -> Done {
     ea_thread_wakeup_alarm(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn adapt_thread_yield(c: &mut Cpu) {
@@ -3289,17 +3312,21 @@ fn adapt_timer_init(c: &mut Cpu) {
 }
 
 fn adapt_thread_is_current(c: &mut Cpu) {
-    let t = arg(c, 0);
-    let v = ea_thread_is_current(c, t);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, adapt_thread_is_current_entry)
+}
+
+fn adapt_thread_is_current_entry(c: &mut Cpu, a: &Args) -> Done {
+    let t = a.w(0);
+    Ok(Out::word(ea_thread_is_current(c, t)))
 }
 
 fn adapt_thread_get_priority(c: &mut Cpu) {
-    let t = arg(c, 0);
-    let v = ea_thread_get_priority(c, t);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, adapt_thread_get_priority_entry)
+}
+
+fn adapt_thread_get_priority_entry(c: &mut Cpu, a: &Args) -> Done {
+    let t = a.w(0);
+    Ok(Out::word(ea_thread_get_priority(c, t)))
 }
 
 fn adapt_thread_set_priority(c: &mut Cpu) {
@@ -3310,10 +3337,12 @@ fn adapt_thread_set_priority(c: &mut Cpu) {
 }
 
 fn adapt_thread_is_finished(c: &mut Cpu) {
-    let t = arg(c, 0);
-    let v = ea_thread_is_finished(c, t);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, adapt_thread_is_finished_entry)
+}
+
+fn adapt_thread_is_finished_entry(c: &mut Cpu, a: &Args) -> Done {
+    let t = a.w(0);
+    Ok(Out::word(ea_thread_is_finished(c, t)))
 }
 
 /// Halts, leaving the machine as `fatal` left it.
@@ -4437,31 +4466,39 @@ fn adapt_init(c: &mut Cpu) {
 }
 
 fn adapt_calc_mem_size(c: &mut Cpu) {
-    let a: [u32; 3] = [arg(c, 0), arg(c, 1), arg(c, 2)];
-    let v = ea_file_calc_mem_size(c, a[0], a[1], a[2]);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, adapt_calc_mem_size_entry)
+}
+
+fn adapt_calc_mem_size_entry(c: &mut Cpu, args: &Args) -> Done {
+    let a: [u32; 3] = [args.w(0), args.w(1), args.w(2)];
+    Ok(Out::word(ea_file_calc_mem_size(c, a[0], a[1], a[2])))
 }
 
 fn adapt_get_request_status(c: &mut Cpu) {
-    let req = arg(c, 0);
-    let v = ea_file_get_request_status(c, req);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, adapt_get_request_status_entry)
+}
+
+fn adapt_get_request_status_entry(c: &mut Cpu, a: &Args) -> Done {
+    let req = a.w(0);
+    Ok(Out::word(ea_file_get_request_status(c, req)))
 }
 
 fn adapt_get_request_result(c: &mut Cpu) {
-    let req = arg(c, 0);
-    let v = ea_file_get_request_result(c, req);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, adapt_get_request_result_entry)
+}
+
+fn adapt_get_request_result_entry(c: &mut Cpu, a: &Args) -> Done {
+    let req = a.w(0);
+    Ok(Out::word(ea_file_get_request_result(c, req)))
 }
 
 fn adapt_get_request_bytes(c: &mut Cpu) {
-    let req = arg(c, 0);
-    let v = ea_file_get_request_bytes(c, req);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, adapt_get_request_bytes_entry)
+}
+
+fn adapt_get_request_bytes_entry(c: &mut Cpu, a: &Args) -> Done {
+    let req = a.w(0);
+    Ok(Out::word(ea_file_get_request_bytes(c, req)))
 }
 
 fn adapt_set_request_priority(c: &mut Cpu) {
@@ -4472,10 +4509,12 @@ fn adapt_set_request_priority(c: &mut Cpu) {
 }
 
 fn adapt_cancel_request(c: &mut Cpu) {
-    let req = arg(c, 0);
-    let v = ea_file_cancel_request(c, req);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, adapt_cancel_request_entry)
+}
+
+fn adapt_cancel_request_entry(c: &mut Cpu, a: &Args) -> Done {
+    let req = a.w(0);
+    Ok(Out::word(ea_file_cancel_request(c, req)))
 }
 
 fn adapt_wait_request(c: &mut Cpu) {
@@ -5332,8 +5371,12 @@ fn adapt_parse_big_path(c: &mut Cpu) {
 }
 
 fn adapt_queue_signal_stub(c: &mut Cpu) {
+    adapt(c, adapt_queue_signal_stub_entry)
+}
+
+fn adapt_queue_signal_stub_entry(c: &mut Cpu, _: &Args) -> Done {
     ea_file_queue_signal_stub(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn adapt_get_settings(c: &mut Cpu) {
@@ -6879,9 +6922,13 @@ fn adapt_platform_get_lsn(c: &mut Cpu) {
 }
 
 fn adapt_delay_ticks(c: &mut Cpu) {
-    let ticks = arg(c, 0);
+    adapt(c, adapt_delay_ticks_entry)
+}
+
+fn adapt_delay_ticks_entry(c: &mut Cpu, a: &Args) -> Done {
+    let ticks = a.w(0);
     ea_file_delay_ticks(c, ticks);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn adapt_hash_name(c: &mut Cpu) {
@@ -6958,10 +7005,12 @@ fn adapt_cd_scan_dir(c: &mut Cpu) {
 }
 
 fn adapt_cd_compare_hash(c: &mut Cpu) {
-    let a: [u32; 2] = [arg(c, 0), arg(c, 1)];
-    let r = ea_file_cd_compare_hash(c, a[0], a[1]);
-    set_ret(c, r);
-    ret(c);
+    adapt(c, adapt_cd_compare_hash_entry)
+}
+
+fn adapt_cd_compare_hash_entry(c: &mut Cpu, args: &Args) -> Done {
+    let a: [u32; 2] = [args.w(0), args.w(1)];
+    Ok(Out::word(ea_file_cd_compare_hash(c, a[0], a[1])))
 }
 
 fn adapt_shutdown(c: &mut Cpu) {

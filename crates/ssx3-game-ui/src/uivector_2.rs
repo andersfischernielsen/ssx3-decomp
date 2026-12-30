@@ -40,7 +40,7 @@ use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -613,15 +613,19 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_cui_vector_set_ui_data(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cui_vector_set_ui_data(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_cui_vector_set_ui_data)
+}
+
+fn e_cui_vector_set_ui_data(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(cui_vector_set_ui_data(c, a.d(0), a.d(1))?))
 }
 
 fn a_uiicon_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = uiicon_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_uiicon_dtor)
+}
+
+fn e_uiicon_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(uiicon_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_ui_vector_return_self(c: &mut Cpu) {
@@ -631,33 +635,47 @@ fn a_ui_vector_return_self(c: &mut Cpu) {
 }
 
 fn a_oc1079_ui_engine_static_init_destroy(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = oc1079_ui_engine_static_init_destroy(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_oc1079_ui_engine_static_init_destroy)
+}
+
+fn e_oc1079_ui_engine_static_init_destroy(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(oc1079_ui_engine_static_init_destroy(
+        c,
+        a.d(0),
+        a.d(1),
+    )?))
 }
 
 fn a_ui_object_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_object_ctor_2(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_object_ctor_2)
+}
+
+fn e_ui_object_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_object_ctor_2(c, a.d(0))?))
 }
 
 fn a_ui_sound_base_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_sound_base_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_sound_base_dtor)
+}
+
+fn e_ui_sound_base_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_sound_base_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_uiicon_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = uiicon_ctor_2(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_uiicon_ctor_2)
+}
+
+fn e_uiicon_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(uiicon_ctor_2(c, a.d(0))?))
 }
 
 fn a_uiicon_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = uiicon_ctor(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_uiicon_ctor)
+}
+
+fn e_uiicon_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(uiicon_ctor(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

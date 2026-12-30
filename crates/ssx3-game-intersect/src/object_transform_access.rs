@@ -34,14 +34,17 @@
 //! clobbers (compiled callers never read them after a call); the FPU leftovers (none of these
 //! bodies touches the FPU or the VU0).
 
-use crate::abi::{addu, arg, arg64, ret, set_ret};
+use crate::abi::{addu, set_ret};
 use crate::call::{Unwound, VSlot};
 use crate::transform_modifiers::MultiSplineModifier;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::*;
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::{A0, A1, RA, SP, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+#[cfg(test)]
+use ssx3_game_base::abi::arg;
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::obj_node::{node_flags, read_anim_node, read_frame_matrix};
 
 type R<T> = Result<T, Unwound>;
@@ -104,16 +107,6 @@ fn call_virtual(c: &mut Cpu, vtable: u64, off: u32, object: u64, a: &[u64]) -> R
     regs[0] = slot.this(object);
     regs[1..=a.len()].copy_from_slice(a);
     call_regs(c, slot.func as u32, &regs[..=a.len()])
-}
-
-/// Finish a function with a result: the whole 64-bit `v0` and the caller's return address back
-/// (nothing if a callee unwound).
-fn done64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
 }
 
 /// The active node of the instance record `record` and the node's v-table pointer (two reads,
@@ -248,44 +241,76 @@ pub fn roller_modifier_get_root_transform_for(this: u32, _item: u32) -> u32 {
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_multi_spline_modifier_get_root_transform_for(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = multi_spline_modifier_get_root_transform_for(c, arg64(c, 0), arg64(c, 1));
-    done64(c, ra, r);
+    adapt(c, e_multi_spline_modifier_get_root_transform_for)
+}
+
+fn e_multi_spline_modifier_get_root_transform_for(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(multi_spline_modifier_get_root_transform_for(
+        c,
+        a.d(0),
+        a.d(1),
+    )?))
 }
 
 fn a_multi_spline_modifier_get_anim_mats(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = multi_spline_modifier_get_anim_mats(c, arg64(c, 0), arg64(c, 1));
-    done64(c, ra, r);
+    adapt(c, e_multi_spline_modifier_get_anim_mats)
+}
+
+fn e_multi_spline_modifier_get_anim_mats(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(multi_spline_modifier_get_anim_mats(
+        c,
+        a.d(0),
+        a.d(1),
+    )?))
 }
 
 fn a_floating_get_anim_mat(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = floating_get_anim_mat(c, arg64(c, 0), arg64(c, 1));
-    done64(c, ra, r);
+    adapt(c, e_floating_get_anim_mat)
+}
+
+fn e_floating_get_anim_mat(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(floating_get_anim_mat(c, a.d(0), a.d(1))?))
 }
 
 fn a_anim_object_get_node_intersect_matrix(c: &mut Cpu) {
-    let v = anim_object_get_node_intersect_matrix(c, arg(c, 0), arg(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_anim_object_get_node_intersect_matrix)
+}
+
+fn e_anim_object_get_node_intersect_matrix(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(anim_object_get_node_intersect_matrix(
+        c,
+        a.w(0),
+        a.w(1),
+    )))
 }
 
 fn a_magnet_modifier_has_intersect(c: &mut Cpu) {
+    adapt(c, e_magnet_modifier_has_intersect)
+}
+
+fn e_magnet_modifier_has_intersect(c: &mut Cpu, _: &Args) -> Done {
     set_ret(c, u32::from(magnet_modifier_has_intersect()));
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_roller_modifier_get_root_transform(c: &mut Cpu) {
-    let v = roller_modifier_get_root_transform(arg(c, 0));
+    adapt(c, e_roller_modifier_get_root_transform)
+}
+
+fn e_roller_modifier_get_root_transform(c: &mut Cpu, a: &Args) -> Done {
+    let v = roller_modifier_get_root_transform(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_roller_modifier_get_root_transform_for(c: &mut Cpu) {
-    let v = roller_modifier_get_root_transform_for(arg(c, 0), arg(c, 1));
+    adapt(c, e_roller_modifier_get_root_transform_for)
+}
+
+fn e_roller_modifier_get_root_transform_for(c: &mut Cpu, a: &Args) -> Done {
+    let v = roller_modifier_get_root_transform_for(a.w(0), a.w(1));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

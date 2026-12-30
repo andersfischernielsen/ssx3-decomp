@@ -31,7 +31,7 @@ use crate::events::{back_edge_unwinds, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -375,34 +375,28 @@ pub fn shp_calc_image_size(c: &mut Cpu) -> R<Option<(u64, u64)>> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, v: u64) {
-    c.g[V0][0] = v;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
-}
-
-fn done_r_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        done_u64(c, ra, v);
-    }
-}
-
 fn a_world_static_init_destroy(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = world_static_init_destroy(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, v);
+    adapt(c, e_world_static_init_destroy)
+}
+
+fn e_world_static_init_destroy(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_static_init_destroy(c, a.d(0), a.d(1))))
 }
 
 fn a_world_global_ctors(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_global_ctors(c);
-    done_r_u64(c, ra, r);
+    adapt(c, e_world_global_ctors)
+}
+
+fn e_world_global_ctors(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(world_global_ctors(c)?))
 }
 
 fn a_shp_normalize_bpp(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = shp_normalize_bpp(c, arg64(c, 0));
-    done_r_u64(c, ra, r);
+    adapt(c, e_shp_normalize_bpp)
+}
+
+fn e_shp_normalize_bpp(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(shp_normalize_bpp(c, a.d(0))?))
 }
 
 fn a_shp_calc_image_size(c: &mut Cpu) {

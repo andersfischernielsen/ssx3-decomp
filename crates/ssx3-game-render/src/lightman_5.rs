@@ -13,12 +13,13 @@
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, event
 //! back-edge delivery. Kernel services: none.
 
-use crate::abi::arg;
 use crate::call::Unwound;
 use crate::lightman_4::{PAGE_T4, PAGE_T8, PageKind, swizzle_page};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::*;
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
 
@@ -174,24 +175,32 @@ pub fn tex_man_swizzle_t8(c: &mut Cpu, w: u32, h: u32, src: u32, dst: u32) -> R<
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn finish(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_tex_man_swizzle_t4(c: &mut Cpu) {
+    adapt(c, e_tex_man_swizzle_t4)
 }
 
-fn a_tex_man_swizzle_t4(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = tex_man_swizzle_t4(c, arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
-    finish(c, ra, r);
+fn e_tex_man_swizzle_t4(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(tex_man_swizzle_t4(
+        c,
+        a.w(1),
+        a.w(2),
+        a.w(3),
+        a.w(4),
+    )?))
 }
 
 fn a_tex_man_swizzle_t8(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = tex_man_swizzle_t8(c, arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
-    finish(c, ra, r);
+    adapt(c, e_tex_man_swizzle_t8)
+}
+
+fn e_tex_man_swizzle_t8(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(tex_man_swizzle_t8(
+        c,
+        a.w(1),
+        a.w(2),
+        a.w(3),
+        a.w(4),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

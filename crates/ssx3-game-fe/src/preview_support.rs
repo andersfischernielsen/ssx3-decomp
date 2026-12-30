@@ -4,7 +4,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::float;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 const PREVIEW_BYTES: u32 = 0xce0;
 const REQUEST_CHAR: u32 = 0x0019_e588;
@@ -92,9 +92,13 @@ fn request_preview_char_a(c: &mut Cpu) {
 }
 
 fn get_rider_preview_a(c: &mut Cpu) {
-    let result = get_rider_preview(abi::arg(c, 0), abi::arg(c, 1) as i32);
+    adapt(c, get_rider_preview_a_entry)
+}
+
+fn get_rider_preview_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let result = get_rider_preview(a.w(0), a.w(1) as i32);
     abi::set_ret(c, result);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 pub fn set_preview_visible(

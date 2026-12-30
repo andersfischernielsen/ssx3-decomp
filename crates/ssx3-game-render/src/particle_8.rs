@@ -23,7 +23,6 @@
 //! and stale argument registers for callees that ignore them (only the lanes the callees read
 //! are passed). Kernel services: none.
 
-use crate::abi::{arg, arg64, ret};
 use crate::call::{Unwound, gvcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
@@ -33,6 +32,7 @@ use ssx3_ee_rt::cpu::{
     sx,
 };
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
 
@@ -546,26 +546,21 @@ pub fn irradiance_rotate(c: &mut Cpu, irr: u32, rot: u32, first: u64, last: u64)
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_ps2_graphics_man_set_ortho(c: &mut Cpu) {
-    let ra = c.g[ssx3_ee_rt::cpu::reg::RA][0];
-    let r = ps2_graphics_man_set_ortho(
-        c,
-        arg(c, 0),
-        crate::abi::farg(c, 0),
-        crate::abi::farg(c, 1),
-        crate::abi::farg(c, 2),
-        crate::abi::farg(c, 3),
-        crate::abi::farg(c, 4),
-        crate::abi::farg(c, 5),
-    );
-    if r.is_ok() {
-        c.g[ssx3_ee_rt::cpu::reg::RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_ps2_graphics_man_set_ortho)
+}
+
+fn e_ps2_graphics_man_set_ortho(c: &mut Cpu, a: &Args) -> Done {
+    ps2_graphics_man_set_ortho(c, a.w(0), a.f(0), a.f(1), a.f(2), a.f(3), a.f(4), a.f(5))?;
+    Ok(Out::VOID)
 }
 
 fn a_irradiance_rotate(c: &mut Cpu) {
-    irradiance_rotate(c, arg(c, 0), arg(c, 1), arg64(c, 2), arg64(c, 3));
-    ret(c);
+    adapt(c, e_irradiance_rotate)
+}
+
+fn e_irradiance_rotate(c: &mut Cpu, a: &Args) -> Done {
+    irradiance_rotate(c, a.w(0), a.w(1), a.d(2), a.d(3));
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -25,7 +25,6 @@
 //! timing inside the three loops (native code charges no cycles), and stale argument registers
 //! for callees that ignore them. Kernel services: none.
 
-use crate::abi::arg;
 use crate::boardwakefx_2::scatter_emit_position_value;
 use crate::call::Unwound;
 use crate::fx_buffers::{WAKE_LINES, read_wake_lines};
@@ -33,7 +32,7 @@ use crate::ps2f::{FpuF32, VuF32, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::rider_handler::{
     BOARD_WAKE_FX, DynamicSprayFx, read_board_wake_fx, read_dynamic_spray_fx,
 };
@@ -593,12 +592,12 @@ fn edge_velocity(c: &mut Cpu, gp: u32, fx: u32, r1: u32) -> R<V4> {
 // --- Adapters. ---------------------------------------------------------------------------------
 
 pub fn a_dynamic_spray_fx_update_emitter1(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dynamic_spray_fx_update_emitter1(c, arg(c, 0));
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_dynamic_spray_fx_update_emitter1)
+}
+
+fn e_dynamic_spray_fx_update_emitter1(c: &mut Cpu, a: &Args) -> Done {
+    dynamic_spray_fx_update_emitter1(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// Authored adapters, installed by tests only (address, adapter, name); the orchestrator moves

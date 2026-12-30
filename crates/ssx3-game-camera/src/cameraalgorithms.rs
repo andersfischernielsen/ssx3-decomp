@@ -30,13 +30,13 @@
 //! with no handler (the jump table sends them to the tail) are converted, and reach the null-object
 //! tail; there is no halt.
 
-use crate::abi::{arg, farg, ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::{GameCamera, GameModule, with_chase};
 use ssx3_game_base::replay::{is_playback, replay_state};
 use ssx3_game_base::scratch::lend;
@@ -406,26 +406,39 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_game_camera_set_collision_flag4a4(c: &mut Cpu) {
+    adapt(c, e_game_camera_set_collision_flag4a4)
+}
+
+fn e_game_camera_set_collision_flag4a4(c: &mut Cpu, _: &Args) -> Done {
     game_camera_set_collision_flag4a4(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_game_camera_reset_all(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_camera_reset_all(c);
-    done_void(c, ra, r);
+    adapt(c, e_game_camera_reset_all)
+}
+
+fn e_game_camera_reset_all(c: &mut Cpu, _: &Args) -> Done {
+    game_camera_reset_all(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_game_camera_reset_all_chase_algorithms(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_camera_reset_all_chase_algorithms(c);
-    done_void(c, ra, r);
+    adapt(c, e_game_camera_reset_all_chase_algorithms)
+}
+
+fn e_game_camera_reset_all_chase_algorithms(c: &mut Cpu, _: &Args) -> Done {
+    game_camera_reset_all_chase_algorithms(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_chase_cam_controller_set_algorithm(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = chase_cam_controller_set_algorithm(c, arg(c, 0), arg(c, 1), arg(c, 2), farg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_chase_cam_controller_set_algorithm)
+}
+
+fn e_chase_cam_controller_set_algorithm(c: &mut Cpu, a: &Args) -> Done {
+    chase_cam_controller_set_algorithm(c, a.w(0), a.w(1), a.w(2), a.f(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

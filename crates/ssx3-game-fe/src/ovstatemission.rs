@@ -13,7 +13,7 @@ use ssx3_ee_rt::cpu::reg::A0;
 use ssx3_ee_rt::cpu::reg::{RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -272,9 +272,13 @@ fn manager_dtor_a(c: &mut Cpu) {
 }
 
 fn manager_init_a(c: &mut Cpu) {
-    let manager = abi::arg(c, 0);
+    adapt(c, manager_init_a_entry)
+}
+
+fn manager_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let manager = a.w(0);
     feasync_manager_init(c, manager);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 fn on_widget_action_a(c: &mut Cpu) {

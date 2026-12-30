@@ -23,7 +23,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -228,14 +228,12 @@ pub fn ui_engine_ctor(c: &mut Cpu, this: u64) -> R<u64> {
 }
 
 fn a_ui_engine_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = crate::abi::arg64(c, 0);
-    let r = ui_engine_ctor(c, this);
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_ui_engine_ctor)
+}
+
+fn e_ui_engine_ctor(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(ui_engine_ctor(c, this)?))
 }
 
 /// `int UIEngine_LoadPackage(engine, name)` (0x397c40): format the package name into the frame's
@@ -272,15 +270,13 @@ pub fn ui_engine_load_package(c: &mut Cpu, this: u32, name: u64) -> R<u32> {
 }
 
 fn a_ui_engine_load_package(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = crate::abi::arg(c, 0);
-    let name = crate::abi::arg64(c, 1);
-    let r = ui_engine_load_package(c, this, name);
-    if let Ok(v) = r {
-        crate::abi::set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_ui_engine_load_package)
+}
+
+fn e_ui_engine_load_package(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    let name = a.d(1);
+    Ok(Out::word(ui_engine_load_package(c, this, name)?))
 }
 
 /// `void UIEngine_RenderStateMgr(UIEngine* self)` (0x398018): render the state manager at `+0x18`.
@@ -294,13 +290,13 @@ pub fn ui_engine_render_state_mgr(c: &mut Cpu, this: u32) -> R<()> {
 }
 
 fn a_ui_engine_render_state_mgr(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = crate::abi::arg(c, 0);
-    let r = ui_engine_render_state_mgr(c, this);
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_ui_engine_render_state_mgr)
+}
+
+fn e_ui_engine_render_state_mgr(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    ui_engine_render_state_mgr(c, this)?;
+    Ok(Out::VOID)
 }
 
 /// `void UIEngine_TextureSet_dtor(this, flags)` (0x398078): release every texture of the set
@@ -349,14 +345,14 @@ pub fn ui_engine_texture_set_dtor(c: &mut Cpu, this: u64, flags: u64) -> R<()> {
 }
 
 fn a_ui_engine_texture_set_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = crate::abi::arg64(c, 0);
-    let flags = crate::abi::arg64(c, 1);
-    let r = ui_engine_texture_set_dtor(c, this, flags);
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_ui_engine_texture_set_dtor)
+}
+
+fn e_ui_engine_texture_set_dtor(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    ui_engine_texture_set_dtor(c, this, flags)?;
+    Ok(Out::VOID)
 }
 
 /// `int UIFontSet_FindFont(bank, key)` (0x3983f0): linear search of the count at `+0x34` over the
@@ -414,13 +410,13 @@ pub fn ui_font_set_free_fonts(c: &mut Cpu, bank: u32) -> R<()> {
 }
 
 fn a_ui_font_set_free_fonts(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let bank = crate::abi::arg(c, 0);
-    let r = ui_font_set_free_fonts(c, bank);
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_ui_font_set_free_fonts)
+}
+
+fn e_ui_font_set_free_fonts(c: &mut Cpu, a: &Args) -> Done {
+    let bank = a.w(0);
+    ui_font_set_free_fonts(c, bank)?;
+    Ok(Out::VOID)
 }
 
 /// `void UIFontSet_AddFont(bank, index, name, key)` (0x3984b0): while the signed count byte is
@@ -471,14 +467,14 @@ pub fn cui_group_set_focus(c: &mut Cpu, this: u32, on: u64) -> R<()> {
 }
 
 fn a_cui_group_set_focus(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = crate::abi::arg(c, 0);
-    let on = crate::abi::arg64(c, 1);
-    let r = cui_group_set_focus(c, this, on);
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_cui_group_set_focus)
+}
+
+fn e_cui_group_set_focus(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    let on = a.d(1);
+    cui_group_set_focus(c, this, on)?;
+    Ok(Out::VOID)
 }
 
 /// `UIObject* cUIGroup_FindById(group, id)` (0x3986b0): the group itself when the base
@@ -513,15 +509,13 @@ pub fn c_ui_group_find_by_id(c: &mut Cpu, this: u64, id: u64) -> R<u64> {
 }
 
 fn a_c_ui_group_find_by_id(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = crate::abi::arg64(c, 0);
-    let id = crate::abi::arg64(c, 1);
-    let r = c_ui_group_find_by_id(c, this, id);
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_c_ui_group_find_by_id)
+}
+
+fn e_c_ui_group_find_by_id(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let id = a.d(1);
+    Ok(Out::raw(c_ui_group_find_by_id(c, this, id)?))
 }
 
 /// `void cUIGroup_RefreshText(group)` (0x398738): call every child node's vtable slot 0x80
@@ -545,13 +539,13 @@ pub fn ui_group_refresh_text(c: &mut Cpu, this: u32) -> R<()> {
 }
 
 fn a_ui_group_refresh_text(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = crate::abi::arg(c, 0);
-    let r = ui_group_refresh_text(c, this);
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_ui_group_refresh_text)
+}
+
+fn e_ui_group_refresh_text(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    ui_group_refresh_text(c, this)?;
+    Ok(Out::VOID)
 }
 
 /// `void cUIGroup_v18(group, arg)` (0x3987f8): call the vtable slot 0x90 (`render3D`) of every
@@ -574,14 +568,14 @@ pub fn c_ui_group_v18(c: &mut Cpu, this: u32, arg: u64) -> R<()> {
 }
 
 fn a_c_ui_group_v18(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = crate::abi::arg(c, 0);
-    let arg = crate::abi::arg64(c, 1);
-    let r = c_ui_group_v18(c, this, arg);
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_c_ui_group_v18)
+}
+
+fn e_c_ui_group_v18(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    let arg = a.d(1);
+    c_ui_group_v18(c, this, arg)?;
+    Ok(Out::VOID)
 }
 
 /// `void cUIGroup_UpdateAnim(group, event)` (0x398910): dispatch the low 16 bits of `event` to
@@ -607,14 +601,14 @@ pub fn c_ui_group_update_anim(c: &mut Cpu, this: u64, event: u64) -> R<()> {
 }
 
 fn a_c_ui_group_update_anim(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = crate::abi::arg64(c, 0);
-    let event = crate::abi::arg64(c, 1);
-    let r = c_ui_group_update_anim(c, this, event);
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_c_ui_group_update_anim)
+}
+
+fn e_c_ui_group_update_anim(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let event = a.d(1);
+    c_ui_group_update_anim(c, this, event)?;
+    Ok(Out::VOID)
 }
 
 /// `void UIIcon_Load(icon, data)` (0x398998): load the shared UI object, copy the clip/align
@@ -652,14 +646,14 @@ pub fn ui_icon_load(c: &mut Cpu, this: u64, data: u64) -> R<()> {
 }
 
 fn a_ui_icon_load(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = crate::abi::arg64(c, 0);
-    let data = crate::abi::arg64(c, 1);
-    let r = ui_icon_load(c, this, data);
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_ui_icon_load)
+}
+
+fn e_ui_icon_load(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let data = a.d(1);
+    ui_icon_load(c, this, data)?;
+    Ok(Out::VOID)
 }
 
 /// `void UIIcon_SetTexture(icon, id)` (0x399730): find the texture `id` in the scene's texture
@@ -675,14 +669,14 @@ pub fn ui_icon_set_texture(c: &mut Cpu, this: u32, id: u64) -> R<()> {
 }
 
 fn a_ui_icon_set_texture(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = crate::abi::arg(c, 0);
-    let id = crate::abi::arg64(c, 1);
-    let r = ui_icon_set_texture(c, this, id);
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_ui_icon_set_texture)
+}
+
+fn e_ui_icon_set_texture(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    let id = a.d(1);
+    ui_icon_set_texture(c, this, id)?;
+    Ok(Out::VOID)
 }
 
 /// `void UIListBox_Load(listbox, data)` (0x399820): load the shared UI object, copy the 2-bit
@@ -727,14 +721,14 @@ pub fn uilistbox_load(c: &mut Cpu, this: u64, data: u64) -> R<()> {
 }
 
 fn a_uilistbox_load(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = crate::abi::arg64(c, 0);
-    let data = crate::abi::arg64(c, 1);
-    let r = uilistbox_load(c, this, data);
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_uilistbox_load)
+}
+
+fn e_uilistbox_load(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let data = a.d(1);
+    uilistbox_load(c, this, data)?;
+    Ok(Out::VOID)
 }
 
 /// `int UIListBox_GetModeEntry(listbox)` (0x399920): the `+0xc` word of entry `mode + 1` in the
@@ -753,14 +747,12 @@ pub fn ui_list_box_get_mode_entry(c: &mut Cpu, this: u64) -> R<u32> {
 }
 
 fn a_ui_list_box_get_mode_entry(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = crate::abi::arg64(c, 0);
-    let r = ui_list_box_get_mode_entry(c, this);
-    if let Ok(v) = r {
-        crate::abi::set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_ui_list_box_get_mode_entry)
+}
+
+fn e_ui_list_box_get_mode_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::word(ui_list_box_get_mode_entry(c, this)?))
 }
 
 /// `void UIListBox_SetItemWideString(listbox, index, str)` (0x399d80): when the state data has a
@@ -796,15 +788,15 @@ pub fn ui_list_box_set_item_wide_string(c: &mut Cpu, this: u32, index: u64, str_
 }
 
 fn a_ui_list_box_set_item_wide_string(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = crate::abi::arg(c, 0);
-    let index = crate::abi::arg64(c, 1);
-    let str_ptr = crate::abi::arg64(c, 2);
-    let r = ui_list_box_set_item_wide_string(c, this, index, str_ptr);
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_ui_list_box_set_item_wide_string)
+}
+
+fn e_ui_list_box_set_item_wide_string(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    let index = a.d(1);
+    let str_ptr = a.d(2);
+    ui_list_box_set_item_wide_string(c, this, index, str_ptr)?;
+    Ok(Out::VOID)
 }
 
 /// `void UIListBox_RefreshText(listbox)` (0x399e28): with the state data's localisation object,
@@ -856,13 +848,13 @@ pub fn uilistbox_refresh_text(c: &mut Cpu, this: u64) -> R<()> {
 }
 
 fn a_uilistbox_refresh_text(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = crate::abi::arg64(c, 0);
-    let r = uilistbox_refresh_text(c, this);
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_uilistbox_refresh_text)
+}
+
+fn e_uilistbox_refresh_text(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    uilistbox_refresh_text(c, this)?;
+    Ok(Out::VOID)
 }
 
 /// `void cUIGroup_Render(group, x, y)` (0x398868): for every child whose flags (`+0x14`) have

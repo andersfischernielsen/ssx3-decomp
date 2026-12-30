@@ -28,6 +28,7 @@ use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
 
@@ -907,15 +908,19 @@ fundamental!(tfsc, 15, "`__tfSc` (0x415c70).");
 // --- Register adapters. --------------------------------------------------------------------------
 
 fn a_throw_type_match(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = throw_type_match(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_throw_type_match)
+}
+
+fn e_throw_type_match(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(throw_type_match(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 fn a_exception_what(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = exception_what(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_exception_what)
+}
+
+fn e_exception_what(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(exception_what(c, a.w(0))?))
 }
 
 macro_rules! dtor_adapter {
@@ -962,9 +967,11 @@ pair_adapter!(a_type_info_ne, type_info_ne);
 pair_adapter!(a_type_info_before, type_info_before);
 
 fn a_type_info_ctor(c: &mut Cpu) {
-    let v = type_info_ctor(c, arg(c, 0), arg(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_type_info_ctor)
+}
+
+fn e_type_info_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(type_info_ctor(c, a.w(0), a.w(1))))
 }
 
 macro_rules! tf_adapter {
@@ -982,27 +989,35 @@ tf_adapter!(a_tfq24rcmp11rcmp_system, tfq24rcmp11rcmp_system);
 tf_adapter!(a_tf23ps2_sony_codec_internal, tf23ps2_sony_codec_internal);
 
 fn a_rtti_si(c: &mut Cpu) {
-    let v = rtti_si(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_rtti_si)
+}
+
+fn e_rtti_si(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rtti_si(c, a.w(0), a.w(1), a.w(2))))
 }
 
 fn a_rtti_user(c: &mut Cpu) {
-    let v = rtti_user(c, arg(c, 0), arg(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_rtti_user)
+}
+
+fn e_rtti_user(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rtti_user(c, a.w(0), a.w(1))))
 }
 
 fn a_user_type_info_dcast(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = user_type_info_dcast(c, arg(c, 0), arg(c, 1), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_user_type_info_dcast)
+}
+
+fn e_user_type_info_dcast(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(user_type_info_dcast(c, a.w(0), a.w(1), a.w(3))?))
 }
 
 fn a_tfv(c: &mut Cpu) {
-    let v = tfv(c);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_tfv)
+}
+
+fn e_tfv(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(tfv(c)))
 }
 
 tf_adapter!(a_tf13bad_exception, tf13bad_exception);
@@ -1020,73 +1035,106 @@ dtor_adapter!(a_type_info_subclass_dtor, type_info_subclass_dtor);
 // --- Adapters of list n4-rtti-3. -----------------------------------------------------------------
 
 fn a_rtti_class(c: &mut Cpu) {
-    let v = rtti_class(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_rtti_class)
+}
+
+fn e_rtti_class(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rtti_class(c, a.w(0), a.w(1), a.w(2), a.w(3))))
 }
 
 fn a_rtti_ptr(c: &mut Cpu) {
-    let v = rtti_ptr(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_rtti_ptr)
+}
+
+fn e_rtti_ptr(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rtti_ptr(c, a.w(0), a.w(1), a.w(2))))
 }
 
 fn a_class_type_info_ctor(c: &mut Cpu) {
-    let v = class_type_info_ctor(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_class_type_info_ctor)
+}
+
+fn e_class_type_info_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(class_type_info_ctor(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )))
 }
 
 fn a_si_type_info_ctor(c: &mut Cpu) {
-    let v = si_type_info_ctor(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_si_type_info_ctor)
+}
+
+fn e_si_type_info_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(si_type_info_ctor(c, a.w(0), a.w(1), a.w(2))))
 }
 
 fn a_user_type_info_ctor(c: &mut Cpu) {
-    let v = user_type_info_ctor(c, arg(c, 0), arg(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_user_type_info_ctor)
+}
+
+fn e_user_type_info_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(user_type_info_ctor(c, a.w(0), a.w(1))))
 }
 
 fn a_si_type_info_dcast(c: &mut Cpu) {
-    let ra = c.g[RA][0];
+    adapt(c, e_si_type_info_dcast)
+}
+
+fn e_si_type_info_dcast(c: &mut Cpu, args: &Args) -> Done {
     let a = [
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-        arg(c, 5),
+        args.w(0),
+        args.w(1),
+        args.w(2),
+        args.w(3),
+        args.w(4),
+        args.w(5),
     ];
-    let r = si_type_info_dcast(c, a[0], a[1], a[2], a[3], a[4], a[5]);
-    done(c, ra, r);
+    Ok(Out::word(si_type_info_dcast(
+        c, a[0], a[1], a[2], a[3], a[4], a[5],
+    )?))
 }
 
 fn a_class_type_info_dcast(c: &mut Cpu) {
-    let ra = c.g[RA][0];
+    adapt(c, e_class_type_info_dcast)
+}
+
+fn e_class_type_info_dcast(c: &mut Cpu, args: &Args) -> Done {
     let a = [
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-        arg(c, 5),
+        args.w(0),
+        args.w(1),
+        args.w(2),
+        args.w(3),
+        args.w(4),
+        args.w(5),
     ];
-    let r = class_type_info_dcast(c, a[0], a[1], a[2], a[3], a[4], a[5]);
-    done(c, ra, r);
+    Ok(Out::word(class_type_info_dcast(
+        c, a[0], a[1], a[2], a[3], a[4], a[5],
+    )?))
 }
 
 fn a_is_pointer(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = is_pointer(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_is_pointer)
+}
+
+fn e_is_pointer(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(is_pointer(c, a.w(0))?))
 }
 
 fn a_throw_type_match_rtti_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = throw_type_match_rtti_2(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_throw_type_match_rtti_2)
+}
+
+fn e_throw_type_match_rtti_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(throw_type_match_rtti_2(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 
 tf_adapter!(a_tf16_ptmf_type_info, tf16_ptmf_type_info);
@@ -1098,9 +1146,11 @@ tf_adapter!(a_tf19_pointer_type_info, tf19_pointer_type_info);
 // --- Adapters of lists n4-rtti-4 and n4-rtti-5. ---------------------------------------------------
 
 fn a_rtti_attr(c: &mut Cpu) {
-    let v = rtti_attr(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_rtti_attr)
+}
+
+fn e_rtti_attr(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rtti_attr(c, a.w(0), a.w(1), a.w(2), a.w(3))))
 }
 
 macro_rules! rtti_obj_adapter {
@@ -1118,17 +1168,21 @@ rtti_obj_adapter!(a_rtti_ptmd, rtti_ptmd);
 rtti_obj_adapter!(a_rtti_array, rtti_array);
 
 fn a_dynamic_cast(c: &mut Cpu) {
-    let ra = c.g[RA][0];
+    adapt(c, e_dynamic_cast)
+}
+
+fn e_dynamic_cast(c: &mut Cpu, args: &Args) -> Done {
     let a = [
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-        arg(c, 5),
+        args.w(0),
+        args.w(1),
+        args.w(2),
+        args.w(3),
+        args.w(4),
+        args.w(5),
     ];
-    let r = dynamic_cast(c, a[0], a[1], a[2], a[3], a[4], a[5]);
-    done(c, ra, r);
+    Ok(Out::word(dynamic_cast(
+        c, a[0], a[1], a[2], a[3], a[4], a[5],
+    )?))
 }
 
 macro_rules! fund_adapter {

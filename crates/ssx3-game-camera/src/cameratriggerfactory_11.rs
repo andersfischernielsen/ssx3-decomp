@@ -24,14 +24,13 @@
 //! word on the non-deleting destructor path, the callee's `v0` otherwise) and the stale
 //! argument lanes the callees do not read. Kernel services: none.
 
-use crate::abi::{arg, arg64, set_reg, set_ret};
+use crate::abi::{set_reg, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -73,6 +72,7 @@ enum Word {
 }
 
 use Word::{Fixed, Gp};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 /// The 56 records, in address order from `TRIGGER_MAN_VALUES`.
 const TRIGGER_MAN_WORDS: [[Word; 4]; 56] = [
@@ -590,74 +590,102 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     }
 }
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        set_reg(c, V0, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_camera_trigger_man_static_init_destroy(c: &mut Cpu) {
+    adapt(c, e_camera_trigger_man_static_init_destroy)
 }
 
-fn a_camera_trigger_man_static_init_destroy(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_trigger_man_static_init_destroy(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+fn e_camera_trigger_man_static_init_destroy(c: &mut Cpu, a: &Args) -> Done {
+    camera_trigger_man_static_init_destroy(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_camera_trigger_man_member45bde0_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_trigger_man_member45bde0_dtor(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_camera_trigger_man_member45bde0_dtor)
+}
+
+fn e_camera_trigger_man_member45bde0_dtor(c: &mut Cpu, a: &Args) -> Done {
+    camera_trigger_man_member45bde0_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_camera_trigger_man_member10_call_v05(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_trigger_man_member10_call_v05(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_camera_trigger_man_member10_call_v05)
+}
+
+fn e_camera_trigger_man_member10_call_v05(c: &mut Cpu, a: &Args) -> Done {
+    camera_trigger_man_member10_call_v05(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_script_camera_algo_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_camera_algo_dtor(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_script_camera_algo_dtor)
+}
+
+fn e_script_camera_algo_dtor(c: &mut Cpu, a: &Args) -> Done {
+    script_camera_algo_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_subject_script_camera_algo_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = subject_script_camera_algo_dtor(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_subject_script_camera_algo_dtor)
+}
+
+fn e_subject_script_camera_algo_dtor(c: &mut Cpu, a: &Args) -> Done {
+    subject_script_camera_algo_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_camera_trigger_man_global_ctors(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_trigger_man_global_ctors(c);
-    done_void(c, ra, r);
+    adapt(c, e_camera_trigger_man_global_ctors)
+}
+
+fn e_camera_trigger_man_global_ctors(c: &mut Cpu, _: &Args) -> Done {
+    camera_trigger_man_global_ctors(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_camera_trigger_man_global_dtors(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_trigger_man_global_dtors(c);
-    done_void(c, ra, r);
+    adapt(c, e_camera_trigger_man_global_dtors)
+}
+
+fn e_camera_trigger_man_global_dtors(c: &mut Cpu, _: &Args) -> Done {
+    camera_trigger_man_global_dtors(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_default_2_chase_camera_algorithm_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg(c, 0);
-    let r = default_2_chase_camera_algorithm_dtor(c, this, arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_default_2_chase_camera_algorithm_dtor)
+}
+
+fn e_default_2_chase_camera_algorithm_dtor(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    Ok(Out::raw(default_2_chase_camera_algorithm_dtor(
+        c,
+        this,
+        a.d(1),
+    )?))
 }
 
 fn a_default_2_chase_camera_algorithm_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = default_2_chase_camera_algorithm_update(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_default_2_chase_camera_algorithm_update)
+}
+
+fn e_default_2_chase_camera_algorithm_update(c: &mut Cpu, a: &Args) -> Done {
+    default_2_chase_camera_algorithm_update(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_default_4_chase_camera_algorithm_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg(c, 0);
-    let r = default_4_chase_camera_algorithm_dtor(c, this, arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_default_4_chase_camera_algorithm_dtor)
+}
+
+fn e_default_4_chase_camera_algorithm_dtor(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    Ok(Out::raw(default_4_chase_camera_algorithm_dtor(
+        c,
+        this,
+        a.d(1),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

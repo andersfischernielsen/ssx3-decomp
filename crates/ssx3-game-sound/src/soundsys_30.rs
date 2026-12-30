@@ -16,7 +16,6 @@
 //! leftovers of the void functions, and stale argument registers the callees ignore (handled by
 //! the dropped-argument audit). Kernel services: none (all calls are game functions).
 
-use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{Unwound, gvcall};
 use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
@@ -25,11 +24,11 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
     BANK_MONITOR, SsxAudio, audio_vbase, read_audio, read_audio_base, with_audio,
 };
-use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::{Ai, read_rider};
 use ssx3_game_base::vbase::vbase;
 
 use crate::soundsys_10::{bm, bm_mut, set_position};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -376,27 +375,38 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_ssx_audio_system_play_anim_event_sound50(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_play_anim_event_sound50(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_play_anim_event_sound50)
+}
+
+fn e_ssx_audio_system_play_anim_event_sound50(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_play_anim_event_sound50(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_play_anim_event_sound52(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_play_anim_event_sound52(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_play_anim_event_sound52)
+}
+
+fn e_ssx_audio_system_play_anim_event_sound52(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_play_anim_event_sound52(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssxaudio_set_mission_menu_flag(c: &mut Cpu) {
-    let v = ssxaudio_set_mission_menu_flag(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_ssxaudio_set_mission_menu_flag)
+}
+
+fn e_ssxaudio_set_mission_menu_flag(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ssxaudio_set_mission_menu_flag(c, a.w(0))))
 }
 
 fn a_ssx_audio_system_on_mission_end(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_on_mission_end(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_on_mission_end)
+}
+
+fn e_ssx_audio_system_on_mission_end(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_on_mission_end(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

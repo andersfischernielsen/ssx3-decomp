@@ -372,6 +372,7 @@ enum Width {
 use Dest::{Abs, Gp};
 use Value::{Bits, Pool};
 use Width::{Byte, Word};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 fn run_stores(c: &mut Cpu, table: &[(Dest, Value, Width)]) {
     for &(dest, value, width) in table {
@@ -995,9 +996,12 @@ void_adapter!(a_matrix_chase_camera_update, matrix_chase_camera_update);
 void_adapter!(a_spline_camera_update, spline_camera_update);
 
 fn a_chase_camera_algorithm_global_ctors(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = chase_camera_algorithm_global_ctors(c);
-    done_void(c, ra, r);
+    adapt(c, e_chase_camera_algorithm_global_ctors)
+}
+
+fn e_chase_camera_algorithm_global_ctors(c: &mut Cpu, _: &Args) -> Done {
+    chase_camera_algorithm_global_ctors(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_spline_camera_ctor(c: &mut Cpu) {

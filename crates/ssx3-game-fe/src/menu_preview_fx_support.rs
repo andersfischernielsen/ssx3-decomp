@@ -11,7 +11,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::{read_anim, read_sequence};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::attached_emitter_fx::{read_attached_fx, with_attached_fx};
 
 mod bolt {
@@ -84,13 +84,14 @@ pub(crate) fn bolt_on_fx_interface_dtor(c: &mut Cpu, this: u64, flags: u64) -> F
 }
 
 fn bolt_on_fx_interface_dtor_a(c: &mut Cpu) {
-    let return_address = c.g[RA][0];
-    let this = abi::arg64(c, 0);
-    let flags = abi::arg64(c, 1);
-    if bolt_on_fx_interface_dtor(c, this, flags).is_ok() {
-        c.g[RA][0] = return_address;
-        abi::ret(c);
-    }
+    adapt(c, bolt_on_fx_interface_dtor_a_entry)
+}
+
+fn bolt_on_fx_interface_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    bolt_on_fx_interface_dtor(c, this, flags)?;
+    Ok(Out::VOID)
 }
 
 pub(crate) fn bolt_on_fx_interface_update(c: &mut Cpu, this: u64) -> Flow {
@@ -101,12 +102,13 @@ pub(crate) fn bolt_on_fx_interface_update(c: &mut Cpu, this: u64) -> Flow {
 }
 
 fn bolt_on_fx_interface_update_a(c: &mut Cpu) {
-    let return_address = c.g[RA][0];
-    let this = abi::arg64(c, 0);
-    if bolt_on_fx_interface_update(c, this).is_ok() {
-        c.g[RA][0] = return_address;
-        abi::ret(c);
-    }
+    adapt(c, bolt_on_fx_interface_update_a_entry)
+}
+
+fn bolt_on_fx_interface_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    bolt_on_fx_interface_update(c, this)?;
+    Ok(Out::VOID)
 }
 
 pub(crate) fn attached_emitter_fx_dtor(
@@ -189,14 +191,15 @@ pub(crate) fn anim_controller_update(c: &mut Cpu, this: u64, output: u64, delta:
 }
 
 fn anim_controller_update_a(c: &mut Cpu) {
-    let return_address = c.g[RA][0];
-    let this = abi::arg64(c, 0);
-    let output = abi::arg64(c, 1);
-    let delta = abi::farg(c, 0);
-    if anim_controller_update(c, this, output, delta).is_ok() {
-        c.g[RA][0] = return_address;
-        abi::ret(c);
-    }
+    adapt(c, anim_controller_update_a_entry)
+}
+
+fn anim_controller_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let output = a.d(1);
+    let delta = a.f(0);
+    anim_controller_update(c, this, output, delta)?;
+    Ok(Out::VOID)
 }
 
 /// AnimController_Update called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or

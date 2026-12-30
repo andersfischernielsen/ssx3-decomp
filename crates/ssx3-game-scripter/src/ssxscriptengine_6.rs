@@ -35,13 +35,14 @@
 /// `ScriptEngine_DestroyScriptDatabase(engine, flags)` / `ScriptEngine_ObjTableDtor(engine, flags)`.
 #[cfg(test)]
 const DESTROY_SCRIPT_DATABASE: u32 = 0x0028_2020;
-use crate::abi::{arg, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::inseq_state::{read_script_player, read_script_player_entity};
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::scratch::lend;
@@ -1613,158 +1614,201 @@ pub fn script_view_obj_bind_cam_slot(c: &mut Cpu, this: u32, ch: u32, anim: u32)
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_script_db_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_script_db_dtor(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_script_db_dtor)
+}
+
+fn e_script_db_dtor(c: &mut Cpu, a: &Args) -> Done {
+    script_engine_script_db_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_update_sounds(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_audio_obj_update_sounds(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_update_sounds)
+}
+
+fn e_update_sounds(c: &mut Cpu, a: &Args) -> Done {
+    script_audio_obj_update_sounds(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_poll_async_loads(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_poll_async_loads(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_poll_async_loads)
+}
+
+fn e_poll_async_loads(c: &mut Cpu, a: &Args) -> Done {
+    script_engine_poll_async_loads(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_toggle_movie_pause(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_toggle_movie_pause(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_toggle_movie_pause)
+}
+
+fn e_toggle_movie_pause(c: &mut Cpu, a: &Args) -> Done {
+    script_engine_toggle_movie_pause(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_is_hud_allowed(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_is_hud_allowed(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_is_hud_allowed)
+}
+
+fn e_is_hud_allowed(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_engine_is_hud_allowed(c, a.w(0))?))
 }
 
 fn a_get_target_pose(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_get_target_pose(
-        c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-        arg(c, 5),
-        arg(c, 6),
-    );
-    done_void(c, ra, r);
+    adapt(c, e_get_target_pose)
+}
+
+fn e_get_target_pose(c: &mut Cpu, a: &Args) -> Done {
+    script_engine_get_target_pose(c, a.w(0), a.w(1), a.w(2), a.w(3), a.w(4), a.w(5), a.w(6))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_read_fields(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_rider_read_fields(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_rider_read_fields)
+}
+
+fn e_rider_read_fields(c: &mut Cpu, a: &Args) -> Done {
+    script_rider_read_fields(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_build_matrix(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_obj_cam_build_matrix_from_script(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_build_matrix)
+}
+
+fn e_build_matrix(c: &mut Cpu, a: &Args) -> Done {
+    script_obj_cam_build_matrix_from_script(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_activate(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_script_obj_activate(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_rider_activate)
+}
+
+fn e_rider_activate(c: &mut Cpu, a: &Args) -> Done {
+    rider_script_obj_activate(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_on_data_added(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_on_data_added(
-        c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-        arg(c, 5),
-    );
-    done_void(c, ra, r);
+    adapt(c, e_on_data_added)
+}
+
+fn e_on_data_added(c: &mut Cpu, a: &Args) -> Done {
+    script_engine_on_data_added(c, a.w(0), a.w(1), a.w(2), a.w(3), a.w(4), a.w(5))?;
+    Ok(Out::VOID)
 }
 
 fn a_v10(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_v10(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_v10)
+}
+
+fn e_v10(c: &mut Cpu, a: &Args) -> Done {
+    script_engine_v10(c, a.w(0), a.w(1), a.w(2), a.w(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_v02(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_v02(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_v02)
+}
+
+fn e_v02(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_engine_v02(c, a.w(0), a.w(1))?))
 }
 
 fn a_v04(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_v04(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_v04)
+}
+
+fn e_v04(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_engine_v04(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 fn a_get_target_object(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_get_target_object(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_get_target_object)
+}
+
+fn e_get_target_object(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_engine_get_target_object(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 
 fn a_get_rider_path_pose(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_get_rider_path_pose(
-        c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-        arg(c, 5),
-    );
-    done_void(c, ra, r);
+    adapt(c, e_get_rider_path_pose)
+}
+
+fn e_get_rider_path_pose(c: &mut Cpu, a: &Args) -> Done {
+    script_engine_get_rider_path_pose(c, a.w(0), a.w(1), a.w(2), a.w(3), a.w(4), a.w(5))?;
+    Ok(Out::VOID)
 }
 
 fn a_get_locator_pose(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_get_locator_pose(
+    adapt(c, e_get_locator_pose)
+}
+
+fn e_get_locator_pose(c: &mut Cpu, a: &Args) -> Done {
+    script_engine_get_locator_pose(
         c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-        arg(c, 5),
-        arg(c, 6),
-        arg(c, 7),
-    );
-    done_void(c, ra, r);
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+        a.w(4),
+        a.w(5),
+        a.w(6),
+        a.w(7),
+    )?;
+    Ok(Out::VOID)
 }
 
 fn a_cam_get_target_params(c: &mut Cpu) {
-    let v = script_cam_get_target_params(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_cam_get_target_params)
+}
+
+fn e_cam_get_target_params(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_cam_get_target_params(c, a.w(0))))
 }
 
 fn a_is_obj_bound_to_process(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_is_obj_bound_to_process(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_is_obj_bound_to_process)
+}
+
+fn e_is_obj_bound_to_process(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_engine_is_obj_bound_to_process(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 
 fn a_add_binding(c: &mut Cpu) {
-    let v = script_engine_add_binding(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_add_binding)
+}
+
+fn e_add_binding(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_engine_add_binding(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )))
 }
 
 fn a_bind_cam_slot(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_view_obj_bind_cam_slot(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_bind_cam_slot)
+}
+
+fn e_bind_cam_slot(c: &mut Cpu, a: &Args) -> Done {
+    script_view_obj_bind_cam_slot(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

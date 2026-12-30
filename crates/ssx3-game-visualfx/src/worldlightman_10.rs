@@ -29,13 +29,12 @@
 //! them, and the old body's incidental scratch registers (live `v0` of the void/constructor
 //! paths that callers consume is returned explicitly). Kernel services: none.
 
-use crate::abi::{arg, arg64, ret};
 use crate::call::Unwound;
 use crate::worldlightman::world_light_man_alloc_overlap_list;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::lighting::{
     ENTRIES, NODES, adopt_world_light_man, entry_addr, node_addr, with_light_entry,
     with_overlap_node, with_world_light_man,
@@ -342,12 +341,6 @@ pub fn world_light_man_ctor(c: &mut Cpu, this_full: u64, p_nash: u32) -> R<u64> 
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u32(c: &mut Cpu, ra: u64, v: u32) {
-    c.g[V0][0] = sx(v);
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
-}
-
 fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     if let Ok(v) = r {
         c.g[V0][0] = v;
@@ -357,38 +350,56 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_attached_emitter_type_data_static_init2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = attached_emitter_type_data_static_init2(c, arg64(c, 0), arg64(c, 1));
-    done_u32(c, ra, v);
+    adapt(c, e_attached_emitter_type_data_static_init2)
+}
+
+fn e_attached_emitter_type_data_static_init2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(attached_emitter_type_data_static_init2(
+        c,
+        a.d(0),
+        a.d(1),
+    )))
 }
 
 fn a_attached_emitter_type_data_global_ctors2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = attached_emitter_type_data_global_ctors2(c);
-    done_u32(c, ra, v);
+    adapt(c, e_attached_emitter_type_data_global_ctors2)
+}
+
+fn e_attached_emitter_type_data_global_ctors2(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(attached_emitter_type_data_global_ctors2(c)))
 }
 
 fn a_rider_base_ctor_attack_fx(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_base_ctor_attack_fx(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_rider_base_ctor_attack_fx)
+}
+
+fn e_rider_base_ctor_attack_fx(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(rider_base_ctor_attack_fx(c, a.d(0), a.d(1))?))
 }
 
 fn a_rider_base_dtor_attack_fx(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_base_dtor_attack_fx(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_rider_base_dtor_attack_fx)
+}
+
+fn e_rider_base_dtor_attack_fx(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(rider_base_dtor_attack_fx(c, a.d(0), a.d(1))?))
 }
 
 fn a_rider_base_reset_attack_fx(c: &mut Cpu) {
-    rider_base_reset_attack_fx(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_rider_base_reset_attack_fx)
+}
+
+fn e_rider_base_reset_attack_fx(c: &mut Cpu, a: &Args) -> Done {
+    rider_base_reset_attack_fx(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_world_light_man_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_light_man_ctor(c, arg64(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_world_light_man_ctor)
+}
+
+fn e_world_light_man_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_light_man_ctor(c, a.d(0), a.w(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

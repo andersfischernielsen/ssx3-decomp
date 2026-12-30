@@ -26,7 +26,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
     BANK_MANAGER, SOUND_SYS, SsxAudio, audio_vbase, read_audio, read_audio_base, with_audio,
 };
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
@@ -698,12 +698,13 @@ fn a_snd_bank_set_memory(c: &mut Cpu) {
 }
 
 fn a_snd_bank_free_memory(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let bank = abi::arg(c, 0);
-    if snd_bank_free_memory(c, bank).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, e_snd_bank_free_memory)
+}
+
+fn e_snd_bank_free_memory(c: &mut Cpu, a: &Args) -> Done {
+    let bank = a.w(0);
+    snd_bank_free_memory(c, bank)?;
+    Ok(Out::VOID)
 }
 
 fn a_snd_bank_link(c: &mut Cpu) {
@@ -713,9 +714,13 @@ fn a_snd_bank_link(c: &mut Cpu) {
 }
 
 fn a_snd_bank_unlink(c: &mut Cpu) {
-    let bank = abi::arg(c, 0);
+    adapt(c, e_snd_bank_unlink)
+}
+
+fn e_snd_bank_unlink(c: &mut Cpu, a: &Args) -> Done {
+    let bank = a.w(0);
     snd_bank_unlink(c, bank);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_snd_bank_load_from_memory(c: &mut Cpu) {
@@ -728,12 +733,13 @@ fn a_snd_bank_load_from_memory(c: &mut Cpu) {
 }
 
 fn a_snd_bank_unload_memory(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let bank = abi::arg(c, 0);
-    if snd_bank_unload_memory(c, bank).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, e_snd_bank_unload_memory)
+}
+
+fn e_snd_bank_unload_memory(c: &mut Cpu, a: &Args) -> Done {
+    let bank = a.w(0);
+    snd_bank_unload_memory(c, bank)?;
+    Ok(Out::VOID)
 }
 
 fn a_snd_bank_is_loaded_with_name(c: &mut Cpu) {
@@ -747,12 +753,13 @@ fn a_snd_bank_is_loaded_with_name(c: &mut Cpu) {
 }
 
 fn a_snd_bank_release(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let bank = abi::arg(c, 0);
-    if snd_bank_release(c, bank).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, e_snd_bank_release)
+}
+
+fn e_snd_bank_release(c: &mut Cpu, a: &Args) -> Done {
+    let bank = a.w(0);
+    snd_bank_release(c, bank)?;
+    Ok(Out::VOID)
 }
 
 fn a_snd_bank_man_init_load_request(c: &mut Cpu) {
@@ -866,12 +873,13 @@ fn a_snd_bank_man_init_bank_request(c: &mut Cpu) {
 }
 
 fn a_ssx_audio_system_play_peak_transition_music(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let self_ = abi::arg(c, 0);
-    if ssx_audio_system_play_peak_transition_music(c, self_).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, e_ssx_audio_system_play_peak_transition_music)
+}
+
+fn e_ssx_audio_system_play_peak_transition_music(c: &mut Cpu, a: &Args) -> Done {
+    let self_ = a.w(0);
+    ssx_audio_system_play_peak_transition_music(c, self_)?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_update_music_tier(c: &mut Cpu) {
@@ -893,73 +901,83 @@ fn a_ssx_audio_system_confirm_music_trigger(c: &mut Cpu) {
 }
 
 fn a_ssx_audio_system_is_game_music_enabled(c: &mut Cpu) {
-    let self_ = abi::arg(c, 0);
-    let v = ssx_audio_system_is_game_music_enabled(c, self_);
-    abi::set_ret(c, v);
-    abi::ret(c);
+    adapt(c, e_ssx_audio_system_is_game_music_enabled)
+}
+
+fn e_ssx_audio_system_is_game_music_enabled(c: &mut Cpu, a: &Args) -> Done {
+    let self_ = a.w(0);
+    Ok(Out::word(ssx_audio_system_is_game_music_enabled(c, self_)))
 }
 
 fn a_ssx_audio_system_set_music_state(c: &mut Cpu) {
-    let self_ = abi::arg(c, 0);
-    let state = abi::arg64(c, 1);
-    let v = ssx_audio_system_set_music_state(c, self_, state);
-    abi::set_ret(c, v);
-    abi::ret(c);
+    adapt(c, e_ssx_audio_system_set_music_state)
+}
+
+fn e_ssx_audio_system_set_music_state(c: &mut Cpu, a: &Args) -> Done {
+    let self_ = a.w(0);
+    let state = a.d(1);
+    Ok(Out::word(ssx_audio_system_set_music_state(c, self_, state)))
 }
 
 fn a_ssx_audio_system_end_script_music(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let self_ = abi::arg(c, 0);
-    if ssx_audio_system_end_script_music(c, self_).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, e_ssx_audio_system_end_script_music)
+}
+
+fn e_ssx_audio_system_end_script_music(c: &mut Cpu, a: &Args) -> Done {
+    let self_ = a.w(0);
+    ssx_audio_system_end_script_music(c, self_)?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_restart_peak_music(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let self_ = abi::arg(c, 0);
-    if ssx_audio_system_restart_peak_music(c, self_).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, e_ssx_audio_system_restart_peak_music)
+}
+
+fn e_ssx_audio_system_restart_peak_music(c: &mut Cpu, a: &Args) -> Done {
+    let self_ = a.w(0);
+    ssx_audio_system_restart_peak_music(c, self_)?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_on_replay_begin(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let self_ = abi::arg(c, 0);
-    if ssx_audio_system_on_replay_begin(c, self_).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, e_ssx_audio_system_on_replay_begin)
+}
+
+fn e_ssx_audio_system_on_replay_begin(c: &mut Cpu, a: &Args) -> Done {
+    let self_ = a.w(0);
+    ssx_audio_system_on_replay_begin(c, self_)?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_on_replay_end(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let self_ = abi::arg(c, 0);
-    if ssx_audio_system_on_replay_end(c, self_).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, e_ssx_audio_system_on_replay_end)
+}
+
+fn e_ssx_audio_system_on_replay_end(c: &mut Cpu, a: &Args) -> Done {
+    let self_ = a.w(0);
+    ssx_audio_system_on_replay_end(c, self_)?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_on_music_post_event(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let self_ = abi::arg(c, 0);
-    let event = abi::arg64(c, 1);
-    if ssx_audio_system_on_music_post_event(c, self_, event).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, e_ssx_audio_system_on_music_post_event)
+}
+
+fn e_ssx_audio_system_on_music_post_event(c: &mut Cpu, a: &Args) -> Done {
+    let self_ = a.w(0);
+    let event = a.d(1);
+    ssx_audio_system_on_music_post_event(c, self_, event)?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_stop_fe_music(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let self_ = abi::arg(c, 0);
-    if ssx_audio_system_stop_fe_music(c, self_).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, e_ssx_audio_system_stop_fe_music)
+}
+
+fn e_ssx_audio_system_stop_fe_music(c: &mut Cpu, a: &Args) -> Done {
+    let self_ = a.w(0);
+    ssx_audio_system_stop_fe_music(c, self_)?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_set_selected_peak(c: &mut Cpu) {
@@ -981,12 +999,13 @@ fn a_ssx_audio_system_on_event_select_exit(c: &mut Cpu) {
 }
 
 fn a_ssx_audio_system_unload_loading_screen_bank(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let self_ = abi::arg(c, 0);
-    if ssx_audio_system_unload_loading_screen_bank(c, self_).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, e_ssx_audio_system_unload_loading_screen_bank)
+}
+
+fn e_ssx_audio_system_unload_loading_screen_bank(c: &mut Cpu, a: &Args) -> Done {
+    let self_ = a.w(0);
+    ssx_audio_system_unload_loading_screen_bank(c, self_)?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

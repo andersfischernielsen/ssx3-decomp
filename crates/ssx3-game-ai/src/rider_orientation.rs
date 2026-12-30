@@ -12,6 +12,7 @@ use crate::ps2f::{FpuF32, Vec4, VuF32, mul4, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{GP, RA, SP, V0};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::{read_rider, with_rider};
 use ssx3_game_bx::matrix_math::{dot4, quat_product};
 
@@ -157,10 +158,14 @@ fn rider_build_world_matrix(c: &mut Cpu, rider: Addr) -> Addr {
 /// Guest adapter for Rider_BuildWorldMatrix. Only the low 64 bits of v0 change.
 /// The guest entry returns the sign-extended address of the world matrix.
 fn a_rider_build_world_matrix(c: &mut Cpu) {
-    let rider = Addr(abi::arg(c, 0));
+    adapt(c, e_rider_build_world_matrix)
+}
+
+fn e_rider_build_world_matrix(c: &mut Cpu, a: &Args) -> Done {
+    let rider = Addr(a.w(0));
     let matrix = rider_build_world_matrix(c, rider);
     abi::set_ret(c, matrix.0);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 /// Evaluate Math_SinCos with the rider's literal pool. Record the original

@@ -36,7 +36,7 @@
 /// return, so only the callers that still pass it to the register-level ABI use it.
 #[cfg(test)]
 const WAIT: u32 = 0x1_0000;
-use crate::abi::{arg, ret, set_ret};
+use crate::abi::{arg, ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
 use crate::snd_state::{ENCODER_HOOKS, EncoderHooks};
@@ -44,6 +44,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::float;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::spr;
 
@@ -131,15 +132,6 @@ const BITS_TO_LOG: FpuF32 = FpuF32(0x352f_2507);
 const QWC_MASK: u32 = 0xffff;
 
 // --- Helpers. --------------------------------------------------------------------------------
-
-/// Leave with `r` as the result, returning to `ra`; nothing when a callee unwound.
-fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
 
 /// The same for a function without a result.
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
@@ -1171,59 +1163,92 @@ pub fn sndenc_filter_stage5(c: &mut Cpu, mut src: u32, mut dst: u32) {
 // --- Register adapters. ----------------------------------------------------------------------
 
 fn a_install_dts(c: &mut Cpu) {
+    adapt(c, e_install_dts)
+}
+
+fn e_install_dts(c: &mut Cpu, _: &Args) -> Done {
     sndenc_install_dts(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_dma_to_spr(c: &mut Cpu) {
-    sndenc_dma_to_spr(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    ret(c);
+    adapt(c, e_dma_to_spr)
+}
+
+fn e_dma_to_spr(c: &mut Cpu, a: &Args) -> Done {
+    sndenc_dma_to_spr(c, a.w(0), a.w(1), a.w(2));
+    Ok(Out::VOID)
 }
 
 fn a_dma_from_spr(c: &mut Cpu) {
-    sndenc_dma_from_spr(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    ret(c);
+    adapt(c, e_dma_from_spr)
+}
+
+fn e_dma_from_spr(c: &mut Cpu, a: &Args) -> Done {
+    sndenc_dma_from_spr(c, a.w(0), a.w(1), a.w(2));
+    Ok(Out::VOID)
 }
 
 fn a_write_header(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sndenc_write_header(c);
-    done_void(c, ra, r);
+    adapt(c, e_write_header)
+}
+
+fn e_write_header(c: &mut Cpu, _: &Args) -> Done {
+    sndenc_write_header(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_analysis_filterbank(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sndenc_analysis_filterbank(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_analysis_filterbank)
+}
+
+fn e_analysis_filterbank(c: &mut Cpu, a: &Args) -> Done {
+    sndenc_analysis_filterbank(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_encode_channel_mode1(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sndenc_encode_channel_mode1(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_encode_channel_mode1)
+}
+
+fn e_encode_channel_mode1(c: &mut Cpu, a: &Args) -> Done {
+    sndenc_encode_channel_mode1(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_pack_header_mode1(c: &mut Cpu) {
+    adapt(c, e_pack_header_mode1)
+}
+
+fn e_pack_header_mode1(c: &mut Cpu, _: &Args) -> Done {
     sndenc_pack_header_mode1(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_encode_channel_mode2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sndenc_encode_channel_mode2(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_encode_channel_mode2)
+}
+
+fn e_encode_channel_mode2(c: &mut Cpu, a: &Args) -> Done {
+    sndenc_encode_channel_mode2(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_pack_header_mode2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sndenc_pack_header_mode2(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_pack_header_mode2)
+}
+
+fn e_pack_header_mode2(c: &mut Cpu, a: &Args) -> Done {
+    sndenc_pack_header_mode2(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_encode_frame(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sndenc_encode_frame(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_encode_frame)
+}
+
+fn e_encode_frame(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(sndenc_encode_frame(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 fn a_copy_block(c: &mut Cpu) {
@@ -1239,43 +1264,75 @@ fn a_pcm_to_float(c: &mut Cpu) {
 }
 
 fn a_window_filter4(c: &mut Cpu) {
-    sndenc_window_filter4(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    ret(c);
+    adapt(c, e_window_filter4)
+}
+
+fn e_window_filter4(c: &mut Cpu, a: &Args) -> Done {
+    sndenc_window_filter4(c, a.w(0), a.w(1), a.w(2));
+    Ok(Out::VOID)
 }
 
 fn a_window_filter6(c: &mut Cpu) {
-    sndenc_window_filter6(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    ret(c);
+    adapt(c, e_window_filter6)
+}
+
+fn e_window_filter6(c: &mut Cpu, a: &Args) -> Done {
+    sndenc_window_filter6(c, a.w(0), a.w(1), a.w(2));
+    Ok(Out::VOID)
 }
 
 fn a_window_filter8(c: &mut Cpu) {
-    sndenc_window_filter8(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    ret(c);
+    adapt(c, e_window_filter8)
+}
+
+fn e_window_filter8(c: &mut Cpu, a: &Args) -> Done {
+    sndenc_window_filter8(c, a.w(0), a.w(1), a.w(2));
+    Ok(Out::VOID)
 }
 
 fn a_filter_stage1(c: &mut Cpu) {
-    sndenc_filter_stage1(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_filter_stage1)
+}
+
+fn e_filter_stage1(c: &mut Cpu, a: &Args) -> Done {
+    sndenc_filter_stage1(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_filter_stage2(c: &mut Cpu) {
-    sndenc_filter_stage2(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_filter_stage2)
+}
+
+fn e_filter_stage2(c: &mut Cpu, a: &Args) -> Done {
+    sndenc_filter_stage2(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_filter_stage3(c: &mut Cpu) {
-    sndenc_filter_stage3(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_filter_stage3)
+}
+
+fn e_filter_stage3(c: &mut Cpu, a: &Args) -> Done {
+    sndenc_filter_stage3(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_filter_stage4(c: &mut Cpu) {
-    sndenc_filter_stage4(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_filter_stage4)
+}
+
+fn e_filter_stage4(c: &mut Cpu, a: &Args) -> Done {
+    sndenc_filter_stage4(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_filter_stage5(c: &mut Cpu) {
-    sndenc_filter_stage5(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_filter_stage5)
+}
+
+fn e_filter_stage5(c: &mut Cpu, a: &Args) -> Done {
+    sndenc_filter_stage5(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 // --- Filter stages 6 to 10, the peak search, the quantizers (list `list-n5-sndenc-2`). -------
@@ -1664,33 +1721,57 @@ fn encode_lfe(c: &mut Cpu, input: u32, idx: u32, out: u32, buf: u32) -> R<()> {
 // --- Register adapters of this list. ---------------------------------------------------------
 
 fn a_filter_stage6(c: &mut Cpu) {
-    sndenc_filter_stage6(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_filter_stage6)
+}
+
+fn e_filter_stage6(c: &mut Cpu, a: &Args) -> Done {
+    sndenc_filter_stage6(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_filter_stage7(c: &mut Cpu) {
-    sndenc_filter_stage7(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    ret(c);
+    adapt(c, e_filter_stage7)
+}
+
+fn e_filter_stage7(c: &mut Cpu, a: &Args) -> Done {
+    sndenc_filter_stage7(c, a.w(0), a.w(1), a.w(2));
+    Ok(Out::VOID)
 }
 
 fn a_filter_stage8(c: &mut Cpu) {
-    sndenc_filter_stage8(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    ret(c);
+    adapt(c, e_filter_stage8)
+}
+
+fn e_filter_stage8(c: &mut Cpu, a: &Args) -> Done {
+    sndenc_filter_stage8(c, a.w(0), a.w(1), a.w(2));
+    Ok(Out::VOID)
 }
 
 fn a_filter_stage9(c: &mut Cpu) {
-    sndenc_filter_stage9(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    ret(c);
+    adapt(c, e_filter_stage9)
+}
+
+fn e_filter_stage9(c: &mut Cpu, a: &Args) -> Done {
+    sndenc_filter_stage9(c, a.w(0), a.w(1), a.w(2));
+    Ok(Out::VOID)
 }
 
 fn a_filter_stage10(c: &mut Cpu) {
-    sndenc_filter_stage10(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    ret(c);
+    adapt(c, e_filter_stage10)
+}
+
+fn e_filter_stage10(c: &mut Cpu, a: &Args) -> Done {
+    sndenc_filter_stage10(c, a.w(0), a.w(1), a.w(2), a.w(3));
+    Ok(Out::VOID)
 }
 
 fn a_find_subband_peaks(c: &mut Cpu) {
-    sndenc_find_subband_peaks(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_find_subband_peaks)
+}
+
+fn e_find_subband_peaks(c: &mut Cpu, a: &Args) -> Done {
+    sndenc_find_subband_peaks(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_quantize10(c: &mut Cpu) {
@@ -1712,19 +1793,30 @@ fn a_quantize5(c: &mut Cpu) {
 }
 
 fn a_lfe_decimate(c: &mut Cpu) {
-    sndenc_lfe_decimate(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    ret(c);
+    adapt(c, e_lfe_decimate)
+}
+
+fn e_lfe_decimate(c: &mut Cpu, a: &Args) -> Done {
+    sndenc_lfe_decimate(c, a.w(0), a.w(1), a.w(2), a.w(3));
+    Ok(Out::VOID)
 }
 
 fn a_put_bits(c: &mut Cpu) {
-    sndenc_put_bits(c, arg(c, 0), arg(c, 1) as i32);
-    ret(c);
+    adapt(c, e_put_bits)
+}
+
+fn e_put_bits(c: &mut Cpu, a: &Args) -> Done {
+    sndenc_put_bits(c, a.w(0), a.w(1) as i32);
+    Ok(Out::VOID)
 }
 
 fn a_encode_lfe(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sndenc_encode_lfe(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_encode_lfe)
+}
+
+fn e_encode_lfe(c: &mut Cpu, a: &Args) -> Done {
+    sndenc_encode_lfe(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, register adapter, name).

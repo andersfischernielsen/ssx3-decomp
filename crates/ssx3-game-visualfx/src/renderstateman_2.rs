@@ -21,7 +21,6 @@
 //! code charges no cycles, so the 60 Hz boundary fixtures never make an event due). Kernel
 //! services: none.
 
-use crate::abi::{arg, arg64, ret, set_fret};
 use crate::call::Unwound;
 use crate::fx_buffers::{AIR_STREAMER_SEGS, read_air_streamer_segs};
 use crate::ps2f::{FpuF32, VuF32};
@@ -31,7 +30,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{MODEL_SKEL, MODEL_SKEL_SCALED, skel_matrix};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::rider_handler::read_air_streamer_fx;
 use ssx3_game_base::race::{GameModule, read_rider};
 use ssx3_game_base::replay::replay_state;
@@ -774,79 +773,95 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     }
 }
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_c_air_streamer_fx_render(c: &mut Cpu) {
+    adapt(c, e_c_air_streamer_fx_render)
 }
 
-fn a_c_air_streamer_fx_render(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_air_streamer_fx_render(c, arg(c, 0));
-    done_void(c, ra, r);
+fn e_c_air_streamer_fx_render(c: &mut Cpu, a: &Args) -> Done {
+    c_air_streamer_fx_render(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_ps2_visual_effects_man_apply_world_painter(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_visual_effects_man_apply_world_painter(c, arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ps2_visual_effects_man_apply_world_painter)
+}
+
+fn e_ps2_visual_effects_man_apply_world_painter(c: &mut Cpu, a: &Args) -> Done {
+    ps2_visual_effects_man_apply_world_painter(c, a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ai_visual_effects_man_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = ai_visual_effects_man_ctor(c, arg64(c, 0));
-    c.g[V0][0] = v;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_ai_visual_effects_man_ctor)
+}
+
+fn e_ai_visual_effects_man_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ai_visual_effects_man_ctor(c, a.d(0))))
 }
 
 fn a_ps2_ai_visual_effects_man_create(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_ai_visual_effects_man_create(c);
-    done_u64(c, ra, r);
+    adapt(c, e_ps2_ai_visual_effects_man_create)
+}
+
+fn e_ps2_ai_visual_effects_man_create(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(ps2_ai_visual_effects_man_create(c)?))
 }
 
 fn a_ps2_ai_visual_effects_man_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_ai_visual_effects_man_ctor(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_ps2_ai_visual_effects_man_ctor)
+}
+
+fn e_ps2_ai_visual_effects_man_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_ai_visual_effects_man_ctor(c, a.d(0))?))
 }
 
 fn a_ps2ai_visual_effects_man_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2ai_visual_effects_man_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ps2ai_visual_effects_man_dtor)
+}
+
+fn e_ps2ai_visual_effects_man_dtor(c: &mut Cpu, a: &Args) -> Done {
+    ps2ai_visual_effects_man_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ps2_visual_effects_man_create(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_visual_effects_man_create(c);
-    done_u64(c, ra, r);
+    adapt(c, e_ps2_visual_effects_man_create)
+}
+
+fn e_ps2_visual_effects_man_create(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(ps2_visual_effects_man_create(c)?))
 }
 
 fn a_world_painter_get_weather80(c: &mut Cpu) {
-    let value = world_painter_get_weather80(c, arg(c, 0));
-    set_fret(c, value);
-    ret(c);
+    adapt(c, e_world_painter_get_weather80)
+}
+
+fn e_world_painter_get_weather80(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(world_painter_get_weather80(c, a.w(0))))
 }
 
 fn a_world_painter_get_weather88(c: &mut Cpu) {
-    let value = world_painter_get_weather88(c, arg(c, 0));
-    set_fret(c, value);
-    ret(c);
+    adapt(c, e_world_painter_get_weather88)
+}
+
+fn e_world_painter_get_weather88(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(world_painter_get_weather88(c, a.w(0))))
 }
 
 fn a_world_painter_get_weather90(c: &mut Cpu) {
-    let value = world_painter_get_weather90(c, arg(c, 0));
-    set_fret(c, value);
-    ret(c);
+    adapt(c, e_world_painter_get_weather90)
+}
+
+fn e_world_painter_get_weather90(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(world_painter_get_weather90(c, a.w(0))))
 }
 
 fn a_world_painter_get_weather98(c: &mut Cpu) {
-    let value = world_painter_get_weather98(c, arg(c, 0));
-    set_fret(c, value);
-    ret(c);
+    adapt(c, e_world_painter_get_weather98)
+}
+
+fn e_world_painter_get_weather98(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(world_painter_get_weather98(c, a.w(0))))
 }
 
 /// The replacements of this unit: (address, adapter, name).

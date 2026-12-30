@@ -15,6 +15,7 @@ use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
 
@@ -224,21 +225,31 @@ thunk_adapters!(
 );
 
 fn a_text_edit_set_text(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_text_edit_item_set_text(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_text_edit_set_text)
+}
+
+fn e_text_edit_set_text(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_text_edit_item_set_text(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_group_item_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_group_item_dtor(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_group_item_dtor)
+}
+
+fn e_group_item_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_group_item_dtor(c, a.w(0), a.w(1))?))
 }
 
 fn a_color_item_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_color_item_dtor(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_color_item_dtor)
+}
+
+fn e_color_item_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_color_item_dtor(c, a.w(0), a.w(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

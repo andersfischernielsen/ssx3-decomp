@@ -27,7 +27,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -605,58 +605,73 @@ pub fn ui_state_mgr_push_popup(c: &mut Cpu, list: u64, state: u64) -> R<u64> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_ui_state_mgr_switch_state_immediate(c: &mut Cpu) {
+    adapt(c, e_ui_state_mgr_switch_state_immediate)
 }
 
-fn a_ui_state_mgr_switch_state_immediate(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let mgr = arg64(c, 0);
-    let st = arg64(c, 1);
-    let a2 = arg64(c, 2);
-    let a3 = arg64(c, 3);
-    let r = ui_state_mgr_switch_state_immediate(c, mgr, st, a2, a3);
-    done_u64(c, ra, r);
+fn e_ui_state_mgr_switch_state_immediate(c: &mut Cpu, a: &Args) -> Done {
+    let mgr = a.d(0);
+    let st = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(ui_state_mgr_switch_state_immediate(
+        c, mgr, st, a2, a3,
+    )?))
 }
 
 fn a_ui_state_mgr_switch_state_close_popups(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_state_mgr_switch_state_close_popups(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_state_mgr_switch_state_close_popups)
+}
+
+fn e_ui_state_mgr_switch_state_close_popups(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_state_mgr_switch_state_close_popups(
+        c,
+        a.d(0),
+        a.d(1),
+    )?))
 }
 
 fn a_ui_state_mgr_close_unpinned_popups(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_state_mgr_close_unpinned_popups(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_state_mgr_close_unpinned_popups)
+}
+
+fn e_ui_state_mgr_close_unpinned_popups(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_state_mgr_close_unpinned_popups(c, a.d(0))?))
 }
 
 fn a_uistatemgr_close_all_popups(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = uistatemgr_close_all_popups(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_uistatemgr_close_all_popups)
+}
+
+fn e_uistatemgr_close_all_popups(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(uistatemgr_close_all_popups(c, a.d(0))?))
 }
 
 fn a_ui_state_mgr_close_top_state_and_popups(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_state_mgr_close_top_state_and_popups(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_state_mgr_close_top_state_and_popups)
+}
+
+fn e_ui_state_mgr_close_top_state_and_popups(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_state_mgr_close_top_state_and_popups(
+        c,
+        a.d(0),
+    )?))
 }
 
 fn a_ui_list_first_wrapper(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_list_first_wrapper(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_list_first_wrapper)
+}
+
+fn e_ui_list_first_wrapper(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_list_first_wrapper(c, a.d(0))?))
 }
 
 fn a_uiobject_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = uiobject_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_uiobject_dtor)
+}
+
+fn e_uiobject_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(uiobject_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_uiobject_apply_alignment(c: &mut Cpu) {
@@ -711,15 +726,19 @@ fn a_ui_object_set_anim_progress(c: &mut Cpu) {
 }
 
 fn a_ui_object_is_anim_done(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_object_is_anim_done(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_object_is_anim_done)
+}
+
+fn e_ui_object_is_anim_done(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_object_is_anim_done(c, a.d(0))?))
 }
 
 fn a_ui_state_mgr_push_popup(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_state_mgr_push_popup(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_state_mgr_push_popup)
+}
+
+fn e_ui_state_mgr_push_popup(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_state_mgr_push_popup(c, a.d(0), a.d(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

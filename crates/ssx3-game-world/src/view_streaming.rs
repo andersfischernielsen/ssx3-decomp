@@ -1,11 +1,12 @@
 //! Which sections a view needs streamed in.
 
-use crate::abi::{arg, arg64, ret, set_ret};
+use crate::abi::{arg64, ret, set_ret};
 use crate::call::Flow;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::object_calls::{call, enter};
 use ssx3_game_base::section_cache::{
     FILE_SECTION_SIZE, MAX_SECTIONS, Streamer, section_state, section_state_address, streamer_mut,
@@ -121,9 +122,11 @@ fn update_view(c: &mut Cpu, streamer: u64, view: u64) -> Flow {
 }
 
 fn a_section_count(c: &mut Cpu) {
-    let count = section_count(c, arg(c, 0));
-    set_ret(c, count);
-    ret(c);
+    adapt(c, e_section_count)
+}
+
+fn e_section_count(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(section_count(c, a.w(0))))
 }
 
 fn a_update_view(c: &mut Cpu) {

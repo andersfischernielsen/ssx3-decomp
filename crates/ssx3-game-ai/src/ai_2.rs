@@ -129,6 +129,7 @@ use rider_off::{
     METRIX as RIDER_METRIX, POSE_VECTOR as RIDER_POSE_VECTOR, SELECTOR as RIDER_SELECTOR,
     SLEW0 as RIDER_SLEW0, SPIN_RATE as RIDER_SPIN_RATE, VELOCITY as RIDER_VELOCITY,
 };
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 /// The rider gate sub-state: the state (`+0`), a scale (`+0xc`), the launch charge (`+0x10`)
 /// and its `_vb$6cRider` (`+0x14`, handler `+0x2a4`); the finish line's is at `+4` (handler
@@ -805,17 +806,23 @@ fn a_ai_get_sync_words(c: &mut Cpu) {
 }
 
 fn a_ridergate_sub_is_start_time_reached(c: &mut Cpu) {
-    let gate = arg(c, 0);
-    let r = ridergate_sub_is_start_time_reached(c, gate);
-    set_ret(c, r as u32);
-    ret(c);
+    adapt(c, e_ridergate_sub_is_start_time_reached)
+}
+
+fn e_ridergate_sub_is_start_time_reached(c: &mut Cpu, a: &Args) -> Done {
+    let gate = a.w(0);
+    Ok(Out::word(
+        ridergate_sub_is_start_time_reached(c, gate) as u32
+    ))
 }
 
 fn a_rider_gate_sub_can_start(c: &mut Cpu) {
-    let gate = arg(c, 0);
-    let r = rider_gate_sub_can_start(c, gate);
-    set_ret(c, r as u32);
-    ret(c);
+    adapt(c, e_rider_gate_sub_can_start)
+}
+
+fn e_rider_gate_sub_can_start(c: &mut Cpu, a: &Args) -> Done {
+    let gate = a.w(0);
+    Ok(Out::word(rider_gate_sub_can_start(c, gate) as u32))
 }
 
 void_adapter!(

@@ -21,14 +21,13 @@
 //! event back-edge delivery timing (native code charges no cycles; the 60 Hz fixtures never
 //! make an event due). Kernel services: none.
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -446,24 +445,22 @@ pub fn tex_flip_modifier_init(c: &mut Cpu, self_full: u64) -> R<()> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_roller_modifier_update_inertia(c: &mut Cpu) {
+    adapt(c, e_roller_modifier_update_inertia)
 }
 
-fn a_roller_modifier_update_inertia(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    roller_modifier_update_inertia(c, arg64(c, 0));
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+fn e_roller_modifier_update_inertia(c: &mut Cpu, a: &Args) -> Done {
+    roller_modifier_update_inertia(c, a.d(0));
+    Ok(Out::VOID)
 }
 
 fn a_tex_flip_modifier_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = tex_flip_modifier_init(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_tex_flip_modifier_init)
+}
+
+fn e_tex_flip_modifier_init(c: &mut Cpu, a: &Args) -> Done {
+    tex_flip_modifier_init(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

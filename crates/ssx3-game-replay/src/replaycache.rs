@@ -2427,11 +2427,13 @@ leaf!(a_span_track_activate_key, |c| {
 
 /// `float Math_EvalCubic(coeffs, f12 = t)`: the result in f0.
 fn a_math_eval_cubic(c: &mut Cpu) {
-    let coeffs = arg(c, 0);
-    let t = crate::abi::farg(c, 0);
-    let r = math_eval_cubic(c, coeffs, t);
-    crate::abi::set_fret(c, r);
-    ret(c);
+    adapt(c, e_math_eval_cubic)
+}
+
+fn e_math_eval_cubic(c: &mut Cpu, a: &Args) -> Done {
+    let coeffs = a.w(0);
+    let t = a.f(0);
+    Ok(Out::fpu(math_eval_cubic(c, coeffs, t)))
 }
 
 adapter!(a_highlight_slot_init, |c| {
@@ -2583,6 +2585,7 @@ adapter!(a_channel_set_listener, |c| {
 // The event delivery inside the loops and the cycle charges are not reproduced. The typed
 // objects are read again only after a callee that can change them.
 
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::tick;
 
 const IN_SEQ_INSTANCE_GET_LENGTH: u32 = 0x0027_4c70;

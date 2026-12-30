@@ -45,11 +45,11 @@
 //! but the old frame stays pushed and `ra` points at 0x345800 there; the typed body has no frame
 //! and its `ra` is `JOB_RA` (`Unwound`, the crate's convention). No kernel service is used.
 
-use crate::abi::arg64;
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::obj_node::{adopt_mod_link, with_mod_link};
 
 type R<T> = Result<T, Unwound>;
@@ -112,20 +112,12 @@ pub fn particle_modifier_base_ctor_2(c: &mut Cpu, this: u64, stream: u64) -> R<u
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-/// Finish a function that made calls: the whole 64-bit result and the caller's return address
-/// back (nothing if a callee unwound).
-fn done64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_particle_modifier_base_ctor_2(c: &mut Cpu) {
+    adapt(c, e_particle_modifier_base_ctor_2)
 }
 
-fn a_particle_modifier_base_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = particle_modifier_base_ctor_2(c, arg64(c, 0), arg64(c, 1));
-    done64(c, ra, r);
+fn e_particle_modifier_base_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(particle_modifier_base_ctor_2(c, a.d(0), a.d(1))?))
 }
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[(

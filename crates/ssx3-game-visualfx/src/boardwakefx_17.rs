@@ -18,14 +18,14 @@
 //! boundary fixtures never make an event due), and the void destructors' incidental `v0`.
 //! Kernel services: none.
 
-use crate::abi::{arg, arg64, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::lensfx_state::FlareSet;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::rider_handler::{
     read_board_wake_fx, read_dynamic_spray_fx, read_speed_boost_fx,
 };
@@ -480,57 +480,84 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_c_player_pulse_fx_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_player_pulse_fx_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_c_player_pulse_fx_dtor)
+}
+
+fn e_c_player_pulse_fx_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_player_pulse_fx_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_c_transition_man_start_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_transition_man_start_2(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_c_transition_man_start_2)
+}
+
+fn e_c_transition_man_start_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_transition_man_start_2(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_c_speed_boost_streamer_fx_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_speed_boost_streamer_fx_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_c_speed_boost_streamer_fx_dtor)
+}
+
+fn e_c_speed_boost_streamer_fx_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_speed_boost_streamer_fx_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_board_wake_fx_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = board_wake_fx_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_board_wake_fx_dtor)
+}
+
+fn e_board_wake_fx_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(board_wake_fx_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_cdynamic_spray_fx_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cdynamic_spray_fx_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_cdynamic_spray_fx_dtor)
+}
+
+fn e_cdynamic_spray_fx_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(cdynamic_spray_fx_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_c_transition_man_script_get_binding_count_00284ad8(c: &mut Cpu) {
+    adapt(c, e_c_transition_man_script_get_binding_count_00284ad8)
+}
+
+fn e_c_transition_man_script_get_binding_count_00284ad8(c: &mut Cpu, _: &Args) -> Done {
     let v = c_transition_man_script_get_binding_count_00284ad8();
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_c_transition_man_script_get_binding_00284ae0(c: &mut Cpu) {
-    let v = c_transition_man_script_get_binding_00284ae0(arg(c, 0), arg(c, 1));
+    adapt(c, e_c_transition_man_script_get_binding_00284ae0)
+}
+
+fn e_c_transition_man_script_get_binding_00284ae0(c: &mut Cpu, a: &Args) -> Done {
+    let v = c_transition_man_script_get_binding_00284ae0(a.w(0), a.w(1));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_lensfx_init_flare_set(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lensfx_init_flare_set(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_lensfx_init_flare_set)
+}
+
+fn e_lensfx_init_flare_set(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lensfx_init_flare_set(c, a.d(0))?))
 }
 
 fn a_lensfx_set_default_flares(c: &mut Cpu) {
-    let v = lensfx_set_default_flares(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_lensfx_set_default_flares)
+}
+
+fn e_lensfx_set_default_flares(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(lensfx_set_default_flares(c, a.w(0))))
 }
 
 /// The replacements of this unit: (address, adapter, name).

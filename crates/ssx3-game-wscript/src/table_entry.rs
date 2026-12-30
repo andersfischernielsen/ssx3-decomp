@@ -21,9 +21,9 @@
 //! word (`lw v0, 8(a0)` in the delay slot of the `beql`) only when the state is ready; the typed
 //! read takes both fields at once, which nothing can observe.
 
-use crate::abi::{arg, ret, set_ret};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::wscript_state::read_cache_entry;
 
 // --- Guest layouts. --------------------------------------------------------------------------
@@ -50,9 +50,11 @@ pub fn wscript_cache_get_table_entry(c: &mut Cpu, cache: u32, index: u32) -> u32
 // --- Adapters. -------------------------------------------------------------------------------
 
 fn a_wscript_cache_get_table_entry(c: &mut Cpu) {
-    let v = wscript_cache_get_table_entry(c, arg(c, 0), arg(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_wscript_cache_get_table_entry)
+}
+
+fn e_wscript_cache_get_table_entry(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(wscript_cache_get_table_entry(c, a.w(0), a.w(1))))
 }
 
 /// Every replacement of this unit: (address, function, name).

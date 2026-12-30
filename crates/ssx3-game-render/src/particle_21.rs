@@ -21,7 +21,6 @@
 //! make an event due, while the old event checks remain at the same loop backs). Kernel services:
 //! none.
 
-use crate::abi::{arg, arg64, farg};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
@@ -29,7 +28,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::read_font;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -493,30 +492,26 @@ pub fn draw_glyphs(
 
 // --- Adapter. ----------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[ssx3_ee_rt::cpu::reg::RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_draw_glyphs(c: &mut Cpu) {
+    adapt(c, e_draw_glyphs)
 }
 
-fn a_draw_glyphs(c: &mut Cpu) {
-    let ra = c.g[ssx3_ee_rt::cpu::reg::RA][0];
-    let r = draw_glyphs(
+fn e_draw_glyphs(c: &mut Cpu, a: &Args) -> Done {
+    draw_glyphs(
         c,
-        arg64(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        farg(c, 0),
-        farg(c, 1),
-        farg(c, 2),
-        farg(c, 3),
-        farg(c, 4),
-        farg(c, 5),
-        farg(c, 6),
-    );
-    done_void(c, ra, r);
+        a.d(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+        a.f(0),
+        a.f(1),
+        a.f(2),
+        a.f(3),
+        a.f(4),
+        a.f(5),
+        a.f(6),
+    )?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

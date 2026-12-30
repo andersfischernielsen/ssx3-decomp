@@ -36,12 +36,12 @@
 /// `UIList_First(list)`: the first screen of a `cList`.
 #[cfg(test)]
 const UI_LIST_FIRST: u32 = 0x0039_7840;
-use crate::abi::arg;
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch;
 
 type R<T> = Result<T, Unwound>;
@@ -237,15 +237,6 @@ fn x_of(v: &[u8; 12]) -> FpuF32 {
 /// Set the `x` of a float3 value.
 fn set_x(v: &mut [u8; 12], x: FpuF32) {
     v[..4].copy_from_slice(&x.0.to_le_bytes());
-}
-
-/// Finish a function with no result that made calls: the caller's return address back (nothing
-/// if a callee unwound).
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
 }
 
 /// The player byte of the screen, sign-extended.
@@ -538,15 +529,21 @@ fn update_cost(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
 // --- Register adapters. ------------------------------------------------------------------------
 
 fn a_refresh_trick_list(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cfe_state_uber_trick_refresh_trick_list(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_refresh_trick_list)
+}
+
+fn e_refresh_trick_list(c: &mut Cpu, a: &Args) -> Done {
+    cfe_state_uber_trick_refresh_trick_list(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_update_cost(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cfe_state_uber_trick_update_cost(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_update_cost)
+}
+
+fn e_update_cost(c: &mut Cpu, a: &Args) -> Done {
+    cfe_state_uber_trick_update_cost(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -29,14 +29,14 @@
 //! event back-edge delivery timing (native code charges no cycles, so the 60 Hz boundary fixtures
 //! never make an event due). Kernel services: none.
 
-use crate::abi::{arg, arg64, div, farg, set_ret};
+use crate::abi::div;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -1036,277 +1036,326 @@ pub fn ps2_mem_card_v21(_c: &mut Cpu) -> u32 {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_u32(c: &mut Cpu, ra: u64, v: u32) {
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
-}
-
 fn a_c_ps2_mem_card_v17(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ps2_mem_card_v17(c, arg(c, 0));
-    if let Ok(v) = r {
-        c.g[V0][0] = v as u64;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_c_ps2_mem_card_v17)
+}
+
+fn e_c_ps2_mem_card_v17(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_ps2_mem_card_v17(c, a.w(0))? as u64))
 }
 
 fn a_c_ps2_mem_card_v62(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ps2_mem_card_v62(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_c_ps2_mem_card_v62)
+}
+
+fn e_c_ps2_mem_card_v62(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_ps2_mem_card_v62(c, a.w(0))?))
 }
 
 fn a_c_ps2_mem_card_v23(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ps2_mem_card_v23(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_c_ps2_mem_card_v23)
+}
+
+fn e_c_ps2_mem_card_v23(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_ps2_mem_card_v23(c, a.w(0))?))
 }
 
 fn a_c_ps2_mem_card_v51(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ps2_mem_card_v51(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_c_ps2_mem_card_v51)
+}
+
+fn e_c_ps2_mem_card_v51(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_ps2_mem_card_v51(c, a.w(0))?))
 }
 
 fn a_c_ps2_mem_card_request_get_info_now(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ps2_mem_card_request_get_info_now(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_c_ps2_mem_card_request_get_info_now)
+}
+
+fn e_c_ps2_mem_card_request_get_info_now(c: &mut Cpu, a: &Args) -> Done {
+    c_ps2_mem_card_request_get_info_now(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_ps2_mem_card_request_close(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ps2_mem_card_request_close(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_c_ps2_mem_card_request_close)
+}
+
+fn e_c_ps2_mem_card_request_close(c: &mut Cpu, a: &Args) -> Done {
+    c_ps2_mem_card_request_close(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_ps2_mem_card_request_seek(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ps2_mem_card_request_seek(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_c_ps2_mem_card_request_seek)
+}
+
+fn e_c_ps2_mem_card_request_seek(c: &mut Cpu, a: &Args) -> Done {
+    c_ps2_mem_card_request_seek(c, a.d(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_ps2_mem_card_request_flush(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ps2_mem_card_request_flush(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_c_ps2_mem_card_request_flush)
+}
+
+fn e_c_ps2_mem_card_request_flush(c: &mut Cpu, a: &Args) -> Done {
+    c_ps2_mem_card_request_flush(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_ps2_mem_card_request_read(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ps2_mem_card_request_read(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_c_ps2_mem_card_request_read)
+}
+
+fn e_c_ps2_mem_card_request_read(c: &mut Cpu, a: &Args) -> Done {
+    c_ps2_mem_card_request_read(c, a.d(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_ps2_mem_card_request_write(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ps2_mem_card_request_write(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_c_ps2_mem_card_request_write)
+}
+
+fn e_c_ps2_mem_card_request_write(c: &mut Cpu, a: &Args) -> Done {
+    c_ps2_mem_card_request_write(c, a.d(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_ps2_mem_card_base_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ps2_mem_card_base_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_c_ps2_mem_card_base_dtor)
+}
+
+fn e_c_ps2_mem_card_base_dtor(c: &mut Cpu, a: &Args) -> Done {
+    c_ps2_mem_card_base_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_ps2_mem_card_v49(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ps2_mem_card_v49(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_c_ps2_mem_card_v49)
+}
+
+fn e_c_ps2_mem_card_v49(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_ps2_mem_card_v49(c, a.w(0))?))
 }
 
 fn a_c_ps2_mem_card_v53(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ps2_mem_card_v53(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_c_ps2_mem_card_v53)
+}
+
+fn e_c_ps2_mem_card_v53(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_ps2_mem_card_v53(c, a.w(0))?))
 }
 
 fn a_c_ps2_mem_card_v54(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ps2_mem_card_v54(c, arg(c, 0), arg64(c, 1));
-    if let Ok(v) = r {
-        done_u32(c, ra, v);
-    }
+    adapt(c, e_c_ps2_mem_card_v54)
+}
+
+fn e_c_ps2_mem_card_v54(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(c_ps2_mem_card_v54(c, a.w(0), a.d(1))?))
 }
 
 fn a_c_ps2_mem_card_v55(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ps2_mem_card_v55(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_c_ps2_mem_card_v55)
+}
+
+fn e_c_ps2_mem_card_v55(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_ps2_mem_card_v55(c, a.w(0))?))
 }
 
 fn a_c_ps2_mem_card_v63(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ps2_mem_card_v63(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_c_ps2_mem_card_v63)
+}
+
+fn e_c_ps2_mem_card_v63(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_ps2_mem_card_v63(c, a.d(0))?))
 }
 
 fn a_c_ps2_mem_card_v64(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ps2_mem_card_v64(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_c_ps2_mem_card_v64)
+}
+
+fn e_c_ps2_mem_card_v64(c: &mut Cpu, a: &Args) -> Done {
+    c_ps2_mem_card_v64(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_ps2_mem_card_v71(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ps2_mem_card_v71(c, arg(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_c_ps2_mem_card_v71)
+}
+
+fn e_c_ps2_mem_card_v71(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_ps2_mem_card_v71(
+        c,
+        a.w(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_c_ps2_mem_card_get_current_port_error(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ps2_mem_card_get_current_port_error(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_c_ps2_mem_card_get_current_port_error)
+}
+
+fn e_c_ps2_mem_card_get_current_port_error(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_ps2_mem_card_get_current_port_error(c, a.d(0))?))
 }
 
 fn a_loc_string_table_resolve_string(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = loc_string_table_resolve_string(c, arg(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_loc_string_table_resolve_string)
+}
+
+fn e_loc_string_table_resolve_string(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(loc_string_table_resolve_string(
+        c,
+        a.w(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_ustr_to_ascii(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = ustr_to_ascii(c, arg64(c, 0), arg64(c, 1));
-    c.g[V0][0] = v;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_ustr_to_ascii)
+}
+
+fn e_ustr_to_ascii(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ustr_to_ascii(c, a.d(0), a.d(1))))
 }
 
 fn a_loc_string_table_load(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = loc_string_table_load(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_loc_string_table_load)
+}
+
+fn e_loc_string_table_load(c: &mut Cpu, a: &Args) -> Done {
+    loc_string_table_load(c, a.d(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_quad_tree_alloc_node(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = quad_tree_alloc_node(c, arg(c, 0));
-    if let Ok(v) = r {
-        done_u32(c, ra, v);
-    }
+    adapt(c, e_quad_tree_alloc_node)
+}
+
+fn e_quad_tree_alloc_node(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(quad_tree_alloc_node(c, a.w(0))?))
 }
 
 fn a_quad_tree_insert(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = quad_tree_insert(
-        c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        farg(c, 0),
-        farg(c, 1),
-        farg(c, 2),
-    );
-    done_void(c, ra, r);
+    adapt(c, e_quad_tree_insert)
+}
+
+fn e_quad_tree_insert(c: &mut Cpu, a: &Args) -> Done {
+    quad_tree_insert(c, a.d(0), a.d(1), a.d(2), a.f(0), a.f(1), a.f(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_quad_tree_compact(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = quad_tree_compact(
-        c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-        arg64(c, 5),
-        arg64(c, 6),
-    );
-    done_void(c, ra, r);
+    adapt(c, e_quad_tree_compact)
+}
+
+fn e_quad_tree_compact(c: &mut Cpu, a: &Args) -> Done {
+    quad_tree_compact(c, a.d(0), a.d(1), a.d(2), a.d(3), a.d(4), a.d(5), a.d(6))?;
+    Ok(Out::VOID)
 }
 
 fn a_quad_tree_count_nodes(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = quad_tree_count_nodes(c, arg(c, 0), arg64(c, 1));
-    done_u32(c, ra, v);
+    adapt(c, e_quad_tree_count_nodes)
+}
+
+fn e_quad_tree_count_nodes(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(quad_tree_count_nodes(c, a.w(0), a.d(1))))
 }
 
 fn a_game_module_unload_stub(c: &mut Cpu) {
-    let ra = c.g[RA][0];
+    adapt(c, e_game_module_unload_stub)
+}
+
+fn e_game_module_unload_stub(c: &mut Cpu, _: &Args) -> Done {
     game_module_unload_stub(c);
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    Ok(Out::VOID)
 }
 
 fn a_ps2_mem_card_get_490(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = ps2_mem_card_get_490(c, arg(c, 0));
-    done_u32(c, ra, v);
+    adapt(c, e_ps2_mem_card_get_490)
+}
+
+fn e_ps2_mem_card_get_490(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ps2_mem_card_get_490(c, a.w(0))))
 }
 
 fn a_ps2_mem_card_set_24(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    ps2_mem_card_set_24(c, arg(c, 0), arg(c, 1));
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_ps2_mem_card_set_24)
+}
+
+fn e_ps2_mem_card_set_24(c: &mut Cpu, a: &Args) -> Done {
+    ps2_mem_card_set_24(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_ps2_mem_card_defer_state_18(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = ps2_mem_card_defer_state_18(c, arg(c, 0));
-    done_u32(c, ra, v);
+    adapt(c, e_ps2_mem_card_defer_state_18)
+}
+
+fn e_ps2_mem_card_defer_state_18(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ps2_mem_card_defer_state_18(c, a.w(0))))
 }
 
 fn a_ps2_mem_card_defer_state_1e(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = ps2_mem_card_defer_state_1e(c, arg(c, 0));
-    done_u32(c, ra, v);
+    adapt(c, e_ps2_mem_card_defer_state_1e)
+}
+
+fn e_ps2_mem_card_defer_state_1e(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ps2_mem_card_defer_state_1e(c, a.w(0))))
 }
 
 fn a_ps2_mem_card_v46(c: &mut Cpu) {
-    let ra = c.g[RA][0];
+    adapt(c, e_ps2_mem_card_v46)
+}
+
+fn e_ps2_mem_card_v46(c: &mut Cpu, _: &Args) -> Done {
     ps2_mem_card_v46(c);
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    Ok(Out::VOID)
 }
 
 fn a_ps2_mem_card_v57(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = ps2_mem_card_v57(c);
-    done_u32(c, ra, v);
+    adapt(c, e_ps2_mem_card_v57)
+}
+
+fn e_ps2_mem_card_v57(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(ps2_mem_card_v57(c)))
 }
 
 fn a_ps2_mem_card_v58(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = ps2_mem_card_v58(c);
-    done_u32(c, ra, v);
+    adapt(c, e_ps2_mem_card_v58)
+}
+
+fn e_ps2_mem_card_v58(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(ps2_mem_card_v58(c)))
 }
 
 fn a_ps2_mem_card_v61(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = ps2_mem_card_v61(c);
-    done_u32(c, ra, v);
+    adapt(c, e_ps2_mem_card_v61)
+}
+
+fn e_ps2_mem_card_v61(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(ps2_mem_card_v61(c)))
 }
 
 fn a_ps2_mem_card_get_block_size(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = ps2_mem_card_get_block_size(c);
-    done_u32(c, ra, v);
+    adapt(c, e_ps2_mem_card_get_block_size)
+}
+
+fn e_ps2_mem_card_get_block_size(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(ps2_mem_card_get_block_size(c)))
 }
 
 fn a_ps2_mem_card_v21(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = ps2_mem_card_v21(c);
-    done_u32(c, ra, v);
+    adapt(c, e_ps2_mem_card_v21)
+}
+
+fn e_ps2_mem_card_v21(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(ps2_mem_card_v21(c)))
 }
 
 /// The replacements of this unit: (address, adapter, name).

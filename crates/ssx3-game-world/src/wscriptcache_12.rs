@@ -16,13 +16,13 @@
 //! (native code charges no cycles, so the 60 Hz boundary fixtures never make an event due).
 //! Kernel services: none.
 
-use crate::abi::{arg64, ret};
+use crate::abi::ret;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -836,99 +836,142 @@ fn a_mpeg2_error(c: &mut Cpu) {
 }
 
 fn a_mpeg2_get_bits1(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mpeg2_get_bits1(c);
-    done_u64(c, ra, r);
+    adapt(c, e_mpeg2_get_bits1)
+}
+
+fn e_mpeg2_get_bits1(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(mpeg2_get_bits1(c)?))
 }
 
 fn a_mpeg2_get_hdr(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mpeg2_get_hdr(c);
-    done_u64(c, ra, r);
+    adapt(c, e_mpeg2_get_hdr)
+}
+
+fn e_mpeg2_get_hdr(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(mpeg2_get_hdr(c)?))
 }
 
 fn a_mpeg2_next_start_code(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mpeg2_next_start_code(c);
-    done_void(c, ra, r);
+    adapt(c, e_mpeg2_next_start_code)
+}
+
+fn e_mpeg2_next_start_code(c: &mut Cpu, _: &Args) -> Done {
+    mpeg2_next_start_code(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_mpeg2_sequence_header(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mpeg2_sequence_header(c);
-    done_void(c, ra, r);
+    adapt(c, e_mpeg2_sequence_header)
+}
+
+fn e_mpeg2_sequence_header(c: &mut Cpu, _: &Args) -> Done {
+    mpeg2_sequence_header(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_mpeg2_picture_header(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mpeg2_picture_header(c);
-    done_void(c, ra, r);
+    adapt(c, e_mpeg2_picture_header)
+}
+
+fn e_mpeg2_picture_header(c: &mut Cpu, _: &Args) -> Done {
+    mpeg2_picture_header(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_mpeg2_slice_header(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mpeg2_slice_header(c);
-    done_u64(c, ra, r);
+    adapt(c, e_mpeg2_slice_header)
+}
+
+fn e_mpeg2_slice_header(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(mpeg2_slice_header(c)?))
 }
 
 fn a_mpeg2_extension_and_user_data(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mpeg2_extension_and_user_data(c);
-    done_void(c, ra, r);
+    adapt(c, e_mpeg2_extension_and_user_data)
+}
+
+fn e_mpeg2_extension_and_user_data(c: &mut Cpu, _: &Args) -> Done {
+    mpeg2_extension_and_user_data(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_mpeg2_sequence_display_extension(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mpeg2_sequence_display_extension(c);
-    done_void(c, ra, r);
+    adapt(c, e_mpeg2_sequence_display_extension)
+}
+
+fn e_mpeg2_sequence_display_extension(c: &mut Cpu, _: &Args) -> Done {
+    mpeg2_sequence_display_extension(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_mpeg2_quant_matrix_extension(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mpeg2_quant_matrix_extension(c);
-    done_void(c, ra, r);
+    adapt(c, e_mpeg2_quant_matrix_extension)
+}
+
+fn e_mpeg2_quant_matrix_extension(c: &mut Cpu, _: &Args) -> Done {
+    mpeg2_quant_matrix_extension(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_mpeg2_sequence_scalable_extension(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mpeg2_sequence_scalable_extension(c);
-    done_void(c, ra, r);
+    adapt(c, e_mpeg2_sequence_scalable_extension)
+}
+
+fn e_mpeg2_sequence_scalable_extension(c: &mut Cpu, _: &Args) -> Done {
+    mpeg2_sequence_scalable_extension(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_mpeg2_picture_coding_extension(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mpeg2_picture_coding_extension(c);
-    done_void(c, ra, r);
+    adapt(c, e_mpeg2_picture_coding_extension)
+}
+
+fn e_mpeg2_picture_coding_extension(c: &mut Cpu, _: &Args) -> Done {
+    mpeg2_picture_coding_extension(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_mpeg2_marker_bit(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mpeg2_marker_bit(c);
-    done_u64(c, ra, r);
+    adapt(c, e_mpeg2_marker_bit)
+}
+
+fn e_mpeg2_marker_bit(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(mpeg2_marker_bit(c)?))
 }
 
 fn a_mpeg2_user_data(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mpeg2_user_data(c);
-    done_void(c, ra, r);
+    adapt(c, e_mpeg2_user_data)
+}
+
+fn e_mpeg2_user_data(c: &mut Cpu, _: &Args) -> Done {
+    mpeg2_user_data(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_mpeg2_copyright_extension(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mpeg2_copyright_extension(c);
-    done_void(c, ra, r);
+    adapt(c, e_mpeg2_copyright_extension)
+}
+
+fn e_mpeg2_copyright_extension(c: &mut Cpu, _: &Args) -> Done {
+    mpeg2_copyright_extension(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_c_ps2_chunk_resolve_v08_003adc48(c: &mut Cpu) {
-    let v = c_ps2_chunk_resolve_v08(c);
-    c.g[V0][0] = v;
-    ret(c);
+    adapt(c, e_c_ps2_chunk_resolve_v08_003adc48)
+}
+
+fn e_c_ps2_chunk_resolve_v08_003adc48(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(c_ps2_chunk_resolve_v08(c)))
 }
 
 fn a_rcmp_decoder_release_chunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rcmp_decoder_release_chunk(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_rcmp_decoder_release_chunk)
+}
+
+fn e_rcmp_decoder_release_chunk(c: &mut Cpu, a: &Args) -> Done {
+    rcmp_decoder_release_chunk(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

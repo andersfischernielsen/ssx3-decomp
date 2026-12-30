@@ -22,12 +22,12 @@
 //! values it kept at `sp+0x300..0x360`), stale `a2`/`a3`/`t*` for callees that read only
 //! `(this, flags)`. Kernel services: none.
 
-use crate::abi::arg;
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::GameModule;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_player_fields};
 use ssx3_game_base::scratch::lend;
@@ -293,12 +293,12 @@ pub fn player_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
 }
 
 fn a_player_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let res = player_dtor(c, arg(c, 0), arg(c, 1));
-    if res.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_player_dtor)
+}
+
+fn e_player_dtor(c: &mut Cpu, a: &Args) -> Done {
+    player_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

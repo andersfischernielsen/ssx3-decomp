@@ -31,7 +31,6 @@
 //! code charges no cycles, so the 60 Hz fixtures never make an event due). The held group
 //! functions are typed above (the event back edges of their loops are not delivered either). Kernel services: none.
 
-use crate::abi::{arg, arg64, farg};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::flagstate::{FlagGroup, FlagManager, ROSTER_LEN};
@@ -39,7 +38,7 @@ use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world::{current_cache, instance_loaded};
 
@@ -958,77 +957,102 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     }
 }
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_cflag_manager_group_load(c: &mut Cpu) {
+    adapt(c, e_cflag_manager_group_load)
 }
 
-fn a_cflag_manager_group_load(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cflag_manager_group_load(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+fn e_cflag_manager_group_load(c: &mut Cpu, a: &Args) -> Done {
+    cflag_manager_group_load(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_flag_manager_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_flag_manager_ctor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_c_flag_manager_ctor)
+}
+
+fn e_c_flag_manager_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_flag_manager_ctor(c, a.d(0), a.d(1))?))
 }
 
 fn a_c_flag_manager_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_flag_manager_dtor(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_c_flag_manager_dtor)
+}
+
+fn e_c_flag_manager_dtor(c: &mut Cpu, a: &Args) -> Done {
+    c_flag_manager_dtor(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_cflag_manager_add_flag(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cflag_manager_add_flag(c, arg(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_cflag_manager_add_flag)
+}
+
+fn e_cflag_manager_add_flag(c: &mut Cpu, a: &Args) -> Done {
+    cflag_manager_add_flag(c, a.w(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_flag_manager_load(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_flag_manager_load(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_c_flag_manager_load)
+}
+
+fn e_c_flag_manager_load(c: &mut Cpu, a: &Args) -> Done {
+    c_flag_manager_load(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_fence_kick_from_neighbour(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = fence_kick_from_neighbour(c, arg64(c, 0), arg64(c, 1), farg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_fence_kick_from_neighbour)
+}
+
+fn e_fence_kick_from_neighbour(c: &mut Cpu, a: &Args) -> Done {
+    fence_kick_from_neighbour(c, a.d(0), a.d(1), a.f(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_fence_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = fence_update(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_fence_update)
+}
+
+fn e_fence_update(c: &mut Cpu, a: &Args) -> Done {
+    fence_update(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_fence_v40(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = fence_v40(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_fence_v40)
+}
+
+fn e_fence_v40(c: &mut Cpu, a: &Args) -> Done {
+    fence_v40(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_fence_add_impulse(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = fence_add_impulse(c, arg(c, 0), farg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_fence_add_impulse)
+}
+
+fn e_fence_add_impulse(c: &mut Cpu, a: &Args) -> Done {
+    fence_add_impulse(c, a.w(0), a.f(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_cflag_manager_group_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cflag_manager_group_update(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_cflag_manager_group_update)
+}
+
+fn e_cflag_manager_group_update(c: &mut Cpu, a: &Args) -> Done {
+    cflag_manager_group_update(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_cflag_manager_group_render(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cflag_manager_group_render(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_cflag_manager_group_render)
+}
+
+fn e_cflag_manager_group_render(c: &mut Cpu, a: &Args) -> Done {
+    cflag_manager_group_render(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

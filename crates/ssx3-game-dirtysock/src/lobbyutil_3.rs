@@ -20,7 +20,7 @@
 //! in the 60 Hz boundary fixtures (native code charges no cycles), and stale argument registers
 //! for callees that ignore them. Kernel services: none.
 
-use crate::abi::{arg, arg64, set_ret};
+use crate::abi::{arg, set_ret};
 use crate::call::Unwound;
 use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
 use crate::lobbyutil_2::{
@@ -31,6 +31,7 @@ use crate::tags_2::poll;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
 
@@ -378,21 +379,40 @@ fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
 }
 
 fn a_utf8_decode_to_ucs2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = utf8_decode_to_ucs2(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_u32(c, ra, r);
+    adapt(c, e_utf8_decode_to_ucs2)
+}
+
+fn e_utf8_decode_to_ucs2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(utf8_decode_to_ucs2(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 fn a_utf8_encode_from_8_bit(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = utf8_encode_from_8_bit(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done_u32(c, ra, r);
+    adapt(c, e_utf8_encode_from_8_bit)
+}
+
+fn e_utf8_encode_from_8_bit(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(utf8_encode_from_8_bit(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_utf8_translate_to_8_bit(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = utf8_translate_to_8_bit(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
-    done_u32(c, ra, r);
+    adapt(c, e_utf8_translate_to_8_bit)
+}
+
+fn e_utf8_translate_to_8_bit(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(utf8_translate_to_8_bit(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+        a.w(4),
+    )?))
 }
 
 fn a_lobby_parse_hex(c: &mut Cpu) {
@@ -413,15 +433,25 @@ fn a_lobby_parse_hex(c: &mut Cpu) {
 }
 
 fn a_lobby_parse_hex_range(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_parse_hex_range(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_u32(c, ra, r);
+    adapt(c, e_lobby_parse_hex_range)
+}
+
+fn e_lobby_parse_hex_range(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(lobby_parse_hex_range(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 fn a_lobby_hash_memory_ranges(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_hash_memory_ranges(c, arg(c, 0), arg64(c, 1), arg(c, 2), arg64(c, 3));
-    done_u32(c, ra, r);
+    adapt(c, e_lobby_hash_memory_ranges)
+}
+
+fn e_lobby_hash_memory_ranges(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(lobby_hash_memory_ranges(
+        c,
+        a.w(0),
+        a.d(1),
+        a.w(2),
+        a.d(3),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

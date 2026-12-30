@@ -31,7 +31,7 @@
 //! polls `GS_CSR.VSINT` with a scanline-bounded wait that delivers due events instead of spinning
 //! forever; its old resumable entry at `0x0037c0f8` is no longer a separate entry point.
 
-use crate::abi::{arg, arg64, farg, set_ret};
+use crate::abi::{arg, arg64, set_ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, VuF32};
@@ -39,7 +39,7 @@ use crate::waits::wait_round;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -579,12 +579,12 @@ pub fn ps2_graphics_man_v48(c: &mut Cpu, this: u32, a1: u32, shape_full: u64, a3
 }
 
 fn a_ps2_graphics_man_v48(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_graphics_man_v48(c, arg(c, 0), arg(c, 1), arg64(c, 2), arg(c, 3));
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_ps2_graphics_man_v48)
+}
+
+fn e_ps2_graphics_man_v48(c: &mut Cpu, a: &Args) -> Done {
+    ps2_graphics_man_v48(c, a.w(0), a.w(1), a.d(2), a.w(3))?;
+    Ok(Out::VOID)
 }
 
 // --- PS2GraphicsMan_v49 (0x0037d318). ----------------------------------------------------------
@@ -851,12 +851,12 @@ pub fn ps2_graphics_man_v87(
 }
 
 fn a_ps2_graphics_man_v87(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_graphics_man_v87(c, arg(c, 0), arg(c, 1), arg(c, 2), arg64(c, 3), farg(c, 0));
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_ps2_graphics_man_v87)
+}
+
+fn e_ps2_graphics_man_v87(c: &mut Cpu, a: &Args) -> Done {
+    ps2_graphics_man_v87(c, a.w(0), a.w(1), a.w(2), a.d(3), a.f(0))?;
+    Ok(Out::VOID)
 }
 
 // --- Replacements. ----------------------------------------------------------------------------

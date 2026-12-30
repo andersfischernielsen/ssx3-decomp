@@ -26,13 +26,14 @@
 //! the animation ids against the record's) are done on 32 bits; the callees answer sign
 //! extended words.
 
-use crate::abi::{arg, ret, set_ret};
+use crate::abi::{arg, ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::with_sequence;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::rider_handler::{
     RAILSLIDE_CONTROL, RAILSLIDE_MOTION, read_railslide_motion, read_spin_control,
     read_uber_grind_control, with_uber_grind_control,
@@ -444,27 +445,12 @@ pub fn rider_uber_grind_sub_load_state(c: &mut Cpu, this: u32, iface: u32) -> R<
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-/// Finish a function that made calls: put the result and the caller's return address back
-/// (nothing if a callee unwound).
-fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_rider_spin_sub_is_trick_anim14(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_spin_sub_is_trick_anim14(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_rider_spin_sub_is_trick_anim14)
+}
+
+fn e_rider_spin_sub_is_trick_anim14(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_spin_sub_is_trick_anim14(c, a.w(0))?))
 }
 
 /// The HUD angle answers its float in `f0`.
@@ -485,21 +471,32 @@ fn a_rider_spin_sub_get_spin_hud_blend(c: &mut Cpu) {
 }
 
 fn a_rider_spin_sub_load_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_spin_sub_load_state(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_rider_spin_sub_load_state)
+}
+
+fn e_rider_spin_sub_load_state(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_spin_sub_load_state(c, a.w(0), a.w(1))?))
 }
 
 fn a_rider_uber_grind_sub_handle_input(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_uber_grind_sub_handle_input(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_rider_uber_grind_sub_handle_input)
+}
+
+fn e_rider_uber_grind_sub_handle_input(c: &mut Cpu, a: &Args) -> Done {
+    rider_uber_grind_sub_handle_input(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_uber_grind_sub_load_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_uber_grind_sub_load_state(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_rider_uber_grind_sub_load_state)
+}
+
+fn e_rider_uber_grind_sub_load_state(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_uber_grind_sub_load_state(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

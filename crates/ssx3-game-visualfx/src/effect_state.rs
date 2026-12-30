@@ -7,6 +7,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{GP, V1};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::{read_hud_fx, with_hud_fx};
 
 const FINISHED: u32 = 0x34;
@@ -67,8 +68,12 @@ fn clear_sources(c: &mut Cpu, lens: Addr, view: u32) {
 }
 
 fn a_clear_sources(c: &mut Cpu) {
-    clear_sources(c, Addr(abi::arg(c, 0)), abi::arg(c, 1));
-    abi::ret(c);
+    adapt(c, e_clear_sources)
+}
+
+fn e_clear_sources(c: &mut Cpu, a: &Args) -> Done {
+    clear_sources(c, Addr(a.w(0)), a.w(1));
+    Ok(Out::VOID)
 }
 
 /// Append one record. The source index product survives in LO and HI.

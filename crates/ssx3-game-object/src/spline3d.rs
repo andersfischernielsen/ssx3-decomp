@@ -28,14 +28,14 @@
 //! and the event back-edges of the two walks (native code charges no cycles). Kernel services:
 //! none.
 
-use crate::abi::{arg, arg64, ret, set_fret};
+use crate::abi::arg;
 use crate::call::Unwound;
 use crate::deadfadenode::{GP_GRAPHICS, RENDER_FRAME, view_cull, write_boxes};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world::{Resource, world_resource};
 use ssx3_game_intersect::transform_modifiers::{SplineCursor, read_cursor, with_cursor};
@@ -187,23 +187,22 @@ pub fn spline_modifier_is_node_visible(c: &mut Cpu, this: u32) -> R<bool> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_spline_modifier_load_path(c: &mut Cpu) {
+    adapt(c, e_spline_modifier_load_path)
 }
 
-fn a_spline_modifier_load_path(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = spline_modifier_load_path(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+fn e_spline_modifier_load_path(c: &mut Cpu, a: &Args) -> Done {
+    spline_modifier_load_path(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_spline_modifier_save_path(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = spline_modifier_save_path(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_spline_modifier_save_path)
+}
+
+fn e_spline_modifier_save_path(c: &mut Cpu, a: &Args) -> Done {
+    spline_modifier_save_path(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_spline_modifier_is_node_visible(c: &mut Cpu) {
@@ -216,9 +215,11 @@ fn a_spline_modifier_is_node_visible(c: &mut Cpu) {
 }
 
 fn a_spline_modifier_get_path_length(c: &mut Cpu) {
-    let r = spline_modifier_get_path_length(c, arg(c, 0));
-    set_fret(c, r);
-    ret(c);
+    adapt(c, e_spline_modifier_get_path_length)
+}
+
+fn e_spline_modifier_get_path_length(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(spline_modifier_get_path_length(c, a.w(0))))
 }
 
 /// The replacements of this unit: (address, adapter, name).

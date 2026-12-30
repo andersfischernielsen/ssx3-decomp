@@ -20,11 +20,12 @@
 //! bytes outside 1..=12 (the old day carries read the stack beyond the 12-byte table: here such
 //! a month has length 0).
 
-use crate::abi::{arg, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -432,9 +433,11 @@ pub fn get_local_time_from_rtc(c: &mut Cpu, clock: u32) -> R<()> {
 // --- Register adapters. --------------------------------------------------------------------------
 
 fn a_read_rom_ver(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = read_rom_ver(c);
-    done(c, ra, r);
+    adapt(c, e_read_rom_ver)
+}
+
+fn e_read_rom_ver(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(read_rom_ver(c)?))
 }
 
 fn a_is_t10k(c: &mut Cpu) {
@@ -467,65 +470,102 @@ fn a_get_time_zone(c: &mut Cpu) {
 }
 
 fn a_bin_to_bcd(c: &mut Cpu) {
-    set_ret(c, bin_to_bcd(arg(c, 0)));
-    ret(c);
+    adapt(c, e_bin_to_bcd)
+}
+
+fn e_bin_to_bcd(c: &mut Cpu, a: &Args) -> Done {
+    set_ret(c, bin_to_bcd(a.w(0)));
+    Ok(Out::VOID)
 }
 
 fn a_bcd_to_bin(c: &mut Cpu) {
-    set_ret(c, bcd_to_bin(arg(c, 0)));
-    ret(c);
+    adapt(c, e_bcd_to_bin)
+}
+
+fn e_bcd_to_bin(c: &mut Cpu, a: &Args) -> Done {
+    set_ret(c, bcd_to_bin(a.w(0)));
+    Ok(Out::VOID)
 }
 
 fn a_clock_bcd_to_bin(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = clock_bcd_to_bin(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_clock_bcd_to_bin)
+}
+
+fn e_clock_bcd_to_bin(c: &mut Cpu, a: &Args) -> Done {
+    clock_bcd_to_bin(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_clock_bin_to_bcd(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = clock_bin_to_bcd(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_clock_bin_to_bcd)
+}
+
+fn e_clock_bin_to_bcd(c: &mut Cpu, a: &Args) -> Done {
+    clock_bin_to_bcd(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_clock_inc_day(c: &mut Cpu) {
-    clock_inc_day(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_clock_inc_day)
+}
+
+fn e_clock_inc_day(c: &mut Cpu, a: &Args) -> Done {
+    clock_inc_day(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_clock_dec_day(c: &mut Cpu) {
-    clock_dec_day(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_clock_dec_day)
+}
+
+fn e_clock_dec_day(c: &mut Cpu, a: &Args) -> Done {
+    clock_dec_day(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_clock_inc_hour(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = clock_inc_hour(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_clock_inc_hour)
+}
+
+fn e_clock_inc_hour(c: &mut Cpu, a: &Args) -> Done {
+    clock_inc_hour(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_clock_dec_hour(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = clock_dec_hour(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_clock_dec_hour)
+}
+
+fn e_clock_dec_hour(c: &mut Cpu, a: &Args) -> Done {
+    clock_dec_hour(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_clock_add_minutes(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = clock_add_minutes(c, arg(c, 0), arg(c, 1) as i32);
-    done_void(c, ra, r);
+    adapt(c, e_clock_add_minutes)
+}
+
+fn e_clock_add_minutes(c: &mut Cpu, a: &Args) -> Done {
+    clock_add_minutes(c, a.w(0), a.w(1) as i32)?;
+    Ok(Out::VOID)
 }
 
 fn a_get_gmt_from_rtc(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = get_gmt_from_rtc(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_get_gmt_from_rtc)
+}
+
+fn e_get_gmt_from_rtc(c: &mut Cpu, a: &Args) -> Done {
+    get_gmt_from_rtc(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_get_local_time_from_rtc(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = get_local_time_from_rtc(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_get_local_time_from_rtc)
+}
+
+fn e_get_local_time_from_rtc(c: &mut Cpu, a: &Args) -> Done {
+    get_local_time_from_rtc(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, register adapter, name).

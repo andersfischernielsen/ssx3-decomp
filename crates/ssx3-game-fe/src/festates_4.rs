@@ -25,7 +25,7 @@ use ssx3_ee_rt::cpu::reg::{GP, RA, SP, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::ui::read_texture_element;
 
@@ -1808,10 +1808,14 @@ pub fn hud_get_elem_color_rotated(c: &mut Cpu, elem: u64, out: u64) {
     fw(c, out, 8, a);
 }
 pub fn hud_get_elem_color_rotated_a(c: &mut Cpu) {
-    let elem = abi::arg64(c, 0);
-    let out = abi::arg64(c, 1);
+    adapt(c, hud_get_elem_color_rotated_a_entry)
+}
+
+fn hud_get_elem_color_rotated_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let elem = a.d(0);
+    let out = a.d(1);
     hud_get_elem_color_rotated(c, elem, out);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 /// The icon text setters: the text copied with `setter` into the object's string (`+0x4c`),

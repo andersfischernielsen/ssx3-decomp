@@ -19,14 +19,13 @@
 //! (except the channel-9 busy poll, which delivers its event through the wait bound). Kernel
 //! services: none; no function is held out of `TYPED`.
 
-use crate::abi::{arg64, ret};
 use crate::call::Unwound;
 use crate::seg_2fe810_5::{MbVectors, lib_mpeg_form_predictions_value, read_words};
 use crate::waits::wait_round;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -130,21 +129,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
 
 /// The stack-argument block of `libmpeg_SetupFrameBuffers`: six words at `sp + 0..0x28`.
 const SETUP_FRAME_BUFFERS_STACK_ARGS: u32 = 0x30;
-
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        ret(c);
-    }
-}
-
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        ret(c);
-    }
-}
 
 /// The PS2 `div` result pair `(lo, hi)` of `n / d` (including its divide-by-zero and overflow
 /// answers).
@@ -361,9 +345,12 @@ pub fn lib_mpeg_sequence_header(c: &mut Cpu, dec_full: u64) -> R<()> {
 }
 
 fn a_lib_mpeg_sequence_header(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lib_mpeg_sequence_header(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_lib_mpeg_sequence_header)
+}
+
+fn e_lib_mpeg_sequence_header(c: &mut Cpu, a: &Args) -> Done {
+    lib_mpeg_sequence_header(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 // --- libmpeg_SequenceExtension (0x00403bb0). ---------------------------------------------------
@@ -423,9 +410,12 @@ pub fn libmpeg_sequence_extension(c: &mut Cpu, dec_full: u64) -> R<()> {
 }
 
 fn a_libmpeg_sequence_extension(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = libmpeg_sequence_extension(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_libmpeg_sequence_extension)
+}
+
+fn e_libmpeg_sequence_extension(c: &mut Cpu, a: &Args) -> Done {
+    libmpeg_sequence_extension(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 // --- libmpeg_SequenceDisplayExtension (0x00403ce0). --------------------------------------------
@@ -452,9 +442,12 @@ pub fn libmpeg_sequence_display_extension(c: &mut Cpu, dec_full: u64) -> R<()> {
 }
 
 fn a_libmpeg_sequence_display_extension(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = libmpeg_sequence_display_extension(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_libmpeg_sequence_display_extension)
+}
+
+fn e_libmpeg_sequence_display_extension(c: &mut Cpu, a: &Args) -> Done {
+    libmpeg_sequence_display_extension(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 // --- libmpeg_RestartDmaCallback (0x00403dd8). --------------------------------------------------
@@ -470,9 +463,11 @@ pub fn libmpeg_restart_dma_callback(c: &mut Cpu, mpeg_full: u64) -> R<u64> {
 }
 
 fn a_libmpeg_restart_dma_callback(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = libmpeg_restart_dma_callback(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_libmpeg_restart_dma_callback)
+}
+
+fn e_libmpeg_restart_dma_callback(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(libmpeg_restart_dma_callback(c, a.d(0))?))
 }
 
 // --- libmpeg_SetupMacroblock (0x00403e00). -----------------------------------------------------
@@ -605,19 +600,21 @@ pub fn lib_mpeg_setup_macroblock(
 }
 
 fn a_lib_mpeg_setup_macroblock(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lib_mpeg_setup_macroblock(
+    adapt(c, e_lib_mpeg_setup_macroblock)
+}
+
+fn e_lib_mpeg_setup_macroblock(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lib_mpeg_setup_macroblock(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-        arg64(c, 5),
-        arg64(c, 6),
-        arg64(c, 7),
-    );
-    done_u64(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+        a.d(5),
+        a.d(6),
+        a.d(7),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

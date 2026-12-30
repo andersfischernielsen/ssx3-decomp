@@ -13,7 +13,6 @@
 //! light region's box). The instance's own box (`+0x60`/`+0x6c`) and the patch's (`+0x158`/
 //! `+0x164`) are three-float records of the world data and stay guest.
 
-use crate::abi::arg;
 use crate::call::Unwound;
 use crate::cell_walk::touched_cells;
 use crate::ps2f::FpuF32;
@@ -21,6 +20,9 @@ use crate::worldsphtree::{box_corners, node_object_box};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::RA;
 use ssx3_ee_rt::funcs::GuestFn;
+#[cfg(test)]
+use ssx3_game_base::abi::arg;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::nash::read_hash;
 use ssx3_game_base::race::nash::{self, Cell};
 use ssx3_game_base::race::{NOT_GATHERED, OverlapKind, OverlapList, set_overlaps};
@@ -205,15 +207,21 @@ fn done(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_overlap_list_gather_all(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = overlap_list_gather_all(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_overlap_list_gather_all)
+}
+
+fn e_overlap_list_gather_all(c: &mut Cpu, a: &Args) -> Done {
+    overlap_list_gather_all(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_overlap_list_gather_type2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = overlap_list_gather_type2(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_overlap_list_gather_type2)
+}
+
+fn e_overlap_list_gather_type2(c: &mut Cpu, a: &Args) -> Done {
+    overlap_list_gather_type2(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 /// OverlapList_GatherAll called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or

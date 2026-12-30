@@ -20,7 +20,7 @@
 //! back-edge delivery timing (native code charges no cycles, so the 60 Hz boundary fixtures never
 //! make an event due). Kernel services: none. No function is held out of `TYPED`.
 
-use crate::abi::{arg, arg64, farg, ret, set_ret};
+use crate::abi::{arg, arg64, farg, ret};
 use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, VuF32, lanes};
@@ -29,6 +29,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::skel_bone;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::rider_handler::read_punch_fx;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_computer_fields};
 use ssx3_game_base::race::{read_rider, with_rider};
@@ -756,27 +757,14 @@ pub fn hud_align_y(align_full: u64, pos: FpuF32, size: FpuF32, scale: FpuF32) ->
 
 // --- Adapters. --------------------------------------------------------------------------------
 
-fn done_v0(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_rider_find_rail(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let rider = arg(c, 0);
-    let out = arg(c, 1);
-    let r = rider_find_rail(c, rider, out);
-    done_v0(c, ra, r);
+    adapt(c, e_rider_find_rail)
+}
+
+fn e_rider_find_rail(c: &mut Cpu, a: &Args) -> Done {
+    let rider = a.w(0);
+    let out = a.w(1);
+    Ok(Out::word(rider_find_rail(c, rider, out)?))
 }
 
 fn a_hud_align_x(c: &mut Cpu) {
@@ -792,25 +780,34 @@ fn a_hud_align_x(c: &mut Cpu) {
 }
 
 fn a_computer_actor_rider_select_target_rider(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let actor = arg(c, 0);
-    let rival_out = arg(c, 1);
-    let r = computer_actor_rider_select_target_rider(c, actor, rival_out);
-    done_v0(c, ra, r);
+    adapt(c, e_computer_actor_rider_select_target_rider)
+}
+
+fn e_computer_actor_rider_select_target_rider(c: &mut Cpu, a: &Args) -> Done {
+    let actor = a.w(0);
+    let rival_out = a.w(1);
+    Ok(Out::word(computer_actor_rider_select_target_rider(
+        c, actor, rival_out,
+    )?))
 }
 
 fn a_wp_data_find_cell_index(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let wp = arg(c, 0);
-    let r = wp_data_find_cell_index(c, wp);
-    done_v0(c, ra, r);
+    adapt(c, e_wp_data_find_cell_index)
+}
+
+fn e_wp_data_find_cell_index(c: &mut Cpu, a: &Args) -> Done {
+    let wp = a.w(0);
+    Ok(Out::word(wp_data_find_cell_index(c, wp)?))
 }
 
 fn a_rider_base_render_attack_fx(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg(c, 0);
-    let r = rider_base_render_attack_fx(c, this);
-    done_void(c, ra, r);
+    adapt(c, e_rider_base_render_attack_fx)
+}
+
+fn e_rider_base_render_attack_fx(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    rider_base_render_attack_fx(c, this)?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_set_slew0_target(c: &mut Cpu) {

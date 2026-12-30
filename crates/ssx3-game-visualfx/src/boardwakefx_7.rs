@@ -18,14 +18,13 @@
 //! back-edge delivery, stale argument registers for callees that ignore them, and the incidental
 //! `v0`/FPU/VU register leftovers of the void body. Kernel services: none.
 
-use crate::abi::{arg, ret};
 use crate::call::Unwound;
 use crate::ps2f::{FpuF32, VuF32, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{MODEL_SKEL, skel_matrix};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::{SpeedBoostFx, read_speed_boost_fx};
 use ssx3_game_base::scratch::lend;
@@ -527,17 +526,13 @@ fn boost_draw(c: &mut Cpu, fx: u32, base: u32) -> R<()> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        ret(c);
-    }
+fn a_c_speed_boost_streamer_fx_render(c: &mut Cpu) {
+    adapt(c, e_c_speed_boost_streamer_fx_render)
 }
 
-fn a_c_speed_boost_streamer_fx_render(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_speed_boost_streamer_fx_render(c, arg(c, 0));
-    done_void(c, ra, r);
+fn e_c_speed_boost_streamer_fx_render(c: &mut Cpu, a: &Args) -> Done {
+    c_speed_boost_streamer_fx_render(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

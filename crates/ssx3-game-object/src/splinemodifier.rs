@@ -37,13 +37,12 @@
 //! code charges no cycles, so no event becomes due inside them). Kernel services: none. No other
 //! function is held out of `TYPED`.
 
-use crate::abi::{arg, arg64, farg};
 use crate::call::{Unwound, gvcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::obj_node::{
     MODIFIER_BOX_AT, NODE_BOX_AT, adopt_box, mod_link_next, mod_link_prev, read_box,
     set_mod_link_next, set_mod_link_prev, with_box, with_mod_link,
@@ -704,86 +703,109 @@ pub fn rail_modifier_list_unlink(c: &mut Cpu, link: u32) {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_multi_spline_modifier_v11(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = multi_spline_modifier_v11(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_multi_spline_modifier_v11)
+}
+
+fn e_multi_spline_modifier_v11(c: &mut Cpu, a: &Args) -> Done {
+    multi_spline_modifier_v11(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_spline_modifier_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = spline_modifier_ctor_2(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_spline_modifier_ctor_2)
+}
+
+fn e_spline_modifier_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(spline_modifier_ctor_2(c, a.d(0), a.d(1))?))
 }
 
 fn a_spline_modifier_v22(c: &mut Cpu) {
-    spline_modifier_v22(c, arg(c, 0), arg(c, 1));
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_spline_modifier_v22)
+}
+
+fn e_spline_modifier_v22(c: &mut Cpu, a: &Args) -> Done {
+    spline_modifier_v22(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_multisplinemodifier_v01(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = multisplinemodifier_v01(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_multisplinemodifier_v01)
+}
+
+fn e_multisplinemodifier_v01(c: &mut Cpu, a: &Args) -> Done {
+    multisplinemodifier_v01(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_multi_spline_modifier_alloc_node_instances(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = multi_spline_modifier_alloc_node_instances(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_multi_spline_modifier_alloc_node_instances)
+}
+
+fn e_multi_spline_modifier_alloc_node_instances(c: &mut Cpu, a: &Args) -> Done {
+    multi_spline_modifier_alloc_node_instances(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_multi_spline_modifier_set_speed(c: &mut Cpu) {
-    multi_spline_modifier_set_speed(c, arg(c, 0), farg(c, 0));
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_multi_spline_modifier_set_speed)
+}
+
+fn e_multi_spline_modifier_set_speed(c: &mut Cpu, a: &Args) -> Done {
+    multi_spline_modifier_set_speed(c, a.w(0), a.f(0));
+    Ok(Out::VOID)
 }
 
 fn a_multi_spline_modifier_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = multi_spline_modifier_update(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_multi_spline_modifier_update)
+}
+
+fn e_multi_spline_modifier_update(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(multi_spline_modifier_update(c, a.w(0))?))
 }
 
 fn a_multi_spline_modifier_v24(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = multi_spline_modifier_v24(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_multi_spline_modifier_v24)
+}
+
+fn e_multi_spline_modifier_v24(c: &mut Cpu, a: &Args) -> Done {
+    multi_spline_modifier_v24(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_multi_spline_modifier_release(c: &mut Cpu) {
-    let v = multi_spline_modifier_release(c, arg(c, 0));
-    c.g[V0][0] = v;
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_multi_spline_modifier_release)
+}
+
+fn e_multi_spline_modifier_release(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(multi_spline_modifier_release(c, a.w(0))))
 }
 
 fn a_rail_modifier_list_push_front(c: &mut Cpu) {
-    rail_modifier_list_push_front(c, arg(c, 0), arg(c, 1));
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_rail_modifier_list_push_front)
+}
+
+fn e_rail_modifier_list_push_front(c: &mut Cpu, a: &Args) -> Done {
+    rail_modifier_list_push_front(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_rail_modifier_list_push_back(c: &mut Cpu) {
-    rail_modifier_list_push_back(c, arg(c, 0), arg(c, 1));
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_rail_modifier_list_push_back)
+}
+
+fn e_rail_modifier_list_push_back(c: &mut Cpu, a: &Args) -> Done {
+    rail_modifier_list_push_back(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_rail_modifier_list_unlink(c: &mut Cpu) {
-    rail_modifier_list_unlink(c, arg(c, 0));
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_rail_modifier_list_unlink)
+}
+
+fn e_rail_modifier_list_unlink(c: &mut Cpu, a: &Args) -> Done {
+    rail_modifier_list_unlink(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

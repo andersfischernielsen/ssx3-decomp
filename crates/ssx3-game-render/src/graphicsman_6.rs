@@ -28,13 +28,12 @@
 //! zero-extended `lhu` width against -1, so it always takes the `w` arm). Kernel services:
 //! none.
 
-use crate::abi::arg;
 use crate::call::{Unwound, gvcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
 
@@ -416,26 +415,31 @@ pub fn ps2_graphics_man_emit_depth_fog_flat_fill(
 
 // --- Register adapters. ------------------------------------------------------------------------
 
-/// Finish a function that made calls: restore the caller's return address and the old
-/// body's whole leftover `v0` (nothing if a callee unwound).
-fn done_v0(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_ps2_graphics_man_emit_depth_fog_blend(c: &mut Cpu) {
+    adapt(c, e_ps2_graphics_man_emit_depth_fog_blend)
 }
 
-fn a_ps2_graphics_man_emit_depth_fog_blend(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_graphics_man_emit_depth_fog_blend(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done_v0(c, ra, r);
+fn e_ps2_graphics_man_emit_depth_fog_blend(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_graphics_man_emit_depth_fog_blend(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_ps2_graphics_man_emit_depth_fog_flat_fill(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_graphics_man_emit_depth_fog_flat_fill(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_v0(c, ra, r);
+    adapt(c, e_ps2_graphics_man_emit_depth_fog_flat_fill)
+}
+
+fn e_ps2_graphics_man_emit_depth_fog_flat_fill(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_graphics_man_emit_depth_fog_flat_fill(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

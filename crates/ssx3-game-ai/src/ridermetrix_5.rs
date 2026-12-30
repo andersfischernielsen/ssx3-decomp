@@ -32,6 +32,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::{read_metrix, read_rider, with_metrix};
 use ssx3_game_base::scratch::lend;
 
@@ -237,9 +238,12 @@ pub fn reset_combo(c: &mut Cpu, m: u32) -> R<()> {
 }
 
 fn a_reset_combo(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = reset_combo(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_reset_combo)
+}
+
+fn e_reset_combo(c: &mut Cpu, a: &Args) -> Done {
+    reset_combo(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// `int RiderMetrix_GetTrickScore(m)` (0x117990): `(int)(m.+0x1c4 * m.+0x18 * m.+0x14 * k + 5.0)`
@@ -258,9 +262,11 @@ pub fn get_trick_score(c: &mut Cpu, m: u32) -> i32 {
 }
 
 fn a_get_trick_score(c: &mut Cpu) {
-    let v = get_trick_score(c, arg(c, 0));
-    set_ret(c, v as u32);
-    ret(c);
+    adapt(c, e_get_trick_score)
+}
+
+fn e_get_trick_score(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(get_trick_score(c, a.w(0)) as u32))
 }
 
 /// `int RiderMetrix_ShowHUDText(m, id, text, a3)` with the value in `f12` (0x117ae8): without a
@@ -300,9 +306,12 @@ pub fn show_trick_name(c: &mut Cpu, m: u32, id: u32, flag: u32) -> R<()> {
 }
 
 fn a_show_trick_name(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = show_trick_name(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_show_trick_name)
+}
+
+fn e_show_trick_name(c: &mut Cpu, a: &Args) -> Done {
+    show_trick_name(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 /// `int RiderMetrix_BankPendingScore(m)` (0x11a7a8): the pending trick points (messages 1 and
@@ -406,8 +415,12 @@ pub fn return_zero() -> FpuF32 {
 }
 
 fn a_return_zero(c: &mut Cpu) {
+    adapt(c, e_return_zero)
+}
+
+fn e_return_zero(c: &mut Cpu, _: &Args) -> Done {
     set_fret(c, return_zero());
-    ret(c);
+    Ok(Out::VOID)
 }
 
 /// `void RiderMetrix_AnnounceTrick(m, a1, a2, a3, t0)` (0x11a168): `BuildTrickDesc(m, out, a1,
@@ -443,9 +456,12 @@ pub fn announce_trick(c: &mut Cpu, m: u32, a1: u32, a2: u32, a3: u32, t0: u32) -
 }
 
 fn a_announce_trick(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = announce_trick(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
-    done_void(c, ra, r);
+    adapt(c, e_announce_trick)
+}
+
+fn e_announce_trick(c: &mut Cpu, a: &Args) -> Done {
+    announce_trick(c, a.w(0), a.w(1), a.w(2), a.w(3), a.w(4))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -42,12 +42,13 @@
 //! stale argument registers the callees do not read (`GetSubState`'s `a1`, ...). Kernel
 //! services: none.
 
-use crate::abi::{arg, set_ret};
+use crate::abi::set_ret;
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::rider_handler::{
     read_railslide_motion, with_ground_motion, with_railslide_motion,
 };
@@ -698,33 +699,50 @@ fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
 }
 
 fn a_rider_air_state_collide_walls(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_air_state_collide_walls(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_rider_air_state_collide_walls)
+}
+
+fn e_rider_air_state_collide_walls(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_air_state_collide_walls(c, a.w(0), a.w(1))?))
 }
 
 fn a_rider_railslide_state_compute_rail_frame(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_railslide_state_compute_rail_frame(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_rider_railslide_state_compute_rail_frame)
+}
+
+fn e_rider_railslide_state_compute_rail_frame(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_railslide_state_compute_rail_frame(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 
 fn a_rider_railslide_state_collide_walls(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_railslide_state_collide_walls(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_rider_railslide_state_collide_walls)
+}
+
+fn e_rider_railslide_state_collide_walls(c: &mut Cpu, a: &Args) -> Done {
+    rider_railslide_state_collide_walls(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_railslide_state_compute_entry_angle(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_railslide_state_compute_entry_angle(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_rider_railslide_state_compute_entry_angle)
+}
+
+fn e_rider_railslide_state_compute_entry_angle(c: &mut Cpu, a: &Args) -> Done {
+    rider_railslide_state_compute_entry_angle(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_ground_state_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_ground_state_ctor(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_rider_ground_state_ctor)
+}
+
+fn e_rider_ground_state_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_ground_state_ctor(c, a.w(0), a.w(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

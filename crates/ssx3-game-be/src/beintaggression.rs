@@ -32,7 +32,7 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -455,11 +455,12 @@ fn a_be_aggression_int_get_rival_state(c: &mut Cpu) {
 }
 
 fn a_be_aggression_int_destroy_instance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if be_aggression_int_destroy_instance(c).is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_be_aggression_int_destroy_instance)
+}
+
+fn e_be_aggression_int_destroy_instance(c: &mut Cpu, _: &Args) -> Done {
+    be_aggression_int_destroy_instance(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_be_aggression_int_add_aggression(c: &mut Cpu) {
@@ -504,12 +505,13 @@ fn a_be_aggression_int_decay_all(c: &mut Cpu) {
 }
 
 fn a_be_library_switch_phase(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let next_phase = arg(c, 0);
-    if be_library_switch_phase(c, next_phase).is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_be_library_switch_phase)
+}
+
+fn e_be_library_switch_phase(c: &mut Cpu, a: &Args) -> Done {
+    let next_phase = a.w(0);
+    be_library_switch_phase(c, next_phase)?;
+    Ok(Out::VOID)
 }
 
 fn a_be_aggression_int_commit_00155aa0(c: &mut Cpu) {

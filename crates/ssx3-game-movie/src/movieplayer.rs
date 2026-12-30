@@ -842,33 +842,45 @@ fn done(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_exists(c: &mut Cpu) {
-    let r = exists(c);
-    set_ret(c, r as u32);
-    ret(c);
+    adapt(c, e_exists)
+}
+
+fn e_exists(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(exists(c) as u32))
 }
 
 fn a_destroy(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = destroy(c);
-    done(c, ra, r);
+    adapt(c, e_destroy)
+}
+
+fn e_destroy(c: &mut Cpu, _: &Args) -> Done {
+    destroy(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_is_idle(c: &mut Cpu) {
-    let r = is_idle(c, arg(c, 0));
-    set_ret(c, r as u32);
-    ret(c);
+    adapt(c, e_is_idle)
+}
+
+fn e_is_idle(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(is_idle(c, a.w(0)) as u32))
 }
 
 fn a_has_status_error(c: &mut Cpu) {
-    let r = has_status_error(c, arg(c, 0));
-    set_ret(c, r as u32);
-    ret(c);
+    adapt(c, e_has_status_error)
+}
+
+fn e_has_status_error(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(has_status_error(c, a.w(0)) as u32))
 }
 
 fn a_read_save_by_slot(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = read_save_by_slot(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_read_save_by_slot)
+}
+
+fn e_read_save_by_slot(c: &mut Cpu, a: &Args) -> Done {
+    read_save_by_slot(c, a.w(0), a.w(1), a.w(2), a.w(3))?;
+    Ok(Out::VOID)
 }
 
 /// Adapters of the handlers that take `this` only.
@@ -900,9 +912,12 @@ this_only! {
 }
 
 fn a_end_operation(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = end_operation(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_end_operation)
+}
+
+fn e_end_operation(c: &mut Cpu, a: &Args) -> Done {
+    end_operation(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 this_only! {
@@ -927,9 +942,12 @@ this_only! {
 }
 
 fn a_request_card_info(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = request_card_info(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_request_card_info)
+}
+
+fn e_request_card_info(c: &mut Cpu, a: &Args) -> Done {
+    request_card_info(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 // --- The state handlers and card forwarders, list 3. -------------------------------------------
@@ -1228,27 +1246,39 @@ this_only! {
 }
 
 fn a_write_save_by_name_w(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = write_save_by_name_w(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_write_save_by_name_w)
+}
+
+fn e_write_save_by_name_w(c: &mut Cpu, a: &Args) -> Done {
+    write_save_by_name_w(c, a.w(0), a.w(1), a.w(2), a.w(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_write_save_chunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = write_save_chunk(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_write_save_chunk)
+}
+
+fn e_write_save_chunk(c: &mut Cpu, a: &Args) -> Done {
+    write_save_chunk(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_end_progress(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = end_progress(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_end_progress)
+}
+
+fn e_end_progress(c: &mut Cpu, a: &Args) -> Done {
+    end_progress(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_read_save_chunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = read_save_chunk(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_read_save_chunk)
+}
+
+fn e_read_save_chunk(c: &mut Cpu, a: &Args) -> Done {
+    read_save_chunk(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 // --- List 4: the card manager's text and slot helpers, the occlusion manager. ------------------
@@ -1263,6 +1293,7 @@ fn a_read_save_chunk(c: &mut Cpu) {
 
 use crate::ps2f::VuF32;
 use ssx3_ee_rt::cpu::sx;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch::lend;
 
 /// `cUStr_Sprintf(dst, fmt, ...)`.
@@ -1869,51 +1900,72 @@ fn done_v(c: &mut Cpu, ra: u64, r: R<u32>) {
 }
 
 fn a_get_slot_free_space(c: &mut Cpu) {
-    let r = get_slot_free_space(c, arg(c, 0), arg(c, 1));
-    set_ret(c, r);
-    ret(c);
+    adapt(c, e_get_slot_free_space)
+}
+
+fn e_get_slot_free_space(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(get_slot_free_space(c, a.w(0), a.w(1))))
 }
 
 fn a_format_slot_total_space(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = format_slot_total_space(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_format_slot_total_space)
+}
+
+fn e_format_slot_total_space(c: &mut Cpu, a: &Args) -> Done {
+    format_slot_total_space(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_get_product_code(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = get_product_code(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_get_product_code)
+}
+
+fn e_get_product_code(c: &mut Cpu, a: &Args) -> Done {
+    get_product_code(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_get_num_slots(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = get_num_slots(c, arg(c, 0));
-    done_v(c, ra, r);
+    adapt(c, e_get_num_slots)
+}
+
+fn e_get_num_slots(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(get_num_slots(c, a.w(0))?))
 }
 
 fn a_poll_card_status(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = poll_card_status(c, arg(c, 0));
-    done_v(c, ra, r);
+    adapt(c, e_poll_card_status)
+}
+
+fn e_poll_card_status(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(poll_card_status(c, a.w(0))?))
 }
 
 fn a_get_save_type_tag(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = get_save_type_tag(c, arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_get_save_type_tag)
+}
+
+fn e_get_save_type_tag(c: &mut Cpu, a: &Args) -> Done {
+    get_save_type_tag(c, a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_format_slot_name(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = format_slot_name(c, arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_format_slot_name)
+}
+
+fn e_format_slot_name(c: &mut Cpu, a: &Args) -> Done {
+    format_slot_name(c, a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_mc_manager_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mc_manager_dtor(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_mc_manager_dtor)
+}
+
+fn e_mc_manager_dtor(c: &mut Cpu, a: &Args) -> Done {
+    mc_manager_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 this_only! {
@@ -1924,48 +1976,76 @@ this_only! {
 }
 
 fn a_get_instance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = get_instance(c);
-    done_v(c, ra, r);
+    adapt(c, e_get_instance)
+}
+
+fn e_get_instance(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(get_instance(c)?))
 }
 
 fn a_occlusion_man_ctor(c: &mut Cpu) {
-    let r = occlusion_man_ctor(c, arg(c, 0));
-    set_ret(c, r);
-    ret(c);
+    adapt(c, e_occlusion_man_ctor)
+}
+
+fn e_occlusion_man_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(occlusion_man_ctor(c, a.w(0))))
 }
 
 fn a_occlusion_man_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = occlusion_man_dtor(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_occlusion_man_dtor)
+}
+
+fn e_occlusion_man_dtor(c: &mut Cpu, a: &Args) -> Done {
+    occlusion_man_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_occlusion_man_add_occluder(c: &mut Cpu) {
-    occlusion_man_add_occluder(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_occlusion_man_add_occluder)
+}
+
+fn e_occlusion_man_add_occluder(c: &mut Cpu, a: &Args) -> Done {
+    occlusion_man_add_occluder(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_occlusion_man_remove_occluder(c: &mut Cpu) {
-    occlusion_man_remove_occluder(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_occlusion_man_remove_occluder)
+}
+
+fn e_occlusion_man_remove_occluder(c: &mut Cpu, a: &Args) -> Done {
+    occlusion_man_remove_occluder(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_occlusion_man_compare_by_distance(c: &mut Cpu) {
-    let r = occlusion_man_compare_by_distance(c, arg(c, 0), arg(c, 1));
-    set_ret(c, r);
-    ret(c);
+    adapt(c, e_occlusion_man_compare_by_distance)
+}
+
+fn e_occlusion_man_compare_by_distance(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(occlusion_man_compare_by_distance(
+        c,
+        a.w(0),
+        a.w(1),
+    )))
 }
 
 fn a_occlusion_man_build_occluder_planes(c: &mut Cpu) {
-    occlusion_man_build_occluder_planes(c, arg(c, 1), arg(c, 2));
-    ret(c);
+    adapt(c, e_occlusion_man_build_occluder_planes)
+}
+
+fn e_occlusion_man_build_occluder_planes(c: &mut Cpu, a: &Args) -> Done {
+    occlusion_man_build_occluder_planes(c, a.w(1), a.w(2));
+    Ok(Out::VOID)
 }
 
 fn a_occlusion_man_build_visible(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = occlusion_man_build_visible(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_occlusion_man_build_visible)
+}
+
+fn e_occlusion_man_build_visible(c: &mut Cpu, a: &Args) -> Done {
+    occlusion_man_build_visible(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 // --- List 5: the load and save setup, the per-frame state machine and more state handlers. ----
@@ -2774,39 +2854,55 @@ pub fn state2c_delete(c: &mut Cpu, this: u32) -> R<()> {
 // --- Adapters, list 5. -------------------------------------------------------------------------
 
 fn a_begin_load(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = begin_load(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_begin_load)
+}
+
+fn e_begin_load(c: &mut Cpu, a: &Args) -> Done {
+    begin_load(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_begin_save(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = begin_save(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_begin_save)
+}
+
+fn e_begin_save(c: &mut Cpu, a: &Args) -> Done {
+    begin_save(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_set_data_size(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = set_data_size(c, arg(c, 0), arg(c, 1));
-    done_v(c, ra, r);
+    adapt(c, e_set_data_size)
+}
+
+fn e_set_data_size(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(set_data_size(c, a.w(0), a.w(1))?))
 }
 
 fn a_set_data_size_wrapper(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = set_data_size_wrapper(c, arg(c, 0), arg(c, 1));
-    done_v(c, ra, r);
+    adapt(c, e_set_data_size_wrapper)
+}
+
+fn e_set_data_size_wrapper(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(set_data_size_wrapper(c, a.w(0), a.w(1))?))
 }
 
 fn a_format_save_desc(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = format_save_desc(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_format_save_desc)
+}
+
+fn e_format_save_desc(c: &mut Cpu, a: &Args) -> Done {
+    format_save_desc(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_build_save_title(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = build_save_title(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_build_save_title)
+}
+
+fn e_build_save_title(c: &mut Cpu, a: &Args) -> Done {
+    build_save_title(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 this_only! {
@@ -2823,19 +2919,29 @@ this_only! {
 }
 
 fn a_state32(c: &mut Cpu) {
-    state32(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_state32)
+}
+
+fn e_state32(c: &mut Cpu, a: &Args) -> Done {
+    state32(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_classify_card_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = classify_card_state(c, arg(c, 0), arg(c, 1));
-    done_v(c, ra, r);
+    adapt(c, e_classify_card_state)
+}
+
+fn e_classify_card_state(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(classify_card_state(c, a.w(0), a.w(1))?))
 }
 
 fn a_set_slot(c: &mut Cpu) {
-    set_slot(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_set_slot)
+}
+
+fn e_set_slot(c: &mut Cpu, a: &Args) -> Done {
+    set_slot(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 // --- List 6: the file and slot navigation, the save writes. -------------------------------------
@@ -3082,27 +3188,38 @@ this_only! {
 }
 
 fn a_write_save_by_name(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = write_save_by_name(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_write_save_by_name)
+}
+
+fn e_write_save_by_name(c: &mut Cpu, a: &Args) -> Done {
+    write_save_by_name(c, a.w(0), a.w(1), a.w(2), a.w(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_write_save_by_slot(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = write_save_by_slot(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_write_save_by_slot)
+}
+
+fn e_write_save_by_slot(c: &mut Cpu, a: &Args) -> Done {
+    write_save_by_slot(c, a.w(0), a.w(1), a.w(2), a.w(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_clamp_file_index(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = clamp_file_index(c, arg(c, 0));
-    done_v(c, ra, r);
+    adapt(c, e_clamp_file_index)
+}
+
+fn e_clamp_file_index(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(clamp_file_index(c, a.w(0))?))
 }
 
 fn a_format_slot_free_space(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = format_slot_free_space(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_format_slot_free_space)
+}
+
+fn e_format_slot_free_space(c: &mut Cpu, a: &Args) -> Done {
+    format_slot_free_space(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 // --- List 6: the checks of the idle states. -------------------------------------------------------
@@ -3552,21 +3669,29 @@ pub fn read_card_status(c: &mut Cpu, this: u32) -> R<u32> {
 // --- Adapters, list 6 (texts). -------------------------------------------------------------------
 
 fn a_get_status_text(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = get_status_text(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_get_status_text)
+}
+
+fn e_get_status_text(c: &mut Cpu, a: &Args) -> Done {
+    get_status_text(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_get_card_error_text(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = get_card_error_text(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_get_card_error_text)
+}
+
+fn e_get_card_error_text(c: &mut Cpu, a: &Args) -> Done {
+    get_card_error_text(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_read_card_status(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = read_card_status(c, arg(c, 0));
-    done_v(c, ra, r);
+    adapt(c, e_read_card_status)
+}
+
+fn e_read_card_status(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(read_card_status(c, a.w(0))?))
 }
 
 /// `void MCManager_ReadDirInfo(this, i)` (0x2420c8): refresh the record of device `i` from the
@@ -3613,9 +3738,12 @@ pub fn read_dir_info(c: &mut Cpu, this: u32, i: u32) -> R<()> {
 }
 
 fn a_read_dir_info(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = read_dir_info(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_read_dir_info)
+}
+
+fn e_read_dir_info(c: &mut Cpu, a: &Args) -> Done {
+    read_dir_info(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 // --- List 7: the constructor and the default hook stubs. --------------------------------------
@@ -3769,9 +3897,11 @@ pub fn mc_manager_ctor(c: &mut Cpu, this: u32) -> R<u32> {
 }
 
 fn a_mc_manager_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mc_manager_ctor(c, arg(c, 0));
-    done_v(c, ra, r);
+    adapt(c, e_mc_manager_ctor)
+}
+
+fn e_mc_manager_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(mc_manager_ctor(c, a.w(0))?))
 }
 
 /// `void *MCManager_DebugPrintfStub(fmt, ...)` (0x242d50): returns its first argument (the old
@@ -3792,13 +3922,21 @@ fn a_mc_manager_null_callback(c: &mut Cpu) {
 }
 
 fn a_mc_manager_null_callback_ret0(c: &mut Cpu) {
+    adapt(c, e_mc_manager_null_callback_ret0)
+}
+
+fn e_mc_manager_null_callback_ret0(c: &mut Cpu, _: &Args) -> Done {
     set_ret(c, 0);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_mc_manager_null_callback_ret1(c: &mut Cpu) {
+    adapt(c, e_mc_manager_null_callback_ret1)
+}
+
+fn e_mc_manager_null_callback_ret1(c: &mut Cpu, _: &Args) -> Done {
     set_ret(c, 1);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

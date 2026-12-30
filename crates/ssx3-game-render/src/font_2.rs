@@ -29,7 +29,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -855,17 +855,13 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     }
 }
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_ps2_graphics_man_rotate_axis(c: &mut Cpu) {
+    adapt(c, e_ps2_graphics_man_rotate_axis)
 }
 
-fn a_ps2_graphics_man_rotate_axis(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_graphics_man_rotate_axis(c, arg64(c, 0), arg64(c, 1), farg(c, 0));
-    done_void(c, ra, r);
+fn e_ps2_graphics_man_rotate_axis(c: &mut Cpu, a: &Args) -> Done {
+    ps2_graphics_man_rotate_axis(c, a.d(0), a.d(1), a.f(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_ps2_grid_mesh_set_scale(c: &mut Cpu) {
@@ -874,21 +870,27 @@ fn a_c_ps2_grid_mesh_set_scale(c: &mut Cpu) {
 }
 
 fn a_vfx_render_toggles_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vfx_render_toggles_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_vfx_render_toggles_dtor)
+}
+
+fn e_vfx_render_toggles_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(vfx_render_toggles_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_vfx_plants_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vfx_plants_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_vfx_plants_dtor)
+}
+
+fn e_vfx_plants_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(vfx_plants_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_vfx_tube_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vfx_tube_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_vfx_tube_dtor)
+}
+
+fn e_vfx_tube_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(vfx_tube_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_rail_tube_set_point(c: &mut Cpu) {
@@ -898,27 +900,35 @@ fn a_rail_tube_set_point(c: &mut Cpu) {
 }
 
 fn a_path_arrow_v01(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_arrow_v01(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_path_arrow_v01)
+}
+
+fn e_path_arrow_v01(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(path_arrow_v01(c, a.d(0), a.d(1))?))
 }
 
 fn a_detail_system_v01(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = detail_system_v01(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_detail_system_v01)
+}
+
+fn e_detail_system_v01(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(detail_system_v01(c, a.d(0), a.d(1))?))
 }
 
 fn a_vfx_visual_effects_test_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vfx_visual_effects_test_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_vfx_visual_effects_test_dtor)
+}
+
+fn e_vfx_visual_effects_test_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(vfx_visual_effects_test_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_vfx_screen_tint_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vfx_screen_tint_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_vfx_screen_tint_dtor)
+}
+
+fn e_vfx_screen_tint_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(vfx_screen_tint_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_tex_man_invalidate_bound(c: &mut Cpu) {
@@ -928,15 +938,25 @@ fn a_tex_man_invalidate_bound(c: &mut Cpu) {
 }
 
 fn a_ps2_graphics_man_try_acquire_frame(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_graphics_man_try_acquire_frame(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_ps2_graphics_man_try_acquire_frame)
+}
+
+fn e_ps2_graphics_man_try_acquire_frame(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_graphics_man_try_acquire_frame(c, a.d(0))?))
 }
 
 fn a_font_draw_text_w(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = font_draw_text_w(c, arg64(c, 0), arg64(c, 1), farg(c, 0), farg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_font_draw_text_w)
+}
+
+fn e_font_draw_text_w(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(font_draw_text_w(
+        c,
+        a.d(0),
+        a.d(1),
+        a.f(0),
+        a.f(1),
+    )?))
 }
 
 fn a_font_find_line_break(c: &mut Cpu) {
@@ -954,9 +974,11 @@ fn a_font_find_line_break(c: &mut Cpu) {
 }
 
 fn a_ps2_graphics_man_is_idle(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_graphics_man_is_idle(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_ps2_graphics_man_is_idle)
+}
+
+fn e_ps2_graphics_man_is_idle(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_graphics_man_is_idle(c, a.d(0))?))
 }
 
 fn a_font_draw_text_varargs(c: &mut Cpu) {

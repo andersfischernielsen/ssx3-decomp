@@ -23,13 +23,12 @@
 //! incidental `v0` leftovers of the void draw path, and event delivery at the old loop back
 //! edges (the 60 Hz boundary fixtures never make an event due). Kernel services: none.
 
-use crate::abi::{arg64, ret};
 use crate::call::Unwound;
 use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -594,37 +593,29 @@ fn iface_slot1(c: &mut Cpu, iface: u32) -> R<()> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        ret(c);
-    }
-}
-
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        ret(c);
-    }
-}
-
 fn a_debug_menu_draw_background(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = debug_menu_draw_background(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_debug_menu_draw_background)
+}
+
+fn e_debug_menu_draw_background(c: &mut Cpu, a: &Args) -> Done {
+    debug_menu_draw_background(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_debug_menu_load_backgrounds(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = debug_menu_load_backgrounds(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_debug_menu_load_backgrounds)
+}
+
+fn e_debug_menu_load_backgrounds(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(debug_menu_load_backgrounds(c, a.d(0))?))
 }
 
 fn a_debug_menu_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = debug_menu_ctor(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_debug_menu_ctor)
+}
+
+fn e_debug_menu_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(debug_menu_ctor(c, a.d(0))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

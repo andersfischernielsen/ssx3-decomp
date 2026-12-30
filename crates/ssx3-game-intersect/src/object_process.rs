@@ -69,13 +69,13 @@
 //! (`ProcessList_Add`, `GameProcess_PostUpdate`, `ModObj_v51`), the stale `a1`..`a3` above.
 //! `GameProcess_PostUpdate` is the old body's `jr ra` and nothing else: a typed no-op.
 
-use crate::abi::{arg, arg64, ret};
+use crate::abi::ret;
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::obj_node::{
     BUCKET_ADD_HEAD, BUCKET_HEAD, adopt_links, adopt_node, bucket_addr, bucket_flags, node_flags,
     node_next, node_type, read_bucket_man, set_node_flags, set_node_next, set_node_prev, with_node,
@@ -247,26 +247,36 @@ fn done64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_typed_process_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = typed_process_ctor_2(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done64(c, ra, r);
+    adapt(c, e_typed_process_ctor_2)
+}
+
+fn e_typed_process_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(typed_process_ctor_2(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_game_process_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_process_ctor_2(c, arg64(c, 0), arg64(c, 1));
-    done64(c, ra, r);
+    adapt(c, e_game_process_ctor_2)
+}
+
+fn e_game_process_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(game_process_ctor_2(c, a.d(0), a.d(1))?))
 }
 
 fn a_process_list_add(c: &mut Cpu) {
-    process_list_add(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    ret(c);
+    adapt(c, e_process_list_add)
+}
+
+fn e_process_list_add(c: &mut Cpu, a: &Args) -> Done {
+    process_list_add(c, a.w(0), a.w(1), a.w(2));
+    Ok(Out::VOID)
 }
 
 fn a_world_obj_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_obj_ctor(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done64(c, ra, r);
+    adapt(c, e_world_obj_ctor)
+}
+
+fn e_world_obj_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_obj_ctor(c, a.d(0), a.d(1), a.d(2), a.d(3))?))
 }
 
 fn a_game_process_post_update(c: &mut Cpu) {
@@ -275,8 +285,12 @@ fn a_game_process_post_update(c: &mut Cpu) {
 }
 
 fn a_mod_obj_v51(c: &mut Cpu) {
-    mod_obj_v51(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_mod_obj_v51)
+}
+
+fn e_mod_obj_v51(c: &mut Cpu, a: &Args) -> Done {
+    mod_obj_v51(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 /// WorldObj_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or

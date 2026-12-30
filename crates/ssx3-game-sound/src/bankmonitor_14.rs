@@ -23,7 +23,7 @@
 //! it), event delivery at loop back edges beyond the old checks, the stale argument registers for
 //! callees that ignore them, and the `v0` leftovers of void functions. Kernel services: none.
 
-use crate::abi::{arg, arg64, farg, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::guest_call;
@@ -32,7 +32,10 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+#[cfg(test)]
+use ssx3_game_base::abi::arg;
 use ssx3_game_base::audio::{SPEECH_SYS, read_audio_base, with_audio_base};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::pathfinder::{read_player, read_request, with_player, with_request};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::snd_util::get_sound_info_value;
@@ -776,93 +779,135 @@ fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
 }
 
 fn a_path_plat_get_track_handle(c: &mut Cpu) {
-    let v = path_plat_get_track_handle(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_path_plat_get_track_handle)
+}
+
+fn e_path_plat_get_track_handle(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(path_plat_get_track_handle(c, a.w(0))))
 }
 
 fn a_path_plat_set_aux_send_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_plat_set_aux_send_2(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_u32(c, ra, r);
+    adapt(c, e_path_plat_set_aux_send_2)
+}
+
+fn e_path_plat_set_aux_send_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(path_plat_set_aux_send_2(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 
 fn a_path_plat_get_track_status(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_plat_get_track_status(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_u32(c, ra, r.map(|code| code as u32));
+    adapt(c, e_path_plat_get_track_status)
+}
+
+fn e_path_plat_get_track_status(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        path_plat_get_track_status(c, a.w(0), a.w(1), a.w(2)).map(|code| code as u32)?,
+    ))
 }
 
 fn a_speech_instance_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = speech_instance_dtor(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_speech_instance_dtor)
+}
+
+fn e_speech_instance_dtor(c: &mut Cpu, a: &Args) -> Done {
+    speech_instance_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_speech_instance_is_playing(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = speech_instance_is_playing(c, arg(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_speech_instance_is_playing)
+}
+
+fn e_speech_instance_is_playing(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(speech_instance_is_playing(c, a.w(0))?))
 }
 
 fn a_speech_instance_set_param8c4(c: &mut Cpu) {
-    speech_instance_set_param8c4(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_speech_instance_set_param8c4)
+}
+
+fn e_speech_instance_set_param8c4(c: &mut Cpu, a: &Args) -> Done {
+    speech_instance_set_param8c4(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_speech_instance_set_param8c8(c: &mut Cpu) {
-    speech_instance_set_param8c8(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_speech_instance_set_param8c8)
+}
+
+fn e_speech_instance_set_param8c8(c: &mut Cpu, a: &Args) -> Done {
+    speech_instance_set_param8c8(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_speech_system_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = speech_system_dtor(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_speech_system_dtor)
+}
+
+fn e_speech_system_dtor(c: &mut Cpu, a: &Args) -> Done {
+    speech_system_dtor(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_speech_system_load_speech_inf(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = speech_system_load_speech_inf(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_speech_system_load_speech_inf)
+}
+
+fn e_speech_system_load_speech_inf(c: &mut Cpu, a: &Args) -> Done {
+    speech_system_load_speech_inf(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_speech_system_set_instance_param8c4(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = speech_system_set_instance_param8c4(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_speech_system_set_instance_param8c4)
+}
+
+fn e_speech_system_set_instance_param8c4(c: &mut Cpu, a: &Args) -> Done {
+    speech_system_set_instance_param8c4(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_speech_system_set_instance_param_8c8(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = speech_system_set_instance_param_8c8(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_speech_system_set_instance_param_8c8)
+}
+
+fn e_speech_system_set_instance_param_8c8(c: &mut Cpu, a: &Args) -> Done {
+    speech_system_set_instance_param_8c8(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_speech_system_request_event(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = speech_system_request_event(
-        c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg64(c, 3),
-        arg(c, 4),
-        farg(c, 0),
-    );
-    done_void(c, ra, r);
+    adapt(c, e_speech_system_request_event)
+}
+
+fn e_speech_system_request_event(c: &mut Cpu, a: &Args) -> Done {
+    speech_system_request_event(c, a.w(0), a.w(1), a.w(2), a.d(3), a.w(4), a.f(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_speech_system_flush_instance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = speech_system_flush_instance(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_speech_system_flush_instance)
+}
+
+fn e_speech_system_flush_instance(c: &mut Cpu, a: &Args) -> Done {
+    speech_system_flush_instance(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_speech_system_is_instance_playing(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = speech_system_is_instance_playing(c, arg(c, 0), arg(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_speech_system_is_instance_playing)
+}
+
+fn e_speech_system_is_instance_playing(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(speech_system_is_instance_playing(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

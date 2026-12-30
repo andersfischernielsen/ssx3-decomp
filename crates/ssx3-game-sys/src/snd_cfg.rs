@@ -26,13 +26,14 @@ const GET_CONFIG: u32 = 0x003b_4dd8;
 /// `SND_SetConfig(const SndOptions* cfg)`.
 #[cfg(test)]
 const SET_CONFIG: u32 = 0x003b_4fc0;
-use crate::abi::{arg, farg, set_ret};
+use crate::abi::{arg, set_ret};
 use crate::call::Unwound;
 use crate::call::gcall;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -460,21 +461,27 @@ adapter_u32_u32!(a_get_config_core_param, get_config_core_param);
 adapter_u32_u32!(a_get_config_percent_pair, get_config_percent_pair);
 
 fn a_set_service_rate(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = set_service_rate(c, farg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_set_service_rate)
+}
+
+fn e_set_service_rate(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(set_service_rate(c, a.f(0))?))
 }
 
 fn a_set_config_percent_4a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = set_config_percent_4a(c, farg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_set_config_percent_4a)
+}
+
+fn e_set_config_percent_4a(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(set_config_percent_4a(c, a.f(0))?))
 }
 
 fn a_set_config_percent_pair(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = set_config_percent_pair(c, arg(c, 0), farg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_set_config_percent_pair)
+}
+
+fn e_set_config_percent_pair(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(set_config_percent_pair(c, a.w(0), a.f(0))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

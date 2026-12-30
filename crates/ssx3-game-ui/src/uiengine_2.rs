@@ -24,7 +24,6 @@
 //! no float arguments; the test's map normalises `f12`/`f13` for both), event back-edge delivery
 //! timing, incidental `v0`/FPU leftovers. Kernel services: none.
 
-use crate::abi::{arg64, farg};
 use crate::call::Unwound;
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, VuF32};
@@ -32,7 +31,7 @@ use crate::uistatestack::uiobject_apply_alignment_value;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::ui::read_texture_element;
 use ssx3_game_util::math_sincos::sin_cos;
@@ -337,12 +336,12 @@ pub fn ui_icon_render(c: &mut Cpu, this_full: u64, x: FpuF32, y: FpuF32) -> R<()
 }
 
 fn a_ui_icon_render(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_icon_render(c, arg64(c, 0), farg(c, 0), farg(c, 1));
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_ui_icon_render)
+}
+
+fn e_ui_icon_render(c: &mut Cpu, a: &Args) -> Done {
+    ui_icon_render(c, a.d(0), a.f(0), a.f(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

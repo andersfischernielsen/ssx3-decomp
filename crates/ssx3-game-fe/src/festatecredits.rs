@@ -12,7 +12,7 @@ use ssx3_ee_rt::cpu::reg::A0;
 use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 const STATE_VTABLE: u32 = 0x08;
 const STATE_KIND: u32 = 0x0c;
@@ -146,9 +146,13 @@ pub fn credits_widget_notify(event: u64) -> u32 {
 }
 
 fn notify_a(c: &mut Cpu) {
-    let result = credits_widget_notify(abi::arg64(c, 2));
+    adapt(c, notify_a_entry)
+}
+
+fn notify_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let result = credits_widget_notify(a.d(2));
     abi::set_ret(c, result);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 pub fn credits_widget_action(c: &mut Cpu, this: u64, item: u64, event: u64) -> Flow {

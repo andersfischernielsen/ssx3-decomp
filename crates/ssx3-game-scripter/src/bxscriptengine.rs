@@ -54,6 +54,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::guest_struct::GuestField;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::inseq_state::{
     NODE_PLAYER, ScriptMainNode, ScriptPlayerMain, read_in_seq, read_script_main_node,
     read_script_player, read_script_player_entity,
@@ -570,122 +571,203 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_in_seq_get_instance(c: &mut Cpu) {
-    let v = in_seq_get_instance(c, arg(c, 0), arg(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_in_seq_get_instance)
+}
+
+fn e_in_seq_get_instance(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(in_seq_get_instance(c, a.w(0), a.w(1))))
 }
 
 fn a_remove_all_script_objs(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_remove_all_script_objs(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_remove_all_script_objs)
+}
+
+fn e_remove_all_script_objs(c: &mut Cpu, a: &Args) -> Done {
+    script_engine_remove_all_script_objs(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_register_script(c: &mut Cpu) {
-    let v = script_engine_register_script(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_register_script)
+}
+
+fn e_register_script(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_engine_register_script(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )))
 }
 
 fn a_unregister_script(c: &mut Cpu) {
-    let v = script_engine_unregister_script(c, arg(c, 0), arg(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_unregister_script)
+}
+
+fn e_unregister_script(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_engine_unregister_script(
+        c,
+        a.w(0),
+        a.w(1),
+    )))
 }
 
 fn a_start_script(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_start_script(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_start_script)
+}
+
+fn e_start_script(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_engine_start_script(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 
 fn a_run_process(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_run_process(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_run_process)
+}
+
+fn e_run_process(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_engine_run_process(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_stop_process_seq(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_stop_process_seq(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_stop_process_seq)
+}
+
+fn e_stop_process_seq(c: &mut Cpu, a: &Args) -> Done {
+    script_engine_stop_process_seq(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_stop_all_process_seqs(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_stop_all_process_seqs(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_stop_all_process_seqs)
+}
+
+fn e_stop_all_process_seqs(c: &mut Cpu, a: &Args) -> Done {
+    script_engine_stop_all_process_seqs(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_kill_all_processes(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_kill_all_processes(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_kill_all_processes)
+}
+
+fn e_kill_all_processes(c: &mut Cpu, a: &Args) -> Done {
+    script_engine_kill_all_processes(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_tick_process(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_tick_process(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_tick_process)
+}
+
+fn e_tick_process(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_engine_tick_process(c, a.w(0), a.w(1))?))
 }
 
 fn a_pause_process(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_pause_process(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_pause_process)
+}
+
+fn e_pause_process(c: &mut Cpu, a: &Args) -> Done {
+    script_engine_pause_process(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_resume_process(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_resume_process(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_resume_process)
+}
+
+fn e_resume_process(c: &mut Cpu, a: &Args) -> Done {
+    script_engine_resume_process(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_get_process_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_get_process_state(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_get_process_state)
+}
+
+fn e_get_process_state(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_engine_get_process_state(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_is_process_finished(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_is_process_finished(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_is_process_finished)
+}
+
+fn e_is_process_finished(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_engine_is_process_finished(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_reset_process_table(c: &mut Cpu) {
-    script_engine_reset_process_table(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_reset_process_table)
+}
+
+fn e_reset_process_table(c: &mut Cpu, a: &Args) -> Done {
+    script_engine_reset_process_table(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_launch_pending_process(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_launch_pending_process(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_launch_pending_process)
+}
+
+fn e_launch_pending_process(c: &mut Cpu, a: &Args) -> Done {
+    script_engine_launch_pending_process(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_seq_listener_on_start(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_seq_listener_on_start(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_seq_listener_on_start)
+}
+
+fn e_seq_listener_on_start(c: &mut Cpu, a: &Args) -> Done {
+    script_engine_seq_listener_on_start(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_seq_listener_on_stop(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_seq_listener_on_stop(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_seq_listener_on_stop)
+}
+
+fn e_seq_listener_on_stop(c: &mut Cpu, a: &Args) -> Done {
+    script_engine_seq_listener_on_stop(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_seq_listener_on_create(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_seq_listener_on_create(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_seq_listener_on_create)
+}
+
+fn e_seq_listener_on_create(c: &mut Cpu, a: &Args) -> Done {
+    script_engine_seq_listener_on_create(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_seq_listener_on_destroy(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_seq_listener_on_destroy(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_seq_listener_on_destroy)
+}
+
+fn e_seq_listener_on_destroy(c: &mut Cpu, a: &Args) -> Done {
+    script_engine_seq_listener_on_destroy(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 // --- List 2: process slots, transition objects, bindings and script objects. -------------------
@@ -1065,123 +1147,187 @@ pub fn script_obj_register(c: &mut Cpu, this: u32) -> R<()> {
 // --- Adapters, list 2. --------------------------------------------------------------------------
 
 fn a_get_process_in_seq(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_get_process_in_seq(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_get_process_in_seq)
+}
+
+fn e_get_process_in_seq(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_engine_get_process_in_seq(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_alloc_process(c: &mut Cpu) {
-    let v = script_engine_alloc_process(c, arg(c, 0), arg(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_alloc_process)
+}
+
+fn e_alloc_process(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_engine_alloc_process(c, a.w(0), a.w(1))))
 }
 
 fn a_clear_process(c: &mut Cpu) {
-    script_engine_clear_process(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_clear_process)
+}
+
+fn e_clear_process(c: &mut Cpu, a: &Args) -> Done {
+    script_engine_clear_process(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_get_process(c: &mut Cpu) {
-    let v = script_engine_get_process(c, arg(c, 0), arg(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_get_process)
+}
+
+fn e_get_process(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_engine_get_process(c, a.w(0), a.w(1))))
 }
 
 fn a_transition_script_obj_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_transition_man_script_obj_ctor(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_transition_script_obj_ctor)
+}
+
+fn e_transition_script_obj_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(c_transition_man_script_obj_ctor(c, a.w(0))?))
 }
 
 fn a_transition_advance_timer(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let dt = crate::abi::farg(c, 0);
-    let r = c_transition_man_script_advance_timer(c, arg(c, 0), dt);
-    done_void(c, ra, r);
+    adapt(c, e_transition_advance_timer)
+}
+
+fn e_transition_advance_timer(c: &mut Cpu, a: &Args) -> Done {
+    let dt = a.f(0);
+    c_transition_man_script_advance_timer(c, a.w(0), dt)?;
+    Ok(Out::VOID)
 }
 
 fn a_cam_has_binding(c: &mut Cpu) {
-    let v = script_obj_cam_has_binding(c, arg(c, 0), arg(c, 1));
-    set_ret(c, v as u32);
-    ret(c);
+    adapt(c, e_cam_has_binding)
+}
+
+fn e_cam_has_binding(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        script_obj_cam_has_binding(c, a.w(0), a.w(1)) as u32
+    ))
 }
 
 fn a_transition_script_pause(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_transition_man_script_pause(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_transition_script_pause)
+}
+
+fn e_transition_script_pause(c: &mut Cpu, a: &Args) -> Done {
+    c_transition_man_script_pause(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_transition_script_resume(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_transition_man_script_resume(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_transition_script_resume)
+}
+
+fn e_transition_script_resume(c: &mut Cpu, a: &Args) -> Done {
+    c_transition_man_script_resume(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_binding_clear_listener(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_binding_clear_listener(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_binding_clear_listener)
+}
+
+fn e_binding_clear_listener(c: &mut Cpu, a: &Args) -> Done {
+    script_binding_clear_listener(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_binding_bind(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_binding_bind(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_binding_bind)
+}
+
+fn e_binding_bind(c: &mut Cpu, a: &Args) -> Done {
+    script_binding_bind(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_binding_unbind(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_binding_unbind(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_binding_unbind)
+}
+
+fn e_binding_unbind(c: &mut Cpu, a: &Args) -> Done {
+    script_binding_unbind(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_binding_pause_seq(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_binding_pause_seq(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_binding_pause_seq)
+}
+
+fn e_binding_pause_seq(c: &mut Cpu, a: &Args) -> Done {
+    script_binding_pause_seq(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_binding_resume_seq(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_binding_resume_seq(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_binding_resume_seq)
+}
+
+fn e_binding_resume_seq(c: &mut Cpu, a: &Args) -> Done {
+    script_binding_resume_seq(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_cam_binding_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_cam_binding_ctor(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_cam_binding_ctor)
+}
+
+fn e_cam_binding_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_cam_binding_ctor(c, a.w(0))?))
 }
 
 fn a_cam_binding_bind(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_cam_binding_bind(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_cam_binding_bind)
+}
+
+fn e_cam_binding_bind(c: &mut Cpu, a: &Args) -> Done {
+    script_cam_binding_bind(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_cam_binding_accept_command(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_cam_binding_accept_command(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_cam_binding_accept_command)
+}
+
+fn e_cam_binding_accept_command(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_cam_binding_accept_command(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 
 fn a_script_obj_ctor(c: &mut Cpu) {
-    let v = script_obj_ctor(c, arg(c, 0), arg(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_script_obj_ctor)
+}
+
+fn e_script_obj_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_obj_ctor(c, a.w(0), a.w(1))))
 }
 
 fn a_script_obj_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_obj_dtor(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_script_obj_dtor)
+}
+
+fn e_script_obj_dtor(c: &mut Cpu, a: &Args) -> Done {
+    script_obj_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_script_obj_register(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_obj_register(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_script_obj_register)
+}
+
+fn e_script_obj_register(c: &mut Cpu, a: &Args) -> Done {
+    script_obj_register(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 // --- List 3: the process table's housekeeping, the transition start, the binding basics. -------
@@ -1644,114 +1790,162 @@ pub fn script_engine_pause_all_seqs(c: &mut Cpu, engine: u32) -> R<()> {
 // --- Adapters, list 3. --------------------------------------------------------------------------
 
 fn a_script_obj_pause(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_obj_pause(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_script_obj_pause)
+}
+
+fn e_script_obj_pause(c: &mut Cpu, a: &Args) -> Done {
+    script_obj_pause(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_script_obj_resume(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_obj_resume(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_script_obj_resume)
+}
+
+fn e_script_obj_resume(c: &mut Cpu, a: &Args) -> Done {
+    script_obj_resume(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_script_obj_activate(c: &mut Cpu) {
-    let v = script_obj_activate(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_script_obj_activate)
+}
+
+fn e_script_obj_activate(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_obj_activate(c, a.w(0))))
 }
 
 fn a_script_obj_deactivate(c: &mut Cpu) {
-    let v = script_obj_deactivate(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_script_obj_deactivate)
+}
+
+fn e_script_obj_deactivate(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_obj_deactivate(c, a.w(0))))
 }
 
 fn a_update_processes(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_update_processes(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_update_processes)
+}
+
+fn e_update_processes(c: &mut Cpu, a: &Args) -> Done {
+    script_engine_update_processes(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_get_seq_process_id(c: &mut Cpu) {
-    let v = script_engine_get_seq_process_id(c, arg(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_get_seq_process_id)
+}
+
+fn e_get_seq_process_id(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_engine_get_seq_process_id(c, a.w(1))))
 }
 
 fn a_get_seq_process_script(c: &mut Cpu) {
-    let v = script_engine_get_seq_process_script(c, arg(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_get_seq_process_script)
+}
+
+fn e_get_seq_process_script(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_engine_get_seq_process_script(c, a.w(1))))
 }
 
 fn a_get_seq_instance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_get_seq_instance(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_get_seq_instance)
+}
+
+fn e_get_seq_instance(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_engine_get_seq_instance(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_kill_process(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_kill_process(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_kill_process)
+}
+
+fn e_kill_process(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_engine_kill_process(c, a.w(0), a.w(1))?))
 }
 
 fn a_start_transition(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_transition_man_start_transition(
+    adapt(c, e_start_transition)
+}
+
+fn e_start_transition(c: &mut Cpu, a: &Args) -> Done {
+    c_transition_man_start_transition(
         c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        crate::abi::farg(c, 0),
-        crate::abi::farg(c, 1),
-        crate::abi::farg(c, 2),
-        crate::abi::farg(c, 3),
-    );
-    done_void(c, ra, r);
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+        a.f(0),
+        a.f(1),
+        a.f(2),
+        a.f(3),
+    )?;
+    Ok(Out::VOID)
 }
 
 fn a_binding_ctor(c: &mut Cpu) {
-    let v = script_binding_ctor(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_binding_ctor)
+}
+
+fn e_binding_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_binding_ctor(c, a.w(0))))
 }
 
 fn a_create_script_database(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_create_script_database(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_create_script_database)
+}
+
+fn e_create_script_database(c: &mut Cpu, a: &Args) -> Done {
+    script_engine_create_script_database(c, a.w(0), a.w(1), a.w(2), a.w(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_destroy_script_database(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_destroy_script_database(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_destroy_script_database)
+}
+
+fn e_destroy_script_database(c: &mut Cpu, a: &Args) -> Done {
+    script_engine_destroy_script_database(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_transition_set_owner(c: &mut Cpu) {
-    c_transition_man_script_set_owner(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_transition_set_owner)
+}
+
+fn e_transition_set_owner(c: &mut Cpu, a: &Args) -> Done {
+    c_transition_man_script_set_owner(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_stop_transition(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_transition_man_stop_transition(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_stop_transition)
+}
+
+fn e_stop_transition(c: &mut Cpu, a: &Args) -> Done {
+    c_transition_man_stop_transition(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_binding_is_bound(c: &mut Cpu) {
-    let v = script_binding_is_bound(c, arg(c, 0));
-    set_ret(c, v as u32);
-    ret(c);
+    adapt(c, e_binding_is_bound)
+}
+
+fn e_binding_is_bound(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_binding_is_bound(c, a.w(0)) as u32))
 }
 
 fn a_cam_binding_unbind(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_cam_binding_unbind(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_cam_binding_unbind)
+}
+
+fn e_cam_binding_unbind(c: &mut Cpu, a: &Args) -> Done {
+    script_cam_binding_unbind(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_set_process_speed(c: &mut Cpu) {
@@ -1762,15 +1956,25 @@ fn a_set_process_speed(c: &mut Cpu) {
 }
 
 fn a_set_process_user_data(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_set_process_user_data(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_set_process_user_data)
+}
+
+fn e_set_process_user_data(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_engine_set_process_user_data(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 
 fn a_pause_all_seqs(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_pause_all_seqs(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_pause_all_seqs)
+}
+
+fn e_pause_all_seqs(c: &mut Cpu, a: &Args) -> Done {
+    script_engine_pause_all_seqs(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 // --- List 4. -------------------------------------------------------------------------------------
@@ -1855,27 +2059,49 @@ pub fn script_binding_accept_command() -> u32 {
 }
 
 fn a_resume_all_seqs(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_resume_all_seqs(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_resume_all_seqs)
+}
+
+fn e_resume_all_seqs(c: &mut Cpu, a: &Args) -> Done {
+    script_engine_resume_all_seqs(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_get_process_script_id(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_get_process_script_id(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_get_process_script_id)
+}
+
+fn e_get_process_script_id(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_engine_get_process_script_id(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_get_process_user_data(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_get_process_user_data(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_get_process_user_data)
+}
+
+fn e_get_process_user_data(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_engine_get_process_user_data(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_find_command_handler(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_find_command_handler(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_find_command_handler)
+}
+
+fn e_find_command_handler(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_engine_find_command_handler(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 
 fn a_binding_apply(c: &mut Cpu) {
@@ -1889,8 +2115,12 @@ fn a_binding_tick(c: &mut Cpu) {
 }
 
 fn a_binding_accept_command(c: &mut Cpu) {
+    adapt(c, e_binding_accept_command)
+}
+
+fn e_binding_accept_command(c: &mut Cpu, _: &Args) -> Done {
     set_ret(c, script_binding_accept_command());
-    ret(c);
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -25,7 +25,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::obj_node::{node_instance, node_sort_index, read_anim_object};
 use ssx3_game_intersect::transform_modifiers::{
     AvaSplineModifier, MagnetModifier, MultiSplineModifier, ParentPart, PositionModifier,
@@ -1263,16 +1263,12 @@ fn done_f0(c: &mut Cpu, ra: u64, v: FpuF32) {
 }
 
 fn a_vram_heap_evict_range(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vram_heap_evict_range(
-        c,
-        arg64(c, 0),
-        arg64(c, 1) as i64,
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4) as i64,
-    );
-    done_void(c, ra, r);
+    adapt(c, e_vram_heap_evict_range)
+}
+
+fn e_vram_heap_evict_range(c: &mut Cpu, a: &Args) -> Done {
+    vram_heap_evict_range(c, a.d(0), a.d(1) as i64, a.d(2), a.d(3), a.d(4) as i64)?;
+    Ok(Out::VOID)
 }
 
 fn a_rail_modifier_v04_0035cfe0(c: &mut Cpu) {
@@ -1366,9 +1362,11 @@ fn a_typed_process_v14_00360798(c: &mut Cpu) {
 }
 
 fn a_sync_process_get_id_00360880(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = sync_process_get_id_00360880(c, arg64(c, 0));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_sync_process_get_id_00360880)
+}
+
+fn e_sync_process_get_id_00360880(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(sync_process_get_id_00360880(c, a.d(0))))
 }
 
 fn a_world_obj_v15_00360910(c: &mut Cpu) {
@@ -1384,9 +1382,11 @@ fn a_world_obj_v16_00360918(c: &mut Cpu) {
 }
 
 fn a_world_obj_v11_00360920(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = world_obj_v11_00360920(c, arg64(c, 0));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_world_obj_v11_00360920)
+}
+
+fn e_world_obj_v11_00360920(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_obj_v11_00360920(c, a.d(0))))
 }
 
 fn a_world_obj_v17_00360930(c: &mut Cpu) {
@@ -1432,9 +1432,11 @@ fn a_world_obj_v23_00360960(c: &mut Cpu) {
 }
 
 fn a_world_obj_v25_00360980(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = world_obj_v25_00360980(c, arg64(c, 0));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_world_obj_v25_00360980)
+}
+
+fn e_world_obj_v25_00360980(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_obj_v25_00360980(c, a.d(0))))
 }
 
 fn a_world_obj_v28_003609a0(c: &mut Cpu) {
@@ -1726,9 +1728,11 @@ fn a_boost_modifier_base_v02_00360c58(c: &mut Cpu) {
 }
 
 fn a_boost_modifier_base_v04_00360c68(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = boost_modifier_base_v04_00360c68(c, arg64(c, 0));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_boost_modifier_base_v04_00360c68)
+}
+
+fn e_boost_modifier_base_v04_00360c68(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(boost_modifier_base_v04_00360c68(c, a.d(0))))
 }
 
 fn a_boost_modifier_base_get_type_00360c70(c: &mut Cpu) {
@@ -1822,9 +1826,11 @@ fn a_anim_object_v19_00361150(c: &mut Cpu) {
 }
 
 fn a_anim_object_v17_00361198(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = anim_object_v17_00361198(c, arg64(c, 0));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_anim_object_v17_00361198)
+}
+
+fn e_anim_object_v17_00361198(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(anim_object_v17_00361198(c, a.d(0))))
 }
 
 fn a_anim_teeter_v19_00361458(c: &mut Cpu) {
@@ -1912,9 +1918,14 @@ fn a_position_modifier_update_003618f8(c: &mut Cpu) {
 }
 
 fn a_position_modifier_has_transform_changed_00361900(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = position_modifier_has_transform_changed_00361900(c, arg64(c, 0));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_position_modifier_has_transform_changed_00361900)
+}
+
+fn e_position_modifier_has_transform_changed_00361900(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(position_modifier_has_transform_changed_00361900(
+        c,
+        a.d(0),
+    )))
 }
 
 fn a_position_modifier_get_type_00361908(c: &mut Cpu) {
@@ -1924,9 +1935,14 @@ fn a_position_modifier_get_type_00361908(c: &mut Cpu) {
 }
 
 fn a_position_modifier_get_transform_radius_00361930(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = position_modifier_get_transform_radius_00361930(c, arg64(c, 0));
-    done_f0(c, ra, v);
+    adapt(c, e_position_modifier_get_transform_radius_00361930)
+}
+
+fn e_position_modifier_get_transform_radius_00361930(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(position_modifier_get_transform_radius_00361930(
+        c,
+        a.d(0),
+    )))
 }
 
 fn a_position_modifier_set_transform_radius_00361938(c: &mut Cpu) {
@@ -1936,15 +1952,19 @@ fn a_position_modifier_set_transform_radius_00361938(c: &mut Cpu) {
 }
 
 fn a_parent_modifier_update_003619b8(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = parent_modifier_update_003619b8(c, arg64(c, 0));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_parent_modifier_update_003619b8)
+}
+
+fn e_parent_modifier_update_003619b8(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(parent_modifier_update_003619b8(c, a.d(0))))
 }
 
 fn a_parent_modifier_v16_003619c8(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = parent_modifier_v16_003619c8(c, arg64(c, 0));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_parent_modifier_v16_003619c8)
+}
+
+fn e_parent_modifier_v16_003619c8(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(parent_modifier_v16_003619c8(c, a.d(0))))
 }
 
 fn a_parent_modifier_get_type_003619d0(c: &mut Cpu) {
@@ -1954,15 +1974,25 @@ fn a_parent_modifier_get_type_003619d0(c: &mut Cpu) {
 }
 
 fn a_magnet_modifier_has_transform_changed_00361a10(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = magnet_modifier_has_transform_changed_00361a10(c, arg64(c, 0));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_magnet_modifier_has_transform_changed_00361a10)
+}
+
+fn e_magnet_modifier_has_transform_changed_00361a10(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(magnet_modifier_has_transform_changed_00361a10(
+        c,
+        a.d(0),
+    )))
 }
 
 fn a_magnet_modifier_get_transform_radius_00361a48(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = magnet_modifier_get_transform_radius_00361a48(c, arg64(c, 0));
-    done_f0(c, ra, v);
+    adapt(c, e_magnet_modifier_get_transform_radius_00361a48)
+}
+
+fn e_magnet_modifier_get_transform_radius_00361a48(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(magnet_modifier_get_transform_radius_00361a48(
+        c,
+        a.d(0),
+    )))
 }
 
 fn a_magnet_modifier_set_transform_radius_00361a50(c: &mut Cpu) {
@@ -1978,9 +2008,14 @@ fn a_magnet_modifier_get_type_00361a58(c: &mut Cpu) {
 }
 
 fn a_ava_spline_modifier_get_transform_radius_00361af8(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = ava_spline_modifier_get_transform_radius_00361af8(c, arg64(c, 0));
-    done_f0(c, ra, v);
+    adapt(c, e_ava_spline_modifier_get_transform_radius_00361af8)
+}
+
+fn e_ava_spline_modifier_get_transform_radius_00361af8(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(ava_spline_modifier_get_transform_radius_00361af8(
+        c,
+        a.d(0),
+    )))
 }
 
 fn a_ava_spline_modifier_set_transform_radius_00361b00(c: &mut Cpu) {
@@ -2002,9 +2037,14 @@ fn a_ava_spline_modifier_get_matrix_00361b10(c: &mut Cpu) {
 }
 
 fn a_spline_modifier_is_transform_finished_00361b48(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = spline_modifier_is_transform_finished_00361b48(c, arg64(c, 0));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_spline_modifier_is_transform_finished_00361b48)
+}
+
+fn e_spline_modifier_is_transform_finished_00361b48(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(spline_modifier_is_transform_finished_00361b48(
+        c,
+        a.d(0),
+    )))
 }
 
 fn a_spline_modifier_clear_transform_finished_00361b50(c: &mut Cpu) {
@@ -2014,9 +2054,14 @@ fn a_spline_modifier_clear_transform_finished_00361b50(c: &mut Cpu) {
 }
 
 fn a_spline_modifier_get_transform_radius_00361b78(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = spline_modifier_get_transform_radius_00361b78(c, arg64(c, 0));
-    done_f0(c, ra, v);
+    adapt(c, e_spline_modifier_get_transform_radius_00361b78)
+}
+
+fn e_spline_modifier_get_transform_radius_00361b78(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(spline_modifier_get_transform_radius_00361b78(
+        c,
+        a.d(0),
+    )))
 }
 
 fn a_spline_modifier_set_transform_radius_00361b80(c: &mut Cpu) {
@@ -2026,9 +2071,14 @@ fn a_spline_modifier_set_transform_radius_00361b80(c: &mut Cpu) {
 }
 
 fn a_spline_modifier_has_transform_changed_00361b88(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = spline_modifier_has_transform_changed_00361b88(c, arg64(c, 0));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_spline_modifier_has_transform_changed_00361b88)
+}
+
+fn e_spline_modifier_has_transform_changed_00361b88(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(spline_modifier_has_transform_changed_00361b88(
+        c,
+        a.d(0),
+    )))
 }
 
 fn a_spline_modifier_get_type_00361bd8(c: &mut Cpu) {
@@ -2038,9 +2088,13 @@ fn a_spline_modifier_get_type_00361bd8(c: &mut Cpu) {
 }
 
 fn a_multi_spline_modifier_get_transform_radius_00361c10(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = multi_spline_modifier_get_transform_radius_00361c10(c, arg64(c, 0));
-    done_f0(c, ra, v);
+    adapt(c, e_multi_spline_modifier_get_transform_radius_00361c10)
+}
+
+fn e_multi_spline_modifier_get_transform_radius_00361c10(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(
+        multi_spline_modifier_get_transform_radius_00361c10(c, a.d(0)),
+    ))
 }
 
 fn a_multi_spline_modifier_set_transform_radius_00361c18(c: &mut Cpu) {
@@ -2068,9 +2122,14 @@ fn a_roller_modifier_v09_00361cf8(c: &mut Cpu) {
 }
 
 fn a_roller_modifier_get_transform_radius_00361d20(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = roller_modifier_get_transform_radius_00361d20(c, arg64(c, 0));
-    done_f0(c, ra, v);
+    adapt(c, e_roller_modifier_get_transform_radius_00361d20)
+}
+
+fn e_roller_modifier_get_transform_radius_00361d20(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(roller_modifier_get_transform_radius_00361d20(
+        c,
+        a.d(0),
+    )))
 }
 
 fn a_roller_modifier_set_transform_radius_00361d28(c: &mut Cpu) {

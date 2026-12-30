@@ -33,7 +33,7 @@ use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -250,9 +250,11 @@ pub fn balloc(c: &mut Cpu, r: u32, k: u32) -> R<u32> {
 }
 
 fn a_balloc(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = balloc(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_balloc)
+}
+
+fn e_balloc(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(balloc(c, a.w(0), a.w(1))?))
 }
 
 // --- __multadd (0x4205f0) ----------------------------------------------------------------------
@@ -302,9 +304,11 @@ pub fn multadd(c: &mut Cpu, r: u32, mut b: u32, m: u32, a: u32) -> R<u32> {
 }
 
 fn a_multadd(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = multadd(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_multadd)
+}
+
+fn e_multadd(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(multadd(c, a.w(0), a.w(1), a.w(2), a.w(3))?))
 }
 
 // --- __s2b (0x4206f8) --------------------------------------------------------------------------
@@ -362,16 +366,18 @@ pub fn s2b(c: &mut Cpu, r: u32, s: u32, nd0: i32, nd: i32, y9: u32) -> R<u32> {
 }
 
 fn a_s2b(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = s2b(
+    adapt(c, e_s2b)
+}
+
+fn e_s2b(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(s2b(
         c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2) as i32,
-        arg(c, 3) as i32,
-        arg(c, 4),
-    );
-    done(c, ra, r);
+        a.w(0),
+        a.w(1),
+        a.w(2) as i32,
+        a.w(3) as i32,
+        a.w(4),
+    )?))
 }
 
 // --- __multiply (0x4209b0) ---------------------------------------------------------------------
@@ -477,9 +483,11 @@ pub fn multiply(c: &mut Cpu, r: u32, mut a: u32, mut b: u32) -> R<u32> {
 }
 
 fn a_multiply(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = multiply(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_multiply)
+}
+
+fn e_multiply(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(multiply(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 // --- __pow5mult (0x420bc8) ---------------------------------------------------------------------
@@ -525,9 +533,11 @@ pub fn pow5mult(c: &mut Cpu, r: u32, mut b: u32, k: i32) -> R<u32> {
 }
 
 fn a_pow5mult(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = pow5mult(c, arg(c, 0), arg(c, 1), arg(c, 2) as i32);
-    done(c, ra, r);
+    adapt(c, e_pow5mult)
+}
+
+fn e_pow5mult(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(pow5mult(c, a.w(0), a.w(1), a.w(2) as i32)?))
 }
 
 // --- __lshift (0x420cc8) -----------------------------------------------------------------------
@@ -595,9 +605,11 @@ pub fn lshift(c: &mut Cpu, r: u32, b: u32, k: i32) -> R<u32> {
 }
 
 fn a_lshift(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lshift(c, arg(c, 0), arg(c, 1), arg(c, 2) as i32);
-    done(c, ra, r);
+    adapt(c, e_lshift)
+}
+
+fn e_lshift(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(lshift(c, a.w(0), a.w(1), a.w(2) as i32)?))
 }
 
 // --- __mdiff (0x420e90) ------------------------------------------------------------------------
@@ -684,9 +696,11 @@ pub fn mdiff(c: &mut Cpu, r: u32, mut a: u32, mut b: u32) -> R<u32> {
 }
 
 fn a_mdiff(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mdiff(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_mdiff)
+}
+
+fn e_mdiff(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(mdiff(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 // --- __b2d (0x4210e8) --------------------------------------------------------------------------
@@ -739,9 +753,11 @@ pub fn b2d(c: &mut Cpu, a: u32, e: u32) -> R<u64> {
 }
 
 fn a_b2d(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = b2d(c, arg(c, 0), arg(c, 1));
-    done64(c, ra, r);
+    adapt(c, e_b2d)
+}
+
+fn e_b2d(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(b2d(c, a.w(0), a.w(1))?))
 }
 
 // --- __d2b (0x421280) --------------------------------------------------------------------------
@@ -837,9 +853,11 @@ pub fn ratio(c: &mut Cpu, a: u32, b: u32) -> R<u64> {
 }
 
 fn a_ratio(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ratio(c, arg(c, 0), arg(c, 1));
-    done64(c, ra, r);
+    adapt(c, e_ratio)
+}
+
+fn e_ratio(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ratio(c, a.w(0), a.w(1))?))
 }
 
 // --- _mprec_log10 (0x4214c0) -------------------------------------------------------------------
@@ -861,9 +879,11 @@ pub fn mprec_log10(c: &mut Cpu, dig: i32) -> R<u64> {
 }
 
 fn a_mprec_log10(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mprec_log10(c, arg(c, 0) as i32);
-    done64(c, ra, r);
+    adapt(c, e_mprec_log10)
+}
+
+fn e_mprec_log10(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(mprec_log10(c, a.w(0) as i32)?))
 }
 
 // --- vfprintf_RoundDigits (0x41ae00) -----------------------------------------------------------
@@ -901,9 +921,11 @@ pub fn vfprintf_round_digits(c: &mut Cpu, s: u32, n: i32) -> u32 {
 }
 
 fn a_round_digits(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vfprintf_round_digits(c, arg(c, 0), arg(c, 1) as i32);
-    done(c, ra, Ok(r));
+    adapt(c, e_round_digits)
+}
+
+fn e_round_digits(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(vfprintf_round_digits(c, a.w(0), a.w(1) as i32)))
 }
 
 // --- atof (0x4187a0), fcvt (0x418d48), fcvtf (0x418d68) ----------------------------------------
@@ -914,9 +936,11 @@ pub fn atof(c: &mut Cpu, s: u32) -> R<u64> {
 }
 
 fn a_atof(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = atof(c, arg(c, 0));
-    done64(c, ra, r);
+    adapt(c, e_atof)
+}
+
+fn e_atof(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(atof(c, a.w(0))?))
 }
 
 /// `char *fcvt(double value, int ndigit, int *decpt, int *sign)`: `fcvtbuf` with a NULL buffer
@@ -939,9 +963,11 @@ pub fn fcvtf(c: &mut Cpu, value: u32, ndigit: u32, decpt: u32) -> R<u32> {
 }
 
 fn a_fcvtf(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = fcvtf(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_fcvtf)
+}
+
+fn e_fcvtf(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(fcvtf(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 // --- Wrappers: gcvtf, ecvt, ecvtf, gcvt, strtod, strtof, __i2b ---------------------------------
@@ -964,9 +990,11 @@ pub fn gcvtf(c: &mut Cpu, value: u32, ndigit: u32) -> R<u32> {
 }
 
 fn a_gcvtf(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = gcvtf(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_gcvtf)
+}
+
+fn e_gcvtf(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(gcvtf(c, a.w(0), a.w(1))?))
 }
 
 /// `char *ecvt(double value, int ndigit, int *decpt, int *sign)`: `ecvtbuf` with a NULL buffer
@@ -989,9 +1017,11 @@ pub fn ecvtf(c: &mut Cpu, value: u32, ndigit: u32, decpt: u32) -> R<u32> {
 }
 
 fn a_ecvtf(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ecvtf(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_ecvtf)
+}
+
+fn e_ecvtf(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ecvtf(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 /// `char *gcvt(double value, int ndigit, char *buf)`: a leading `'-'` for negatives (one digit
@@ -1029,9 +1059,11 @@ pub fn strtod(c: &mut Cpu, s: u32, end: u32) -> R<u64> {
 }
 
 fn a_strtod(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = strtod(c, arg(c, 0), arg(c, 1));
-    done64(c, ra, r);
+    adapt(c, e_strtod)
+}
+
+fn e_strtod(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(strtod(c, a.w(0), a.w(1))?))
 }
 
 /// `float strtof(const char *s, char **end)`: `strtod` narrowed with `__truncdfsf2`. The result
@@ -1042,9 +1074,11 @@ pub fn strtof(c: &mut Cpu, s: u32, end: u32) -> R<u32> {
 }
 
 fn a_strtof(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = strtof(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_strtof)
+}
+
+fn e_strtof(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(strtof(c, a.w(0), a.w(1))?))
 }
 
 /// `_Bigint *__i2b(struct _reent *r, int i)`: a one-word Bigint holding `i`.
@@ -1056,9 +1090,11 @@ pub fn i2b(c: &mut Cpu, r: u32, i: u32) -> R<u32> {
 }
 
 fn a_i2b(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = i2b(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_i2b)
+}
+
+fn e_i2b(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(i2b(c, a.w(0), a.w(1))?))
 }
 
 // --- quorem (0x422560) ---------------------------------------------------------------------------
@@ -1154,9 +1190,11 @@ pub fn quorem(c: &mut Cpu, b: u32, s: u32) -> R<u32> {
 }
 
 fn a_quorem(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = quorem(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_quorem)
+}
+
+fn e_quorem(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(quorem(c, a.w(0), a.w(1))?))
 }
 
 // --- fcvtbuf (0x4218d8), ecvtbuf (0x421a50) -------------------------------------------------------

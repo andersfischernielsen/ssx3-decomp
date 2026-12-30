@@ -23,7 +23,6 @@
 //! registers/stack frames (apart from the callee out-buffer frame), VU0/FPU register leftovers,
 //! and stale argument registers of callees that ignore them. Kernel services: none.
 
-use crate::abi::arg;
 use crate::call::Unwound;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
@@ -33,6 +32,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{BoneChannelIndex, BonePose, PoseEntry};
 use ssx3_game_base::anim::{read_database, read_source};
 use ssx3_game_base::anim_model::{ModelPart, part_slot, read_model, read_record};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -1119,12 +1119,12 @@ fn blend_body(
 /// The register adapter: `RiderModel_BlendAnimPose(model = a0, nLayers = a1, layers = a2,
 /// useMask2 = a3)`.
 fn a_rider_model_blend_anim_pose(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_model_blend_anim_pose(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_rider_model_blend_anim_pose)
+}
+
+fn e_rider_model_blend_anim_pose(c: &mut Cpu, a: &Args) -> Done {
+    rider_model_blend_anim_pose(c, a.w(0), a.w(1), a.w(2), a.w(3))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

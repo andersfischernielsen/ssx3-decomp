@@ -43,14 +43,13 @@
 //! word only, the delete flags are tested on bit 0 of the whole register, and the node's flags
 //! and the definition's fields are 32-bit words.
 
-use crate::abi::{arg, arg64};
 use crate::call::Unwound;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::obj_node::{
     AnimObjectPart, is_typed_node, node_flags, node_type, read_anim_node, read_anim_object,
     set_node_flags, with_anim_node, with_anim_object,
@@ -477,65 +476,66 @@ pub fn debounce_ctor_2(c: &mut Cpu, this: u64, a1: u64, node: u64, def: u32, src
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-/// Finish a function that made calls: the whole 64-bit result and the caller's return address
-/// back (nothing if a callee unwound).
-fn done64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_anim_object_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = anim_object_ctor(
+    adapt(c, e_anim_object_ctor)
+}
+
+fn e_anim_object_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(anim_object_ctor(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg(c, 4),
-    );
-    done64(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.w(4),
+    )?))
 }
 
 fn a_anim_object_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = anim_object_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_anim_object_dtor)
+}
+
+fn e_anim_object_dtor(c: &mut Cpu, a: &Args) -> Done {
+    anim_object_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_anim_teeter_save(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = anim_teeter_save(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_anim_teeter_save)
+}
+
+fn e_anim_teeter_save(c: &mut Cpu, a: &Args) -> Done {
+    anim_teeter_save(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_debounce_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = debounce_ctor_2(
+    adapt(c, e_debounce_ctor_2)
+}
+
+fn e_debounce_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(debounce_ctor_2(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg(c, 3),
-        arg64(c, 4),
-    );
-    done64(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.w(3),
+        a.d(4),
+    )?))
 }
 
 fn a_anim_teeter_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = anim_teeter_ctor(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg(c, 3));
-    done64(c, ra, r);
+    adapt(c, e_anim_teeter_ctor)
+}
+
+fn e_anim_teeter_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(anim_teeter_ctor(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.w(3),
+    )?))
 }
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[

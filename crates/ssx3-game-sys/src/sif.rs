@@ -39,6 +39,7 @@ use std::pin::Pin;
 use crate::abi;
 use crate::call::{Unwound, gcall};
 use crate::waits::{At, MAX_WAIT, SCANLINE, pass_scanline, pass_scanlines};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -276,17 +277,21 @@ pub fn sce_sif_mbind_rpc(
 }
 
 fn sce_sif_mbind_rpc_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
+    adapt(c, sce_sif_mbind_rpc_a_entry)
+}
+
+fn sce_sif_mbind_rpc_a_entry(c: &mut Cpu, args: &Args) -> Done {
     let a = [
-        abi::arg(c, 0),
-        abi::arg(c, 1),
-        abi::arg(c, 2),
-        abi::arg(c, 3),
-        abi::arg(c, 4),
-        abi::arg(c, 5),
+        args.w(0),
+        args.w(1),
+        args.w(2),
+        args.w(3),
+        args.w(4),
+        args.w(5),
     ];
-    let r = sce_sif_mbind_rpc(c, a[0], a[1], a[2], a[3], a[4], a[5]);
-    done(c, ra, r);
+    Ok(Out::word(sce_sif_mbind_rpc(
+        c, a[0], a[1], a[2], a[3], a[4], a[5],
+    )?))
 }
 
 /// `int sceSifMCallRpc(client, fno, mode, send, ssize, recv, rsize, end_func, end_param)`
@@ -765,9 +770,11 @@ fn dispatch_command(c: &mut Cpu, pkt: u32) -> R<()> {
 }
 
 fn sce_sif_cmd_intr_handler_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sce_sif_cmd_intr_handler(c);
-    done(c, ra, r);
+    adapt(c, sce_sif_cmd_intr_handler_a_entry)
+}
+
+fn sce_sif_cmd_intr_handler_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(sce_sif_cmd_intr_handler(c)?))
 }
 
 // --- The loader's RPC. --------------------------------------------------------------------
@@ -1209,8 +1216,12 @@ pub fn sce_sif_mexit_rpc(c: &mut Cpu) {
     wr32(c, MRPC_UP, 0);
 }
 fn sce_sif_mexit_rpc_a(c: &mut Cpu) {
+    adapt(c, sce_sif_mexit_rpc_a_entry)
+}
+
+fn sce_sif_mexit_rpc_a_entry(c: &mut Cpu, _: &Args) -> Done {
     sce_sif_mexit_rpc(c);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 /// `void sceSifMInitRpc(int mode)` (0x40b130): idempotent. Marks the manager up, sets the packet
@@ -1312,9 +1323,13 @@ pub fn libmrpc_free_packet(c: &mut Cpu, pkt: u32) {
     wr32(c, pkt + 0x10, w & !1);
 }
 fn libmrpc_free_packet_a(c: &mut Cpu) {
-    let a0 = abi::arg(c, 0);
+    adapt(c, libmrpc_free_packet_a_entry)
+}
+
+fn libmrpc_free_packet_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.w(0);
     libmrpc_free_packet(c, a0);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 // --- The loader's module and ELF workers and their wrappers. -----------------------------------
@@ -1782,9 +1797,13 @@ pub fn sce_sif_remove_cmd_handler(c: &mut Cpu, cid: i32) {
     wr32(c, base.wrapping_add((cid as u32) << 3), 0);
 }
 fn sce_sif_remove_cmd_handler_a(c: &mut Cpu) {
-    let a0 = abi::arg(c, 0);
+    adapt(c, sce_sif_remove_cmd_handler_a_entry)
+}
+
+fn sce_sif_remove_cmd_handler_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.w(0);
     sce_sif_remove_cmd_handler(c, a0 as i32);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 // --- Sending commands. ----------------------------------------------------------------------

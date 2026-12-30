@@ -13,7 +13,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SsxAudio, audio_vbase, read_audio, with_audio};
 use ssx3_game_base::gamemode::read_game_mode_man;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{Ai, GameCamera, GameModule, with_rider};
 use ssx3_game_base::replay::{is_playback, replay_state};
 use ssx3_game_base::scratch::lend;
@@ -1184,22 +1184,24 @@ pub fn game_state_quit_exit_adapter(c: &mut Cpu) {
 }
 
 pub fn game_module_request_overlay_state_global_adapter(c: &mut Cpu) {
-    let return_address = c.g[RA][0];
-    let requested = abi::arg64(c, 1);
-    if game_module_request_overlay_state_global(c, requested).is_ok() {
-        c.g[RA][0] = return_address;
-        abi::ret(c);
-    }
+    adapt(c, game_module_request_overlay_state_global_adapter_entry)
+}
+
+fn game_module_request_overlay_state_global_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let requested = a.d(1);
+    game_module_request_overlay_state_global(c, requested)?;
+    Ok(Out::VOID)
 }
 
 pub fn ssx_audio_system_stop_loading_screen_loop_adapter(c: &mut Cpu) {
-    let return_address = c.g[RA][0];
-    let this = abi::arg64(c, 0);
-    let fade = abi::farg(c, 0);
-    if ssx_audio_system_stop_loading_screen_loop(c, this, fade).is_ok() {
-        c.g[RA][0] = return_address;
-        abi::ret(c);
-    }
+    adapt(c, ssx_audio_system_stop_loading_screen_loop_adapter_entry)
+}
+
+fn ssx_audio_system_stop_loading_screen_loop_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let fade = a.f(0);
+    ssx_audio_system_stop_loading_screen_loop(c, this, fade)?;
+    Ok(Out::VOID)
 }
 
 #[cfg(test)]

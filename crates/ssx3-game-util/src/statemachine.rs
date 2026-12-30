@@ -20,12 +20,13 @@
 //! filled for a mode other than the known ones (the old bodies copied stale stack); the typed
 //! ones copy a zeroed buffer.
 
-use crate::abi::{arg, set_ret};
+use crate::abi::set_ret;
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -415,81 +416,91 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_format_time(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = format_time(
-        c,
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-        arg(c, 5),
-        arg(c, 6),
-    );
-    done_void(c, ra, r);
+    adapt(c, e_format_time)
+}
+
+fn e_format_time(c: &mut Cpu, a: &Args) -> Done {
+    format_time(c, a.w(1), a.w(2), a.w(3), a.w(4), a.w(5), a.w(6))?;
+    Ok(Out::VOID)
 }
 
 fn a_format_date(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = format_date(
-        c,
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-        arg(c, 5),
-        arg(c, 6),
-    );
-    done_void(c, ra, r);
+    adapt(c, e_format_date)
+}
+
+fn e_format_date(c: &mut Cpu, a: &Args) -> Done {
+    format_date(c, a.w(1), a.w(2), a.w(3), a.w(4), a.w(5), a.w(6))?;
+    Ok(Out::VOID)
 }
 
 fn a_clock_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = clock_update(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_clock_update)
+}
+
+fn e_clock_update(c: &mut Cpu, a: &Args) -> Done {
+    clock_update(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_clock_get_time(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let out = [arg(c, 1), arg(c, 2), arg(c, 3)];
-    let r = clock_get_time(c, arg(c, 0), out);
-    done_void(c, ra, r);
+    adapt(c, e_clock_get_time)
+}
+
+fn e_clock_get_time(c: &mut Cpu, a: &Args) -> Done {
+    let out = [a.w(1), a.w(2), a.w(3)];
+    clock_get_time(c, a.w(0), out)?;
+    Ok(Out::VOID)
 }
 
 fn a_clock_get_date(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let out = [arg(c, 1), arg(c, 2), arg(c, 3)];
-    let r = clock_get_date(c, arg(c, 0), out);
-    done_void(c, ra, r);
+    adapt(c, e_clock_get_date)
+}
+
+fn e_clock_get_date(c: &mut Cpu, a: &Args) -> Done {
+    let out = [a.w(1), a.w(2), a.w(3)];
+    clock_get_date(c, a.w(0), out)?;
+    Ok(Out::VOID)
 }
 
 fn a_days_in_month(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = days_in_month(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_days_in_month)
+}
+
+fn e_days_in_month(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(days_in_month(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 fn a_date_add_days(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = date_add_days(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
-    done_void(c, ra, r);
+    adapt(c, e_date_add_days)
+}
+
+fn e_date_add_days(c: &mut Cpu, a: &Args) -> Done {
+    date_add_days(c, a.w(0), a.w(1), a.w(2), a.w(3), a.w(4))?;
+    Ok(Out::VOID)
 }
 
 fn a_config_create(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = config_create(c);
-    done(c, ra, r);
+    adapt(c, e_config_create)
+}
+
+fn e_config_create(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(config_create(c)?))
 }
 
 fn a_config_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = config_ctor(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_config_ctor)
+}
+
+fn e_config_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(config_ctor(c, a.w(0))?))
 }
 
 fn a_config_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = config_dtor(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_config_dtor)
+}
+
+fn e_config_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(config_dtor(c, a.w(0), a.w(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -20,13 +20,13 @@
 //! event due), the stale argument registers the old bodies leave for callees that do not read
 //! them, and the private stack copies/restores.
 
-use crate::abi::{arg, arg64, set_ret};
+use crate::abi::set_ret;
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -524,240 +524,325 @@ fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
 }
 
 fn a_be_mission_int_get_instance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_mission_int_get_instance(c);
-    done_u64(c, ra, r);
+    adapt(c, e_be_mission_int_get_instance)
+}
+
+fn e_be_mission_int_get_instance(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(be_mission_int_get_instance(c)?))
 }
 
 fn a_be_mission_int_get_total_collectibles(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = be_mission_int_get_total_collectibles(c, arg(c, 1));
-    done_u32(c, ra, Ok(v));
+    adapt(c, e_be_mission_int_get_total_collectibles)
+}
+
+fn e_be_mission_int_get_total_collectibles(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_mission_int_get_total_collectibles(c, a.w(1))))
 }
 
 fn a_be_mission_int_get_peak_collectible_total(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = be_mission_int_get_peak_collectible_total(c, arg64(c, 1));
-    done_u32(c, ra, Ok(v));
+    adapt(c, e_be_mission_int_get_peak_collectible_total)
+}
+
+fn e_be_mission_int_get_peak_collectible_total(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_mission_int_get_peak_collectible_total(
+        c,
+        a.d(1),
+    )))
 }
 
 fn a_be_mission_int_get_collected_count(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let rider = arg64(c, 1);
-    let idx = arg(c, 2);
-    let r = be_mission_int_get_collected_count(c, rider, idx);
-    done_u32(c, ra, r);
+    adapt(c, e_be_mission_int_get_collected_count)
+}
+
+fn e_be_mission_int_get_collected_count(c: &mut Cpu, a: &Args) -> Done {
+    let rider = a.d(1);
+    let idx = a.w(2);
+    Ok(Out::word(be_mission_int_get_collected_count(
+        c, rider, idx,
+    )?))
 }
 
 fn a_be_mission_int_get_track_collected_count(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let rider = arg64(c, 1);
-    let idx = arg(c, 2);
-    let r = be_mission_int_get_track_collected_count(c, rider, idx);
-    done_u32(c, ra, r);
+    adapt(c, e_be_mission_int_get_track_collected_count)
+}
+
+fn e_be_mission_int_get_track_collected_count(c: &mut Cpu, a: &Args) -> Done {
+    let rider = a.d(1);
+    let idx = a.w(2);
+    Ok(Out::word(be_mission_int_get_track_collected_count(
+        c, rider, idx,
+    )?))
 }
 
 fn a_be_mission_int_count_collected_on_peak(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let rider = arg64(c, 1);
-    let peak = arg64(c, 2);
-    let r = be_mission_int_count_collected_on_peak(c, rider, peak);
-    done_u32(c, ra, r);
+    adapt(c, e_be_mission_int_count_collected_on_peak)
+}
+
+fn e_be_mission_int_count_collected_on_peak(c: &mut Cpu, a: &Args) -> Done {
+    let rider = a.d(1);
+    let peak = a.d(2);
+    Ok(Out::word(be_mission_int_count_collected_on_peak(
+        c, rider, peak,
+    )?))
 }
 
 fn a_be_mission_int_count_collected_on_peak_for(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let profile = arg(c, 1);
-    let character = arg(c, 2);
-    let peak = arg64(c, 3);
-    let v = be_mission_int_count_collected_on_peak_for(c, profile, character, peak);
-    done_u32(c, ra, Ok(v));
+    adapt(c, e_be_mission_int_count_collected_on_peak_for)
+}
+
+fn e_be_mission_int_count_collected_on_peak_for(c: &mut Cpu, a: &Args) -> Done {
+    let profile = a.w(1);
+    let character = a.w(2);
+    let peak = a.d(3);
+    Ok(Out::word(be_mission_int_count_collected_on_peak_for(
+        c, profile, character, peak,
+    )))
 }
 
 fn a_be_mission_int_get_collected_mask(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let rider = arg64(c, 1);
-    let idx = arg(c, 2);
-    let r = be_mission_int_get_collected_mask(c, rider, idx);
-    done_u32(c, ra, r);
+    adapt(c, e_be_mission_int_get_collected_mask)
+}
+
+fn e_be_mission_int_get_collected_mask(c: &mut Cpu, a: &Args) -> Done {
+    let rider = a.d(1);
+    let idx = a.w(2);
+    Ok(Out::word(be_mission_int_get_collected_mask(c, rider, idx)?))
 }
 
 fn a_be_mission_int_is_collected(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let rider = arg64(c, 1);
-    let bit = arg64(c, 2);
-    let idx = arg(c, 3);
-    let r = be_mission_int_is_collected(c, rider, bit, idx);
-    done_u32(c, ra, r);
+    adapt(c, e_be_mission_int_is_collected)
+}
+
+fn e_be_mission_int_is_collected(c: &mut Cpu, a: &Args) -> Done {
+    let rider = a.d(1);
+    let bit = a.d(2);
+    let idx = a.w(3);
+    Ok(Out::word(be_mission_int_is_collected(c, rider, bit, idx)?))
 }
 
 fn a_be_mission_int_get_mission_text1(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let id = arg64(c, 1);
-    let r = be_mission_int_get_mission_text1(c, this, id);
-    done_u64(c, ra, r);
+    adapt(c, e_be_mission_int_get_mission_text1)
+}
+
+fn e_be_mission_int_get_mission_text1(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let id = a.d(1);
+    Ok(Out::raw(be_mission_int_get_mission_text1(c, this, id)?))
 }
 
 fn a_be_mission_int_get_mission_text2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let id = arg64(c, 1);
-    let r = be_mission_int_get_mission_text2(c, this, id);
-    done_u64(c, ra, r);
+    adapt(c, e_be_mission_int_get_mission_text2)
+}
+
+fn e_be_mission_int_get_mission_text2(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let id = a.d(1);
+    Ok(Out::raw(be_mission_int_get_mission_text2(c, this, id)?))
 }
 
 fn a_be_mission_int_get_mission_text3(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let id = arg64(c, 1);
-    let r = be_mission_int_get_mission_text3(c, this, id);
-    done_u64(c, ra, r);
+    adapt(c, e_be_mission_int_get_mission_text3)
+}
+
+fn e_be_mission_int_get_mission_text3(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let id = a.d(1);
+    Ok(Out::raw(be_mission_int_get_mission_text3(c, this, id)?))
 }
 
 fn a_be_mission_int_is_mission_complete(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let id = arg64(c, 1);
-    let r = be_mission_int_is_mission_complete(c, this, id);
-    done_u32(c, ra, r);
+    adapt(c, e_be_mission_int_is_mission_complete)
+}
+
+fn e_be_mission_int_is_mission_complete(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let id = a.d(1);
+    Ok(Out::word(be_mission_int_is_mission_complete(c, this, id)?))
 }
 
 fn a_be_mission_int_get_mission_flag1(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let id = arg64(c, 1);
-    let r = be_mission_int_get_mission_flag1(c, this, id);
-    done_u32(c, ra, r);
+    adapt(c, e_be_mission_int_get_mission_flag1)
+}
+
+fn e_be_mission_int_get_mission_flag1(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let id = a.d(1);
+    Ok(Out::word(be_mission_int_get_mission_flag1(c, this, id)?))
 }
 
 fn a_be_mission_int_get_mission_flag0(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let id = arg64(c, 1);
-    let r = be_mission_int_get_mission_flag0(c, this, id);
-    done_u32(c, ra, r);
+    adapt(c, e_be_mission_int_get_mission_flag0)
+}
+
+fn e_be_mission_int_get_mission_flag0(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let id = a.d(1);
+    Ok(Out::word(be_mission_int_get_mission_flag0(c, this, id)?))
 }
 
 fn a_be_mission_int_get_mission_flag2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let id = arg64(c, 1);
-    let r = be_mission_int_get_mission_flag2(c, this, id);
-    done_u32(c, ra, r);
+    adapt(c, e_be_mission_int_get_mission_flag2)
+}
+
+fn e_be_mission_int_get_mission_flag2(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let id = a.d(1);
+    Ok(Out::word(be_mission_int_get_mission_flag2(c, this, id)?))
 }
 
 fn a_be_mission_int_get_mission_flag4(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let id = arg64(c, 1);
-    let r = be_mission_int_get_mission_flag4(c, this, id);
-    done_u32(c, ra, r);
+    adapt(c, e_be_mission_int_get_mission_flag4)
+}
+
+fn e_be_mission_int_get_mission_flag4(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let id = a.d(1);
+    Ok(Out::word(be_mission_int_get_mission_flag4(c, this, id)?))
 }
 
 fn a_be_mission_int_get_mission_track(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let id = arg64(c, 1);
-    let r = be_mission_int_get_mission_track(c, this, id);
-    done_u32(c, ra, r);
+    adapt(c, e_be_mission_int_get_mission_track)
+}
+
+fn e_be_mission_int_get_mission_track(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let id = a.d(1);
+    Ok(Out::word(be_mission_int_get_mission_track(c, this, id)?))
 }
 
 fn a_be_mission_int_get_mission_field18(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let id = arg64(c, 1);
-    let r = be_mission_int_get_mission_field18(c, this, id);
-    done_u32(c, ra, r);
+    adapt(c, e_be_mission_int_get_mission_field18)
+}
+
+fn e_be_mission_int_get_mission_field18(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let id = a.d(1);
+    Ok(Out::word(be_mission_int_get_mission_field18(c, this, id)?))
 }
 
 fn a_be_mission_int_get_mission_prereq(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let id = arg64(c, 1);
-    let r = be_mission_int_get_mission_prereq(c, this, id);
-    done_u32(c, ra, r);
+    adapt(c, e_be_mission_int_get_mission_prereq)
+}
+
+fn e_be_mission_int_get_mission_prereq(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let id = a.d(1);
+    Ok(Out::word(be_mission_int_get_mission_prereq(c, this, id)?))
 }
 
 fn a_be_mission_int_set_mission_flag0(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let id = arg64(c, 1);
-    let value = arg64(c, 2);
-    let r = be_mission_int_set_mission_flag0(c, this, id, value);
-    done_u32(c, ra, r);
+    adapt(c, e_be_mission_int_set_mission_flag0)
+}
+
+fn e_be_mission_int_set_mission_flag0(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let id = a.d(1);
+    let value = a.d(2);
+    Ok(Out::word(be_mission_int_set_mission_flag0(
+        c, this, id, value,
+    )?))
 }
 
 fn a_be_mission_int_set_mission_flag1(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let id = arg64(c, 1);
-    let value = arg64(c, 2);
-    let r = be_mission_int_set_mission_flag1(c, this, id, value);
-    done_u32(c, ra, r);
+    adapt(c, e_be_mission_int_set_mission_flag1)
+}
+
+fn e_be_mission_int_set_mission_flag1(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let id = a.d(1);
+    let value = a.d(2);
+    Ok(Out::word(be_mission_int_set_mission_flag1(
+        c, this, id, value,
+    )?))
 }
 
 fn a_be_mission_int_set_mission_flag2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let id = arg64(c, 1);
-    let value = arg64(c, 2);
-    let r = be_mission_int_set_mission_flag2(c, this, id, value);
-    done_u32(c, ra, r);
+    adapt(c, e_be_mission_int_set_mission_flag2)
+}
+
+fn e_be_mission_int_set_mission_flag2(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let id = a.d(1);
+    let value = a.d(2);
+    Ok(Out::word(be_mission_int_set_mission_flag2(
+        c, this, id, value,
+    )?))
 }
 
 fn a_be_mission_int_set_mission_complete(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let id = arg64(c, 1);
-    let value = arg64(c, 2);
-    let r = be_mission_int_set_mission_complete(c, this, id, value);
-    done_u32(c, ra, r);
+    adapt(c, e_be_mission_int_set_mission_complete)
+}
+
+fn e_be_mission_int_set_mission_complete(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let id = a.d(1);
+    let value = a.d(2);
+    Ok(Out::word(be_mission_int_set_mission_complete(
+        c, this, id, value,
+    )?))
 }
 
 fn a_be_mission_int_set_mission_flag4(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let id = arg64(c, 1);
-    let value = arg64(c, 2);
-    let r = be_mission_int_set_mission_flag4(c, this, id, value);
-    done_u32(c, ra, r);
+    adapt(c, e_be_mission_int_set_mission_flag4)
+}
+
+fn e_be_mission_int_set_mission_flag4(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let id = a.d(1);
+    let value = a.d(2);
+    Ok(Out::word(be_mission_int_set_mission_flag4(
+        c, this, id, value,
+    )?))
 }
 
 fn a_be_mission_int_find_mission(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let id = arg64(c, 1);
-    let v = be_mission_int_find_mission(c, id);
-    done_u32(c, ra, Ok(v));
+    adapt(c, e_be_mission_int_find_mission)
+}
+
+fn e_be_mission_int_find_mission(c: &mut Cpu, a: &Args) -> Done {
+    let id = a.d(1);
+    Ok(Out::word(be_mission_int_find_mission(c, id)))
 }
 
 fn a_be_mission_int_count_missions_on_current_track(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let r = be_mission_int_count_missions_on_current_track(c, this);
-    done_u64(c, ra, r);
+    adapt(c, e_be_mission_int_count_missions_on_current_track)
+}
+
+fn e_be_mission_int_count_missions_on_current_track(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(be_mission_int_count_missions_on_current_track(
+        c, this,
+    )?))
 }
 
 fn a_be_mission_int_count_missions_on_track(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let group = arg64(c, 1);
-    let v = be_mission_int_count_missions_on_track(c, group);
-    done_u32(c, ra, Ok(v));
+    adapt(c, e_be_mission_int_count_missions_on_track)
+}
+
+fn e_be_mission_int_count_missions_on_track(c: &mut Cpu, a: &Args) -> Done {
+    let group = a.d(1);
+    Ok(Out::word(be_mission_int_count_missions_on_track(c, group)))
 }
 
 fn a_be_mission_int_count_completed_on_track(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let group = arg64(c, 1);
-    let r = be_mission_int_count_completed_on_track(c, this, group);
-    done_u32(c, ra, r);
+    adapt(c, e_be_mission_int_count_completed_on_track)
+}
+
+fn e_be_mission_int_count_completed_on_track(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let group = a.d(1);
+    Ok(Out::word(be_mission_int_count_completed_on_track(
+        c, this, group,
+    )?))
 }
 
 fn a_be_mission_int_count_missions_on_peak(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let peak = arg64(c, 1);
-    let v = be_mission_int_count_missions_on_peak(c, peak);
-    done_u32(c, ra, Ok(v));
+    adapt(c, e_be_mission_int_count_missions_on_peak)
+}
+
+fn e_be_mission_int_count_missions_on_peak(c: &mut Cpu, a: &Args) -> Done {
+    let peak = a.d(1);
+    Ok(Out::word(be_mission_int_count_missions_on_peak(c, peak)))
 }
 
 /// The replacements of this unit: (address, adapter, name).

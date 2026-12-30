@@ -40,7 +40,7 @@ use ssx3_ee_rt::funcs::{GuestFn, call_indirect};
 
 use crate::abi;
 use crate::call::{Unwound, gcall};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{self, Args, Done, Out, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -1944,39 +1944,55 @@ fn uncaught_exception_a(c: &mut Cpu) {
     adapt(c, uncaught_exception);
 }
 fn decode_uleb128_a(c: &mut Cpu) {
-    let v = decode_uleb128(c, abi::arg(c, 0), abi::arg(c, 1));
-    abi::set_ret(c, v);
-    abi::ret(c);
+    icall::adapt(c, decode_uleb128_a_entry)
+}
+
+fn decode_uleb128_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(decode_uleb128(c, a.w(0), a.w(1))))
 }
 fn set_unexpected_a(c: &mut Cpu) {
-    let v = set_unexpected(c, abi::arg(c, 0));
-    abi::set_ret(c, v);
-    abi::ret(c);
+    icall::adapt(c, set_unexpected_a_entry)
+}
+
+fn set_unexpected_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(set_unexpected(c, a.w(0))))
 }
 
 fn decode_sleb128_a(c: &mut Cpu) {
-    let v = decode_sleb128(c, abi::arg(c, 0), abi::arg(c, 1));
-    abi::set_ret(c, v);
-    abi::ret(c);
+    icall::adapt(c, decode_sleb128_a_entry)
+}
+
+fn decode_sleb128_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(decode_sleb128(c, a.w(0), a.w(1))))
 }
 fn count_fdes_a(c: &mut Cpu) {
-    let v = count_fdes(c, abi::arg(c, 0));
-    abi::set_ret(c, v);
-    abi::ret(c);
+    icall::adapt(c, count_fdes_a_entry)
+}
+
+fn count_fdes_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(count_fdes(c, a.w(0))))
 }
 fn frame_init_a(c: &mut Cpu) {
     adapt_void(c, |c| frame_init(c, abi::arg(c, 0)));
 }
 fn fde_merge_a(c: &mut Cpu) {
-    fde_merge(c, abi::arg(c, 0), abi::arg(c, 1));
-    abi::ret(c);
+    icall::adapt(c, fde_merge_a_entry)
+}
+
+fn fde_merge_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    fde_merge(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 fn end_fde_sort_a(c: &mut Cpu) {
     adapt(c, |c| end_fde_sort(c, abi::arg(c, 0), abi::arg(c, 1)));
 }
 fn fde_split_a(c: &mut Cpu) {
-    fde_split(c, abi::arg(c, 0), abi::arg(c, 1));
-    abi::ret(c);
+    icall::adapt(c, fde_split_a_entry)
+}
+
+fn fde_split_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    fde_split(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 fn find_fde_a(c: &mut Cpu) {
     adapt(c, |c| find_fde(c, abi::arg(c, 0)));
@@ -1988,15 +2004,23 @@ fn uncatch_exception_a(c: &mut Cpu) {
     adapt(c, uncatch_exception);
 }
 fn register_frame_info_a(c: &mut Cpu) {
-    register_frame_info(c, abi::arg(c, 0), abi::arg(c, 1));
-    abi::ret(c);
+    icall::adapt(c, register_frame_info_a_entry)
+}
+
+fn register_frame_info_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    register_frame_info(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 fn register_frame_a(c: &mut Cpu) {
     adapt_void(c, |c| register_frame(c, abi::arg(c, 0)));
 }
 fn register_frame_info_table_a(c: &mut Cpu) {
-    register_frame_info_table(c, abi::arg(c, 0), abi::arg(c, 1));
-    abi::ret(c);
+    icall::adapt(c, register_frame_info_table_a_entry)
+}
+
+fn register_frame_info_table_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    register_frame_info_table(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 fn register_frame_table_a(c: &mut Cpu) {
     adapt_void(c, |c| register_frame_table(c, abi::arg(c, 0)));
@@ -2044,14 +2068,18 @@ fn terminate_cpp_a(c: &mut Cpu) {
 // List n4-eh-3 adapters.
 
 fn get_eh_table_version_a(c: &mut Cpu) {
-    let v = get_eh_table_version(c, abi::arg(c, 0));
-    abi::set_ret(c, v);
-    abi::ret(c);
+    icall::adapt(c, get_eh_table_version_a_entry)
+}
+
+fn get_eh_table_version_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(get_eh_table_version(c, a.w(0))))
 }
 fn get_eh_table_language_a(c: &mut Cpu) {
-    let v = get_eh_table_language(c, abi::arg(c, 0));
-    abi::set_ret(c, v);
-    abi::ret(c);
+    icall::adapt(c, get_eh_table_language_a_entry)
+}
+
+fn get_eh_table_language_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(get_eh_table_language(c, a.w(0))))
 }
 fn unwinding_cleanup_a(c: &mut Cpu) {
     unwinding_cleanup();
@@ -2061,9 +2089,11 @@ fn new_eh_context_a(c: &mut Cpu) {
     adapt(c, new_eh_context);
 }
 fn old_find_exception_handler_a(c: &mut Cpu) {
-    let v = old_find_exception_handler(c, abi::arg(c, 0), abi::arg(c, 1));
-    abi::set_ret(c, v);
-    abi::ret(c);
+    icall::adapt(c, old_find_exception_handler_a_entry)
+}
+
+fn old_find_exception_handler_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(old_find_exception_handler(c, a.w(0), a.w(1))))
 }
 /// `__throw` and `__rethrow` leave through the landing stub (`pc`, `sp` and `ra` set): nothing
 /// to restore.

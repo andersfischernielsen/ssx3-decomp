@@ -37,7 +37,7 @@
 //! generated twin's exact FPU order: `((s * 15 + 15) - 15) * rand + 15`. Kernel services:
 //! none.
 
-use crate::abi::{arg, arg64, ret};
+use crate::abi::arg64;
 use crate::call::Unwound;
 use crate::ps2f::{FpuF32, VuF32};
 use crate::worldlightman::world_light_man_evict_oldest_instance;
@@ -46,7 +46,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{MODEL_SKEL, skel_matrix};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::lighting::{
     ENTRIES, NODES, RT_LIGHT_IN_ENTRY, entry_addr, hash_slot, node_addr, read_light_entry,
     read_overlap_node, read_world_light_man, with_irradiance, with_light_entry, with_overlap_node,
@@ -777,21 +777,30 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_rider_base_update_attack_fx(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_base_update_attack_fx(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_rider_base_update_attack_fx)
+}
+
+fn e_rider_base_update_attack_fx(c: &mut Cpu, a: &Args) -> Done {
+    rider_base_update_attack_fx(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_base_match_cheat_code(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_base_match_cheat_code(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_rider_base_match_cheat_code)
+}
+
+fn e_rider_base_match_cheat_code(c: &mut Cpu, a: &Args) -> Done {
+    rider_base_match_cheat_code(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_base_save_cheat_code(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_base_save_cheat_code(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_rider_base_save_cheat_code)
+}
+
+fn e_rider_base_save_cheat_code(c: &mut Cpu, a: &Args) -> Done {
+    rider_base_save_cheat_code(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_world_light_man_get_instance_lighting(c: &mut Cpu) {
@@ -804,9 +813,15 @@ fn a_world_light_man_get_instance_lighting(c: &mut Cpu) {
 }
 
 fn a_world_light_man_get_overlap_region(c: &mut Cpu) {
-    let v = world_light_man_get_overlap_region(c, arg(c, 0), arg(c, 1));
-    c.g[V0][0] = v;
-    ret(c);
+    adapt(c, e_world_light_man_get_overlap_region)
+}
+
+fn e_world_light_man_get_overlap_region(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_light_man_get_overlap_region(
+        c,
+        a.w(0),
+        a.w(1),
+    )))
 }
 
 /// The replacements of this unit: (address, adapter, name).

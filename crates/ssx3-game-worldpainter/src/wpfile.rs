@@ -26,12 +26,11 @@
 //! (no remaining caller reads them). Kernel services: none (the async result wait is inside the
 //! owned core).
 
-use crate::abi::{arg64, ret};
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::world_painter::{
     WpSection, adopt_wp_section, read_wp_section, with_wp_section,
 };
@@ -250,49 +249,57 @@ pub fn wp_file_unload(c: &mut Cpu, this_full: u64) -> R<()> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_wpfile_ctor(c: &mut Cpu) {
+    adapt(c, e_wpfile_ctor)
 }
 
-fn a_wpfile_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = wpfile_ctor(c, arg64(c, 0));
-    c.g[V0][0] = v;
-    c.g[RA][0] = ra;
-    ret(c);
+fn e_wpfile_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(wpfile_ctor(c, a.d(0))))
 }
 
 fn a_wpfile_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wpfile_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_wpfile_dtor)
+}
+
+fn e_wpfile_dtor(c: &mut Cpu, a: &Args) -> Done {
+    wpfile_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_wpfile_poll_load(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wpfile_poll_load(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_wpfile_poll_load)
+}
+
+fn e_wpfile_poll_load(c: &mut Cpu, a: &Args) -> Done {
+    wpfile_poll_load(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_wp_file_begin_load(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wp_file_begin_load(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_wp_file_begin_load)
+}
+
+fn e_wp_file_begin_load(c: &mut Cpu, a: &Args) -> Done {
+    wp_file_begin_load(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_wp_file_set_data(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wp_file_set_data(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_wp_file_set_data)
+}
+
+fn e_wp_file_set_data(c: &mut Cpu, a: &Args) -> Done {
+    wp_file_set_data(c, a.d(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_wp_file_unload(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wp_file_unload(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_wp_file_unload)
+}
+
+fn e_wp_file_unload(c: &mut Cpu, a: &Args) -> Done {
+    wp_file_unload(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

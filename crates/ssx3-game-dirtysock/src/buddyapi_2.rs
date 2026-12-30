@@ -32,6 +32,7 @@ use crate::tagsunk_2::call_wide;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -602,9 +603,11 @@ fn a_buddy_api_connect(c: &mut Cpu) {
 }
 
 fn a_buddy_api_get_roster(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_api_get_roster(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_buddy_api_get_roster)
+}
+
+fn e_buddy_api_get_roster(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(buddy_api_get_roster(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_buddy_api_add(c: &mut Cpu) {

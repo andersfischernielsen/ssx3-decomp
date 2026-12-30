@@ -32,7 +32,6 @@
 //! the rider controller's velocity through a pointer a virtual call returns (`peek_at` window; no
 //! value core for it yet).
 
-use crate::abi::{arg, arg64};
 use crate::board_loops::LoopOutput;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
@@ -44,7 +43,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
     BANK_MANAGER, CROWD_SYS, SsxAudio, audio_vbase, read_audio, read_audio_base, with_audio,
 };
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{Ai, GameModule, read_air_predictor, read_rider};
 use ssx3_game_base::scratch;
 use ssx3_game_base::vbase::vbase;
@@ -889,81 +888,119 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_ssx_audio_system_flush_pending_speech(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_flush_pending_speech(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_flush_pending_speech)
+}
+
+fn e_ssx_audio_system_flush_pending_speech(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_flush_pending_speech(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_update_airborne_riders(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_update_airborne_riders(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_update_airborne_riders)
+}
+
+fn e_ssx_audio_system_update_airborne_riders(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_update_airborne_riders(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_update_uber_speech(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_update_uber_speech(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_update_uber_speech)
+}
+
+fn e_ssx_audio_update_uber_speech(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_update_uber_speech(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_update_loop_sfx(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_update_loop_sfx(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_update_loop_sfx)
+}
+
+fn e_ssx_audio_system_update_loop_sfx(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_update_loop_sfx(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_calc_surface_loop_remote_group0(c: &mut Cpu) {
-    let ra = c.g[RA][0];
+    adapt(c, e_ssx_audio_system_calc_surface_loop_remote_group0)
+}
+
+fn e_ssx_audio_system_calc_surface_loop_remote_group0(c: &mut Cpu, a: &Args) -> Done {
     let regs = [
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-        arg64(c, 5),
-        arg64(c, 6),
-        arg64(c, 7),
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+        a.d(5),
+        a.d(6),
+        a.d(7),
     ];
-    let r = ssx_audio_system_calc_surface_loop_remote_group0(c, regs);
-    done_void(c, ra, r);
+    ssx_audio_system_calc_surface_loop_remote_group0(c, regs)?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_play_wall_hit_sound(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r =
-        ssx_audio_system_play_wall_hit_sound(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_play_wall_hit_sound)
+}
+
+fn e_ssx_audio_system_play_wall_hit_sound(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_play_wall_hit_sound(c, a.d(0), a.d(1), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_crowd_audio_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_audio_update(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_crowd_audio_update)
+}
+
+fn e_crowd_audio_update(c: &mut Cpu, a: &Args) -> Done {
+    crowd_audio_update(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_update_rider_air_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_update_rider_air_state(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_update_rider_air_state)
+}
+
+fn e_ssx_audio_system_update_rider_air_state(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_update_rider_air_state(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_crowd_audio_get_instance_reaction(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_audio_get_instance_reaction(c, arg(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_crowd_audio_get_instance_reaction)
+}
+
+fn e_crowd_audio_get_instance_reaction(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(crowd_audio_get_instance_reaction(
+        c,
+        a.w(0),
+        a.d(1),
+    )?))
 }
 
 fn a_ssx_audio_system_calc_surface_loop_group1(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r =
-        ssx_audio_system_calc_surface_loop_group1(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_calc_surface_loop_group1)
+}
+
+fn e_ssx_audio_system_calc_surface_loop_group1(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_calc_surface_loop_group1(c, a.w(0), a.w(1), a.w(2), a.w(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_is_tracked_sound_playing(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_is_tracked_sound_playing(c, arg(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_ssx_audio_system_is_tracked_sound_playing)
+}
+
+fn e_ssx_audio_system_is_tracked_sound_playing(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ssx_audio_system_is_tracked_sound_playing(
+        c,
+        a.w(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

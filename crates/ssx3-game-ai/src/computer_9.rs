@@ -25,12 +25,13 @@
 //! (`this + const` values kept at `sp+0x300..0x360`), stale `a2`/`a3`/`t*` for callees that read
 //! only `(this, in_chrg)`. Kernel services: none.
 
-use crate::abi::{arg, arg64};
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::*;
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::{A0, A1, GP, RA, SP, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::vbase;
 
@@ -270,12 +271,12 @@ pub fn computer_actor_rider_dtor(c: &mut Cpu, this: u32, in_chrg: u64) -> R<()> 
 }
 
 fn a_computer_actor_rider_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let res = computer_actor_rider_dtor(c, arg(c, 0), arg64(c, 1));
-    if res.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_computer_actor_rider_dtor)
+}
+
+fn e_computer_actor_rider_dtor(c: &mut Cpu, a: &Args) -> Done {
+    computer_actor_rider_dtor(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

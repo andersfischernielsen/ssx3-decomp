@@ -29,6 +29,7 @@ use crate::tagsunk_17::{
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_bx::bxstring as bx;
 
@@ -525,11 +526,12 @@ fn a_lobby_man_on_game_start(c: &mut Cpu) {
 }
 
 fn a_lobby_man_on_message(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if lobby_man_on_message(c, arg64(c, 0), arg(c, 1)).is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_lobby_man_on_message)
+}
+
+fn e_lobby_man_on_message(c: &mut Cpu, a: &Args) -> Done {
+    lobby_man_on_message(c, a.d(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -31,14 +31,14 @@
 //! old loop heads; native code charges no cycles), volatile FPU/V0 leftovers where the function
 //! returns nothing. Kernel services: none (the callees are guest functions by address).
 
-use crate::abi::{arg64, farg};
+use crate::abi::arg64;
 use crate::call::{Unwound, VSlot};
 use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -656,13 +656,6 @@ pub fn ui_menu_set_selection(c: &mut Cpu, this: u64, idx_arg: u64) -> R<()> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     if let Ok(v) = r {
         c.g[V0][0] = v;
@@ -672,9 +665,12 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_ui_menu_render(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_menu_render(c, arg64(c, 0), farg(c, 0), farg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ui_menu_render)
+}
+
+fn e_ui_menu_render(c: &mut Cpu, a: &Args) -> Done {
+    ui_menu_render(c, a.d(0), a.f(0), a.f(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ui_menu_find_first_selectable(c: &mut Cpu) {
@@ -689,87 +685,128 @@ fn a_ui_menu_find_first_selectable(c: &mut Cpu) {
 }
 
 fn a_uipair_v04(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = uipair_v04(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_uipair_v04)
+}
+
+fn e_uipair_v04(c: &mut Cpu, a: &Args) -> Done {
+    uipair_v04(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ui_pair_set_visible(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_pair_set_visible(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ui_pair_set_visible)
+}
+
+fn e_ui_pair_set_visible(c: &mut Cpu, a: &Args) -> Done {
+    ui_pair_set_visible(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ui_pair_set_focus(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_pair_set_focus(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ui_pair_set_focus)
+}
+
+fn e_ui_pair_set_focus(c: &mut Cpu, a: &Args) -> Done {
+    ui_pair_set_focus(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ui_pair_v03(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_pair_v03(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_pair_v03)
+}
+
+fn e_ui_pair_v03(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_pair_v03(c, a.d(0), a.d(1))?))
 }
 
 fn a_ui_pair_refresh_text(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_pair_refresh_text(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ui_pair_refresh_text)
+}
+
+fn e_ui_pair_refresh_text(c: &mut Cpu, a: &Args) -> Done {
+    ui_pair_refresh_text(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_ui_pair_free_children(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_pair_free_children(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ui_pair_free_children)
+}
+
+fn e_ui_pair_free_children(c: &mut Cpu, a: &Args) -> Done {
+    ui_pair_free_children(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_ui_pair_render(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_pair_render(c, arg64(c, 0), farg(c, 0), farg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ui_pair_render)
+}
+
+fn e_ui_pair_render(c: &mut Cpu, a: &Args) -> Done {
+    ui_pair_render(c, a.d(0), a.f(0), a.f(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ui_pair_update_anim(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_pair_update_anim(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ui_pair_update_anim)
+}
+
+fn e_ui_pair_update_anim(c: &mut Cpu, a: &Args) -> Done {
+    ui_pair_update_anim(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_ui_progress_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ui_progress_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_c_ui_progress_dtor)
+}
+
+fn e_c_ui_progress_dtor(c: &mut Cpu, a: &Args) -> Done {
+    c_ui_progress_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_cui_progress_load(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cui_progress_load(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_cui_progress_load)
+}
+
+fn e_cui_progress_load(c: &mut Cpu, a: &Args) -> Done {
+    cui_progress_load(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_cui_progress_set_value(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cui_progress_set_value(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_cui_progress_set_value)
+}
+
+fn e_cui_progress_set_value(c: &mut Cpu, a: &Args) -> Done {
+    cui_progress_set_value(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_cui_progress_render(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cui_progress_render(c, arg64(c, 0), farg(c, 0), farg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_cui_progress_render)
+}
+
+fn e_cui_progress_render(c: &mut Cpu, a: &Args) -> Done {
+    cui_progress_render(c, a.d(0), a.f(0), a.f(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_ui_progress_update_anim(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ui_progress_update_anim(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_c_ui_progress_update_anim)
+}
+
+fn e_c_ui_progress_update_anim(c: &mut Cpu, a: &Args) -> Done {
+    c_ui_progress_update_anim(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ui_menu_set_selection(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_menu_set_selection(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ui_menu_set_selection)
+}
+
+fn e_ui_menu_set_selection(c: &mut Cpu, a: &Args) -> Done {
+    ui_menu_set_selection(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

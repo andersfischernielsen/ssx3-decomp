@@ -17,7 +17,7 @@ use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{MUSIC_SYS, read_audio, read_audio_base, with_audio, with_audio_base};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 #[cfg(test)]
 const PLAYER_SEQUENCE: u32 = 0x418;
@@ -255,9 +255,13 @@ fn event_adapter(c: &mut Cpu) {
 }
 
 fn clear_adapter(c: &mut Cpu) {
-    let player = abi::arg64(c, 0);
+    adapt(c, clear_adapter_entry)
+}
+
+fn clear_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let player = a.d(0);
     clear_playlist(c, player);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 fn volume_adapter(c: &mut Cpu) {

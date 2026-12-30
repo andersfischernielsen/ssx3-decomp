@@ -11,7 +11,7 @@ use ssx3_ee_rt::cpu::reg::A0;
 use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_util::math_sincos::{quarter_turns, sin_cos};
 
@@ -782,8 +782,12 @@ fn on_widget_action_a(c: &mut Cpu) {
 }
 
 fn v13_a(c: &mut Cpu) {
+    adapt(c, v13_a_entry)
+}
+
+fn v13_a_entry(c: &mut Cpu, _: &Args) -> Done {
     v13(c);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 fn transition_in_a(c: &mut Cpu) {

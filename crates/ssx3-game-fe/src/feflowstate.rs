@@ -8,7 +8,7 @@ use ssx3_ee_rt::cpu::reg::RA;
 #[cfg(test)]
 use ssx3_ee_rt::cpu::reg::{A0, V0};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 const NUM_STATES: u32 = 0;
 const MENU_SELECTIONS: u32 = 4;
@@ -67,19 +67,27 @@ fn fe_flow_state_init_a(c: &mut Cpu) {
 }
 
 fn feflowstate_get_menu_selection_a(c: &mut Cpu) {
-    let this = abi::arg(c, 0);
-    let index = abi::arg(c, 1) as u8 as i8;
+    adapt(c, feflowstate_get_menu_selection_a_entry)
+}
+
+fn feflowstate_get_menu_selection_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    let index = a.w(1) as u8 as i8;
     let selection = feflowstate_get_menu_selection(c, this, index);
     abi::set_ret(c, selection as i32 as u32);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 fn feflowstate_set_menu_selection_a(c: &mut Cpu) {
-    let this = abi::arg(c, 0);
-    let index = abi::arg(c, 1) as u8 as i8;
-    let value = abi::arg(c, 2) as u8;
+    adapt(c, feflowstate_set_menu_selection_a_entry)
+}
+
+fn feflowstate_set_menu_selection_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    let index = a.w(1) as u8 as i8;
+    let value = a.w(2) as u8;
     feflowstate_set_menu_selection(c, this, index, value);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 fn fe_flow_state_free_a(c: &mut Cpu) {

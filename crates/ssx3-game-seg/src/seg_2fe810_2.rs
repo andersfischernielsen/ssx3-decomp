@@ -23,13 +23,14 @@
 //! leftovers of void functions (except where the old body returns a loaded word:
 //! `WorkAreaMark`, `WorkAreaRestore`). Kernel services: none.
 
-use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::Unwound;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::{RA, T0, T1};
+use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::float_bits::floor;
 
@@ -71,14 +72,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(icall(c, target, &Args::whole(&regs))?.v0)
 }
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 // --- libmpeg_DispatchCallback (0x00402c30). ---------------------------------------------------
 
 /// `int libmpeg_DispatchCallback(Mpeg* mpeg, int* cbData)` (0x402c30): looks up the decoder
@@ -107,11 +100,13 @@ pub fn libmpeg_dispatch_callback(c: &mut Cpu, mpeg_full: u64, cb_data_full: u64)
 }
 
 fn a_libmpeg_dispatch_callback(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let mpeg = arg64(c, 0);
-    let cb_data = arg64(c, 1);
-    let r = libmpeg_dispatch_callback(c, mpeg, cb_data);
-    done_u64(c, ra, r);
+    adapt(c, e_libmpeg_dispatch_callback)
+}
+
+fn e_libmpeg_dispatch_callback(c: &mut Cpu, a: &Args) -> Done {
+    let mpeg = a.d(0);
+    let cb_data = a.d(1);
+    Ok(Out::raw(libmpeg_dispatch_callback(c, mpeg, cb_data)?))
 }
 
 // --- libmpeg_CallbackNodata (0x00402c80). -----------------------------------------------------
@@ -131,10 +126,12 @@ pub fn libmpeg_callback_nodata(c: &mut Cpu, mpeg_full: u64) -> R<u64> {
 }
 
 fn a_libmpeg_callback_nodata(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let mpeg = arg64(c, 0);
-    let r = libmpeg_callback_nodata(c, mpeg);
-    done_u64(c, ra, r);
+    adapt(c, e_libmpeg_callback_nodata)
+}
+
+fn e_libmpeg_callback_nodata(c: &mut Cpu, a: &Args) -> Done {
+    let mpeg = a.d(0);
+    Ok(Out::raw(libmpeg_callback_nodata(c, mpeg)?))
 }
 
 // --- libmpeg_WorkAreaInit (0x00402d50). -------------------------------------------------------
@@ -149,11 +146,15 @@ pub fn libmpeg_work_area_init(c: &mut Cpu, pool: u32, base: u32, size: u32) {
 }
 
 fn a_libmpeg_work_area_init(c: &mut Cpu) {
-    let pool = arg(c, 0);
-    let base = arg(c, 1);
-    let size = arg(c, 2);
+    adapt(c, e_libmpeg_work_area_init)
+}
+
+fn e_libmpeg_work_area_init(c: &mut Cpu, a: &Args) -> Done {
+    let pool = a.w(0);
+    let base = a.w(1);
+    let size = a.w(2);
     libmpeg_work_area_init(c, pool, base, size);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 // --- libmpeg_WorkAreaMark (0x00402d68). -------------------------------------------------------
@@ -167,10 +168,12 @@ pub fn libmpeg_work_area_mark(c: &mut Cpu, pool: u32) -> u64 {
 }
 
 fn a_libmpeg_work_area_mark(c: &mut Cpu) {
-    let pool = arg(c, 0);
-    let v = libmpeg_work_area_mark(c, pool);
-    c.g[V0][0] = v;
-    ret(c);
+    adapt(c, e_libmpeg_work_area_mark)
+}
+
+fn e_libmpeg_work_area_mark(c: &mut Cpu, a: &Args) -> Done {
+    let pool = a.w(0);
+    Ok(Out::raw(libmpeg_work_area_mark(c, pool)))
 }
 
 // --- libmpeg_WorkAreaRestore (0x00402d78). ----------------------------------------------------
@@ -184,10 +187,12 @@ pub fn libmpeg_work_area_restore(c: &mut Cpu, pool: u32) -> u64 {
 }
 
 fn a_libmpeg_work_area_restore(c: &mut Cpu) {
-    let pool = arg(c, 0);
-    let v = libmpeg_work_area_restore(c, pool);
-    c.g[V0][0] = v;
-    ret(c);
+    adapt(c, e_libmpeg_work_area_restore)
+}
+
+fn e_libmpeg_work_area_restore(c: &mut Cpu, a: &Args) -> Done {
+    let pool = a.w(0);
+    Ok(Out::raw(libmpeg_work_area_restore(c, pool)))
 }
 
 // --- libmpeg_WorkAreaAlloc (0x00402d88). ------------------------------------------------------
@@ -229,13 +234,17 @@ pub fn libmpeg_work_area_alloc(
 }
 
 fn a_libmpeg_work_area_alloc(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let dec = arg64(c, 0);
-    let pool = arg(c, 1);
-    let size = arg(c, 2);
-    let align = arg(c, 3);
-    let r = libmpeg_work_area_alloc(c, dec, pool, size, align);
-    done_u64(c, ra, r);
+    adapt(c, e_libmpeg_work_area_alloc)
+}
+
+fn e_libmpeg_work_area_alloc(c: &mut Cpu, a: &Args) -> Done {
+    let dec = a.d(0);
+    let pool = a.w(1);
+    let size = a.w(2);
+    let align = a.w(3);
+    Ok(Out::raw(libmpeg_work_area_alloc(
+        c, dec, pool, size, align,
+    )?))
 }
 
 // --- __kernel_rem_pio2f (0x0040ec58). ---------------------------------------------------------
@@ -579,17 +588,19 @@ pub fn kernel_rem_pio2f(
 }
 
 fn a_kernel_rem_pio2f(c: &mut Cpu) {
-    let r = kernel_rem_pio2f(
+    adapt(c, e_kernel_rem_pio2f)
+}
+
+fn e_kernel_rem_pio2f(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(kernel_rem_pio2f(
         c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2) as i32,
-        arg(c, 3) as i32,
-        arg(c, 4) as i32,
-        arg(c, 5),
-    );
-    set_ret(c, r);
-    ret(c);
+        a.w(0),
+        a.w(1),
+        a.w(2) as i32,
+        a.w(3) as i32,
+        a.w(4) as i32,
+        a.w(5),
+    )))
 }
 
 /// The replacements of this unit: (address, adapter, name).

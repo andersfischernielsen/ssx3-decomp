@@ -26,7 +26,7 @@
 //! saved registers (apart from the two vtable-copy scratch frames), and stale argument registers
 //! for callees that ignore them. Kernel services: none.
 
-use crate::abi::{arg, arg64, divu, ret, set_ret};
+use crate::abi::{arg64, divu, ret, set_ret};
 use crate::bankmonitor_17::{BeatPos, beat_pos, repeat_count};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
@@ -36,6 +36,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{BANK_MONITOR, with_audio_base};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::pathfinder::{read_track, with_track};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::{set_vbase, vbase};
@@ -700,21 +701,33 @@ fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
 }
 
 fn a_bank_monitor_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bank_monitor_ctor(c, arg(c, 0), arg64(c, 1), arg(c, 2));
-    done_u32(c, ra, r);
+    adapt(c, e_bank_monitor_ctor)
+}
+
+fn e_bank_monitor_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(bank_monitor_ctor(c, a.w(0), a.d(1), a.w(2))?))
 }
 
 fn a_bank_monitor_base_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bank_monitor_base_ctor(c, arg(c, 0), arg64(c, 1), arg(c, 2));
-    done_u32(c, ra, r);
+    adapt(c, e_bank_monitor_base_ctor)
+}
+
+fn e_bank_monitor_base_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(bank_monitor_base_ctor(
+        c,
+        a.w(0),
+        a.d(1),
+        a.w(2),
+    )?))
 }
 
 fn a_bank_monitor_install_tick_callback(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bank_monitor_install_tick_callback(c);
-    done_void(c, ra, r);
+    adapt(c, e_bank_monitor_install_tick_callback)
+}
+
+fn e_bank_monitor_install_tick_callback(c: &mut Cpu, _: &Args) -> Done {
+    bank_monitor_install_tick_callback(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_path_track_submit_queue(c: &mut Cpu) {

@@ -20,7 +20,7 @@ use ssx3_ee_rt::cpu::reg::{A0, T0};
 use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_bx::bxstring::{bx_string_ctor_copy_value, bx_string_dtor_value};
 
@@ -2712,15 +2712,23 @@ value_adapter!(
 );
 
 pub fn popup_cfg_get_option_a(c: &mut Cpu) {
-    let value = popup_cfg_get_option(abi::arg64(c, 0), abi::arg64(c, 1));
+    adapt(c, popup_cfg_get_option_a_entry)
+}
+
+fn popup_cfg_get_option_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let value = popup_cfg_get_option(a.d(0), a.d(1));
     abi::set_ret(c, value);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 pub fn popup_cfg_get_option_confirm_a(c: &mut Cpu) {
-    let value = popup_cfg_get_option_confirm(abi::arg64(c, 0), abi::arg64(c, 1));
+    adapt(c, popup_cfg_get_option_confirm_a_entry)
+}
+
+fn popup_cfg_get_option_confirm_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let value = popup_cfg_get_option_confirm(a.d(0), a.d(1));
     abi::set_ret(c, value);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 flow_adapter!(

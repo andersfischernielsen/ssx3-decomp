@@ -39,6 +39,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::guest_struct::GuestField;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::obj_node::node_instance;
 use ssx3_game_base::race::metrix::RiderStats;
 use ssx3_game_base::race::{Ai, GameCamera, GameModule};
@@ -542,15 +543,24 @@ adapter!(a_advance_from_state10, |c| {
 });
 
 fn a_set_buffer(c: &mut Cpu) {
-    let r = replay_stream_set_buffer(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    set_ret(c, r);
-    ret(c);
+    adapt(c, e_set_buffer)
+}
+
+fn e_set_buffer(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(replay_stream_set_buffer(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )))
 }
 
 fn a_rewind_read(c: &mut Cpu) {
-    let r = replay_stream_rewind_read(c, arg(c, 0));
-    set_ret(c, r);
-    ret(c);
+    adapt(c, e_rewind_read)
+}
+
+fn e_rewind_read(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(replay_stream_rewind_read(c, a.w(0))))
 }
 
 fn a_snapshot_empty_hook_a(c: &mut Cpu) {
@@ -1476,8 +1486,12 @@ fn a_snapshot_empty_hook_b(c: &mut Cpu) {
 }
 
 fn a_set_controller_index(c: &mut Cpu) {
-    replay_set_controller_index(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_set_controller_index)
+}
+
+fn e_set_controller_index(c: &mut Cpu, a: &Args) -> Done {
+    replay_set_controller_index(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -19,11 +19,11 @@
 //! (apart from the lent packet records and popup text), event back-edge delivery, stale argument lanes of
 //! callees that ignore them, and the `v0` leftovers of void functions. Kernel services: none.
 
-use crate::abi::arg;
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::script_engine::{read_script_engine, script_engine};
@@ -568,51 +568,75 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_c_game_comm_on_race_start(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_game_comm_on_race_start(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_c_game_comm_on_race_start)
+}
+
+fn e_c_game_comm_on_race_start(c: &mut Cpu, a: &Args) -> Done {
+    c_game_comm_on_race_start(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_game_comm_on_race_end(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_game_comm_on_race_end(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_c_game_comm_on_race_end)
+}
+
+fn e_c_game_comm_on_race_end(c: &mut Cpu, a: &Args) -> Done {
+    c_game_comm_on_race_end(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_game_comm_quit_race(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_game_comm_quit_race(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_c_game_comm_quit_race)
+}
+
+fn e_c_game_comm_quit_race(c: &mut Cpu, a: &Args) -> Done {
+    c_game_comm_quit_race(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_game_comm_send_quit(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_game_comm_send_quit(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_c_game_comm_send_quit)
+}
+
+fn e_c_game_comm_send_quit(c: &mut Cpu, a: &Args) -> Done {
+    c_game_comm_send_quit(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_game_comm_send_resync(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_game_comm_send_resync(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_c_game_comm_send_resync)
+}
+
+fn e_c_game_comm_send_resync(c: &mut Cpu, a: &Args) -> Done {
+    c_game_comm_send_resync(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_game_comm_send_string(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_game_comm_send_string(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_c_game_comm_send_string)
+}
+
+fn e_c_game_comm_send_string(c: &mut Cpu, a: &Args) -> Done {
+    c_game_comm_send_string(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_game_comm_update_wait_popup(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_game_comm_update_wait_popup(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_c_game_comm_update_wait_popup)
+}
+
+fn e_c_game_comm_update_wait_popup(c: &mut Cpu, a: &Args) -> Done {
+    c_game_comm_update_wait_popup(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_game_comm_send_sync_check(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_game_comm_send_sync_check(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_c_game_comm_send_sync_check)
+}
+
+fn e_c_game_comm_send_sync_check(c: &mut Cpu, a: &Args) -> Done {
+    c_game_comm_send_sync_check(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -42,7 +42,7 @@ use ssx3_ee_rt::cpu::reg::{A0, A1, A2};
 use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_computer_fields};
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
 use ssx3_game_base::scratch::lend;
@@ -763,11 +763,12 @@ fn ssx3_game_ai_gvcall(c: &mut Cpu, obj: u32, slot: u32) -> R<u32> {
 }
 
 fn a_computer_actor_rider_cruise_chase_rider(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if computer_actor_rider_cruise_chase_rider(c, arg(c, 0), arg(c, 1)).is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_computer_actor_rider_cruise_chase_rider)
+}
+
+fn e_computer_actor_rider_cruise_chase_rider(c: &mut Cpu, a: &Args) -> Done {
+    computer_actor_rider_cruise_chase_rider(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 // --- ComputerActorRider_FindBoardPressMarker (0x0010bbf8). -------------------------------------

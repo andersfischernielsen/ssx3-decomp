@@ -20,13 +20,12 @@
 //! event due). Kernel services: none.
 #![allow(unused_assignments)]
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -659,85 +658,97 @@ pub fn mem_validate_block(c: &mut Cpu, blk: u64) -> R<u64> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_mem_heap_create(c: &mut Cpu) {
+    adapt(c, e_mem_heap_create)
 }
 
-fn a_mem_heap_create(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg64(c, 0);
-    let a1 = arg64(c, 1);
-    let a2 = arg64(c, 2);
-    let a3 = arg64(c, 3);
-    let a4 = arg64(c, 4);
-    let a5 = arg64(c, 5);
-    let a6 = arg64(c, 6);
-    let a7 = arg64(c, 7);
-    let r = mem_heap_create(c, a0, a1, a2, a3, a4, a5, a6, a7);
-    done(c, ra, r);
+fn e_mem_heap_create(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    let a4 = a.d(4);
+    let a5 = a.d(5);
+    let a6 = a.d(6);
+    let a7 = a.d(7);
+    Ok(Out::raw(mem_heap_create(
+        c, a0, a1, a2, a3, a4, a5, a6, a7,
+    )?))
 }
 
 fn a_mem_heap_destroy(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg64(c, 0);
-    let r = mem_heap_destroy(c, a0);
-    done(c, ra, r);
+    adapt(c, e_mem_heap_destroy)
+}
+
+fn e_mem_heap_destroy(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    Ok(Out::raw(mem_heap_destroy(c, a0)?))
 }
 
 fn a_mem_heap_free_all(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg64(c, 0);
-    let r = mem_heap_free_all(c, a0);
-    done(c, ra, r);
+    adapt(c, e_mem_heap_free_all)
+}
+
+fn e_mem_heap_free_all(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    Ok(Out::raw(mem_heap_free_all(c, a0)?))
 }
 
 fn a_mem_find_block_by_name(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg64(c, 0);
-    let r = mem_find_block_by_name(c, a0);
-    done(c, ra, r);
+    adapt(c, e_mem_find_block_by_name)
+}
+
+fn e_mem_find_block_by_name(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    Ok(Out::raw(mem_find_block_by_name(c, a0)?))
 }
 
 fn a_mem_heap_add_region(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg64(c, 0);
-    let a1 = arg64(c, 1);
-    let a2 = arg64(c, 2);
-    let r = mem_heap_add_region(c, a0, a1, a2);
-    done(c, ra, r);
+    adapt(c, e_mem_heap_add_region)
+}
+
+fn e_mem_heap_add_region(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    Ok(Out::raw(mem_heap_add_region(c, a0, a1, a2)?))
 }
 
 fn a_mem_print_heap(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg64(c, 0);
-    let r = mem_print_heap(c, a0);
-    done(c, ra, r);
+    adapt(c, e_mem_print_heap)
+}
+
+fn e_mem_print_heap(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    Ok(Out::raw(mem_print_heap(c, a0)?))
 }
 
 fn a_mem_dump_default_heap(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mem_dump_default_heap(c);
-    done(c, ra, r);
+    adapt(c, e_mem_dump_default_heap)
+}
+
+fn e_mem_dump_default_heap(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(mem_dump_default_heap(c)?))
 }
 
 fn a_mem_dump_heap_info(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg64(c, 0);
-    let a1 = arg64(c, 1);
-    let a2 = arg64(c, 2);
-    let r = mem_dump_heap_info(c, a0, a1, a2);
-    done(c, ra, r);
+    adapt(c, e_mem_dump_heap_info)
+}
+
+fn e_mem_dump_heap_info(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    Ok(Out::raw(mem_dump_heap_info(c, a0, a1, a2)?))
 }
 
 fn a_mem_validate_block(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg64(c, 0);
-    let r = mem_validate_block(c, a0);
-    done(c, ra, r);
+    adapt(c, e_mem_validate_block)
+}
+
+fn e_mem_validate_block(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    Ok(Out::raw(mem_validate_block(c, a0)?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

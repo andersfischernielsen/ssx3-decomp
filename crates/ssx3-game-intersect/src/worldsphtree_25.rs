@@ -32,14 +32,14 @@
 //! the floats the old bodies leave behind, the variadic spill of `Nash_ReturnSelf` below `sp`
 //! and the scratch `v0` of `CollSphereTree_ResetTransform`. No kernel service is used.
 
-use crate::abi::{arg, arg64, ret, set_fret};
+use crate::abi::{arg64, ret, set_fret};
 use crate::call::Unwound;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -223,19 +223,27 @@ fn coll_segment_get_diameter(c: &mut Cpu, this: u32) -> FpuF32 {
 // --- Adapters. -------------------------------------------------------------------------------
 
 fn a_nash_find_closest_object_contact(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = nash_find_closest_object_contact(c, arg64(c, 0), arg64(c, 1), arg(c, 2), arg64(c, 3));
-    if let Ok(v) = r {
-        set_fret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_nash_find_closest_object_contact)
+}
+
+fn e_nash_find_closest_object_contact(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(nash_find_closest_object_contact(
+        c,
+        a.d(0),
+        a.d(1),
+        a.w(2),
+        a.d(3),
+    )?))
 }
 
 fn a_coll_sphere_tree_reset_transform(c: &mut Cpu) {
-    let this = arg(c, 0);
+    adapt(c, e_coll_sphere_tree_reset_transform)
+}
+
+fn e_coll_sphere_tree_reset_transform(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
     coll_sphere_tree_reset_transform(c, this);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_nash_return_self(c: &mut Cpu) {
@@ -249,10 +257,12 @@ fn a_coll_volume_refine_triangle_hit(c: &mut Cpu) {
 }
 
 fn a_coll_segment_get_diameter(c: &mut Cpu) {
-    let this = arg(c, 0);
-    let v = coll_segment_get_diameter(c, this);
-    set_fret(c, v);
-    ret(c);
+    adapt(c, e_coll_segment_get_diameter)
+}
+
+fn e_coll_segment_get_diameter(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    Ok(Out::fpu(coll_segment_get_diameter(c, this)))
 }
 
 /// The replacements of this unit: (address, adapter, name).

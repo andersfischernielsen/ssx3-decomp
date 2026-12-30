@@ -68,6 +68,7 @@ use crate::guest::Addr;
 use crate::ps2f::{Vec4, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 /// Samples per axis of the grid.
 pub const GRID: usize = 10;
@@ -179,14 +180,20 @@ fn a_vu0_load_regs_and_call(c: &mut Cpu) {
 }
 
 fn a_vu0_copy_output_mem(c: &mut Cpu) {
-    vu0_copy_output_mem(c, Addr(arg(c, 1)));
-    ret(c);
+    adapt(c, e_vu0_copy_output_mem)
+}
+
+fn e_vu0_copy_output_mem(c: &mut Cpu, a: &Args) -> Done {
+    vu0_copy_output_mem(c, Addr(a.w(1)));
+    Ok(Out::VOID)
 }
 
 fn a_vu0_read_vi1(c: &mut Cpu) {
-    let v = vu0_read_vi1(c);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_vu0_read_vi1)
+}
+
+fn e_vu0_read_vi1(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(vu0_read_vi1(c)))
 }
 
 /// The replacements of this unit: (address, adapter, name).

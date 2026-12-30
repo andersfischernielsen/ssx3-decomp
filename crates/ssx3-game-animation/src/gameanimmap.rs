@@ -24,13 +24,14 @@
 /// priority)`, called by the constructor stubs.
 #[cfg(test)]
 const ANIM_MATH_STATIC_INIT: u32 = 0x0031_50f8;
-use crate::abi::{arg, ret, set_ret};
+use crate::abi::{arg, ret};
 use crate::call::Unwound;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::with_anim;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -820,19 +821,29 @@ fn a_empty_hook(c: &mut Cpu) {
 
 /// `AnimData_Identity` (0x3150b8): returns its first argument.
 fn a_identity(c: &mut Cpu) {
-    let v = arg(c, 0);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_identity)
+}
+
+fn e_identity(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(arg(c, 0)))
 }
 
 fn a_tables_static_init(c: &mut Cpu) {
-    tables_static_init(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_tables_static_init)
+}
+
+fn e_tables_static_init(c: &mut Cpu, a: &Args) -> Done {
+    tables_static_init(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_math_static_init(c: &mut Cpu) {
-    math_static_init(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_math_static_init)
+}
+
+fn e_math_static_init(c: &mut Cpu, a: &Args) -> Done {
+    math_static_init(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_math_global_ctors(c: &mut Cpu) {

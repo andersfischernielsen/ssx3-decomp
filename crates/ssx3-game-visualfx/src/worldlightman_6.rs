@@ -18,6 +18,7 @@ use crate::abi::ret;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 // --- Guest data and table. ---------------------------------------------------------------------
 
@@ -137,9 +138,11 @@ pub fn attached_emitter_type_data_init_part2(c: &mut Cpu) -> u32 {
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_attached_emitter_type_data_init_part2(c: &mut Cpu) {
-    let base = attached_emitter_type_data_init_part2(c);
-    c.g[V0][0] = sx(base);
-    ret(c);
+    adapt(c, e_attached_emitter_type_data_init_part2)
+}
+
+fn e_attached_emitter_type_data_init_part2(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(attached_emitter_type_data_init_part2(c)))
 }
 
 /// The replacements of this unit: (address, adapter, name).

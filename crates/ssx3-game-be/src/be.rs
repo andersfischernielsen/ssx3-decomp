@@ -22,13 +22,13 @@
 //! `lwl`/`lwr` epilogue left in `v0`; the adapters reproduce those values.
 //! Kernel services: none.
 
-use crate::abi::{arg, arg64, set_ret};
+use crate::abi::{arg64, set_ret};
 use crate::call::{Unwound, VSlot};
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -262,13 +262,6 @@ pub fn be_call_empty_stub_dee8(c: &mut Cpu) -> R<()> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 /// Normal exit of the two interface loops leaves the final `i < 14` result
 /// (`0`) in `v0`.
 fn done_void_zero(c: &mut Cpu, ra: u64, r: R<()>) {
@@ -285,19 +278,14 @@ fn done_u32(c: &mut Cpu, ra: u64, r: u32) {
     c.pc = ra as u32;
 }
 
-fn done_u32_result(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_be_reset_player_profile(c: &mut Cpu) {
+    adapt(c, e_be_reset_player_profile)
 }
 
-fn a_be_reset_player_profile(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let player = arg(c, 1) as u8 as i8;
-    let r = be_reset_player_profile(c, player);
-    done_void(c, ra, r);
+fn e_be_reset_player_profile(c: &mut Cpu, a: &Args) -> Done {
+    let player = a.w(1) as u8 as i8;
+    be_reset_player_profile(c, player)?;
+    Ok(Out::VOID)
 }
 
 fn a_be_library_load_state(c: &mut Cpu) {
@@ -315,18 +303,23 @@ fn a_be_library_get_save_data_size(c: &mut Cpu) {
 }
 
 fn a_be_library_write_save_data(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let buf = arg64(c, 1);
-    let r = be_library_write_save_data(c, this, buf);
-    done_u32_result(c, ra, r);
+    adapt(c, e_be_library_write_save_data)
+}
+
+fn e_be_library_write_save_data(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let buf = a.d(1);
+    Ok(Out::word(be_library_write_save_data(c, this, buf)?))
 }
 
 fn a_be_library_read_save_data(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let data = arg64(c, 1);
-    let r = be_library_read_save_data(c, data);
-    done_void(c, ra, r);
+    adapt(c, e_be_library_read_save_data)
+}
+
+fn e_be_library_read_save_data(c: &mut Cpu, a: &Args) -> Done {
+    let data = a.d(1);
+    be_library_read_save_data(c, data)?;
+    Ok(Out::VOID)
 }
 
 fn a_be_library_save_state(c: &mut Cpu) {
@@ -338,9 +331,12 @@ fn a_be_library_save_state(c: &mut Cpu) {
 }
 
 fn a_be_call_empty_stub_dee8(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_call_empty_stub_dee8(c);
-    done_void(c, ra, r);
+    adapt(c, e_be_call_empty_stub_dee8)
+}
+
+fn e_be_call_empty_stub_dee8(c: &mut Cpu, _: &Args) -> Done {
+    be_call_empty_stub_dee8(c)?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

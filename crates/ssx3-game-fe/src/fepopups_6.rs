@@ -31,7 +31,7 @@ use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::gamemode::read_game_mode_man;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
@@ -1405,12 +1405,13 @@ pub fn view_popup_show_next(c: &mut Cpu, this: u64) -> R<()> {
 
 /// The void adapter of [`view_popup_show_next`]: `v0` is left to the callees, as in the old body.
 pub fn view_popup_show_next_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = abi::arg64(c, 0);
-    if view_popup_show_next(c, this).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, view_popup_show_next_a_entry)
+}
+
+fn view_popup_show_next_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    view_popup_show_next(c, this)?;
+    Ok(Out::VOID)
 }
 
 /// `cOVState_ViewPopup_OnWidgetAction(this, sender, action)` (0x1e5800): actions 5 and 6 tell

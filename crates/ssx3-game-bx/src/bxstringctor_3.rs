@@ -30,7 +30,7 @@
 //! fixtures never make an event due), and stale argument registers for callees that ignore
 //! them. Kernel services: none.
 
-use crate::abi::{arg64, farg, set_ret};
+use crate::abi::set_ret;
 use crate::bxstringctor_2::path_bounds_distance_value;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
@@ -38,7 +38,11 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+#[cfg(test)]
+use ssx3_game_base::abi::arg64;
+#[cfg(test)]
+use ssx3_game_base::abi::farg;
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{read_ai_path, read_path, with_path};
 use ssx3_game_base::scratch::lend;
 
@@ -1130,135 +1134,205 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_path_query_events(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_query_events(
+    adapt(c, e_path_query_events)
+}
+
+fn e_path_query_events(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(path_query_events(
         c,
-        arg64(c, 0) as u32,
-        arg64(c, 1) as u32,
-        arg64(c, 2),
-        farg(c, 0),
-        farg(c, 1),
-    );
-    done_u32(c, ra, Ok(r));
+        a.d(0) as u32,
+        a.d(1) as u32,
+        a.d(2),
+        a.f(0),
+        a.f(1),
+    )))
 }
 
 fn a_path_get_point_at_distance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let out = arg64(c, 0);
-    let track = arg64(c, 1) as u32;
-    let in_range = arg64(c, 2);
-    let t = farg(c, 0);
-    let v = path_get_point_at_distance(c, out, track, in_range, t);
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_path_get_point_at_distance)
+}
+
+fn e_path_get_point_at_distance(c: &mut Cpu, a: &Args) -> Done {
+    let out = a.d(0);
+    let track = a.d(1) as u32;
+    let in_range = a.d(2);
+    let t = a.f(0);
+    Ok(Out::raw(path_get_point_at_distance(
+        c, out, track, in_range, t,
+    )))
 }
 
 fn a_path_has_event_in_range(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_has_event_in_range(c, arg64(c, 0) as u32, farg(c, 0), farg(c, 1));
-    done_u32(c, ra, Ok(r));
+    adapt(c, e_path_has_event_in_range)
+}
+
+fn e_path_has_event_in_range(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(path_has_event_in_range(
+        c,
+        a.d(0) as u32,
+        a.f(0),
+        a.f(1),
+    )))
 }
 
 fn a_path_data_parse(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_data_parse(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_path_data_parse)
+}
+
+fn e_path_data_parse(c: &mut Cpu, a: &Args) -> Done {
+    path_data_parse(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_path_data_free(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_data_free(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_path_data_free)
+}
+
+fn e_path_data_free(c: &mut Cpu, a: &Args) -> Done {
+    path_data_free(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_path_data_get_track_path(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_data_get_track_path(c, arg64(c, 0) as u32, arg64(c, 1) as u32);
-    done_u32(c, ra, Ok(r));
+    adapt(c, e_path_data_get_track_path)
+}
+
+fn e_path_data_get_track_path(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(path_data_get_track_path(
+        c,
+        a.d(0) as u32,
+        a.d(1) as u32,
+    )))
 }
 
 fn a_path_data_get_ai_path(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_data_get_ai_path(c, arg64(c, 0) as u32, arg64(c, 1) as u32);
-    done_u32(c, ra, Ok(r));
+    adapt(c, e_path_data_get_ai_path)
+}
+
+fn e_path_data_get_ai_path(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(path_data_get_ai_path(
+        c,
+        a.d(0) as u32,
+        a.d(1) as u32,
+    )))
 }
 
 fn a_path_data_find_near_ai_paths(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_data_find_near_ai_paths(
+    adapt(c, e_path_data_find_near_ai_paths)
+}
+
+fn e_path_data_find_near_ai_paths(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(path_data_find_near_ai_paths(
         c,
-        arg64(c, 0) as u32,
-        arg64(c, 1) as u32,
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-    );
-    done_u32(c, ra, r);
+        a.d(0) as u32,
+        a.d(1) as u32,
+        a.d(2),
+        a.d(3),
+        a.d(4),
+    )?))
 }
 
 fn a_path_data_find_near_track_paths(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_data_find_near_track_paths(
+    adapt(c, e_path_data_find_near_track_paths)
+}
+
+fn e_path_data_find_near_track_paths(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(path_data_find_near_track_paths(
         c,
-        arg64(c, 0) as u32,
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-    );
-    done_u32(c, ra, r);
+        a.d(0) as u32,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_path_read(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_read(c, arg64(c, 0), arg64(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_path_read)
+}
+
+fn e_path_read(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(path_read(c, a.d(0), a.d(1))?))
 }
 
 fn a_path_data_get_field_4c(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_data_get_field_4c(c, arg64(c, 0) as u32);
-    done_u32(c, ra, Ok(r));
+    adapt(c, e_path_data_get_field_4c)
+}
+
+fn e_path_data_get_field_4c(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(path_data_get_field_4c(c, a.d(0) as u32)))
 }
 
 fn a_path_data_load_file(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_data_load_file(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_path_data_load_file)
+}
+
+fn e_path_data_load_file(c: &mut Cpu, a: &Args) -> Done {
+    path_data_load_file(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_path_data_reload_paths(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_data_reload_paths(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_path_data_reload_paths)
+}
+
+fn e_path_data_reload_paths(c: &mut Cpu, a: &Args) -> Done {
+    path_data_reload_paths(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_net_event_fd_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = net_event_fd_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_net_event_fd_dtor)
+}
+
+fn e_net_event_fd_dtor(c: &mut Cpu, a: &Args) -> Done {
+    net_event_fd_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_net_event_fe_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = net_event_fe_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_net_event_fe_dtor)
+}
+
+fn e_net_event_fe_dtor(c: &mut Cpu, a: &Args) -> Done {
+    net_event_fe_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_private_message_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_private_message_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_c_private_message_dtor)
+}
+
+fn e_c_private_message_dtor(c: &mut Cpu, a: &Args) -> Done {
+    c_private_message_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_csetupman_client_recv_msg1(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = csetupman_client_recv_msg1(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u32(c, ra, r);
+    adapt(c, e_csetupman_client_recv_msg1)
+}
+
+fn e_csetupman_client_recv_msg1(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(csetupman_client_recv_msg1(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_csetupman_client_recv_msg3(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = csetupman_client_recv_msg3(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u32(c, ra, r);
+    adapt(c, e_csetupman_client_recv_msg3)
+}
+
+fn e_csetupman_client_recv_msg3(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(csetupman_client_recv_msg3(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

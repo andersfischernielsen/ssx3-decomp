@@ -35,6 +35,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{MODEL_SKEL, skel_matrix};
 use ssx3_game_base::anim_model::read_model;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::{read_rider, with_rider};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_bx::matrix_math::quat_from_two_vectors_at;
@@ -621,9 +622,12 @@ pub fn rider_draw_shadow(c: &mut Cpu, rider: u32) -> R<()> {
 }
 
 fn a_rider_draw_shadow(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_draw_shadow(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_rider_draw_shadow)
+}
+
+fn e_rider_draw_shadow(c: &mut Cpu, a: &Args) -> Done {
+    rider_draw_shadow(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

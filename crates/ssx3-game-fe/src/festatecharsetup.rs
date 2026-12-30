@@ -13,7 +13,7 @@ use ssx3_ee_rt::cpu::reg::A0;
 use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_util::math_sincos::{quarter_turns, sin_cos};
 
 const STATE_VTABLE: u32 = 0x08;
@@ -469,9 +469,13 @@ void_adapter!(update_preview_a, update_preview, [0]);
 void_adapter!(init_preview_a, init_preview, [0]);
 
 fn notify_a(c: &mut Cpu) {
-    let result = on_widget_notify(abi::arg64(c, 2));
+    adapt(c, notify_a_entry)
+}
+
+fn notify_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let result = on_widget_notify(a.d(2));
     abi::set_ret(c, result);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 fn rider_detail_ctor_a(c: &mut Cpu) {

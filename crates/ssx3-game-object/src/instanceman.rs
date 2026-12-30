@@ -23,14 +23,14 @@
 //! no cycles; the 60 Hz boundary fixtures never make an event due), and stale argument registers
 //! for callees that ignore them. Kernel services: none.
 
-use crate::abi::{arg, arg64, farg, ret, set_fret};
+use crate::abi::arg;
 use crate::call::{Unwound, VSlot};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::obj_node::{read_frame, with_frame as with_anim_frame};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::section_cache::shared_textures;
@@ -726,14 +726,6 @@ pub fn mesh_anim_update(c: &mut Cpu, this_full: u64) -> R<()> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     if r.is_ok() {
         c.g[RA][0] = ra;
@@ -742,9 +734,11 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_instances_man_resolve_handle(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = instances_man_resolve_handle(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_instances_man_resolve_handle)
+}
+
+fn e_instances_man_resolve_handle(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(instances_man_resolve_handle(c, a.d(0), a.d(1))))
 }
 
 fn a_intersect_info_set_source(c: &mut Cpu) {
@@ -754,39 +748,56 @@ fn a_intersect_info_set_source(c: &mut Cpu) {
 }
 
 fn a_intersect_info_get_duration(c: &mut Cpu) {
-    let v = intersect_info_get_duration(c, arg(c, 0));
-    set_fret(c, v);
-    ret(c);
+    adapt(c, e_intersect_info_get_duration)
+}
+
+fn e_intersect_info_get_duration(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(intersect_info_get_duration(c, a.w(0))))
 }
 
 fn a_intersect_info_eval_derivative(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = intersect_info_eval_derivative(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), farg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_intersect_info_eval_derivative)
+}
+
+fn e_intersect_info_eval_derivative(c: &mut Cpu, a: &Args) -> Done {
+    intersect_info_eval_derivative(c, a.d(0), a.d(1), a.d(2), a.f(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_mesh_anim_kill_restorable(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mesh_anim_kill_restorable(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_mesh_anim_kill_restorable)
+}
+
+fn e_mesh_anim_kill_restorable(c: &mut Cpu, a: &Args) -> Done {
+    mesh_anim_kill_restorable(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_mesh_anim_save(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mesh_anim_save(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_mesh_anim_save)
+}
+
+fn e_mesh_anim_save(c: &mut Cpu, a: &Args) -> Done {
+    mesh_anim_save(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_mesh_anim_render(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mesh_anim_render(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_mesh_anim_render)
+}
+
+fn e_mesh_anim_render(c: &mut Cpu, a: &Args) -> Done {
+    mesh_anim_render(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_mesh_anim_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mesh_anim_update(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_mesh_anim_update)
+}
+
+fn e_mesh_anim_update(c: &mut Cpu, a: &Args) -> Done {
+    mesh_anim_update(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

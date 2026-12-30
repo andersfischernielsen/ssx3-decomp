@@ -20,6 +20,7 @@ use crate::abi;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::{Cpu, Firmware};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 /// A firmware call's result in `v0`, then back to the caller; nothing when the call stopped
 /// the machine.
@@ -66,9 +67,13 @@ pub fn set_vtlb_refill_handler(_which: u32, _handler: u32) -> u32 {
 }
 
 fn set_vtlb_refill_handler_a(c: &mut Cpu) {
-    let r = set_vtlb_refill_handler(abi::arg(c, 0), abi::arg(c, 1));
+    adapt(c, set_vtlb_refill_handler_a_entry)
+}
+
+fn set_vtlb_refill_handler_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let r = set_vtlb_refill_handler(a.w(0), a.w(1));
     abi::set_ret(c, r);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -248,9 +253,13 @@ pub fn i_flush_cache(_mode: u32) -> u32 {
 }
 
 fn i_flush_cache_a(c: &mut Cpu) {
-    let r = i_flush_cache(abi::arg(c, 0));
+    adapt(c, i_flush_cache_a_entry)
+}
+
+fn i_flush_cache_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let r = i_flush_cache(a.w(0));
     abi::set_ret(c, r);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -7,6 +7,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{GP, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::world_painter::{
     WpCamera, WpFog, WpLightGlow, WpSkyBox, WpSun, WpWeather, query_data, read_kind,
 };
@@ -302,9 +303,11 @@ fn world_painter_get_sun_texture(c: &mut Cpu, view: u32) -> i32 {
 }
 
 fn a_sun_texture(c: &mut Cpu) {
-    let texture = world_painter_get_sun_texture(c, abi::arg(c, 0));
-    abi::set_ret(c, texture as u32);
-    abi::ret(c);
+    adapt(c, e_sun_texture)
+}
+
+fn e_sun_texture(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(world_painter_get_sun_texture(c, a.w(0)) as u32))
 }
 
 /// A float getter of one painted kind: the field of the view's query data.

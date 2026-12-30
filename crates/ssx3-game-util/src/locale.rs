@@ -23,11 +23,12 @@
 /// `cFEState::onGainFocus(int)` (0x186518, `cFEState_OnActivate`), called by address.
 #[cfg(test)]
 const FE_STATE_ON_ACTIVATE: u32 = 0x0018_6518;
-use crate::abi::{arg, ret, set_ret};
+use crate::abi::{arg, set_ret};
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
 
@@ -798,9 +799,11 @@ adapter!(
 );
 
 fn a_init_flags(c: &mut Cpu) {
-    let r = init_flags(c, arg(c, 0));
-    set_ret(c, r);
-    ret(c);
+    adapt(c, e_init_flags)
+}
+
+fn e_init_flags(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(init_flags(c, a.w(0))))
 }
 
 adapter!(
@@ -814,13 +817,21 @@ adapter!(a_fe_state_ctor_3, fe_state_ctor_3, done_v, (0, 1));
 adapter!(a_fe_state_ctor_4, fe_state_ctor_4, done_v, (0, 1));
 
 fn a_fe_locale_set_field1(c: &mut Cpu) {
-    fe_locale_set_field1(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_fe_locale_set_field1)
+}
+
+fn e_fe_locale_set_field1(c: &mut Cpu, a: &Args) -> Done {
+    fe_locale_set_field1(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_fe_locale_v04_cc58(c: &mut Cpu) {
+    adapt(c, e_fe_locale_v04_cc58)
+}
+
+fn e_fe_locale_v04_cc58(c: &mut Cpu, _: &Args) -> Done {
     set_ret(c, 0);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

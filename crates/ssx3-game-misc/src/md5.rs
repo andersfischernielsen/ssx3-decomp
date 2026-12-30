@@ -23,14 +23,13 @@
 //! event back-edge delivery timing (native code charges no cycles, so the 60 Hz boundary fixtures
 //! never make an event due), and register leftovers other than `v0`. Kernel services: none.
 
-use crate::abi::{arg, arg64, ret, set_ret};
+use crate::abi::{arg, ret, set_ret};
 use crate::call::Unwound;
 use crate::md5_2::md5_transform_rounds;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -74,14 +73,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(icall(c, target, &Args::whole(&regs))?.v0)
 }
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 // --- MD5_Init (0x0031d368). --------------------------------------------------------------------
 
 /// `void MD5_Init(MD5_CTX *ctx)` (0x31d368): store the RFC 1321 initial state words and clear
@@ -114,9 +105,11 @@ pub fn md5_hash_string64_discard(c: &mut Cpu, str_full: u64) -> R<u64> {
 }
 
 fn a_md5_hash_string64_discard(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = md5_hash_string64_discard(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_md5_hash_string64_discard)
+}
+
+fn e_md5_hash_string64_discard(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(md5_hash_string64_discard(c, a.d(0))?))
 }
 
 // --- MD5_HashStringDiscard (0x00317798). ------------------------------------------------------
@@ -136,9 +129,11 @@ pub fn md5_hash_string_discard(c: &mut Cpu, sret_full: u64, str_full: u64) -> R<
 }
 
 fn a_md5_hash_string_discard(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = md5_hash_string_discard(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_md5_hash_string_discard)
+}
+
+fn e_md5_hash_string_discard(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(md5_hash_string_discard(c, a.d(0), a.d(1))?))
 }
 
 // --- Owned MD5 value. --------------------------------------------------------------------------
@@ -209,9 +204,11 @@ pub fn md5_hash_string64(c: &mut Cpu, out: u32, str_ptr: u32) -> u64 {
 }
 
 fn a_md5_hash_string64(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let hash = md5_hash_string64(c, arg(c, 0), arg(c, 1));
-    done_u64(c, ra, Ok(hash));
+    adapt(c, e_md5_hash_string64)
+}
+
+fn e_md5_hash_string64(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(md5_hash_string64(c, a.w(0), a.w(1))))
 }
 
 // --- MD5_HashString (0x00317710). --------------------------------------------------------------
@@ -231,9 +228,11 @@ pub fn md5_hash_string(c: &mut Cpu, sret_full: u64, out: u32, str_ptr: u32) -> u
 }
 
 fn a_md5_hash_string(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = md5_hash_string(c, arg64(c, 0), arg(c, 1), arg(c, 2));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_md5_hash_string)
+}
+
+fn e_md5_hash_string(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(md5_hash_string(c, a.d(0), a.w(1), a.w(2))))
 }
 
 /// The replacements of this unit: (address, adapter, name).

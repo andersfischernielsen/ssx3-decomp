@@ -16,7 +16,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -1090,21 +1090,29 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_ui_screen_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_screen_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ui_screen_dtor)
+}
+
+fn e_ui_screen_dtor(c: &mut Cpu, a: &Args) -> Done {
+    ui_screen_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ui_screen_set_data(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_screen_set_data(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ui_screen_set_data)
+}
+
+fn e_ui_screen_set_data(c: &mut Cpu, a: &Args) -> Done {
+    ui_screen_set_data(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_uiscreen_find_keyframe(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = uiscreen_find_keyframe(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_uiscreen_find_keyframe)
+}
+
+fn e_uiscreen_find_keyframe(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(uiscreen_find_keyframe(c, a.d(0), a.d(1))?))
 }
 
 fn a_ui_screen_get_primary_thread(c: &mut Cpu) {
@@ -1141,63 +1149,93 @@ fn a_ui_screen_get_primary_thread(c: &mut Cpu) {
 }
 
 fn a_ui_screen_run_thread_frame(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_screen_run_thread_frame(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ui_screen_run_thread_frame)
+}
+
+fn e_ui_screen_run_thread_frame(c: &mut Cpu, a: &Args) -> Done {
+    ui_screen_run_thread_frame(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_uiscreen_cmd_stop_thread(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = uiscreen_cmd_stop_thread(c, arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_uiscreen_cmd_stop_thread)
+}
+
+fn e_uiscreen_cmd_stop_thread(c: &mut Cpu, a: &Args) -> Done {
+    uiscreen_cmd_stop_thread(c, a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_ui_screen_cmd_goto_label(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_screen_cmd_goto_label(c, arg64(c, 0), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_ui_screen_cmd_goto_label)
+}
+
+fn e_ui_screen_cmd_goto_label(c: &mut Cpu, a: &Args) -> Done {
+    ui_screen_cmd_goto_label(c, a.d(0), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_ui_screen_cmd_start_thread(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_screen_cmd_start_thread(c, arg64(c, 0), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_ui_screen_cmd_start_thread)
+}
+
+fn e_ui_screen_cmd_start_thread(c: &mut Cpu, a: &Args) -> Done {
+    ui_screen_cmd_start_thread(c, a.d(0), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_ui_screen_cmd_play_anim(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_screen_cmd_play_anim(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_ui_screen_cmd_play_anim)
+}
+
+fn e_ui_screen_cmd_play_anim(c: &mut Cpu, a: &Args) -> Done {
+    ui_screen_cmd_play_anim(c, a.d(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_ui_screen_cmd_set_object_param(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_screen_cmd_set_object_param(c, arg64(c, 0), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_ui_screen_cmd_set_object_param)
+}
+
+fn e_ui_screen_cmd_set_object_param(c: &mut Cpu, a: &Args) -> Done {
+    ui_screen_cmd_set_object_param(c, a.d(0), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_uiscreen_cmd_send_event(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = uiscreen_cmd_send_event(c, arg64(c, 0), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_uiscreen_cmd_send_event)
+}
+
+fn e_uiscreen_cmd_send_event(c: &mut Cpu, a: &Args) -> Done {
+    uiscreen_cmd_send_event(c, a.d(0), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_uiscreen_cmd_end_transition_in(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = uiscreen_cmd_end_transition_in(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_uiscreen_cmd_end_transition_in)
+}
+
+fn e_uiscreen_cmd_end_transition_in(c: &mut Cpu, a: &Args) -> Done {
+    uiscreen_cmd_end_transition_in(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_ui_screen_cmd_begin_transition_out(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_screen_cmd_begin_transition_out(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ui_screen_cmd_begin_transition_out)
+}
+
+fn e_ui_screen_cmd_begin_transition_out(c: &mut Cpu, a: &Args) -> Done {
+    ui_screen_cmd_begin_transition_out(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_uiscreen_cmd_end_transition_out(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = uiscreen_cmd_end_transition_out(c, arg64(c, 0), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_uiscreen_cmd_end_transition_out)
+}
+
+fn e_uiscreen_cmd_end_transition_out(c: &mut Cpu, a: &Args) -> Done {
+    uiscreen_cmd_end_transition_out(c, a.d(0), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_ui_screen_update(c: &mut Cpu) {
@@ -1217,51 +1255,75 @@ fn a_ui_screen_update(c: &mut Cpu) {
 }
 
 fn a_c_ui_scroll_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ui_scroll_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_c_ui_scroll_dtor)
+}
+
+fn e_c_ui_scroll_dtor(c: &mut Cpu, a: &Args) -> Done {
+    c_ui_scroll_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_cui_scroll_render(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cui_scroll_render(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_cui_scroll_render)
+}
+
+fn e_cui_scroll_render(c: &mut Cpu, a: &Args) -> Done {
+    cui_scroll_render(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_ui_scroll_set_parts_visible(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_scroll_set_parts_visible(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ui_scroll_set_parts_visible)
+}
+
+fn e_ui_scroll_set_parts_visible(c: &mut Cpu, a: &Args) -> Done {
+    ui_scroll_set_parts_visible(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_cui_slider_load(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cui_slider_load(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_cui_slider_load)
+}
+
+fn e_cui_slider_load(c: &mut Cpu, a: &Args) -> Done {
+    cui_slider_load(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ui_state_v13(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_state_v13(c, arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ui_state_v13)
+}
+
+fn e_ui_state_v13(c: &mut Cpu, a: &Args) -> Done {
+    ui_state_v13(c, a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ui_state_add_screen(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_state_add_screen(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ui_state_add_screen)
+}
+
+fn e_ui_state_add_screen(c: &mut Cpu, a: &Args) -> Done {
+    ui_state_add_screen(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ui_object_set_anim(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_object_set_anim(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_ui_object_set_anim)
+}
+
+fn e_ui_object_set_anim(c: &mut Cpu, a: &Args) -> Done {
+    ui_object_set_anim(c, a.d(0), a.d(1), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_ui_object_clear_anim(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_object_clear_anim(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ui_object_clear_anim)
+}
+
+fn e_ui_object_clear_anim(c: &mut Cpu, a: &Args) -> Done {
+    ui_object_clear_anim(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

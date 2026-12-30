@@ -22,11 +22,12 @@ const BUILTIN_DELETE: u32 = 0x0031_7e50;
 /// `ActiveCameraTriggerList_Clear(list)` (`cActiveTriggerList::purge`).
 #[cfg(test)]
 const ACTIVE_CAMERA_TRIGGER_LIST_CLEAR: u32 = 0x0016_c628;
-use crate::abi::{arg, arg64, ret, set_reg};
+use crate::abi::{ret, set_reg};
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{RA, V0};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
 
@@ -85,21 +86,29 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_active_camera_trigger_list_ctor(c: &mut Cpu) {
-    let v = active_camera_trigger_list_ctor(c, arg64(c, 0));
-    set_reg(c, V0, v);
-    ret(c);
+    adapt(c, e_active_camera_trigger_list_ctor)
+}
+
+fn e_active_camera_trigger_list_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(active_camera_trigger_list_ctor(c, a.d(0))))
 }
 
 fn a_active_camera_trigger_list_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = active_camera_trigger_list_dtor(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_active_camera_trigger_list_dtor)
+}
+
+fn e_active_camera_trigger_list_dtor(c: &mut Cpu, a: &Args) -> Done {
+    active_camera_trigger_list_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_camera_trigger_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_trigger_dtor(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_camera_trigger_dtor)
+}
+
+fn e_camera_trigger_dtor(c: &mut Cpu, a: &Args) -> Done {
+    camera_trigger_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

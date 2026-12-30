@@ -42,6 +42,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim_model::read_model;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::rider_handler::{
     UBER_GRIND_CONTROL, read_ground_motion, read_railslide_motion, read_uber_grind_control,
     with_ground_motion,
@@ -770,31 +771,31 @@ fn probe_body(c: &mut Cpu, this: u32, out: u32, height: u32, lent: u32) -> R<boo
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-/// Finish a function that made calls: put the caller's return address back (nothing if a callee
-/// unwound).
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_rider_railslide_state_post_update(c: &mut Cpu) {
+    adapt(c, e_rider_railslide_state_post_update)
 }
 
-fn a_rider_railslide_state_post_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_railslide_state_post_update(c, arg(c, 0));
-    done_void(c, ra, r);
+fn e_rider_railslide_state_post_update(c: &mut Cpu, a: &Args) -> Done {
+    rider_railslide_state_post_update(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_railslide_state_load_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_railslide_state_load_state(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_rider_railslide_state_load_state)
+}
+
+fn e_rider_railslide_state_load_state(c: &mut Cpu, a: &Args) -> Done {
+    rider_railslide_state_load_state(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_ground_state_enter(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_ground_state_enter(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_rider_ground_state_enter)
+}
+
+fn e_rider_ground_state_enter(c: &mut Cpu, a: &Args) -> Done {
+    rider_ground_state_enter(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_ground_state_compute_friction_accel(c: &mut Cpu) {

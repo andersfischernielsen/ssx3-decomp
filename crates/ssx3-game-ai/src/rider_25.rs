@@ -27,7 +27,7 @@
 //! yields through `THREAD_yieldticks`, which is typed and lets the load proceed; its loop halts
 //! with a message after a very large number of rounds instead of spinning forever).
 
-use crate::abi::{arg, set_ret};
+use crate::abi::set_ret;
 use crate::call::{Unwound, gcall, gvcall};
 use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
@@ -35,6 +35,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SsxAudio, audio_vbase};
 use ssx3_game_base::font::with_font;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::inseq_state::{EventEntry, read_event_entry, read_script_player_entity};
 use ssx3_game_base::profile_bolts::bolt_slot;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, PlayerFields, with_player_fields};
@@ -280,9 +281,12 @@ pub fn rider_detach_from_script(c: &mut Cpu, rider: u32) -> R<()> {
 }
 
 fn a_rider_detach_from_script(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_detach_from_script(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_rider_detach_from_script)
+}
+
+fn e_rider_detach_from_script(c: &mut Cpu, a: &Args) -> Done {
+    rider_detach_from_script(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 // --- Rider_OnScriptSoundEvent. ----------------------------------------------------------------
@@ -336,9 +340,12 @@ pub fn rider_on_script_sound_event(c: &mut Cpu, rider: u32, handle: u32, flags: 
 }
 
 fn a_rider_on_script_sound_event(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_on_script_sound_event(c, arg(c, 0), arg(c, 1), arg(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_rider_on_script_sound_event)
+}
+
+fn e_rider_on_script_sound_event(c: &mut Cpu, a: &Args) -> Done {
+    rider_on_script_sound_event(c, a.w(0), a.w(1), a.w(3))?;
+    Ok(Out::VOID)
 }
 
 // --- Rider_CreateRiderMetrix. -----------------------------------------------------------------
@@ -356,9 +363,12 @@ pub fn rider_create_rider_metrix(c: &mut Cpu, rider: u32) -> R<()> {
 }
 
 fn a_rider_create_rider_metrix(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_create_rider_metrix(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_rider_create_rider_metrix)
+}
+
+fn e_rider_create_rider_metrix(c: &mut Cpu, a: &Args) -> Done {
+    rider_create_rider_metrix(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 // --- Player_ctor. ------------------------------------------------------------------------------
@@ -436,9 +446,11 @@ pub fn player_ctor(c: &mut Cpu, this: u32, in_charge: u32) -> R<u32> {
 }
 
 fn a_player_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = player_ctor(c, arg(c, 0), arg(c, 1));
-    done_word(c, ra, r);
+    adapt(c, e_player_ctor)
+}
+
+fn e_player_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(player_ctor(c, a.w(0), a.w(1))?))
 }
 
 // --- Rider_dtor. -------------------------------------------------------------------------------
@@ -519,9 +531,12 @@ pub fn rider_dtor(c: &mut Cpu, rider: u32, flags: u32) -> R<()> {
 }
 
 fn a_rider_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_dtor(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_rider_dtor)
+}
+
+fn e_rider_dtor(c: &mut Cpu, a: &Args) -> Done {
+    rider_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 // --- Rider_Load. -------------------------------------------------------------------------------
@@ -555,9 +570,12 @@ pub fn rider_load(c: &mut Cpu, rider: u32, immediate: u32) -> R<()> {
 }
 
 fn a_rider_load(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_load(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_rider_load)
+}
+
+fn e_rider_load(c: &mut Cpu, a: &Args) -> Done {
+    rider_load(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 // --- The one-call wrappers. --------------------------------------------------------------------
@@ -569,9 +587,11 @@ pub fn rider_get_sub_state_name(c: &mut Cpu, rider: u32) -> R<u32> {
 }
 
 fn a_rider_get_sub_state_name(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_get_sub_state_name(c, arg(c, 0));
-    done_word(c, ra, r);
+    adapt(c, e_rider_get_sub_state_name)
+}
+
+fn e_rider_get_sub_state_name(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_get_sub_state_name(c, a.w(0))?))
 }
 
 /// `void Rider_GetControlInput(Rider* r, Input* input)` (0x11ff18): the handler's virtual method
@@ -583,9 +603,12 @@ pub fn rider_get_control_input(c: &mut Cpu, rider: u32, input: u32) -> R<()> {
 }
 
 fn a_rider_get_control_input(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_get_control_input(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_rider_get_control_input)
+}
+
+fn e_rider_get_control_input(c: &mut Cpu, a: &Args) -> Done {
+    rider_get_control_input(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 /// `void Rider_UpdateFX(Rider* r)` (0x120eb8): the handler's `RiderBase_UpdateFX`.
@@ -596,9 +619,12 @@ pub fn rider_update_fx(c: &mut Cpu, rider: u32) -> R<()> {
 }
 
 fn a_rider_update_fx(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_update_fx(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_rider_update_fx)
+}
+
+fn e_rider_update_fx(c: &mut Cpu, a: &Args) -> Done {
+    rider_update_fx(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// `void Rider_RenderFX(Rider* r)` (0x122618): the handler's `RiderBase_RenderFX`.
@@ -609,9 +635,12 @@ pub fn rider_render_fx(c: &mut Cpu, rider: u32) -> R<()> {
 }
 
 fn a_rider_render_fx(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_render_fx(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_rider_render_fx)
+}
+
+fn e_rider_render_fx(c: &mut Cpu, a: &Args) -> Done {
+    rider_render_fx(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 // --- Rider_ApplyDefaultIrradiance. -------------------------------------------------------------
@@ -627,9 +656,12 @@ pub fn rider_apply_default_irradiance(c: &mut Cpu) -> R<()> {
 }
 
 fn a_rider_apply_default_irradiance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_apply_default_irradiance(c);
-    done_void(c, ra, r);
+    adapt(c, e_rider_apply_default_irradiance)
+}
+
+fn e_rider_apply_default_irradiance(c: &mut Cpu, _: &Args) -> Done {
+    rider_apply_default_irradiance(c)?;
+    Ok(Out::VOID)
 }
 
 // --- Rider_DrawScreenOverlay. ------------------------------------------------------------------
@@ -711,9 +743,12 @@ pub fn rider_draw_screen_overlay(c: &mut Cpu) -> R<()> {
 }
 
 fn a_rider_draw_screen_overlay(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_draw_screen_overlay(c);
-    done_void(c, ra, r);
+    adapt(c, e_rider_draw_screen_overlay)
+}
+
+fn e_rider_draw_screen_overlay(c: &mut Cpu, _: &Args) -> Done {
+    rider_draw_screen_overlay(c)?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

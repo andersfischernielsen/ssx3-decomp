@@ -26,13 +26,12 @@
 //! boundary fixtures (the checks stay at the old loop heads; native code charges no cycles).
 //! Kernel services: none.
 
-use crate::abi::{arg64, set_ret};
 use crate::call::Unwound;
 use crate::events::back_edge_unwinds;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -712,84 +711,99 @@ pub fn be_reward_int_grant_reward(
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_reward_unlock_trading_card(c: &mut Cpu) {
+    adapt(c, e_reward_unlock_trading_card)
 }
 
-fn a_reward_unlock_trading_card(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = reward_unlock_trading_card(
+fn e_reward_unlock_trading_card(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(reward_unlock_trading_card(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-    );
-    done_u64(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+    )?))
 }
 
 fn a_reward_unlock_concept_art(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = reward_unlock_concept_art(
+    adapt(c, e_reward_unlock_concept_art)
+}
+
+fn e_reward_unlock_concept_art(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(reward_unlock_concept_art(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-    );
-    done_u64(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+    )?))
 }
 
 fn a_reward_unlock_toy(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = reward_unlock_toy(
+    adapt(c, e_reward_unlock_toy)
+}
+
+fn e_reward_unlock_toy(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(reward_unlock_toy(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-    );
-    done_u64(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+    )?))
 }
 
 fn a_reward_unlock_song(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = reward_unlock_song(
+    adapt(c, e_reward_unlock_song)
+}
+
+fn e_reward_unlock_song(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(reward_unlock_song(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-    );
-    done_u64(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+    )?))
 }
 
 fn a_be_reward_int_get_points_threshold(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = be_reward_int_get_points_threshold(c, arg64(c, 1));
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_be_reward_int_get_points_threshold)
+}
+
+fn e_be_reward_int_get_points_threshold(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_reward_int_get_points_threshold(c, a.d(1))))
 }
 
 fn a_reward_grant_reward_for_rider(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = reward_grant_reward_for_rider(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_reward_grant_reward_for_rider)
+}
+
+fn e_reward_grant_reward_for_rider(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(reward_grant_reward_for_rider(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_be_reward_int_grant_reward(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_grant_reward(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_be_reward_int_grant_reward)
+}
+
+fn e_be_reward_int_grant_reward(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_reward_int_grant_reward(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

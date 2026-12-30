@@ -28,7 +28,7 @@
 //! (never in the game's scripts) wrote into the old frame and is ignored here. Kernel services:
 //! none. `gcall`'s 32-bit results are used where the old bodies test a register a callee answered.
 
-use crate::abi::{arg, farg, set_ret};
+use crate::abi::set_ret;
 use crate::call::{Unwound, gcall};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
@@ -36,6 +36,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{BANK_MANAGER, SsxAudio, read_audio, read_audio_base, with_audio_base};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::inseq_state::read_object_entry;
 use ssx3_game_base::profile_bolts::bolt_slot;
 use ssx3_game_base::race::{read_rider, with_rider};
@@ -478,10 +479,13 @@ pub fn rider_update_script_sounds(
 }
 
 fn a_rider_update_script_sounds(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let when = farg(c, 0);
-    let r = rider_update_script_sounds(c, arg(c, 0), arg(c, 1), arg(c, 2), when);
-    done_void(c, ra, r);
+    adapt(c, e_rider_update_script_sounds)
+}
+
+fn e_rider_update_script_sounds(c: &mut Cpu, a: &Args) -> Done {
+    let when = a.f(0);
+    rider_update_script_sounds(c, a.w(0), a.w(1), a.w(2), when)?;
+    Ok(Out::VOID)
 }
 
 // --- Rider_GetEquippedBolts. -------------------------------------------------------------------
@@ -559,9 +563,11 @@ pub fn rider_get_equipped_bolts(c: &mut Cpu, rider: u32, list: u32) -> R<u32> {
 }
 
 fn a_rider_get_equipped_bolts(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_get_equipped_bolts(c, arg(c, 0), arg(c, 1));
-    done_word(c, ra, r);
+    adapt(c, e_rider_get_equipped_bolts)
+}
+
+fn e_rider_get_equipped_bolts(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_get_equipped_bolts(c, a.w(0), a.w(1))?))
 }
 
 // --- Rider_LoadBoltModels. ---------------------------------------------------------------------
@@ -604,9 +610,12 @@ pub fn rider_load_bolt_models(c: &mut Cpu, rider: u32, mdf_data: u32) -> R<()> {
 }
 
 fn a_rider_load_bolt_models(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_load_bolt_models(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_rider_load_bolt_models)
+}
+
+fn e_rider_load_bolt_models(c: &mut Cpu, a: &Args) -> Done {
+    rider_load_bolt_models(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

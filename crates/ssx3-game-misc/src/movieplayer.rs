@@ -23,12 +23,12 @@
 //! copies (no FPU arithmetic). Event back-edge delivery in the slot-name loop is not reproduced
 //! (native code charges no cycles).
 
-use crate::abi::arg;
 use crate::call::{Unwound, gcall, gvcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::wprintf::{WArg, ustr_sprintf_ascii_checked};
 
@@ -689,23 +689,22 @@ fn wide_eq(c: &mut Cpu, a: u32, b: u32) -> bool {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_mc_manager_v01(c: &mut Cpu) {
+    adapt(c, e_mc_manager_v01)
 }
 
-fn a_mc_manager_v01(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mc_manager_v01(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+fn e_mc_manager_v01(c: &mut Cpu, a: &Args) -> Done {
+    mc_manager_v01(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_mc_manager_state07_check(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mc_manager_state07_check(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_mc_manager_state07_check)
+}
+
+fn e_mc_manager_state07_check(c: &mut Cpu, a: &Args) -> Done {
+    mc_manager_state07_check(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

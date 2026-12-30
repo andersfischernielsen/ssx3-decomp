@@ -27,7 +27,6 @@
 //! `c_ui_text_scroll_add_line` live `v0` values are returned explicitly where callers may see
 //! them. Kernel services: none.
 
-use crate::abi::{arg, arg64, farg, set_ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
@@ -36,7 +35,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -974,124 +973,125 @@ pub fn ui_text_get_cached_size(c: &mut Cpu, this: u32) -> R<u32> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_ui_text_free_strings(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_text_free_strings(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ui_text_free_strings)
+}
+
+fn e_ui_text_free_strings(c: &mut Cpu, a: &Args) -> Done {
+    ui_text_free_strings(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_ui_text_get_owned_string(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = ui_text_get_owned_string(c, arg(c, 0));
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_ui_text_get_owned_string)
+}
+
+fn e_ui_text_get_owned_string(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ui_text_get_owned_string(c, a.w(0))))
 }
 
 fn a_ui_text_get_id_string(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = ui_text_get_id_string(c, arg(c, 0));
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_ui_text_get_id_string)
+}
+
+fn e_ui_text_get_id_string(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ui_text_get_id_string(c, a.w(0))))
 }
 
 fn a_c_ui_text_scroll_get_font(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = c_ui_text_scroll_get_font(c, arg(c, 0));
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_c_ui_text_scroll_get_font)
+}
+
+fn e_c_ui_text_scroll_get_font(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(c_ui_text_scroll_get_font(c, a.w(0))))
 }
 
 fn a_c_ui_text_scroll_set_nav_buttons(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let enabled = (arg(c, 1) & 0xff) != 0;
-    let v = c_ui_text_scroll_set_nav_buttons(c, arg(c, 0), enabled);
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_c_ui_text_scroll_set_nav_buttons)
+}
+
+fn e_c_ui_text_scroll_set_nav_buttons(c: &mut Cpu, a: &Args) -> Done {
+    let enabled = (a.w(1) & 0xff) != 0;
+    Ok(Out::word(c_ui_text_scroll_set_nav_buttons(
+        c,
+        a.w(0),
+        enabled,
+    )))
 }
 
 fn a_cuit_ext_scroll_handle_input(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cuit_ext_scroll_handle_input(c, arg64(c, 0), arg64(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_cuit_ext_scroll_handle_input)
+}
+
+fn e_cuit_ext_scroll_handle_input(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(cuit_ext_scroll_handle_input(c, a.d(0), a.d(1))?))
 }
 
 fn a_c_ui_text_scroll_grow_lines(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ui_text_scroll_grow_lines(c, arg(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_c_ui_text_scroll_grow_lines)
+}
+
+fn e_c_ui_text_scroll_grow_lines(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(c_ui_text_scroll_grow_lines(c, a.w(0))?))
 }
 
 fn a_c_ui_text_scroll_add_line(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ui_text_scroll_add_line(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_c_ui_text_scroll_add_line)
+}
+
+fn e_c_ui_text_scroll_add_line(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_ui_text_scroll_add_line(c, a.d(0), a.d(1))?))
 }
 
 fn a_ui_text_scroll_replace_wide_string(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_text_scroll_replace_wide_string(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ui_text_scroll_replace_wide_string)
+}
+
+fn e_ui_text_scroll_replace_wide_string(c: &mut Cpu, a: &Args) -> Done {
+    ui_text_scroll_replace_wide_string(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_ui_text_scroll_get_line(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = c_ui_text_scroll_get_line(c, arg(c, 0), arg64(c, 1));
-    c.g[V0][0] = v;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_c_ui_text_scroll_get_line)
+}
+
+fn e_c_ui_text_scroll_get_line(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_ui_text_scroll_get_line(c, a.w(0), a.d(1))))
 }
 
 fn a_ui_vector_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_vector_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ui_vector_dtor)
+}
+
+fn e_ui_vector_dtor(c: &mut Cpu, a: &Args) -> Done {
+    ui_vector_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ui_text_count_lines(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = ui_text_count_lines(c, arg(c, 0));
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_ui_text_count_lines)
+}
+
+fn e_ui_text_count_lines(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ui_text_count_lines(c, a.w(0))))
 }
 
 fn a_ui_text_render(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_text_render(c, arg64(c, 0), farg(c, 0), farg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ui_text_render)
+}
+
+fn e_ui_text_render(c: &mut Cpu, a: &Args) -> Done {
+    ui_text_render(c, a.d(0), a.f(0), a.f(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ui_text_get_cached_size(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_text_get_cached_size(c, arg(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_ui_text_get_cached_size)
+}
+
+fn e_ui_text_get_cached_size(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ui_text_get_cached_size(c, a.w(0))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

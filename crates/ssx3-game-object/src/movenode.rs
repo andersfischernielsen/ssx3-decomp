@@ -36,13 +36,12 @@
 //! incidental `v0` leftovers on early/skip paths of void functions, and register scratch left
 //! by the VU0 corner arithmetic (the VF values are published). Kernel services: none.
 
-use crate::abi::{arg64, farg, ret};
 use crate::call::Unwound;
 use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::obj_node::{BLOCK_RAILS, node_instance, read_box};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world::{current_cache, instance_loaded};
@@ -1008,14 +1007,6 @@ pub fn mod_obj_render(c: &mut Cpu, this_full: u64) -> R<()> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     if r.is_ok() {
         c.g[RA][0] = ra;
@@ -1024,135 +1015,191 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_mod_obj_v14(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_v14(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_mod_obj_v14)
+}
+
+fn e_mod_obj_v14(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(mod_obj_v14(c, a.d(0))?))
 }
 
 fn a_mod_obj_set_tex_flip_modifier(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_set_tex_flip_modifier(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_mod_obj_set_tex_flip_modifier)
+}
+
+fn e_mod_obj_set_tex_flip_modifier(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(mod_obj_set_tex_flip_modifier(c, a.d(0), a.d(1))?))
 }
 
 fn a_mod_obj_set_boost_modifier(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_set_boost_modifier(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_mod_obj_set_boost_modifier)
+}
+
+fn e_mod_obj_set_boost_modifier(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(mod_obj_set_boost_modifier(c, a.d(0), a.d(1))?))
 }
 
 fn a_mod_obj_set_rail_modifier(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_set_rail_modifier(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_mod_obj_set_rail_modifier)
+}
+
+fn e_mod_obj_set_rail_modifier(c: &mut Cpu, a: &Args) -> Done {
+    mod_obj_set_rail_modifier(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_mod_obj_v40(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_v40(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_mod_obj_v40)
+}
+
+fn e_mod_obj_v40(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(mod_obj_v40(c, a.d(0), a.d(1), a.d(2), a.d(3))?))
 }
 
 fn a_mod_obj_v41(c: &mut Cpu) {
-    mod_obj_v41(c, arg64(c, 0), farg(c, 0));
-    ret(c);
+    adapt(c, e_mod_obj_v41)
+}
+
+fn e_mod_obj_v41(c: &mut Cpu, a: &Args) -> Done {
+    mod_obj_v41(c, a.d(0), a.f(0));
+    Ok(Out::VOID)
 }
 
 fn a_mod_obj_add_position_modifier(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_add_position_modifier(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_mod_obj_add_position_modifier)
+}
+
+fn e_mod_obj_add_position_modifier(c: &mut Cpu, a: &Args) -> Done {
+    mod_obj_add_position_modifier(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_mod_obj_add_parent_modifier(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_add_parent_modifier(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_mod_obj_add_parent_modifier)
+}
+
+fn e_mod_obj_add_parent_modifier(c: &mut Cpu, a: &Args) -> Done {
+    mod_obj_add_parent_modifier(c, a.d(0), a.d(1), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_mod_obj_add_magnet_modifier(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_add_magnet_modifier(c, arg64(c, 0), arg64(c, 1), farg(c, 0), farg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_mod_obj_add_magnet_modifier)
+}
+
+fn e_mod_obj_add_magnet_modifier(c: &mut Cpu, a: &Args) -> Done {
+    mod_obj_add_magnet_modifier(c, a.d(0), a.d(1), a.f(0), a.f(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_mod_obj_add_ava_spline_modifier(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_add_ava_spline_modifier(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_mod_obj_add_ava_spline_modifier)
+}
+
+fn e_mod_obj_add_ava_spline_modifier(c: &mut Cpu, a: &Args) -> Done {
+    mod_obj_add_ava_spline_modifier(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_mod_obj_add_tex_flip_modifier(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_add_tex_flip_modifier(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_mod_obj_add_tex_flip_modifier)
+}
+
+fn e_mod_obj_add_tex_flip_modifier(c: &mut Cpu, a: &Args) -> Done {
+    mod_obj_add_tex_flip_modifier(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_mod_obj_add_boost_modifier(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_add_boost_modifier(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_mod_obj_add_boost_modifier)
+}
+
+fn e_mod_obj_add_boost_modifier(c: &mut Cpu, a: &Args) -> Done {
+    mod_obj_add_boost_modifier(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_mod_obj_add_roller_modifier(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_add_roller_modifier(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_mod_obj_add_roller_modifier)
+}
+
+fn e_mod_obj_add_roller_modifier(c: &mut Cpu, a: &Args) -> Done {
+    mod_obj_add_roller_modifier(c, a.d(0), a.d(1), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_mod_obj_render(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_render(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_mod_obj_render)
+}
+
+fn e_mod_obj_render(c: &mut Cpu, a: &Args) -> Done {
+    mod_obj_render(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_mod_obj_v50(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_v50(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_mod_obj_v50)
+}
+
+fn e_mod_obj_v50(c: &mut Cpu, a: &Args) -> Done {
+    mod_obj_v50(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_mod_obj_v39(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_v39(
+    adapt(c, e_mod_obj_v39)
+}
+
+fn e_mod_obj_v39(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(mod_obj_v39(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-    );
-    done_u64(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+    )?))
 }
 
 fn a_mod_obj_v43(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_v43(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_mod_obj_v43)
+}
+
+fn e_mod_obj_v43(c: &mut Cpu, a: &Args) -> Done {
+    mod_obj_v43(c, a.d(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_mod_obj_v42(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_v42(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_mod_obj_v42)
+}
+
+fn e_mod_obj_v42(c: &mut Cpu, a: &Args) -> Done {
+    mod_obj_v42(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_mod_obj_v20(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_v20(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_mod_obj_v20)
+}
+
+fn e_mod_obj_v20(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(mod_obj_v20(c, a.d(0))?))
 }
 
 fn a_mod_obj_v21(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_v21(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_mod_obj_v21)
+}
+
+fn e_mod_obj_v21(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(mod_obj_v21(c, a.d(0), a.d(1))?))
 }
 
 fn a_mod_obj_v23(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_v23(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_mod_obj_v23)
+}
+
+fn e_mod_obj_v23(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(mod_obj_v23(c, a.d(0))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

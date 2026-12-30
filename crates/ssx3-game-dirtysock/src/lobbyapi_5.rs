@@ -31,7 +31,7 @@ use crate::events::back_edge_unwinds;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -436,15 +436,19 @@ fn a_lobby_api_pick_room(c: &mut Cpu) {
 }
 
 fn a_lobby_api_server_ping_callback(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_api_server_ping_callback(c, arg64(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_api_server_ping_callback)
+}
+
+fn e_lobby_api_server_ping_callback(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_api_server_ping_callback(c, a.d(0), a.w(1))?))
 }
 
 fn a_lobby_api_ping_server(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_api_ping_server(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_api_ping_server)
+}
+
+fn e_lobby_api_ping_server(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_api_ping_server(c, a.d(0))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

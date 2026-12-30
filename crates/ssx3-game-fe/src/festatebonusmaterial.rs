@@ -11,7 +11,7 @@ use ssx3_ee_rt::cpu::reg::A0;
 use ssx3_ee_rt::cpu::reg::{RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 const STATE_VTABLE: u32 = 0x08;
 const STATE_KIND: u32 = 0x0c;
@@ -233,9 +233,13 @@ fn widget_created_a(c: &mut Cpu) {
 }
 
 fn widget_notify_a(c: &mut Cpu) {
-    let result = fe_state_bonus_material_on_widget_notify(abi::arg64(c, 2));
+    adapt(c, widget_notify_a_entry)
+}
+
+fn widget_notify_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let result = fe_state_bonus_material_on_widget_notify(a.d(2));
     abi::set_ret(c, result);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 fn video_ctor_a(c: &mut Cpu) {

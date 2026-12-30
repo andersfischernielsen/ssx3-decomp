@@ -37,6 +37,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::{
     Ai, Rider, read_rider, read_track_path, with_hint, with_path_info, with_rider,
 };
@@ -757,9 +758,11 @@ fn finish(c: &mut Cpu, ra: u64, ok: bool) {
 }
 
 fn a_rider_get_start_dist_to_finish(c: &mut Cpu) {
-    let v = rider_get_start_dist_to_finish(c, arg(c, 0));
-    c.f[0] = v.0;
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_rider_get_start_dist_to_finish)
+}
+
+fn e_rider_get_start_dist_to_finish(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(rider_get_start_dist_to_finish(c, a.w(0))))
 }
 
 fn a_rider_reset_mission_metrix(c: &mut Cpu) {

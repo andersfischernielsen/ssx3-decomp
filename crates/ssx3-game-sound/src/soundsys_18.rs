@@ -24,7 +24,7 @@
 //! argument lanes the old body leaves for callees that do not read them. No guest-stack scratch
 //! is used. Kernel services: none (the sound lock and audio work are guest calls).
 
-use crate::abi::{arg, set_fcc};
+use crate::abi::set_fcc;
 use crate::call::Unwound;
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
@@ -34,7 +34,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SsxAudio, audio_vbase, read_audio, with_audio};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{Ai, GameModule, read_hud_fx, read_metrix, read_rider};
 use ssx3_game_base::vbase::vbase;
 
@@ -511,12 +511,12 @@ pub fn ssx_audio_system_update_boost_meter_sounds(c: &mut Cpu, this: u32) -> R<(
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_ssx_audio_system_update_boost_meter_sounds(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_update_boost_meter_sounds(c, arg(c, 0));
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_ssx_audio_system_update_boost_meter_sounds)
+}
+
+fn e_ssx_audio_system_update_boost_meter_sounds(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_update_boost_meter_sounds(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -6,7 +6,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::bolt_file::{self, slot_addr, totals_addr, with_bolt_slot, with_bolt_totals};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 /// The cache's words as the fixtures address them (`tBoltFile` and the totals).
 #[cfg(test)]
@@ -204,10 +204,14 @@ pub fn ps2_sony_codec_internal_release_frame(c: &mut Cpu, codec: u32, frame: u64
 }
 
 fn release_frame_adapter(c: &mut Cpu) {
-    let codec = abi::arg(c, 0);
-    let frame = abi::arg64(c, 1);
+    adapt(c, release_frame_adapter_entry)
+}
+
+fn release_frame_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let codec = a.w(0);
+    let frame = a.d(1);
     ps2_sony_codec_internal_release_frame(c, codec, frame);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[

@@ -23,7 +23,7 @@
 //! timing (native code charges no cycles, so the 60 Hz boundary fixtures never make an event due).
 //! Kernel services: none.
 
-use crate::abi::{arg, arg64, farg, set_fcc};
+use crate::abi::set_fcc;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
@@ -31,7 +31,7 @@ use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -935,85 +935,120 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_vfx_avalanche_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vfx_avalanche_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_vfx_avalanche_dtor)
+}
+
+fn e_vfx_avalanche_dtor(c: &mut Cpu, a: &Args) -> Done {
+    vfx_avalanche_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_vfx_avalanche_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vfx_avalanche_init(c);
-    done_void(c, ra, r);
+    adapt(c, e_vfx_avalanche_init)
+}
+
+fn e_vfx_avalanche_init(c: &mut Cpu, _: &Args) -> Done {
+    vfx_avalanche_init(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_avalanche_clamp_vector(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    avalanche_clamp_vector(c, arg(c, 1));
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_avalanche_clamp_vector)
+}
+
+fn e_avalanche_clamp_vector(c: &mut Cpu, a: &Args) -> Done {
+    avalanche_clamp_vector(c, a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_avalanche_compute_instance_fade(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    avalanche_compute_instance_fade(c, arg(c, 0), farg(c, 0));
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_avalanche_compute_instance_fade)
+}
+
+fn e_avalanche_compute_instance_fade(c: &mut Cpu, a: &Args) -> Done {
+    avalanche_compute_instance_fade(c, a.w(0), a.f(0));
+    Ok(Out::VOID)
 }
 
 fn a_avalanche_release_instance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = avalanche_release_instance(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_avalanche_release_instance)
+}
+
+fn e_avalanche_release_instance(c: &mut Cpu, a: &Args) -> Done {
+    avalanche_release_instance(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_avalanche_build_active_node_array(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = avalanche_build_active_node_array(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_avalanche_build_active_node_array)
+}
+
+fn e_avalanche_build_active_node_array(c: &mut Cpu, a: &Args) -> Done {
+    avalanche_build_active_node_array(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_avalanche_update_active(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = avalanche_update_active(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_avalanche_update_active)
+}
+
+fn e_avalanche_update_active(c: &mut Cpu, a: &Args) -> Done {
+    avalanche_update_active(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_avalanche_bake_group(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = avalanche_bake_group(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_avalanche_bake_group)
+}
+
+fn e_avalanche_bake_group(c: &mut Cpu, a: &Args) -> Done {
+    avalanche_bake_group(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_avalanche_add_node_event(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    avalanche_add_node_event(c, arg(c, 0), arg64(c, 1), arg64(c, 2));
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_avalanche_add_node_event)
+}
+
+fn e_avalanche_add_node_event(c: &mut Cpu, a: &Args) -> Done {
+    avalanche_add_node_event(c, a.w(0), a.d(1), a.d(2));
+    Ok(Out::VOID)
 }
 
 fn a_avalanche_free_histories(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = avalanche_free_histories(c);
-    done_void(c, ra, r);
+    adapt(c, e_avalanche_free_histories)
+}
+
+fn e_avalanche_free_histories(c: &mut Cpu, _: &Args) -> Done {
+    avalanche_free_histories(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_avalanche_get_object_matrix(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    avalanche_get_object_matrix(c, arg64(c, 0), arg(c, 1));
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_avalanche_get_object_matrix)
+}
+
+fn e_avalanche_get_object_matrix(c: &mut Cpu, a: &Args) -> Done {
+    avalanche_get_object_matrix(c, a.d(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_avalanche_set_history_data(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = avalanche_set_history_data(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_avalanche_set_history_data)
+}
+
+fn e_avalanche_set_history_data(c: &mut Cpu, a: &Args) -> Done {
+    avalanche_set_history_data(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_avalanche_destroy_all_thunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = avalanche_destroy_all_thunk(c);
-    done_void(c, ra, r);
+    adapt(c, e_avalanche_destroy_all_thunk)
+}
+
+fn e_avalanche_destroy_all_thunk(c: &mut Cpu, _: &Args) -> Done {
+    avalanche_destroy_all_thunk(c)?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

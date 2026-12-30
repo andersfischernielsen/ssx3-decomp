@@ -18,13 +18,13 @@
 //! event back-edge delivery timing (native code charges no cycles, so the 60 Hz boundary
 //! fixtures never make an event due).
 
-use crate::abi::{arg, arg64, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use crate::call::{Unwound, gvcall};
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -485,163 +485,271 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_be_new_player_int_restore_defaults(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_new_player_int_restore_defaults(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_be_new_player_int_restore_defaults)
+}
+
+fn e_be_new_player_int_restore_defaults(c: &mut Cpu, a: &Args) -> Done {
+    be_new_player_int_restore_defaults(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_be_new_player_int_get_first_time_wc_flag(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_new_player_int_get_first_time_wc_flag(c, arg64(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_be_new_player_int_get_first_time_wc_flag)
+}
+
+fn e_be_new_player_int_get_first_time_wc_flag(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_new_player_int_get_first_time_wc_flag(
+        c,
+        a.d(1),
+    )?))
 }
 
 fn a_be_new_player_int_set_first_time_wc_flag(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_new_player_int_set_first_time_wc_flag(c, arg64(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_be_new_player_int_set_first_time_wc_flag)
+}
+
+fn e_be_new_player_int_set_first_time_wc_flag(c: &mut Cpu, a: &Args) -> Done {
+    be_new_player_int_set_first_time_wc_flag(c, a.d(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_benew_player_int_is_char_profile_flag_clear(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = benew_player_int_is_char_profile_flag_clear(c, arg64(c, 1), arg(c, 2));
-    done_u32(c, ra, r);
+    adapt(c, e_benew_player_int_is_char_profile_flag_clear)
+}
+
+fn e_benew_player_int_is_char_profile_flag_clear(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(benew_player_int_is_char_profile_flag_clear(
+        c,
+        a.d(1),
+        a.w(2),
+    )?))
 }
 
 fn a_be_new_player_int_set_char_profile_flag(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_new_player_int_set_char_profile_flag(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_be_new_player_int_set_char_profile_flag)
+}
+
+fn e_be_new_player_int_set_char_profile_flag(c: &mut Cpu, a: &Args) -> Done {
+    be_new_player_int_set_char_profile_flag(c, a.d(1), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_be_new_player_int_has_event_record(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_new_player_int_has_event_record(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u32(c, ra, r);
+    adapt(c, e_be_new_player_int_has_event_record)
+}
+
+fn e_be_new_player_int_has_event_record(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_new_player_int_has_event_record(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_be_new_player_int_get_char_state_flag(c: &mut Cpu) {
-    let v = be_new_player_int_get_char_state_flag(c, arg(c, 1), arg(c, 2), arg64(c, 3));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_be_new_player_int_get_char_state_flag)
+}
+
+fn e_be_new_player_int_get_char_state_flag(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_new_player_int_get_char_state_flag(
+        c,
+        a.w(1),
+        a.w(2),
+        a.d(3),
+    )))
 }
 
 fn a_be_new_player_int_get_rider_state_flag(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_new_player_int_get_rider_state_flag(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_be_new_player_int_get_rider_state_flag)
+}
+
+fn e_be_new_player_int_get_rider_state_flag(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_new_player_int_get_rider_state_flag(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_be_new_player_int_get_peak_flag_b(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_new_player_int_get_peak_flag_b(c, arg64(c, 1), arg(c, 2), arg64(c, 3), arg64(c, 4));
-    done_u32(c, ra, r);
+    adapt(c, e_be_new_player_int_get_peak_flag_b)
+}
+
+fn e_be_new_player_int_get_peak_flag_b(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_new_player_int_get_peak_flag_b(
+        c,
+        a.d(1),
+        a.w(2),
+        a.d(3),
+        a.d(4),
+    )?))
 }
 
 fn a_be_new_player_int_get_char_record_field_27c(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_new_player_int_get_char_record_field_27c(c, arg64(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_be_new_player_int_get_char_record_field_27c)
+}
+
+fn e_be_new_player_int_get_char_record_field_27c(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_new_player_int_get_char_record_field_27c(
+        c,
+        a.d(1),
+    )?))
 }
 
 fn a_benewplayerint_set_char_record_field27c(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = benewplayerint_set_char_record_field27c(c, arg64(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_benewplayerint_set_char_record_field27c)
+}
+
+fn e_benewplayerint_set_char_record_field27c(c: &mut Cpu, a: &Args) -> Done {
+    benewplayerint_set_char_record_field27c(c, a.d(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_be_new_player_int_set_name(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_new_player_int_set_name(c, arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_be_new_player_int_set_name)
+}
+
+fn e_be_new_player_int_set_name(c: &mut Cpu, a: &Args) -> Done {
+    be_new_player_int_set_name(c, a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_be_new_player_int_set_pad_index(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_new_player_int_set_pad_index(c, arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_be_new_player_int_set_pad_index)
+}
+
+fn e_be_new_player_int_set_pad_index(c: &mut Cpu, a: &Args) -> Done {
+    be_new_player_int_set_pad_index(c, a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_be_new_player_int_set_pad_index_by_slot(c: &mut Cpu) {
-    be_new_player_int_set_pad_index_by_slot(c, arg(c, 1), arg64(c, 2));
-    ret(c);
+    adapt(c, e_be_new_player_int_set_pad_index_by_slot)
+}
+
+fn e_be_new_player_int_set_pad_index_by_slot(c: &mut Cpu, a: &Args) -> Done {
+    be_new_player_int_set_pad_index_by_slot(c, a.w(1), a.d(2));
+    Ok(Out::VOID)
 }
 
 fn a_be_new_player_int_get_pad_index_by_slot(c: &mut Cpu) {
-    let v = be_new_player_int_get_pad_index_by_slot(c, arg(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_be_new_player_int_get_pad_index_by_slot)
+}
+
+fn e_be_new_player_int_get_pad_index_by_slot(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_new_player_int_get_pad_index_by_slot(
+        c,
+        a.w(1),
+    )))
 }
 
 fn a_be_new_player_int_set_character(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_new_player_int_set_character(c, arg64(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_be_new_player_int_set_character)
+}
+
+fn e_be_new_player_int_set_character(c: &mut Cpu, a: &Args) -> Done {
+    be_new_player_int_set_character(c, a.d(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_benew_player_int_set_alt_character(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = benew_player_int_set_alt_character(c, arg64(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_benew_player_int_set_alt_character)
+}
+
+fn e_benew_player_int_set_alt_character(c: &mut Cpu, a: &Args) -> Done {
+    benew_player_int_set_alt_character(c, a.d(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_be_new_player_int_set_character_by_slot(c: &mut Cpu) {
-    be_new_player_int_set_character_by_slot(c, arg(c, 1), arg(c, 2));
-    ret(c);
+    adapt(c, e_be_new_player_int_set_character_by_slot)
+}
+
+fn e_be_new_player_int_set_character_by_slot(c: &mut Cpu, a: &Args) -> Done {
+    be_new_player_int_set_character_by_slot(c, a.w(1), a.w(2));
+    Ok(Out::VOID)
 }
 
 fn a_benewplayerint_get_alt_character_by_slot(c: &mut Cpu) {
-    let v = benewplayerint_get_alt_character_by_slot(c, arg(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_benewplayerint_get_alt_character_by_slot)
+}
+
+fn e_benewplayerint_get_alt_character_by_slot(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(benewplayerint_get_alt_character_by_slot(
+        c,
+        a.w(1),
+    )))
 }
 
 fn a_be_new_player_int_get_vibration(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_new_player_int_get_vibration(c, arg64(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_be_new_player_int_get_vibration)
+}
+
+fn e_be_new_player_int_get_vibration(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_new_player_int_get_vibration(c, a.d(1))?))
 }
 
 fn a_be_new_player_int_set_vibration(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_new_player_int_set_vibration(c, arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_be_new_player_int_set_vibration)
+}
+
+fn e_be_new_player_int_set_vibration(c: &mut Cpu, a: &Args) -> Done {
+    be_new_player_int_set_vibration(c, a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_be_new_player_int_get_slot_flag3(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_new_player_int_get_slot_flag3(c, arg64(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_be_new_player_int_get_slot_flag3)
+}
+
+fn e_be_new_player_int_get_slot_flag3(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_new_player_int_get_slot_flag3(c, a.d(1))?))
 }
 
 fn a_be_new_player_int_set_slot_flag3(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_new_player_int_set_slot_flag3(c, arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_be_new_player_int_set_slot_flag3)
+}
+
+fn e_be_new_player_int_set_slot_flag3(c: &mut Cpu, a: &Args) -> Done {
+    be_new_player_int_set_slot_flag3(c, a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_be_new_player_int_get_control_map(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_new_player_int_get_control_map(c, arg64(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_be_new_player_int_get_control_map)
+}
+
+fn e_be_new_player_int_get_control_map(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_new_player_int_get_control_map(c, a.d(1))?))
 }
 
 fn a_be_new_player_int_set_control_map(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_new_player_int_set_control_map(c, arg64(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_be_new_player_int_set_control_map)
+}
+
+fn e_be_new_player_int_set_control_map(c: &mut Cpu, a: &Args) -> Done {
+    be_new_player_int_set_control_map(c, a.d(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_be_new_player_int_share_slot0_char_record(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_new_player_int_share_slot0_char_record(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_be_new_player_int_share_slot0_char_record)
+}
+
+fn e_be_new_player_int_share_slot0_char_record(c: &mut Cpu, a: &Args) -> Done {
+    be_new_player_int_share_slot0_char_record(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_benew_player_int_clear_shared_char_record(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = benew_player_int_clear_shared_char_record(c, arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_benew_player_int_clear_shared_char_record)
+}
+
+fn e_benew_player_int_clear_shared_char_record(c: &mut Cpu, a: &Args) -> Done {
+    benew_player_int_clear_shared_char_record(c, a.d(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

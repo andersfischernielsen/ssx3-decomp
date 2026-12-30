@@ -23,7 +23,6 @@
 //! do not read them (`a1` of `SndPlayParams_SetRadiusVanish` and `Audio_PlayPushedSound`,
 //! `a2`/`a3` of `GetSurfaceBank`/`GetChannelGainPtr`/etc.).
 
-use crate::abi::arg;
 use crate::call::Unwound;
 use crate::guest::Addr;
 use crate::soundsys_10::{bm, bm_mut, set_callback, set_position, table_set};
@@ -31,6 +30,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::RA;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SsxAudio, audio_vbase, read_audio};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::vbase::vbase;
 
@@ -363,11 +363,12 @@ fn start_remote_loop(c: &mut Cpu, sys: u32, rider: u32, surface: u32) -> R<()> {
 // --- Adapter. ----------------------------------------------------------------------------------
 
 fn a_ssx_audio_system_start_board_surface_loop(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if ssx_audio_system_start_board_surface_loop(c, arg(c, 0), arg(c, 1), arg(c, 2)).is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_ssx_audio_system_start_board_surface_loop)
+}
+
+fn e_ssx_audio_system_start_board_surface_loop(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_start_board_surface_loop(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

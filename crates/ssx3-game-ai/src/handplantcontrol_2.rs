@@ -32,13 +32,14 @@
 //! value the old body had loaded there before the overlap query; a real callee clobbers it).
 //! Kernel services: none.
 
-use crate::abi::{arg, farg};
+use crate::abi::arg;
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{self, FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::skel_bone;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::rider_handler::{
     SPIN_CONTROL, read_air_motion, read_spin_control, with_railslide_motion,
 };
@@ -521,9 +522,12 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_rider_air_state_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_air_state_update(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_rider_air_state_update)
+}
+
+fn e_rider_air_state_update(c: &mut Cpu, a: &Args) -> Done {
+    rider_air_state_update(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_air_state_cast_board_ray(c: &mut Cpu) {
@@ -536,22 +540,31 @@ fn a_rider_air_state_cast_board_ray(c: &mut Cpu) {
 }
 
 fn a_rider_air_state_play_land_anim(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let speed = farg(c, 0);
-    let r = rider_air_state_play_land_anim(c, arg(c, 0), speed);
-    done_void(c, ra, r);
+    adapt(c, e_rider_air_state_play_land_anim)
+}
+
+fn e_rider_air_state_play_land_anim(c: &mut Cpu, a: &Args) -> Done {
+    let speed = a.f(0);
+    rider_air_state_play_land_anim(c, a.w(0), speed)?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_air_state_load_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_air_state_load_state(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_rider_air_state_load_state)
+}
+
+fn e_rider_air_state_load_state(c: &mut Cpu, a: &Args) -> Done {
+    rider_air_state_load_state(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_railslide_state_enter(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_railslide_state_enter(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_rider_railslide_state_enter)
+}
+
+fn e_rider_railslide_state_enter(c: &mut Cpu, a: &Args) -> Done {
+    rider_railslide_state_enter(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

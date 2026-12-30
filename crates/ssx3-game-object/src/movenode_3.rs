@@ -32,7 +32,6 @@
 //! registers (`f0`..`f2` of `ModObj_v49`) and the dead stack copy in `PositionModifier_ctor_2`.
 //! Kernel services: none. No function is held out of `TYPED`.
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::multiparticle_state::{MANAGER_SLOTS, MultiParticleMan};
@@ -40,7 +39,7 @@ use crate::ps2f::{Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::obj_node::{
     BLOCK_EFFECTS, MODIFIER_BOX_AT, adopt_box, node_instance, read_box,
 };
@@ -1135,174 +1134,242 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_mod_obj_save(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_save(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_mod_obj_save)
+}
+
+fn e_mod_obj_save(c: &mut Cpu, a: &Args) -> Done {
+    mod_obj_save(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_multi_particle_man_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = multi_particle_man_update(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_multi_particle_man_update)
+}
+
+fn e_multi_particle_man_update(c: &mut Cpu, a: &Args) -> Done {
+    multi_particle_man_update(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_multi_particle_man_emit_all(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = multi_particle_man_emit_all(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_multi_particle_man_emit_all)
+}
+
+fn e_multi_particle_man_emit_all(c: &mut Cpu, a: &Args) -> Done {
+    multi_particle_man_emit_all(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_mod_obj_v49(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_v49(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_mod_obj_v49)
+}
+
+fn e_mod_obj_v49(c: &mut Cpu, a: &Args) -> Done {
+    mod_obj_v49(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_object_save(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = object_save(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_object_save)
+}
+
+fn e_object_save(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(object_save(c, a.d(0), a.d(1))?))
 }
 
 fn a_object_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = object_ctor(
+    adapt(c, e_object_ctor)
+}
+
+fn e_object_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(object_ctor(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-    );
-    done_u64(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+    )?))
 }
 
 fn a_particle_save(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = particle_save(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_particle_save)
+}
+
+fn e_particle_save(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(particle_save(c, a.d(0), a.d(1))?))
 }
 
 fn a_mod_obj_create_modifier_block(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_create_modifier_block(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_mod_obj_create_modifier_block)
+}
+
+fn e_mod_obj_create_modifier_block(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(mod_obj_create_modifier_block(c, a.d(0))?))
 }
 
 fn a_mod_obj_set_uv_scroll_modifier(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_set_uv_scroll_modifier(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_mod_obj_set_uv_scroll_modifier)
+}
+
+fn e_mod_obj_set_uv_scroll_modifier(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(mod_obj_set_uv_scroll_modifier(c, a.d(0), a.d(1))?))
 }
 
 fn a_mod_obj_add_uv_scroll_modifier(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_add_uv_scroll_modifier(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_mod_obj_add_uv_scroll_modifier)
+}
+
+fn e_mod_obj_add_uv_scroll_modifier(c: &mut Cpu, a: &Args) -> Done {
+    mod_obj_add_uv_scroll_modifier(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_mod_obj_take_over_object(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_take_over_object(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_mod_obj_take_over_object)
+}
+
+fn e_mod_obj_take_over_object(c: &mut Cpu, a: &Args) -> Done {
+    mod_obj_take_over_object(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_multi_particle_man_save(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = multi_particle_man_save(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_multi_particle_man_save)
+}
+
+fn e_multi_particle_man_save(c: &mut Cpu, a: &Args) -> Done {
+    multi_particle_man_save(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_mod_obj_link_particle_modifier(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_link_particle_modifier(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_mod_obj_link_particle_modifier)
+}
+
+fn e_mod_obj_link_particle_modifier(c: &mut Cpu, a: &Args) -> Done {
+    mod_obj_link_particle_modifier(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_position_modifier_save(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = position_modifier_save(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_position_modifier_save)
+}
+
+fn e_position_modifier_save(c: &mut Cpu, a: &Args) -> Done {
+    position_modifier_save(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_particle_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = particle_ctor_2(
+    adapt(c, e_particle_ctor_2)
+}
+
+fn e_particle_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(particle_ctor_2(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-    );
-    done_u64(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+    )?))
 }
 
 fn a_mod_obj_set_transform_modifier(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_set_transform_modifier(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_mod_obj_set_transform_modifier)
+}
+
+fn e_mod_obj_set_transform_modifier(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(mod_obj_set_transform_modifier(c, a.d(0), a.d(1))?))
 }
 
 fn a_mod_obj_add_particle_modifier(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_add_particle_modifier(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_mod_obj_add_particle_modifier)
+}
+
+fn e_mod_obj_add_particle_modifier(c: &mut Cpu, a: &Args) -> Done {
+    mod_obj_add_particle_modifier(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_modobj_add_dynamic_particle_modifier(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r =
-        modobj_add_dynamic_particle_modifier(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_modobj_add_dynamic_particle_modifier)
+}
+
+fn e_modobj_add_dynamic_particle_modifier(c: &mut Cpu, a: &Args) -> Done {
+    modobj_add_dynamic_particle_modifier(c, a.d(0), a.d(1), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_mod_obj_v22(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_v22(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_mod_obj_v22)
+}
+
+fn e_mod_obj_v22(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(mod_obj_v22(c, a.d(0), a.d(1))?))
 }
 
 fn a_mod_obj_add_position_modifier_from_matrix(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_add_position_modifier_from_matrix(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_mod_obj_add_position_modifier_from_matrix)
+}
+
+fn e_mod_obj_add_position_modifier_from_matrix(c: &mut Cpu, a: &Args) -> Done {
+    mod_obj_add_position_modifier_from_matrix(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_mod_obj_add_spline_modifier(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_add_spline_modifier(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_mod_obj_add_spline_modifier)
+}
+
+fn e_mod_obj_add_spline_modifier(c: &mut Cpu, a: &Args) -> Done {
+    mod_obj_add_spline_modifier(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_mod_obj_take_particle_modifiers(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_take_particle_modifiers(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_mod_obj_take_particle_modifiers)
+}
+
+fn e_mod_obj_take_particle_modifiers(c: &mut Cpu, a: &Args) -> Done {
+    mod_obj_take_particle_modifiers(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_mod_obj_v48(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_v48(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_mod_obj_v48)
+}
+
+fn e_mod_obj_v48(c: &mut Cpu, a: &Args) -> Done {
+    mod_obj_v48(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_position_modifier_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = position_modifier_ctor_2(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_position_modifier_ctor_2)
+}
+
+fn e_position_modifier_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(position_modifier_ctor_2(c, a.d(0), a.d(1))?))
 }
 
 fn a_mod_obj_add_rail_modifier_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_add_rail_modifier_2(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_mod_obj_add_rail_modifier_2)
+}
+
+fn e_mod_obj_add_rail_modifier_2(c: &mut Cpu, a: &Args) -> Done {
+    mod_obj_add_rail_modifier_2(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_mod_obj_add_halo_modifier(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_add_halo_modifier(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_mod_obj_add_halo_modifier)
+}
+
+fn e_mod_obj_add_halo_modifier(c: &mut Cpu, a: &Args) -> Done {
+    mod_obj_add_halo_modifier(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

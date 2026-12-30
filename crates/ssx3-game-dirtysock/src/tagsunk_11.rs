@@ -19,11 +19,12 @@
 //! (native code charges no cycles, so the 60 Hz boundary fixtures never make an event due),
 //! and stale argument registers for callees that ignore them. Kernel services: none.
 
-use crate::abi::{arg, arg64, set_ret};
+use crate::abi::set_ret;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::cpu::{Cpu, reg::*};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
 
@@ -354,48 +355,62 @@ fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
     }
 }
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_c_shared_login_man_mc_map_error(c: &mut Cpu) {
+    adapt(c, e_c_shared_login_man_mc_map_error)
 }
 
-fn a_c_shared_login_man_mc_map_error(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_shared_login_man_mc_map_error(c, arg64(c, 0));
-    done_u32(c, ra, r);
+fn e_c_shared_login_man_mc_map_error(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(c_shared_login_man_mc_map_error(c, a.d(0))?))
 }
 
 fn a_c_usb_keyboard_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_usb_keyboard_dtor(c, arg(c, 0), arg(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_c_usb_keyboard_dtor)
+}
+
+fn e_c_usb_keyboard_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(c_usb_keyboard_dtor(c, a.w(0), a.w(1))?))
 }
 
 fn a_c_voip_man_debug_printf_stub(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_voip_man_debug_printf_stub(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_c_voip_man_debug_printf_stub)
+}
+
+fn e_c_voip_man_debug_printf_stub(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_voip_man_debug_printf_stub(c, a.d(0))?))
 }
 
 fn a_lobby_man_list_clear(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_list_clear(c, arg(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_lobby_man_list_clear)
+}
+
+fn e_lobby_man_list_clear(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(lobby_man_list_clear(c, a.w(0))?))
 }
 
 fn a_buddy_man_message_vector_insert(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_man_message_vector_insert(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_u32(c, ra, r);
+    adapt(c, e_buddy_man_message_vector_insert)
+}
+
+fn e_buddy_man_message_vector_insert(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(buddy_man_message_vector_insert(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 
 fn a_buddy_man_challenger_vector_insert(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_man_challenger_vector_insert(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_u32(c, ra, r);
+    adapt(c, e_buddy_man_challenger_vector_insert)
+}
+
+fn e_buddy_man_challenger_vector_insert(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(buddy_man_challenger_vector_insert(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

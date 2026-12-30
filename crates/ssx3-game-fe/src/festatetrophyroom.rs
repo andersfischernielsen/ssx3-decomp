@@ -13,7 +13,7 @@ use ssx3_ee_rt::cpu::reg::A0;
 use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::GameModule;
 use ssx3_game_replay::replaycache_6::replay_write_save_block_value;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
@@ -1389,9 +1389,13 @@ macro_rules! adapter {
 
 adapter!(trophy_init_a, trophy_init, [this:0], void);
 pub fn trophy_notify_a(c: &mut Cpu) {
-    let result = trophy_notify(abi::arg64(c, 2));
+    adapt(c, trophy_notify_a_entry)
+}
+
+fn trophy_notify_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let result = trophy_notify(a.d(2));
     abi::set_ret(c, result);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 adapter!(trophy_action_a, trophy_action, [this:0, widget:1, event:2], void);
 adapter!(trophy_update_a, trophy_update, [this:0], void);
@@ -1401,9 +1405,13 @@ adapter!(rewards_ctor_a, rewards_ctor, [this:0, engine:1, profile:2, context:3],
 adapter!(rewards_init_a, rewards_init, [this:0], void);
 adapter!(rewards_action_a, rewards_action, [this:0, widget:1, event:2], void);
 pub fn rewards_notify_a(c: &mut Cpu) {
-    let result = list_notify(abi::arg64(c, 2));
+    adapt(c, rewards_notify_a_entry)
+}
+
+fn rewards_notify_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let result = list_notify(a.d(2));
     abi::set_ret(c, result);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 adapter!(relogin_ctor_a, relogin_ctor, [this:0, engine:1], wide);
 adapter!(relogin_init_a, relogin_init, [this:0], void);
@@ -1414,9 +1422,13 @@ adapter!(memcard_ctor_context_a, memcard_ctor_context, [this:0, engine:1, mode:2
 adapter!(memcard_ctor_a, memcard_ctor, [this:0, engine:1, mode:2], wide);
 adapter!(memcard_dtor_a, memcard_dtor, [this:0, flags:1], globals, void);
 pub fn memcard_notify_a(c: &mut Cpu) {
-    let result = list_notify(abi::arg64(c, 2));
+    adapt(c, memcard_notify_a_entry)
+}
+
+fn memcard_notify_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let result = list_notify(a.d(2));
     abi::set_ret(c, result);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 adapter!(memcard_shutdown_a, memcard_shutdown, [this:0], globals, void);
 adapter!(trophy_activate_a, trophy_activate, [this:0], void);

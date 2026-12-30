@@ -21,13 +21,12 @@
 //! (the outer `BlockMan_AlignSize` calls leave `a2`/`a3` zero as the old body
 //! does after the allocation call). Kernel services: none.
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -225,17 +224,13 @@ pub fn block_man_init(
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_block_man_init(c: &mut Cpu) {
+    adapt(c, e_block_man_init)
 }
 
-fn a_block_man_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = block_man_init(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+fn e_block_man_init(c: &mut Cpu, a: &Args) -> Done {
+    block_man_init(c, a.d(0), a.d(1), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -23,7 +23,7 @@
 /// are complete when they return, so nothing reads it any more).
 #[cfg(test)]
 const WAIT: u32 = 0x1_0000;
-use crate::abi::{arg, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
 use crate::snd_state::{read_set, route_main_fx_to_iop};
@@ -32,6 +32,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::{SifRpc, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::spr::{from_scratchpad, to_scratchpad};
 
@@ -714,117 +715,195 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_iop_init_defaults(c: &mut Cpu) {
+    adapt(c, e_iop_init_defaults)
+}
+
+fn e_iop_init_defaults(c: &mut Cpu, _: &Args) -> Done {
     iop_init_defaults(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_register_pcm16_decoders(c: &mut Cpu) {
+    adapt(c, e_register_pcm16_decoders)
+}
+
+fn e_register_pcm16_decoders(c: &mut Cpu, _: &Args) -> Done {
     register_pcm16_decoders(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_register_eaxa_decoders(c: &mut Cpu) {
+    adapt(c, e_register_eaxa_decoders)
+}
+
+fn e_register_eaxa_decoders(c: &mut Cpu, _: &Args) -> Done {
     register_eaxa_decoders(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_register_utk_decoders(c: &mut Cpu) {
+    adapt(c, e_register_utk_decoders)
+}
+
+fn e_register_utk_decoders(c: &mut Cpu, _: &Args) -> Done {
     register_utk_decoders(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_set_fx(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = set_fx(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
-    done(c, ra, r);
+    adapt(c, e_set_fx)
+}
+
+fn e_set_fx(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(set_fx(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+        a.w(4),
+    )?))
 }
 
 fn a_set_fx_send(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = set_fx_send(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_set_fx_send)
+}
+
+fn e_set_fx_send(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(set_fx_send(c, a.w(0), a.w(1))?))
 }
 
 fn a_set_fx_volume(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = set_fx_volume(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_set_fx_volume)
+}
+
+fn e_set_fx_volume(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(set_fx_volume(c, a.w(0), a.w(1), a.w(2), a.w(3))?))
 }
 
 fn a_set_fx_enable(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = set_fx_enable(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_set_fx_enable)
+}
+
+fn e_set_fx_enable(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(set_fx_enable(c, a.w(0), a.w(1))?))
 }
 
 fn a_stop_all(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = stop_all(c);
-    done_void(c, ra, r);
+    adapt(c, e_stop_all)
+}
+
+fn e_stop_all(c: &mut Cpu, _: &Args) -> Done {
+    stop_all(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_set_lowpass(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = set_lowpass(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_set_lowpass)
+}
+
+fn e_set_lowpass(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(set_lowpass(c, a.w(0), a.w(1))?))
 }
 
 fn a_iop_set_effect(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = iop_set_effect(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_iop_set_effect)
+}
+
+fn e_iop_set_effect(c: &mut Cpu, a: &Args) -> Done {
+    iop_set_effect(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_apply_group_effect_wrapper(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = apply_group_effect_wrapper(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_apply_group_effect_wrapper)
+}
+
+fn e_apply_group_effect_wrapper(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(apply_group_effect_wrapper(c, a.w(0), a.w(1))?))
 }
 
 fn a_str_cat(c: &mut Cpu) {
-    let v = str_cat(c, arg(c, 0), arg(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_str_cat)
+}
+
+fn e_str_cat(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(str_cat(c, a.w(0), a.w(1))))
 }
 
 fn a_dma_to_spr(c: &mut Cpu) {
-    dma_to_spr(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    ret(c);
+    adapt(c, e_dma_to_spr)
+}
+
+fn e_dma_to_spr(c: &mut Cpu, a: &Args) -> Done {
+    dma_to_spr(c, a.w(0), a.w(1), a.w(2));
+    Ok(Out::VOID)
 }
 
 fn a_dma_from_spr(c: &mut Cpu) {
-    dma_from_spr(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    ret(c);
+    adapt(c, e_dma_from_spr)
+}
+
+fn e_dma_from_spr(c: &mut Cpu, a: &Args) -> Done {
+    dma_from_spr(c, a.w(0), a.w(1), a.w(2));
+    Ok(Out::VOID)
 }
 
 fn a_save_spr_dma(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = save_spr_dma(c);
-    done_void(c, ra, r);
+    adapt(c, e_save_spr_dma)
+}
+
+fn e_save_spr_dma(c: &mut Cpu, _: &Args) -> Done {
+    save_spr_dma(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_restore_spr_dma(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = restore_spr_dma(c);
-    done_void(c, ra, r);
+    adapt(c, e_restore_spr_dma)
+}
+
+fn e_restore_spr_dma(c: &mut Cpu, _: &Args) -> Done {
+    restore_spr_dma(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_sif_dma_start_next(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sif_dma_start_next(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_sif_dma_start_next)
+}
+
+fn e_sif_dma_start_next(c: &mut Cpu, a: &Args) -> Done {
+    sif_dma_start_next(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_sif_dma_queue(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sif_dma_queue(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
-    done(c, ra, r);
+    adapt(c, e_sif_dma_queue)
+}
+
+fn e_sif_dma_queue(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(sif_dma_queue(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+        a.w(4),
+    )?))
 }
 
 fn a_sif_dma_upload(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sif_dma_upload(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
-    done(c, ra, r);
+    adapt(c, e_sif_dma_upload)
+}
+
+fn e_sif_dma_upload(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(sif_dma_upload(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+        a.w(4),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -23,7 +23,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -464,11 +464,13 @@ fn a_huff_about(c: &mut Cpu) {
 }
 
 fn a_huff_get_big_endian(c: &mut Cpu) {
-    let p = arg(c, 0);
-    let n = arg(c, 1);
-    let v = huff_get_big_endian(c, p, n);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_huff_get_big_endian)
+}
+
+fn e_huff_get_big_endian(c: &mut Cpu, a: &Args) -> Done {
+    let p = a.w(0);
+    let n = a.w(1);
+    Ok(Out::word(huff_get_big_endian(c, p, n)))
 }
 
 /// The replacements of this unit: (address, adapter, name).

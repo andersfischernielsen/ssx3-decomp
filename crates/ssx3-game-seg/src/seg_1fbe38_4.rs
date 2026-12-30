@@ -28,14 +28,13 @@
 //! timing (native code charges no cycles, so the 60 Hz boundary fixtures never make an event due).
 //! Kernel services: none. No function is held out of `TYPED`.
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::obj_node::node_instance;
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::scratch::lend;
@@ -567,48 +566,77 @@ pub fn wscript_fn_rider_command(c: &mut Cpu, out_full: u64, count: u64, params: 
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_wscript_fn_add_magnet_modifier(c: &mut Cpu) {
+    adapt(c, e_wscript_fn_add_magnet_modifier)
 }
 
-fn a_wscript_fn_add_magnet_modifier(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_fn_add_magnet_modifier(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+fn e_wscript_fn_add_magnet_modifier(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(wscript_fn_add_magnet_modifier(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_wscript_fn_multi_particle_control(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_fn_multi_particle_control(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_wscript_fn_multi_particle_control)
+}
+
+fn e_wscript_fn_multi_particle_control(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(wscript_fn_multi_particle_control(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_wscript_fn_add_parent_modifier_rev(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_fn_add_parent_modifier_rev(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_wscript_fn_add_parent_modifier_rev)
+}
+
+fn e_wscript_fn_add_parent_modifier_rev(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(wscript_fn_add_parent_modifier_rev(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_wscript_fn_stop_object_loop(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_fn_stop_object_loop(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_wscript_fn_stop_object_loop)
+}
+
+fn e_wscript_fn_stop_object_loop(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(wscript_fn_stop_object_loop(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_wscript_fn_rand_range(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_fn_rand_range(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_wscript_fn_rand_range)
+}
+
+fn e_wscript_fn_rand_range(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(wscript_fn_rand_range(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_wscript_fn_rider_command(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_fn_rider_command(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_wscript_fn_rider_command)
+}
+
+fn e_wscript_fn_rider_command(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(wscript_fn_rider_command(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).
