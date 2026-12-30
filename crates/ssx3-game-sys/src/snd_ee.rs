@@ -910,6 +910,12 @@ pub(super) fn lend_mix_buffers<T>(
             if node != 0 {
                 buffers.push(node.wrapping_add(crate::snd_dsp::RS_FRAME));
             }
+            // A replaced filter or ramp can call a replaced decoder itself.
+            let node = rd32(c, voice + V_PUPS);
+            if node != 0 {
+                let method = rd32(c, node);
+                buffers.extend(crate::snd_dec::private_decoder(c, method, node));
+            }
         }
     }
     c.lend_whole(&buffers, call)
@@ -953,7 +959,9 @@ fn render_block(
     } else {
         // A voice passed directly can be outside the mixer's voice list.
         let resampler = voice.map_or(node, |v| rd32(c, v + V_RESAMPLER));
-        lend_mix_buffers(c, &[resampler.wrapping_add(crate::snd_dsp::RS_FRAME)], run)
+        let history = resampler.wrapping_add(crate::snd_dsp::RS_FRAME);
+        let decoder = crate::snd_dec::private_decoder(c, render, node).unwrap_or(0);
+        lend_mix_buffers(c, &[history, decoder], run)
     }
 }
 
@@ -3278,6 +3286,17 @@ pub(crate) mod tests {
                 );
             }
         });
+    }
+
+    pub(crate) fn register_test_voice(c: &mut Cpu, decoder: u32) {
+        wr32(c, MIXER + SMV, VOICES);
+        wr8(c, MIXER + IN_CHANNELS, 1);
+        wr32(c, VOICES + V_PUPS, decoder);
+    }
+
+    pub(crate) fn mix_test_head(c: &mut Cpu, node: u32) {
+        wr32(c, VOICES + V_FILTER_HEAD, node);
+        mix_voice(c, 0, VOICES, 16).unwrap();
     }
 
     fn install_mixer_ports() {

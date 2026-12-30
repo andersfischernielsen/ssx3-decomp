@@ -5,7 +5,8 @@
 //! Codec state keeps its guest address and layout. MicroTalk uses a bit reader, gains,
 //! filter coefficients, 324 history samples and a 432-sample frame followed by the
 //! `CMTBLKDecf` fields at 0xd44. EA-XA still reads and writes guest memory.
-//! Each MicroTalk entry uses a temporary view of the guest block.
+//! MicroTalk keeps its decoder in the arena between calls. Other callers
+//! use the same code on a temporary view of the guest block.
 //!
 //! Helpers called through guest ports see the current state and the original guest
 //! addresses. Buffers passed by address (excitation scratch, saved state and output
@@ -41,7 +42,24 @@ const CODA_NEW: u32 = 0x0051_7604;
 const CODA_DELETE: u32 = 0x0051_7608;
 
 const UTK_SET_INPUT: u32 = 0x003c_dde8;
+#[cfg(test)]
+const UTK_PARSE_HEADER: u32 = 0x003c_d6f0;
+const UTK_LPC_FILTER: u32 = 0x003c_e410;
 const PCM16_TO_FLOAT: u32 = 0x003c_9e50;
+const UTK_READ_BITS: u32 = 0x003c_d1f8;
+const UTK_SKIP_BITS: u32 = 0x003c_d260;
+const UTK_DECODE_EXCITATION: u32 = 0x003c_d2b0;
+const UTK_INTERPOLATE: u32 = 0x003c_d518;
+const UTK_SYNTHESIZE: u32 = 0x003c_d690;
+const UTK_RC_TO_LPC: u32 = 0x003c_d590;
+const UTK_DECODE: u32 = 0x003c_de68;
+const UTK_DECODE_FRAME: u32 = 0x003c_d878;
+const UTK_SET_STATE: u32 = 0x003c_e0b8;
+const UTK_GET_STATE: u32 = 0x003c_e078;
+const UTK_SET_MODE: u32 = 0x003c_e0d8;
+const UTK_MEM_DECODE: u32 = 0x003c_9360;
+const UTK_LOOP_DECODE: u32 = 0x003c_9520;
+const UTK_STREAM_DECODE: u32 = 0x003c_96f0;
 #[cfg(test)]
 const PCM16_SCALAR: u32 = 0x003c_9da0;
 
@@ -63,6 +81,15 @@ mod utk {
     pub const DATA: u32 = 0x684;
     pub const FRAME: u32 = 432;
     pub const SUBFRAME: u32 = 108;
+}
+
+// Utk gives the embedded UtkDecoder record a guest object identity.
+// The arena owns the whole record. Unadopted blocks use the same layout
+// for a short-lived view, retaining the original bytes for write-back.
+ssx3_ee_rt::guest_struct! {
+    struct Utk: 0xd68 {
+        0 => decoder: UtkDecoder,
+    }
 }
 
 ssx3_ee_rt::guest_record! {
@@ -95,8 +122,25 @@ fn feed_utk(c: &mut Cpu, decoder: u32, data: u32, count: u32) -> R<u32> {
     call_utk_set_input(c, decoder, data, count << 2, count)
 }
 
-// At guest entry points the helper calls themselves are observable.
-// Use the kernel with the real ports and guest scratch.
+fn release_utk(c: &mut Cpu, decoder: u32) {
+    if c.live_object::<Utk>(decoder).is_some() {
+        c.release_object(decoder);
+    }
+}
+
+fn native_utk_helpers() -> bool {
+    native_port!(UTK_READ_BITS, a_utk_read_bits)
+        && native_port!(UTK_SKIP_BITS, a_utk_skip_bits)
+        && native_port!(UTK_DECODE_EXCITATION, a_utk_decode_excitation)
+        && native_port!(UTK_INTERPOLATE, a_utk_interpolate)
+        && native_port!(UTK_SYNTHESIZE, a_utk_synthesize)
+        && native_port!(UTK_RC_TO_LPC, a_utk_rc_to_lpc)
+        && native_port!(UTK_LPC_FILTER, a_utk_lpc_filter)
+}
+
+// Live decoders borrow the bus for the entire kernel. At guest entry
+// points the helper calls themselves are observable, even when none is
+// replaced. Use the same kernel with the real ports and guest scratch.
 trait DecoderIo {
     fn bus(&mut self) -> &mut Bus;
     fn ports(&mut self) -> Option<Ports<'_>>;
@@ -131,8 +175,9 @@ impl DecoderIo for Ports<'_> {
 }
 
 impl Ports<'_> {
-    // Publish the temporary state for the call and read back changes
-    // even if the guest unwound.
+    // Only called inside lend_whole. Publish the view for the replacement
+    // and pick up its changes even if it unwound. Doing this at each bit
+    // read is slow, but only happens when a MicroTalk helper is replaced.
     fn call<T, S: DecoderView>(
         &mut self,
         state: &mut S,
@@ -146,7 +191,9 @@ impl Ports<'_> {
 }
 
 fn with_utk<T>(c: &mut Cpu, at: u32, f: impl FnOnce(&mut Bus, &mut UtkDecoder) -> T) -> T {
-    UtkDecoder::view(&mut c.bus, at, f)
+    c.with_live::<Utk, _>(at, |bus, live| {
+        UtkDecoder::view(bus, at, live.map(|u| &mut u.decoder), f)
+    })
 }
 
 fn with_utk_ports<T>(
@@ -156,13 +203,13 @@ fn with_utk_ports<T>(
     f: impl FnOnce(&mut Ports<'_>, &mut UtkDecoder) -> T,
 ) -> T {
     crate::snd_ee::lend_mix_buffers(c, &[at], |c| {
-        UtkDecoder::view(&mut Ports { c, at, exc }, at, f)
+        UtkDecoder::view(&mut Ports { c, at, exc }, at, None, f)
     })
 }
 
 // Guest-only entries can be handed just the inner reader or predictor.
 // Keep their helper calls observable, writing only changed bytes before
-// each call.
+// each call. Adopted records skip the temporary and the byte comparison.
 trait DecoderView: GuestField {
     fn original(&self) -> &[u8];
 
@@ -183,7 +230,15 @@ trait DecoderView: GuestField {
     }
 
     #[inline]
-    fn view<I: DecoderIo, T>(io: &mut I, at: u32, f: impl FnOnce(&mut I, &mut Self) -> T) -> T {
+    fn view<I: DecoderIo, T>(
+        io: &mut I,
+        at: u32,
+        live: Option<&mut Self>,
+        f: impl FnOnce(&mut I, &mut Self) -> T,
+    ) -> T {
+        if let Some(u) = live {
+            return f(io, u);
+        }
         let mut state = Self::load(io.bus(), at);
         let r = f(io, &mut state);
         state.save(io.bus(), at);
@@ -637,6 +692,7 @@ pub fn utk_alloc(c: &mut Cpu, a0: u32, a1: u32, a2: u32, a3: u32) -> R<u32> {
 /// `void SND_UtkFree(...)` (0x3cd1d0, `CMTBLKDecf_operator_delete`): the decoder library's
 /// deallocator (`CODADelete`), called with the arguments as they came.
 pub fn utk_free(c: &mut Cpu, a0: u32, a1: u32, a2: u32, a3: u32) -> R<u32> {
+    release_utk(c, a0);
     let f = rw(c, CODA_DELETE);
     gcall(c, f, [a0, a1, a2, a3])
 }
@@ -648,6 +704,7 @@ pub fn dec_utk_free(c: &mut Cpu, this: u32) -> R<Option<u32>> {
     if decoder == 0 {
         return Ok(None);
     }
+    release_utk(c, decoder);
     Ok(Some(call_utk_free(c, decoder, 0, 0, 0)?))
 }
 
@@ -660,6 +717,9 @@ pub fn dec_utk_free(c: &mut Cpu, this: u32) -> R<Option<u32>> {
 /// gains (`1.04 + 6 bits * 0.001`), and clear the reflection coefficients, the filter history
 /// and the adaptive codebook.
 pub fn utk_parse_header(c: &mut Cpu, data: u32, st: u32, whole_init: u32) -> R<()> {
+    if c.live_object::<Utk>(st).is_some() && native_port!(UTK_READ_BITS, a_utk_read_bits) {
+        return with_utk(c, st, |bus, u| u.start(bus, data, whole_init));
+    }
     with_utk_ports(c, st, 0, |p, u| u.start(p, data, whole_init))
 }
 
@@ -721,6 +781,13 @@ fn filter_block(a: &[FpuF32; 12], y: &mut [FpuF32; 24], x: [FpuF32; 12]) -> FpuF
 /// After the first sample of a block, tap 0 comes last. So two samples run side by side there: only
 /// the last term of the second waits for the first.
 pub fn utk_lpc_filter(c: &mut Cpu, blocks: u32, coefs: u32, hist: u32, x: u32) {
+    if c.live_object::<Utk>(hist.wrapping_sub(utk::OUTPUT))
+        .is_some()
+    {
+        return c.lend_whole(&[hist.wrapping_sub(utk::OUTPUT)], |c| {
+            utk_lpc_filter(c, blocks, coefs, hist, x)
+        });
+    }
     const LAST: usize = LPC_ORDER - 1;
     const NEWEST: usize = 2 * LPC_ORDER - 1;
     let zero = FpuF32::ZERO;
@@ -805,6 +872,11 @@ pub fn utk_interpolate(c: &mut Cpu, p: u32) {
 /// already stored back from `lpc`; each is written once and nothing else writes there, so the
 /// taps are kept in a local copy as well.
 pub fn utk_rc_to_lpc(c: &mut Cpu, rc: u32, lpc: u32) {
+    if c.live_object::<Utk>(rc.wrapping_sub(utk::COEFF)).is_some() {
+        return c.lend_whole(&[rc.wrapping_sub(utk::COEFF)], |c| {
+            utk_rc_to_lpc(c, rc, lpc)
+        });
+    }
     lpc_taps(
         c,
         |c, k| rf(c, rc.wrapping_add(4 * k as u32)),
@@ -849,6 +921,9 @@ fn lpc_taps<T>(
 /// them in its frame), then the synthesis filter over `blocks` blocks of `data[index..]` with the
 /// filter history.
 pub fn utk_synthesize(c: &mut Cpu, u: u32, index: u32, blocks: u32) -> R<()> {
+    if c.live_object::<Utk>(u).is_some() {
+        return crate::snd_ee::lend_mix_buffers(c, &[u], |c| utk_synthesize(c, u, index, blocks));
+    }
     lend(c, 4 * LPC_ORDER as u32, |c, lpc| {
         call_utk_rc_to_lpc(c, u.wrapping_add(utk::COEFF), lpc)?;
         let x = u.wrapping_add(index << 2).wrapping_add(utk::DATA);
@@ -973,6 +1048,11 @@ pub fn utk_decode_excitation(
 /// samples become the next history, then four steps of `rc += delta` each followed by the
 /// synthesis filter over 12, 12, 12 and 396 samples.
 pub fn utk_decode_frame(c: &mut Cpu, u: u32) -> R<()> {
+    // A live frame can run without the excitation stack buffer and
+    // helper calls only when the entire kernel is native.
+    if c.live_object::<Utk>(u).is_some() && native_utk_helpers() {
+        return with_utk(c, u, |bus, state| state.frame(bus));
+    }
     let (f20, f21) = (c.f[20], c.f[21]);
     lend(c, EXC_BYTES, |c, exc| {
         with_utk_ports(c, u, exc, |p, state| state.frame(p))
@@ -1005,8 +1085,8 @@ pub fn utk_decode(c: &mut Cpu, u: u32, dst_pp: u32, n: u32) -> R<u32> {
     let mut request: Option<(u32, u32)> = None;
     let mut framed = false;
     loop {
-        let step = c.with_live::<Scratch, _>(base, |bus, mut scratch| {
-            UtkDecoder::view(bus, u, |bus, state| {
+        let step = c.with_live_buffers::<Utk, Scratch, _>(u, base, |bus, live, mut scratch| {
+            UtkDecoder::view(bus, u, live.map(|u| &mut u.decoder), |bus, state| {
                 let (total, todo) = request.get_or_insert_with(|| {
                     let left = state.remaining as i32;
                     if left == 0 {
@@ -1036,7 +1116,7 @@ pub fn utk_decode(c: &mut Cpu, u: u32, dst_pp: u32, n: u32) -> R<u32> {
                     let bytes = take << 2;
                     *todo -= take;
                     if state.buffered > utk::FRAME
-                        || dst.wrapping_sub(u) < UtkDecoder::SIZE as u32
+                        || dst.wrapping_sub(u) < Utk::SIZE
                         || u.wrapping_sub(dst) < bytes
                         || (scratch.is_some()
                             && offset < Scratch::SIZE
@@ -1154,7 +1234,7 @@ pub fn dec_utk_decode_loop(c: &mut Cpu, d: u32, n: u32, out: u32) -> R<u32> {
 /// the sample (`SND_UtkSetInput(state, cfg->input, count * 4, count)`).
 pub fn dec_utk_init_mem(c: &mut Cpu, this: u32, cfg: u32) -> R<()> {
     // The decoder's callbacks: process, release, and the cfg's get-position.
-    ww(c, this, 0x003c_9360);
+    ww(c, this, UTK_MEM_DECODE);
     let count = rw(c, cfg.wrapping_add(0xc));
     ww(c, this.wrapping_add(0x20), 0);
     ww(c, this.wrapping_add(0x1c), count);
@@ -1424,6 +1504,9 @@ fn wh(c: &mut Cpu, a: u32, v: u32) {
 /// `Utk *SND_UtkReset(Utk *self)` (0x3cddb8, `CMTBLKDecf_CMTBLKDecf`): a fresh decoder: nothing
 /// buffered, codec version 1, no input, no patch. Returns `self`.
 pub fn utk_reset(c: &mut Cpu, this: u32) -> u32 {
+    if crate::snd_memory::in_heap(c, this, Utk::SIZE) {
+        c.object::<Utk>(this);
+    }
     with_utk(c, this, |_, u| {
         u.buffered = 0;
         u.version = 1;
@@ -1455,6 +1538,7 @@ pub fn dec_utk_free_loop(c: &mut Cpu, d: u32) -> R<Option<u32>> {
     if decoder == 0 {
         return Ok(None);
     }
+    release_utk(c, decoder);
     Ok(Some(call_utk_free(c, decoder, 0, 0, 0)?))
 }
 
@@ -1466,6 +1550,7 @@ pub fn dec_utk_free_stream(c: &mut Cpu, d: u32) -> R<Option<u32>> {
     if decoder == 0 {
         return Ok(None);
     }
+    release_utk(c, decoder);
     Ok(Some(call_utk_free(c, decoder, 0, 0, 0)?))
 }
 
@@ -1555,7 +1640,7 @@ const CFG_GET_POS: u32 = 0x28;
 /// start). The cfg's get-position slot gets 0x3c9518.
 pub fn dec_utk_init_loop(c: &mut Cpu, this: u32, cfg: u32) -> R<()> {
     let at = |o: u32| this.wrapping_add(o);
-    ww(c, this, 0x003c_9520);
+    ww(c, this, UTK_LOOP_DECODE);
     ww(c, at(4), 0x003c_95f0);
     let data = rw(c, cfg.wrapping_add(CFG_DATA));
     ww(c, at(DU_POS), 0);
@@ -1672,7 +1757,7 @@ const DS_CHANNEL: u32 = 0x38;
 /// (`SND_UtkAlloc(0xd68)`, `SND_UtkReset`) at `+0x34` with nothing to release.
 pub fn dec_utk_init_stream(c: &mut Cpu, d: u32, desc: u32) -> R<()> {
     let at = |o: u32| d.wrapping_add(o);
-    ww(c, d, 0x003c_96f0);
+    ww(c, d, UTK_STREAM_DECODE);
     let voice = rw(c, desc.wrapping_add(0x1c));
     let master = crate::snd_ee::call_voice_get_master_channel(c, voice)?;
     let stream = crate::sndstrm::call_adapt_find_by_channel(c, master)?;
@@ -2000,13 +2085,37 @@ fn a_utk_synthesize(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
-/// Only native PCM stages can write the live scratch buffer directly.
-pub(super) fn decoder_loan(method: u32) -> bool {
-    !match method {
-        PCM16_MEM_DECODE => native_port!(PCM16_MEM_DECODE, a_dec_pcm16_decode_mem),
-        PCM16_LOOP_DECODE => native_port!(PCM16_LOOP_DECODE, a_dec_pcm16_decode_loop),
-        PCM16_STREAM_DECODE => native_port!(PCM16_STREAM_DECODE, a_dec_pcm16_decode_stream),
-        _ => false,
+/// Native decoders defer loans to their writers and return None.
+/// Other stages need the mixer buffers plus the private decoder at
+/// this node, or just the buffers when the address is zero.
+pub(super) fn private_decoder(c: &mut Cpu, method: u32, node: u32) -> Option<u32> {
+    let (native, offset) = match method {
+        PCM16_MEM_DECODE => (native_port!(PCM16_MEM_DECODE, a_dec_pcm16_decode_mem), 0),
+        PCM16_LOOP_DECODE => (native_port!(PCM16_LOOP_DECODE, a_dec_pcm16_decode_loop), 0),
+        PCM16_STREAM_DECODE => (
+            native_port!(PCM16_STREAM_DECODE, a_dec_pcm16_decode_stream),
+            0,
+        ),
+        UTK_MEM_DECODE => (
+            native_port!(UTK_MEM_DECODE, a_dec_utk_decode_mem),
+            DM_DECODER,
+        ),
+        UTK_LOOP_DECODE => (
+            native_port!(UTK_LOOP_DECODE, a_dec_utk_decode_loop),
+            DU_DECODER,
+        ),
+        UTK_STREAM_DECODE => (
+            native_port!(UTK_STREAM_DECODE, a_dec_utk_decode_stream),
+            DS_DECODER,
+        ),
+        _ => (false, 0),
+    };
+    if native {
+        None
+    } else if offset == 0 {
+        Some(0)
+    } else {
+        Some(rw(c, node.wrapping_add(offset)))
     }
 }
 
@@ -3497,7 +3606,10 @@ pub fn call_utk_set_input(
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
         .rehooked(a_utk_set_input)
     {
-        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+        // Added by hand so a replacement sees the decoder state.
+        return crate::snd_ee::lend_mix_buffers(c, &[x0], |c| {
+            ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3])
+        });
     }
     let _call = ssx3_game_base::ports::Direct::enter(
         AT,
@@ -3534,7 +3646,10 @@ pub fn call_utk_decode(
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
         .rehooked(a_utk_decode)
     {
-        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+        // Added by hand so a replacement sees the decoder state.
+        return crate::snd_ee::lend_mix_buffers(c, &[x0], |c| {
+            ssx3_game_base::call::gcall(c, AT, [x0, x1, x2])
+        });
     }
     let _call =
         ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
@@ -3568,7 +3683,10 @@ pub fn call_utk_get_state(
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
         .rehooked(a_utk_get_state)
     {
-        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+        // Added by hand so a replacement sees the decoder state.
+        return crate::snd_ee::lend_mix_buffers(c, &[x1], |c| {
+            ssx3_game_base::call::gcall(c, AT, [x0, x1])
+        });
     }
     let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
     // The argument registers `gcall` leaves, for register-level code below the callee.
@@ -3601,7 +3719,10 @@ pub fn call_utk_set_state(
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
         .rehooked(a_utk_set_state)
     {
-        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+        // Added by hand so a replacement sees the decoder state.
+        return crate::snd_ee::lend_mix_buffers(c, &[x0], |c| {
+            ssx3_game_base::call::gcall(c, AT, [x0, x1])
+        });
     }
     let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
     // The argument registers `gcall` leaves, for register-level code below the callee.
@@ -3633,7 +3754,10 @@ pub fn call_utk_set_mode(
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
         .rehooked(a_utk_set_mode)
     {
-        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+        // Added by hand so a replacement sees the decoder state.
+        return crate::snd_ee::lend_mix_buffers(c, &[x0], |c| {
+            ssx3_game_base::call::gcall(c, AT, [x0, x1])
+        });
     }
     let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
     // The argument registers `gcall` leaves, for register-level code below the callee.
@@ -3789,21 +3913,25 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x003c_ca08, a_eaxa_decode_blocks, "SND_EaxaDecodeBlocks"),
     (0x003c_d190, a_eaxa_set_history, "SND_EaxaSetHistory"),
     (
-        0x003c_d2b0,
+        UTK_DECODE_EXCITATION,
         a_utk_decode_excitation,
         "SND_UtkDecodeExcitation",
     ),
-    (0x003c_e0d8, a_utk_set_mode, "SND_UtkSetMode"),
+    (UTK_SET_MODE, a_utk_set_mode, "SND_UtkSetMode"),
     (0x003c_e410, a_utk_lpc_filter, "SND_UtkLpcFilter"),
-    (0x003c_d1f8, a_utk_read_bits, "SND_UtkReadBits"),
-    (0x003c_d260, a_utk_skip_bits, "SND_UtkSkipBits"),
-    (0x003c_d518, a_utk_interpolate, "SND_UtkInterpolate"),
-    (0x003c_d590, a_utk_rc_to_lpc, "SND_UtkRcToLpc"),
-    (0x003c_d690, a_utk_synthesize, "SND_UtkSynthesize"),
-    (0x003c_9360, a_dec_utk_decode_mem, "SND_DecUtk_DecodeMem"),
-    (0x003c_d878, a_utk_decode_frame, "SND_UtkDecodeFrame"),
-    (0x003c_de68, a_utk_decode, "SND_UtkDecode"),
-    (0x003c_9520, a_dec_utk_decode_loop, "SND_DecUtk_DecodeLoop"),
+    (UTK_READ_BITS, a_utk_read_bits, "SND_UtkReadBits"),
+    (UTK_SKIP_BITS, a_utk_skip_bits, "SND_UtkSkipBits"),
+    (UTK_INTERPOLATE, a_utk_interpolate, "SND_UtkInterpolate"),
+    (UTK_RC_TO_LPC, a_utk_rc_to_lpc, "SND_UtkRcToLpc"),
+    (UTK_SYNTHESIZE, a_utk_synthesize, "SND_UtkSynthesize"),
+    (UTK_MEM_DECODE, a_dec_utk_decode_mem, "SND_DecUtk_DecodeMem"),
+    (UTK_DECODE_FRAME, a_utk_decode_frame, "SND_UtkDecodeFrame"),
+    (UTK_DECODE, a_utk_decode, "SND_UtkDecode"),
+    (
+        UTK_LOOP_DECODE,
+        a_dec_utk_decode_loop,
+        "SND_DecUtk_DecodeLoop",
+    ),
     (
         0x003c_a460,
         a_dec_eaxa_decode_stream,
@@ -3812,14 +3940,14 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x003c_d6f0, a_utk_parse_header, "SND_UtkParseHeader"),
     (UTK_SET_INPUT, a_utk_set_input, "SND_UtkSetInput"),
     (0x003c_9420, a_dec_utk_init_mem, "SND_DecUtk_InitMem"),
-    (0x003c_e0b8, a_utk_set_state, "SND_UtkSetState"),
+    (UTK_SET_STATE, a_utk_set_state, "SND_UtkSetState"),
     (0x003c_7cc0, a_dec_alloc_thunk, "SND_DecAllocThunk"),
     (0x003c_7ce0, a_dec_free_thunk, "SND_DecFreeThunk"),
     (0x003c_93f8, a_dec_utk_free, "SND_DecUtk_Free"),
     (0x003c_d1a8, a_utk_alloc, "SND_UtkAlloc"),
     (0x003c_d1d0, a_utk_free, "SND_UtkFree"),
     (0x003c_ddb8, a_utk_reset, "SND_UtkReset"),
-    (0x003c_e078, a_utk_get_state, "SND_UtkGetState"),
+    (UTK_GET_STATE, a_utk_get_state, "SND_UtkGetState"),
     (0x003c_95f0, a_dec_utk_free_loop, "SND_DecUtk_FreeLoop"),
     (
         0x003c_a5e8,
@@ -3847,7 +3975,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     ),
     (PCM16_TO_FLOAT, a_pcm16_to_float, "SND_Pcm16ToFloat"),
     (
-        0x003c_96f0,
+        UTK_STREAM_DECODE,
         a_dec_utk_decode_stream,
         "SND_DecUtk_DecodeStream",
     ),
@@ -4000,20 +4128,432 @@ mod tests {
         };
     }
 
+    fn masks(c: &mut Cpu) {
+        for n in 0..10 {
+            ww(c, UTK_BIT_MASKS + 4 * n, (1 << n) - 1);
+        }
+    }
+
+    scratch_test!(utk_lifetime, c, {
+        use crate::snd_memory::{mem_alloc, mem_free};
+        Utk::check_layout();
+        crate::snd::mem_init_heap(c, U, 0x4000);
+        let first = mem_alloc(c, Utk::SIZE);
+        let next = mem_alloc(c, Utk::SIZE);
+        assert_eq!((first, next), (U + 32, U + 32 + 0xd70));
+        ww(c, first + utk::SHIFTREG, 57);
+        ww(c, first + utk::REMAINING, 44);
+        assert_eq!(utk_reset(c, first), first);
+        assert!(c.live_object::<Utk>(first).is_some());
+        let u = &mut c.live_object::<Utk>(first).unwrap().decoder;
+        assert_eq!((u.shift, u.remaining, u.version), (57, 0, 1));
+        u.samples[755] = 71;
+        utk_reset(c, next);
+        c.object::<Utk>(next).decoder.shift = 27;
+        mem_free(c, first);
+        assert!(c.live_object::<Utk>(first).is_none());
+        assert_eq!(rw(c, first + utk::BUFFRAMES - 4), 71);
+        assert_eq!(c.object::<Utk>(next).decoder.shift, 27);
+        assert_eq!(mem_alloc(c, Utk::SIZE), first);
+        utk_reset(c, first);
+        c.object::<Utk>(first).decoder.shift = 73;
+        ww(c, OBJ + DM_DECODER, first);
+        hook(0x003c_d1d0, |c| {
+            let p = arg(c, 0);
+            assert_eq!(rw(c, p + utk::SHIFTREG), 73);
+            set_ret(c, 5);
+            ret(c);
+        });
+        assert_eq!(dec_utk_free(c, OBJ).unwrap(), Some(5));
+        assert!(c.live_object::<Utk>(first).is_none());
+        crate::snd::mem_init_heap(c, U, 0x4000);
+        assert!(c.live_object::<Utk>(next).is_none());
+    });
+
+    scratch_test!(utk_restart_and_feed, c, {
+        masks(c);
+        let u = &mut c.object::<Utk>(U).decoder;
+        u.shift = 17;
+        u.buffered = 6;
+        u.whole = 9;
+        u.version = 3;
+        u.samples.fill(47);
+        u.coeff.fill(48);
+        u.output.fill(49);
+        utk_restart(c, U, ST, false, 3).unwrap();
+        assert_eq!(rw(c, ST + 0x18), 9);
+        let u = &mut c.object::<Utk>(U).decoder;
+        assert_eq!((u.shift, u.buffered, u.whole, u.version), (17, 6, 0, 1));
+        utk_restart(c, U, ST, true, 3).unwrap();
+        assert_eq!(c.object::<Utk>(U).decoder.buffered, 0);
+        c.bus.write8(IN, 0xee);
+        c.bus.write8(IN + 1, 1);
+        assert_eq!(utk_set_input(c, U, IN, 500, 125).unwrap(), 0);
+        assert_eq!(utk_set_input(c, U, IN + 8, 4, 1).unwrap(), u32::MAX);
+        let u = &mut c.object::<Utk>(U).decoder;
+        assert_eq!(
+            (u.ptr, u.bits, u.shift, u.mode, u.threshold),
+            (IN + 4, 9, 0, 1, 32)
+        );
+        assert_eq!((u.patch, u.remaining, u.size, u.src), (1, 125, 500, IN));
+        assert_eq!(u.gains[0], 8.0f32.to_bits());
+        assert_eq!(u.gains[1], 0x4105_1eb8);
+        assert_eq!(u.coeff, [0; 12]);
+        assert_eq!(u.output, [0; 12]);
+        assert_eq!(&u.samples[..324], &[0; 324]);
+        assert_eq!(u.samples[324], 47);
+        assert_eq!(
+            c.peek_span(U + utk::REMAINING, 4, |c| rw(c, U + utk::REMAINING)),
+            125
+        );
+    });
+
+    scratch_test!(utk_frame_samples, c, {
+        masks(c);
+        // Zero taps and pitch. +2, -2 and +2 at samples 0, 108 and
+        // 431 cost one extra bit each, with a fixed gain of two.
+        c.bus.write8(IN + 10, 3 << 2);
+        c.bus.write8(IN + 26, 1 << 1);
+        c.bus.write8(IN + 71, 3 << 1);
+        let u = &mut c.object::<Utk>(U).decoder;
+        u.gains[0] = 2.0f32.to_bits();
+        assert_eq!(utk_set_input(c, U, IN, 100, 432).unwrap(), 0);
+        ww(c, OBJ + DM_DECODER, U);
+        ww(c, OBJ + DM_END, 432);
+        c.f[20] = 37;
+        c.f[21] = 38;
+        decode(c, UTK_MEM_DECODE, 2, 1, &[4., 0.]);
+        let u = &mut c.object::<Utk>(U).decoder;
+        assert_eq!(
+            (u.ptr, u.bits, u.remaining, u.buffered, u.dst),
+            (IN + 73, 13, 430, 430, OUT + 24)
+        );
+        assert_eq!(u.samples[0], (-4.0f32).to_bits());
+        assert_eq!(u.samples[323], 4.0f32.to_bits());
+        assert_eq!(u.output[0], 4.0f32.to_bits());
+        assert_eq!((c.f[20], c.f[21]), (37, 38));
+        ww(c, CUR, ARR);
+        assert_eq!(utk_decode(c, U, CUR, 500).unwrap(), 430);
+        assert_eq!(rw(c, ARR + 106 * 4), (-4.0f32).to_bits());
+        assert_eq!(rw(c, ARR + 429 * 4), 4.0f32.to_bits());
+        assert_eq!(c.object::<Utk>(U).decoder.remaining, 0);
+        assert_eq!(utk_decode(c, U, CUR, 5).unwrap(), 0);
+    });
+
+    scratch_test!(utk_live_tails, c, {
+        for (method, slot, result) in [
+            (UTK_LOOP_DECODE, DU_DECODER, 1),
+            (UTK_STREAM_DECODE, DS_DECODER, 2),
+        ] {
+            ww(c, OBJ + slot, U);
+            let u = &mut c.object::<Utk>(U).decoder;
+            u.remaining = 2;
+            u.buffered = 2;
+            u.samples[754..].copy_from_slice(&[7.0f32.to_bits(), 9.0f32.to_bits()]);
+            decode(c, method, 2, result, &[7., 9.]);
+            let u = &mut c.object::<Utk>(U).decoder;
+            assert_eq!((u.buffered, u.remaining), (0, 0));
+        }
+    });
+
+    scratch_test!(utk_overlapping_tail, c, {
+        // The first store replaces the next source sample. A snapshot
+        // would send 7, 8, 9 instead of propagating 7 through the tail.
+        for base in [ST, U] {
+            let tail = base + utk::DATA + 428 * 4;
+            ww(c, base + utk::REMAINING, 4);
+            ww(c, base + utk::BUFFRAMES, 4);
+            for i in 0..4 {
+                ww(c, tail + 4 * i, 7 + i);
+            }
+            if base == U {
+                c.object::<Utk>(base);
+            }
+            ww(c, CUR, tail + 4);
+            assert_eq!(utk_decode(c, base, CUR, 3).unwrap(), 3);
+            assert_eq!(c.live_object::<Utk>(base).is_some(), base == U);
+            if base == U {
+                c.release_object(base);
+            }
+            for i in 0..4 {
+                assert_eq!(rw(c, tail + 4 * i), 7);
+            }
+            assert_eq!(rw(c, base + utk::BUFFRAMES), 1);
+            assert_eq!(rw(c, base + utk::REMAINING), 1);
+        }
+    });
+
+    scratch_test!(utk_pcm_patch, c, {
+        masks(c);
+        // 64 coefficient bits + 4 * (18 header + 108 zero bits) = 71 bytes.
+        // Use an odd header and a signed, big-endian patch.
+        for (i, byte) in [0, 1, 0, 2, 0xff, 0xfe, 0, 7, 0xee, 0x5a]
+            .into_iter()
+            .enumerate()
+        {
+            c.bus.write8(IN + 71 + i as u32, byte);
+        }
+        let u = &mut c.object::<Utk>(U).decoder;
+        u.version = 1;
+        u.remaining = 3;
+        u.ptr = IN + 1;
+        u.bits = 8;
+        u.patch = 1;
+        ww(c, CUR, OUT + 16);
+        assert_eq!(utk_decode(c, U, CUR, 3).unwrap(), 3);
+        assert_eq!(
+            c.object::<Scratch>(OUT).samples[5..7],
+            [(-2.0f32).to_bits(), 7.0f32.to_bits()]
+        );
+        let u = &mut c.object::<Utk>(U).decoder;
+        assert_eq!(
+            (
+                u.offset,
+                u.raw_frames,
+                u.src,
+                u.ptr,
+                u.patch,
+                u.shift,
+                u.bits
+            ),
+            (1, 2, IN + 79, IN + 81, 1, 0x5a, 8)
+        );
+    });
+
+    scratch_test!(utk_synthesis, c, {
+        masks(c);
+        // A synthetic voiced alphabet with runs, escapes and signed levels.
+        for i in 0..512 {
+            c.bus.write8(UTK_SYMBOLS + i, ((i & 7) ^ (i >> 8)) as u8);
+        }
+        for i in 0..8 {
+            ww(c, UTK_CODES + 12 * i, i & 1);
+            ww(c, UTK_CODES + 12 * i + 4, 3);
+            ww(c, UTK_CODES + 12 * i + 8, (i as f32 - 5.5).to_bits());
+        }
+        for i in 0..64 {
+            ww(c, RC_TABLE + 4 * i, ((i as f32 - 32.) / 128.).to_bits());
+        }
+        for i in 0..2048 {
+            c.bus.write8(IN + i, (i * 73 + 109) as u8);
+        }
+        // The first eight pitch bits select the maximum lag.
+        c.bus.write8(IN + 8, 255);
+        for mode in [0, 1] {
+            for base in [ST, U] {
+                for k in 0..Utk::SIZE / 4 {
+                    ww(c, base + 4 * k, 0);
+                }
+                ww(c, base + utk::DATAPTR, IN + 1);
+                ww(c, base + utk::BITCOUNT, 8);
+                ww(c, base + utk::SHIFTREG, 109);
+                ww(c, base + utk::MODE, mode);
+                ww(c, base + utk::VOICING_THRESHOLD, 64);
+                for k in 0..64 {
+                    ww(c, base + utk::STEPVAL + 4 * k, (k as f32 + 1.).to_bits());
+                }
+                ww(c, base + utk::OUTPUT, 0.5f32.to_bits());
+            }
+            utk_decode_frame(c, ST).unwrap();
+            c.object::<Utk>(U).decoder.remaining = 432;
+            ww(c, CUR, OUT + 16);
+            assert_eq!(utk_decode(c, U, CUR, 432).unwrap(), 432);
+            assert_eq!(
+                c.object::<Utk>(U).decoder.coeff[0],
+                (13.0f32 / 128.).to_bits()
+            );
+            c.release_object(U);
+            for i in 0..utk::BUFFRAMES / 4 {
+                assert_eq!(rw(c, U + 4 * i), rw(c, ST + 4 * i), "mode {mode}, word {i}");
+            }
+        }
+    });
+
+    scratch_test!(utk_history_tail, c, {
+        let u = &mut c.object::<Utk>(U).decoder;
+        u.remaining = 1;
+        u.buffered = 757;
+        // A frame plus 324 history words and one more reaches the last filter output.
+        u.output[11] = 6.0f32.to_bits();
+        ww(c, CUR, OUT);
+        assert_eq!(utk_decode(c, U, CUR, 1).unwrap(), 1);
+        assert_eq!(c.object::<Scratch>(OUT).samples[0], 6.0f32.to_bits());
+        let u = &c.object::<Utk>(U).decoder;
+        assert_eq!((u.remaining, u.buffered, u.dst), (0, 756, OUT + 4));
+    });
+
+    scratch_test!(utk_replaced_reader, c, {
+        masks(c);
+        let u = &mut c.object::<Utk>(U).decoder;
+        u.remaining = 1;
+        u.bits = 8;
+        u.ptr = IN + 1;
+        ww(c, CUR, OUT + 16);
+        hook(UTK_READ_BITS, |c| {
+            ww(c, ARR, 1);
+            fall_back(c);
+        });
+        assert_eq!(utk_decode(c, U, CUR, 1).unwrap(), 1);
+        assert_eq!(rw(c, ARR), 1);
+        assert_eq!(c.object::<Scratch>(OUT).samples[4], 0);
+    });
+
+    scratch_test!(utk_replacements, c, {
+        c.object::<Utk>(U).decoder.shift = 42;
+        hook(UTK_PARSE_HEADER, |c| {
+            assert_eq!(rw(c, U + utk::SHIFTREG), 42);
+            assert_eq!(rw(c, U + utk::REMAINING), 2);
+            ww(c, U + utk::SHIFTREG, 43);
+            ret(c);
+        });
+        utk_set_input(c, U, IN, 8, 2).unwrap();
+        assert_eq!(c.object::<Utk>(U).decoder.shift, 43);
+        hook(UTK_DECODE_FRAME, |c| {
+            assert_eq!(rw(c, U + utk::SHIFTREG), 43);
+            ww(c, U + utk::DATA, 7.0f32.to_bits());
+            ww(c, U + utk::SHIFTREG, 44);
+            ret(c);
+        });
+        ww(c, CUR, OUT + 16);
+        assert_eq!(utk_decode(c, U, CUR, 1).unwrap(), 1);
+        assert_eq!(c.object::<Scratch>(OUT).samples[4], 7.0f32.to_bits());
+        assert_eq!(c.object::<Utk>(U).decoder.shift, 44);
+        c.object::<Scratch>(OUT).samples[0] = 93;
+        hook(UTK_DECODE, |c| {
+            assert_eq!(rw(c, OUT), 93);
+            ww(c, OUT, 94);
+            assert_eq!(rw(c, U + utk::SHIFTREG), 44);
+            ww(c, U + utk::SHIFTREG, 45);
+            set_ret(c, 1);
+            ret(c);
+        });
+        ww(c, OBJ + DM_DECODER, U);
+        ww(c, OBJ + DM_END, 2);
+        assert_eq!(dec_utk_decode_mem(c, OBJ, 1, OUT).unwrap(), 1);
+        assert_eq!(c.object::<Scratch>(OUT).samples[0], 94);
+        assert_eq!(c.object::<Utk>(U).decoder.shift, 45);
+        // A replacement at the stage itself obtains the state from the node.
+        ww(c, ST + 8, OBJ);
+        ww(c, ST + 0x1c, 0x8000);
+        ww(c, OBJ, UTK_MEM_DECODE);
+        hook(UTK_MEM_DECODE, |c| {
+            assert_eq!(rw(c, U + utk::SHIFTREG), 45);
+            ww(c, U + utk::SHIFTREG, 46);
+            set_ret(c, 0);
+            ret(c);
+        });
+        assert_eq!(
+            crate::snd_dsp::dsp_resample_process(c, ST, 16, OUT, ARR).unwrap(),
+            0
+        );
+        assert_eq!(c.object::<Utk>(U).decoder.shift, 46);
+    });
+
+    scratch_test!(utk_interior_calls, c, {
+        masks(c);
+        c.bus.write8(IN, 0x35);
+        c.object::<Utk>(U).decoder.ptr = IN + 88;
+        utk_parse_header(c, IN, U, 0).unwrap();
+        assert_eq!(c.object::<Utk>(U).decoder.shift, 0x35);
+        c.object::<Utk>(U).decoder.shift = 0x37;
+        assert_eq!(utk_read_bits(c, U, 3), 7);
+        let u = &mut c.object::<Utk>(U).decoder;
+        assert_eq!((u.shift, u.bits, u.ptr), (6, 13, IN + 2));
+        u.shift = 17;
+        utk_skip_bits(c, U, 1);
+        assert_eq!(c.object::<Utk>(U).decoder.shift, 8);
+        c.object::<Utk>(U).decoder.shift = 3;
+        utk_decode_excitation(c, U, 0, ARR, 1).unwrap();
+        assert_eq!(rw(c, ARR), 2.0f32.to_bits());
+        c.object::<Utk>(U).decoder.coeff[0] = 0.5f32.to_bits();
+        utk_rc_to_lpc(c, U + utk::COEFF, ARR);
+        assert_eq!(rw(c, ARR), (-0.5f32).to_bits());
+        c.object::<Utk>(U).decoder.output[0] = 2.0f32.to_bits();
+        utk_lpc_filter(c, 1, ARR, U + utk::OUTPUT, U + utk::DATA);
+        assert_eq!(c.object::<Utk>(U).decoder.samples[324], (-1.0f32).to_bits());
+        let u = &mut c.object::<Utk>(U).decoder;
+        u.output.fill(0);
+        u.coeff.fill(0);
+        u.samples[324] = 7.0f32.to_bits();
+        utk_synthesize(c, U, 0, 1).unwrap();
+        assert_eq!(c.object::<Utk>(U).decoder.samples[324], 7.0f32.to_bits());
+        let u = &mut c.object::<Utk>(U).decoder;
+        u.bits = 8;
+        u.ptr = IN + 1;
+        u.shift = 3;
+        u.gains[0] = 1.0f32.to_bits();
+        c.bus.write8(IN + 10, 3 << 2);
+        utk_decode_frame(c, U).unwrap();
+        assert_eq!(c.object::<Utk>(U).decoder.samples[324], 2.0f32.to_bits());
+    });
+
+    scratch_test!(utk_patch_before_data, c, {
+        masks(c);
+        // A signed start of -1 addresses the last history word.
+        for (i, byte) in [0xff, 0xff, 0, 2, 0xff, 0xfd, 0, 11]
+            .into_iter()
+            .enumerate()
+        {
+            c.bus.write8(IN + 71 + i as u32, byte);
+        }
+        let u = &mut c.object::<Utk>(U).decoder;
+        u.version = 1;
+        u.remaining = 2;
+        u.ptr = IN + 1;
+        u.bits = 8;
+        u.patch = 1;
+        ww(c, CUR, OUT + 16);
+        assert_eq!(utk_decode(c, U, CUR, 1).unwrap(), 1);
+        assert_eq!(c.object::<Scratch>(OUT).samples[4], 11.0f32.to_bits());
+        let u = &mut c.object::<Utk>(U).decoder;
+        assert_eq!(
+            (u.samples[323], u.remaining, u.buffered),
+            ((-3.0f32).to_bits(), 1, 431)
+        );
+    });
+
+    scratch_test!(utk_helper_hooks, c, {
+        c.object::<Utk>(U).decoder.coeff[0] = 9;
+        hook(UTK_RC_TO_LPC, |c| {
+            if rw(c, U + utk::COEFF) != 9 {
+                return fall_back(c);
+            }
+            ww(c, U + utk::COEFF, 10);
+            ret(c);
+        });
+        utk_synthesize(c, U, 0, 1).unwrap();
+        assert_eq!(c.object::<Utk>(U).decoder.coeff[0], 10);
+        c.object::<Utk>(U).decoder.shift = 27;
+        hook(UTK_READ_BITS, |c| {
+            assert_eq!(rw(c, U + utk::SHIFTREG), 27);
+            set_ret(c, 0);
+            ret(c);
+        });
+        hook(UTK_DECODE_EXCITATION, |c| {
+            let p = arg(c, 2);
+            for i in 0..108 {
+                ww(c, p + 4 * i, 0);
+            }
+            ret(c);
+        });
+        utk_decode_frame(c, U).unwrap();
+        assert_eq!(c.object::<Utk>(U).decoder.shift, 27);
+    });
+
     scratch_test!(scratch_utk_mem, c, {
         ww(c, OBJ + DM_END, 2);
         utk_tail(c, DM_DECODER);
-        decode(c, 0x003c_9360, 3, 1, &[9., -5., 0.]);
+        decode(c, UTK_MEM_DECODE, 3, 1, &[9., -5., 0.]);
     });
 
     scratch_test!(scratch_utk_loop, c, {
         utk_tail(c, DU_DECODER);
-        decode(c, 0x003c_9520, 2, 1, &[9., -5.]);
+        decode(c, UTK_LOOP_DECODE, 2, 1, &[9., -5.]);
     });
 
     scratch_test!(scratch_utk_stream, c, {
         utk_tail(c, DS_DECODER);
-        decode(c, 0x003c_96f0, 2, 2, &[9., -5.]);
+        decode(c, UTK_STREAM_DECODE, 2, 2, &[9., -5.]);
         assert_eq!(rw(c, OBJ + DS_PREV), 2);
     });
 
@@ -4034,6 +4574,79 @@ mod tests {
         ww(c, ARR + 0x7fc, 52);
     }
 
+    enum Route {
+        Resampler,
+        Lowpass,
+        Stretch,
+        Voice,
+    }
+
+    fn run_decoder_stage(c: &mut Cpu, method: u32, route: Route) {
+        ww(c, OBJ, method);
+        ww(c, OBJ2 + 8, OBJ);
+        ww(c, TEMPBUF + 4, ARR);
+        match route {
+            Route::Resampler => {
+                ww(c, OBJ2 + 0x1c, 0x8000);
+                crate::snd_dsp::dsp_resample_process(c, OBJ2, 16, OUT, ARR).unwrap();
+            }
+            Route::Lowpass => {
+                crate::snd_dsp::dsp_lowpass_process(c, OBJ2, 16, OUT, ARR).unwrap();
+            }
+            Route::Stretch => {
+                for &(at, port, _) in crate::snd_dsp::TYPED {
+                    assert!(ssx3_game_base::ports::set(at, port));
+                }
+                ww(c, OBJ2 + 0x20, u32::MAX); // no packet handle
+                ww(c, OBJ2 + 0x2c, 16); // window
+                ww(c, OBJ2 + 0x30, 16); // frames left
+                crate::snd_dsp::dsp_stretch_process(c, OBJ2, 16, OUT, ARR).unwrap();
+            }
+            Route::Voice => crate::snd_ee::tests::mix_test_head(c, OBJ),
+        }
+    }
+
+    macro_rules! utk_stage_state {
+        ($name:ident, $route:ident) => {
+            scratch_test!($name, c, {
+                ww(c, OBJ + DM_DECODER, U);
+                c.object::<Utk>(U).decoder.shift = 42;
+                hook(UTK_MEM_DECODE, change_shift);
+                run_decoder_stage(c, UTK_MEM_DECODE, Route::$route);
+                assert_eq!(c.object::<Utk>(U).decoder.shift, 43);
+            });
+        };
+    }
+
+    utk_stage_state!(utk_under_resampler, Resampler);
+    utk_stage_state!(utk_under_lowpass, Lowpass);
+    utk_stage_state!(utk_under_stretch, Stretch);
+    utk_stage_state!(utk_voice_head, Voice);
+
+    scratch_test!(replaced_lowpass_calls_replaced_utk, c, {
+        const LOWPASS: u32 = 0x003c_a7b8;
+        ww(c, OBJ, UTK_MEM_DECODE);
+        ww(c, OBJ + DM_DECODER, U);
+        ww(c, OBJ2, LOWPASS);
+        ww(c, OBJ2 + 8, OBJ);
+        ww(c, TEMPBUF + 4, ARR);
+        c.object::<Utk>(U).decoder.shift = 42;
+        hook(UTK_MEM_DECODE, change_shift);
+        hook(LOWPASS, |c| {
+            let ra = c.g[RA][0];
+            let upstream = rw(c, arg(c, 0) + 8);
+            let method = rw(c, upstream);
+            let args = [upstream, arg(c, 1), arg(c, 2), arg(c, 3)];
+            let result = gcall(c, method, args).unwrap();
+            set_ret(c, result);
+            c.g[RA][0] = ra;
+            ret(c);
+        });
+        crate::snd_ee::tests::register_test_voice(c, OBJ);
+        crate::snd_ee::tests::mix_test_head(c, OBJ2);
+        assert_eq!(c.object::<Utk>(U).decoder.shift, 43);
+    });
+
     macro_rules! stage_hook {
         ($name:ident, $stage:expr) => {
             scratch_test!($name, c, {
@@ -4051,6 +4664,10 @@ mod tests {
     stage_hook!(hook_pcm_loop, PCM16_LOOP_DECODE);
     stage_hook!(hook_pcm_stream, PCM16_STREAM_DECODE);
 
+    stage_hook!(hook_utk_mem, UTK_MEM_DECODE);
+    stage_hook!(hook_utk_loop, UTK_LOOP_DECODE);
+    stage_hook!(hook_utk_stream, UTK_STREAM_DECODE);
+
     fn writer_hook(c: &mut Cpu) {
         change_block(c);
         fall_back(c);
@@ -4062,6 +4679,105 @@ mod tests {
         ww(c, OBJ + DP_BITS16, 1);
         ww(c, OBJ + DP_SAMPLES, IN);
         resample_with_hook(c, PCM16_MEM_DECODE);
+    });
+
+    macro_rules! utk_writer {
+        ($name:ident, $at:expr) => {
+            scratch_test!($name, c, {
+                masks(c);
+                let u = &mut c.object::<Utk>(U).decoder;
+                u.remaining = 12;
+                u.bits = 8;
+                u.ptr = IN + 1;
+                ww(c, OBJ + DM_END, 12);
+                ww(c, OBJ + DM_DECODER, U);
+                hook($at, writer_hook);
+                resample_with_hook(c, UTK_MEM_DECODE);
+            });
+        };
+    }
+
+    utk_writer!(hook_utk_decode, UTK_DECODE);
+    utk_writer!(hook_utk_frame, UTK_DECODE_FRAME);
+
+    // Each helper runs at least once. Change an unused word in the
+    // borrowed scratch buffer on the first call and leave it there.
+    fn touch_scratch(c: &mut Cpu) {
+        let at = OUT + Scratch::SIZE - 4;
+        match rw(c, at) {
+            77 => ww(c, at, 78),
+            78 => (),
+            value => panic!("scratch word {value}"),
+        }
+        fall_back(c);
+    }
+
+    macro_rules! frame_helper {
+        ($name:ident, $at:expr) => {
+            scratch_test!($name, c, {
+                masks(c);
+                let u = &mut c.object::<Utk>(U).decoder;
+                u.remaining = 1;
+                u.mode = 1;
+                u.bits = 8;
+                u.ptr = IN + 1;
+                ww(c, CUR, OUT + 16);
+                hook($at, touch_scratch);
+                assert_eq!(utk_decode(c, U, CUR, 1).unwrap(), 1);
+                assert_eq!(c.object::<Scratch>(OUT).samples[2047], 78);
+            });
+        };
+    }
+
+    frame_helper!(hook_read_bits, UTK_READ_BITS);
+    frame_helper!(hook_skip_bits, UTK_SKIP_BITS);
+    frame_helper!(hook_excitation, UTK_DECODE_EXCITATION);
+    frame_helper!(hook_interpolate, UTK_INTERPOLATE);
+    frame_helper!(hook_synthesize, UTK_SYNTHESIZE);
+    frame_helper!(hook_rc_to_lpc, UTK_RC_TO_LPC);
+    frame_helper!(hook_lpc_filter, UTK_LPC_FILTER);
+
+    scratch_test!(hook_read_header, c, {
+        masks(c);
+        c.object::<Utk>(U).decoder.whole = 1;
+        hook(UTK_READ_BITS, touch_scratch);
+        feed_utk(c, U, IN, 12).unwrap();
+        assert_eq!(c.object::<Scratch>(OUT).samples[2047], 78);
+    });
+
+    fn change_shift(c: &mut Cpu) {
+        assert_eq!(rw(c, U + utk::SHIFTREG), 42);
+        ww(c, U + utk::SHIFTREG, 43);
+        set_ret(c, 0);
+        ret(c);
+    }
+
+    macro_rules! state_hook {
+        ($name:ident, $at:expr, $call:ident, $($arg:expr),+) => {
+            scratch_test!($name, c, {
+                c.object::<Utk>(U).decoder.shift = 42;
+                hook($at, change_shift);
+                $call(c, U, $($arg),+).unwrap();
+                assert_eq!(c.object::<Utk>(U).decoder.shift, 43);
+            });
+        };
+    }
+
+    state_hook!(hook_utk_state, UTK_SET_STATE, call_utk_set_state, CUR);
+    state_hook!(hook_utk_mode, UTK_SET_MODE, call_utk_set_mode, 1);
+    state_hook!(hook_utk_input, UTK_SET_INPUT, feed_utk, IN, 12);
+
+    scratch_test!(hook_get_state_replaces_decoder, c, {
+        c.object::<Utk>(U).decoder.shift = 42;
+        hook(UTK_GET_STATE, |c| {
+            ww(c, OBJ + DM_DECODER, ST);
+            let out = arg(c, 0);
+            ww(c, out, 71);
+            change_shift(c);
+        });
+        init_utk_state(c, OBJ + DM_DECODER, U).unwrap();
+        assert_eq!(c.object::<Utk>(U).decoder.shift, 43);
+        assert_eq!(c.object::<Utk>(ST).decoder.shift, 71);
     });
 
     scratch_test!(scratch_pcm_mem, c, {
@@ -4147,7 +4863,7 @@ mod tests {
     );
     gated!(
         fake_utk_set_state,
-        0x003c_e0b8,
+        UTK_SET_STATE,
         ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
@@ -4171,7 +4887,7 @@ mod tests {
         if c.bus.read32(GATE) != MAGIC {
             return fall_back(c);
         }
-        fakes::fake_call(c, 0x003c_de68);
+        fakes::fake_call(c, UTK_DECODE);
         let n = c.bus.read32(CALLS_DECODE);
         c.bus.write32(CALLS_DECODE, n + 1);
         let k = c.bus.read32(SCRIPT + 4 * (n % 8));
@@ -4212,7 +4928,7 @@ mod tests {
             return fall_back(c);
         }
         let u = c.g[A0][0] as u32;
-        fakes::fake_call(c, 0x003c_d878);
+        fakes::fake_call(c, UTK_DECODE_FRAME);
         let at = c.bus.read32(FRAME_PTR);
         c.bus.write32(u + utk::DATAPTR, at);
     }
@@ -4361,7 +5077,7 @@ mod tests {
 
     #[test]
     fn utk_set_mode_boundary() {
-        run(a_utk_set_mode, 0x003c_e0d8, SEEDS, &|c, r, _| {
+        run(a_utk_set_mode, UTK_SET_MODE, SEEDS, &|c, r, _| {
             let v = r.next_u32();
             args(c, &[OBJ, v]);
         });
@@ -4369,7 +5085,7 @@ mod tests {
 
     #[test]
     fn utk_set_state_boundary() {
-        run(a_utk_set_state, 0x003c_e0b8, SEEDS, &|c, r, _| {
+        run(a_utk_set_state, UTK_SET_STATE, SEEDS, &|c, r, _| {
             for i in 0..3 {
                 let v = r.next_u32();
                 word(c, ARR + 4 * i, v);
@@ -4506,19 +5222,19 @@ mod tests {
     #[test]
     fn utk_read_bits_boundary() {
         with_v0!(t, a_utk_read_bits);
-        run(t, 0x003c_d1f8, SEEDS * 3, &reader);
+        run(t, UTK_READ_BITS, SEEDS * 3, &reader);
     }
 
     #[test]
     fn utk_skip_bits_boundary() {
-        run(a_utk_skip_bits, 0x003c_d260, SEEDS * 3, &reader);
+        run(a_utk_skip_bits, UTK_SKIP_BITS, SEEDS * 3, &reader);
     }
 
     /// `SND_UtkInterpolate`: sample-range floats, and edge patterns (zeros, denormals, the
     /// largest values, NaN/inf bit patterns).
     #[test]
     fn utk_interpolate_boundary() {
-        run(a_utk_interpolate, 0x003c_d518, SEEDS, &|c, r, seed| {
+        run(a_utk_interpolate, UTK_INTERPOLATE, SEEDS, &|c, r, seed| {
             let p = ARR + 0x40;
             if seed % 2 == 0 {
                 floats(c, r, p - 0x20, 0x100, 30000.0);
@@ -4533,7 +5249,7 @@ mod tests {
     /// patterns; the output starts as garbage (the recursion reads back what it wrote).
     #[test]
     fn utk_rc_to_lpc_boundary() {
-        run(a_utk_rc_to_lpc, 0x003c_d590, SEEDS * 2, &|c, r, seed| {
+        run(a_utk_rc_to_lpc, UTK_RC_TO_LPC, SEEDS * 2, &|c, r, seed| {
             if seed % 2 == 0 {
                 floats(c, r, ARR, 12, 0.99);
             } else {
@@ -4548,7 +5264,7 @@ mod tests {
     /// subframe offset the decoder uses and past it, 0..4 blocks.
     #[test]
     fn utk_synthesize_boundary() {
-        run(a_utk_synthesize, 0x003c_d690, HEAVY, &|c, r, seed| {
+        run(a_utk_synthesize, UTK_SYNTHESIZE, HEAVY, &|c, r, seed| {
             utk_obj(c, r, U, IN);
             args(c, &[U, (seed * 7) % 64, seed % 5]);
         });
@@ -4560,7 +5276,7 @@ mod tests {
     #[test]
     fn dec_utk_decode_mem_boundary() {
         with_v0!(t, a_dec_utk_decode_mem);
-        run(t, 0x003c_9360, SEEDS * 2, &|c, r, seed| {
+        run(t, UTK_MEM_DECODE, SEEDS * 2, &|c, r, seed| {
             word(c, GATE, MAGIC);
             word(c, CALLS_DECODE, 0);
             bytes(c, r, OBJ, 0x40);
@@ -4650,7 +5366,7 @@ mod tests {
     fn utk_decode_excitation_boundary() {
         run(
             a_utk_decode_excitation,
-            0x003c_d2b0,
+            UTK_DECODE_EXCITATION,
             SEEDS,
             &|c, r, seed| {
                 bytes(c, r, IN, 0x400);
@@ -4672,7 +5388,7 @@ mod tests {
     /// interpolation and synthesis.
     #[test]
     fn utk_decode_frame_boundary() {
-        run(a_utk_decode_frame, 0x003c_d878, HEAVY, &|c, r, _| {
+        run(a_utk_decode_frame, UTK_DECODE_FRAME, HEAVY, &|c, r, _| {
             // Use a uniform quantizer and a two-state, three-bit alphabet.
             // Both states include escapes, zero runs and signed samples.
             for n in 0..10 {
@@ -4701,7 +5417,7 @@ mod tests {
     /// pending, followed by an 0xee tag or not.
     #[test]
     fn utk_decode_boundary() {
-        run(a_utk_decode, 0x003c_de68, SEEDS, &|c, r, seed| {
+        run(a_utk_decode, UTK_DECODE, SEEDS, &|c, r, seed| {
             utk_obj(c, r, U, IN);
             word(c, GATE, MAGIC);
             word(c, U + utk::REMAINING, pick(r, &[0, 5, 100, 432, 500, 1000]));
@@ -4735,7 +5451,7 @@ mod tests {
     /// script that ends the request): the loop restarts any number of times.
     #[test]
     fn dec_utk_decode_loop_boundary() {
-        run(a_dec_utk_decode_loop, 0x003c_9520, SEEDS, &|c, r, _| {
+        run(a_dec_utk_decode_loop, UTK_LOOP_DECODE, SEEDS, &|c, r, _| {
             word(c, GATE, MAGIC);
             let n = pick(r, &[0, 1, 5, 100, 0xffff_ffff]);
             for i in 0..8 {
@@ -4853,7 +5569,7 @@ mod tests {
         if c.bus.read32(GATE2) != MAGIC2 {
             return fall_back(c);
         }
-        fakes::fake_call(c, 0x003c_de68);
+        fakes::fake_call(c, UTK_DECODE);
         let n = c.bus.read32(CALLS_DECODE);
         c.bus.write32(CALLS_DECODE, n + 1);
         let k = c.bus.read32(SCRIPT + 4 * (n % 8));
@@ -4888,7 +5604,7 @@ mod tests {
         install();
         hook(0x003c_7010, fake_release_s);
         hook(0x003c_6de0, fake_pop_block_s);
-        hook(0x003c_de68, fake_utk_decode_s);
+        hook(UTK_DECODE, fake_utk_decode_s);
     }
 
     /// The decoder state of a fresh object: random words over the fields the functions touch.
@@ -4909,7 +5625,7 @@ mod tests {
 
     #[test]
     fn utk_get_state_boundary() {
-        run(new_utk_get_state, 0x003c_e078, SEEDS, &|c, r, _| {
+        run(new_utk_get_state, UTK_GET_STATE, SEEDS, &|c, r, _| {
             noise(c, r, OBJ, 0x40);
             noise(c, r, OBJ + 0xd40, 12);
             noise(c, r, ARR, 4);
@@ -5093,39 +5809,44 @@ mod tests {
     #[test]
     fn dec_utk_decode_stream_boundary() {
         install_stream();
-        run(new_dec_utk_decode_stream, 0x003c_96f0, HEAVY, &|c, r, _| {
-            utk_obj(c, r, U, IN);
-            word(c, GATE2, MAGIC2);
-            word(c, U + utk::REMAINING, pick(r, &[0, 0, 5]));
-            word(c, U + utk::CODEC_VERSION, pick(r, &[0, 1]));
-            word(c, U + utk::DO_WHOLE_INIT, r.next_u32() & 1);
-            word(c, U + utk::BUFFRAMES, pick(r, &[0, 1, 100]));
-            let n = pick(r, &[0, 1, 5, 40, 100, 0xffff_ffff]);
-            for i in 0..8 {
-                let k = pick(r, &[0, 0, 1, 7, n, n.wrapping_add(3)]);
-                word(c, SCRIPT + 4 * i, k);
-            }
-            word(c, SCRIPT + 28, n.wrapping_add(1));
-            for i in 0..4 {
-                let block = if r.next_u32() % 3 == 0 {
-                    0
-                } else {
-                    IN + 0x100 * (i + 1)
-                };
-                word(c, SCRIPT_POP + 8 * i, block);
-                word(c, SCRIPT_POP + 8 * i + 4, pick(r, &[5, 28, 100]));
-                word(c, SCRIPT_LAST + 4 * i, r.next_u32() % 2);
-            }
-            word(c, OBJ2 + DS_DECODER, U);
-            word(c, OBJ2 + DS_VERSION, pick(r, &[1, 2, 3, 4]));
-            word(c, OBJ2 + DS_HANDLE, r.next_u32() | 0x10);
-            word(c, OBJ2 + DS_PREV, pick(r, &[0, 0, 17]));
-            word(c, OBJ2 + DS_TOTAL, r.next_u32());
-            c.bus.write16(OBJ2 + DS_CURRENT, r.next_u32() as u16);
-            c.bus.write8(OBJ2 + DS_CHANNEL, r.next_u32() as u8);
-            let junk = r.next_u32();
-            args(c, &[OBJ2, n, junk, OUT]);
-        });
+        run(
+            new_dec_utk_decode_stream,
+            UTK_STREAM_DECODE,
+            HEAVY,
+            &|c, r, _| {
+                utk_obj(c, r, U, IN);
+                word(c, GATE2, MAGIC2);
+                word(c, U + utk::REMAINING, pick(r, &[0, 0, 5]));
+                word(c, U + utk::CODEC_VERSION, pick(r, &[0, 1]));
+                word(c, U + utk::DO_WHOLE_INIT, r.next_u32() & 1);
+                word(c, U + utk::BUFFRAMES, pick(r, &[0, 1, 100]));
+                let n = pick(r, &[0, 1, 5, 40, 100, 0xffff_ffff]);
+                for i in 0..8 {
+                    let k = pick(r, &[0, 0, 1, 7, n, n.wrapping_add(3)]);
+                    word(c, SCRIPT + 4 * i, k);
+                }
+                word(c, SCRIPT + 28, n.wrapping_add(1));
+                for i in 0..4 {
+                    let block = if r.next_u32() % 3 == 0 {
+                        0
+                    } else {
+                        IN + 0x100 * (i + 1)
+                    };
+                    word(c, SCRIPT_POP + 8 * i, block);
+                    word(c, SCRIPT_POP + 8 * i + 4, pick(r, &[5, 28, 100]));
+                    word(c, SCRIPT_LAST + 4 * i, r.next_u32() % 2);
+                }
+                word(c, OBJ2 + DS_DECODER, U);
+                word(c, OBJ2 + DS_VERSION, pick(r, &[1, 2, 3, 4]));
+                word(c, OBJ2 + DS_HANDLE, r.next_u32() | 0x10);
+                word(c, OBJ2 + DS_PREV, pick(r, &[0, 0, 17]));
+                word(c, OBJ2 + DS_TOTAL, r.next_u32());
+                c.bus.write16(OBJ2 + DS_CURRENT, r.next_u32() as u16);
+                c.bus.write8(OBJ2 + DS_CHANNEL, r.next_u32() as u8);
+                let junk = r.next_u32();
+                args(c, &[OBJ2, n, junk, OUT]);
+            },
+        );
     }
 
     /// Whole-sample runs through the scalar routine (the lengths below four, the `n & 3`

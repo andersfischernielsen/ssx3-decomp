@@ -495,8 +495,8 @@ fn resample_upstream(c: &mut Cpu, o: u32, a1: u32, a2: u32, a3: u32) -> R<Option
     // upstream stage's scratch (a2), unused by native decoders. Unity
     // already lends the entire output, including any leading frame.
     let run = |c: &mut Cpu| gcall(c, method, [stage, a1, a2, a3]);
-    let result = if crate::snd_dec::decoder_loan(method) {
-        crate::snd_ee::lend_mix_buffers(c, &[a2, a3, o.wrapping_add(RS_FRAME)], run)?
+    let result = if let Some(decoder) = crate::snd_dec::private_decoder(c, method, stage) {
+        crate::snd_ee::lend_mix_buffers(c, &[a2, a3, o.wrapping_add(RS_FRAME), decoder], run)?
     } else {
         run(c)?
     };
@@ -756,7 +756,8 @@ fn call_stage(c: &mut Cpu, method: u32, args: [u32; 4]) -> R<u32> {
     if native_filter(method) {
         c.lend_whole(&args[2..], run)
     } else {
-        crate::snd_ee::lend_mix_buffers(c, &args[2..], run)
+        let decoder = crate::snd_dec::private_decoder(c, method, args[0]).unwrap_or(0);
+        crate::snd_ee::lend_mix_buffers(c, &[args[2], args[3], decoder], run)
     }
 }
 
