@@ -68,10 +68,6 @@ def pure(x):
     return re.search(r"\bc\b", READ.sub("", x)) is None
 GCALL = re.compile(r"(?:[\w:]*::)?\bgcall\(\s*c\s*,\s*([A-Za-z_][\w:]*|0x[0-9a-fA-F_]+)\s*,\s*(&?)\[")
 LANES = ["a0", "a1", "a2", "a3", "t0", "t1", "t2", "t3"]
-# Callees kept on `gcall`: direct calls into them change an outcome for a reason not found yet
-# (#412). `cLunoTable` ctor, dtor, Alloc and Assign: `lunovm::tests::vm_execute_boundary`
-# leaves the refcount word of a typed `LunoTable` view different (seed 13).
-DENY = {0x0022_4DA0, 0x0022_4DF0, 0x0022_4E50, 0x0022_5068}
 # `--fold-only`: a float lane must come from the lines right above the call (passing the register
 # as it is would read it in the caller).
 FOLD_ONLY = False
@@ -316,7 +312,7 @@ def main():
                 start = row_start(e.group(1), src[p])
                 if start is None:
                     continue
-                if start in sig and start not in DENY | HOLD and "::" not in e.group(2):
+                if start in sig and start not in HOLD and "::" not in e.group(2):
                     callees[start] = (p, e.group(2), e.group(3))
     stats = Counter()
     pairs = Counter()  # (caller crate, callee crate) -> calls skipped for a missing dependency

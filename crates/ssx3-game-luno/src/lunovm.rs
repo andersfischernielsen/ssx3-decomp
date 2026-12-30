@@ -46,14 +46,6 @@ const RETURN_ZERO: u32 = 0x0022_24a0;
 const CALL_WITH_ARG: u32 = 0x0022_2648;
 /// `LunoVM_Execute`.
 const EXECUTE: u32 = 0x0022_27d0;
-/// `cLunoTable_ctor(ref, n)`.
-const TABLE_CTOR: u32 = 0x0022_4da0;
-/// `cLunoTable_dtor(ref, flags)` (the counted reference).
-const TABLE_DTOR: u32 = 0x0022_4df0;
-/// `cLunoTable_Alloc(ref, n)`.
-const TABLE_ALLOC: u32 = 0x0022_4e50;
-/// `cLunoTable_Assign(ref, other)`.
-const TABLE_ASSIGN: u32 = 0x0022_5068;
 /// `LunoVMRegister_AsInt(value)`.
 const AS_INT: u32 = 0x0022_6610;
 /// `LunoVMRegister_AsFloat(value)`.
@@ -226,7 +218,7 @@ fn reg(c: &mut Cpu, vm: u32, i: u32) -> u32 {
 /// A counted table reference in `d` is released (`cLunoTable_dtor(d, 2)`).
 fn release(c: &mut Cpu, d: u32) -> R<()> {
     if rd32(c, d.wrapping_add(V_TYPE)) == T_TABLE {
-        gcall(c, TABLE_DTOR, [d, 2])?;
+        call_table_dtor(c, d, 2)?;
     }
     Ok(())
 }
@@ -240,7 +232,7 @@ fn assign_value(c: &mut Cpu, d: u32, s: u32) -> R<()> {
     wr32(c, d, 0);
     match rd32(c, s.wrapping_add(V_TYPE)) {
         T_TABLE => {
-            gcall(c, TABLE_ASSIGN, [d, s])?;
+            call_table_assign(c, d, s)?;
         }
         T_FUNC => copy8(c, d, s),
         _ => {
@@ -314,7 +306,7 @@ pub fn register_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
 /// object.
 pub fn table_ctor(c: &mut Cpu, this: u32, n: u32) -> R<u32> {
     wr32(c, this, 0);
-    gcall(c, TABLE_ALLOC, [this, n])?;
+    call_table_alloc(c, this, n)?;
     Ok(this)
 }
 
@@ -550,14 +542,14 @@ pub fn register_read(c: &mut Cpu, this: u32, stream: u32, base: u32) -> R<()> {
         })
     } else if ty == T_TABLE {
         lend(c, 0x10, |c, tmp| {
-            gcall(c, TABLE_CTOR, [tmp, 0x20])?;
+            call_table_ctor(c, tmp, 0x20)?;
             call_table_read(c, tmp, stream, base)?;
             release(c, this)?;
             wr32(c, this.wrapping_add(V_TYPE), 0);
             wr32(c, this, 0);
-            gcall(c, TABLE_ASSIGN, [this, tmp])?;
+            call_table_assign(c, this, tmp)?;
             wr32(c, this.wrapping_add(V_TYPE), ty);
-            gcall(c, TABLE_DTOR, [tmp, 2])?;
+            call_table_dtor(c, tmp, 2)?;
             Ok(())
         })
     } else {
@@ -698,23 +690,23 @@ pub fn vm_call(c: &mut Cpu, out: u32, state: u32, table: u32, ctx: u32) -> R<()>
     let t0 = rd32(c, regs.wrapping_add(V_TYPE));
     wr32(c, out, regs);
     if t0 == T_TABLE {
-        gcall(c, TABLE_DTOR, [regs, 2])?;
+        call_table_dtor(c, regs, 2)?;
     }
     wr32(c, regs.wrapping_add(V_TYPE), 0);
     wr32(c, regs, 0);
-    gcall(c, TABLE_ASSIGN, [regs, table])?;
+    call_table_assign(c, regs, table)?;
     let file = rd32(c, out);
     wr32(c, regs.wrapping_add(V_TYPE), T_TABLE);
     // Register 1: release an old table reference, then a copy of the default value.
     let reg1 = file.wrapping_add(V_SIZE);
     if rd32(c, reg1.wrapping_add(V_TYPE)) == T_TABLE {
-        gcall(c, TABLE_DTOR, [reg1, 2])?;
+        call_table_dtor(c, reg1, 2)?;
     }
     wr32(c, reg1.wrapping_add(V_TYPE), 0);
     wr32(c, reg1, 0);
     match rd32(c, NIL + V_TYPE) {
         T_TABLE => {
-            gcall(c, TABLE_ASSIGN, [reg1, NIL])?;
+            call_table_assign(c, reg1, NIL)?;
         }
         T_FUNC => copy8(c, reg1, NIL),
         _ => {
@@ -1036,12 +1028,12 @@ fn exec_op(c: &mut Cpu, st: &Exec, depth: &mut u32, pc: &mut i32, word: u32) -> 
                 FLAGS_2,
                 0,
             )?;
-            let t = gcall(c, TABLE_CTOR, [p, 0x20])?;
+            let t = call_table_ctor(c, p, 0x20)?;
             let d = reg(c, st.vm, a);
             release(c, d)?;
             wr32(c, d.wrapping_add(V_TYPE), 0);
             wr32(c, d, 0);
-            gcall(c, TABLE_ASSIGN, [d, t])?;
+            call_table_assign(c, d, t)?;
             wr32(c, d.wrapping_add(V_TYPE), T_TABLE);
         }
         27 => {
@@ -1784,11 +1776,11 @@ pub fn vm_call_with_arg(
     let t0 = rd32(c, regs.wrapping_add(V_TYPE));
     wr32(c, out, regs);
     if t0 == T_TABLE {
-        gcall(c, TABLE_DTOR, [regs, 2])?;
+        call_table_dtor(c, regs, 2)?;
     }
     wr32(c, regs.wrapping_add(V_TYPE), 0);
     wr32(c, regs, 0);
-    gcall(c, TABLE_ASSIGN, [regs, table])?;
+    call_table_assign(c, regs, table)?;
     let file = rd32(c, out);
     wr32(c, regs.wrapping_add(V_TYPE), T_TABLE);
     // Register 1: a copy of `value`.
@@ -2725,6 +2717,138 @@ pub fn call_vm_call_with_arg(
         let ra = c.g[RA][0];
         let r = vm_call_with_arg(c, x0, x1, x2, x3, x4);
         done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// cLunoTable_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_table_ctor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00224da0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_table_ctor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = table_ctor(c, x0, x1);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// cLunoTable_dtor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_table_dtor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00224df0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_table_dtor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = table_dtor(c, x0, x1);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// cLunoTable_Alloc called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_table_alloc(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00224e50;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_table_alloc)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = table_alloc(c, x0, x1);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// cLunoTable_Assign called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_table_assign(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00225068;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_table_assign)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = table_assign(c, x0, x1);
+        done(c, ra, r);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)

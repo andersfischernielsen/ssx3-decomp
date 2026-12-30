@@ -54,8 +54,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// The luno table destructor `(table, flags)` and `cLunoTable_Write(table, stream, base)`.
-const LUNO_TABLE_DTOR: u32 = 0x0022_4df0;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -148,7 +146,7 @@ pub fn process_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     }
     let local = read_process(c, this, |p| p.local);
     if local != 0 {
-        gcall(c, LUNO_TABLE_DTOR, [local, 3])?;
+        ssx3_game_luno::lunovm::call_table_dtor(c, local, 3)?;
     }
     if flags & 1 != 0 {
         ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
@@ -539,7 +537,7 @@ pub fn man_free_local_tables(c: &mut Cpu, this: u32) -> R<()> {
     let tables = read_wscript_man(c, this, |m| m.global_tables);
     for (i, table) in tables.into_iter().enumerate() {
         if table != 0 {
-            gcall(c, LUNO_TABLE_DTOR, [table, 3])?;
+            ssx3_game_luno::lunovm::call_table_dtor(c, table, 3)?;
             with_wscript_man(c, this, |m| m.global_tables[i] = 0);
         }
     }
@@ -690,8 +688,6 @@ fn a_man_free_local_tables(c: &mut Cpu) {
 // event dispatch. -------------------------------------------------------------------------------
 
 const MAN_CREATE_LOCAL_TABLE: u32 = 0x0030_8b78;
-/// `cLunoTable_ctor(mem, buckets)`.
-const LUNO_TABLE_CTOR: u32 = 0x0022_4da0;
 /// The old `WScriptMan_Update` frame: the event list copy at its base (`EVENT_LIST_BYTES`).
 const MAN_UPDATE_FRAME: u32 = 0x220;
 
@@ -805,7 +801,7 @@ pub fn man_unload_section(c: &mut Cpu, this: u32, section: u32) -> R<()> {
     }
     let table = global_table(c, this, section);
     if table != 0 {
-        gcall(c, LUNO_TABLE_DTOR, [table, 3])?;
+        ssx3_game_luno::lunovm::call_table_dtor(c, table, 3)?;
         set_global_table(c, this, section, 0);
     }
     Ok(())
@@ -1012,11 +1008,11 @@ pub fn man_update(c: &mut Cpu, this: u32) -> R<()> {
 pub fn man_create_local_table(c: &mut Cpu, this: u32, i: u32) -> R<u32> {
     let old = global_table(c, this, i);
     if old != 0 {
-        gcall(c, LUNO_TABLE_DTOR, [old, 3])?;
+        ssx3_game_luno::lunovm::call_table_dtor(c, old, 3)?;
     }
     let mem =
         ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, 4, NAME_LOCAL_TABLE, 0x2000_0000, 0)?;
-    let table = gcall(c, LUNO_TABLE_CTOR, [mem, 0x40])?;
+    let table = ssx3_game_luno::lunovm::call_table_ctor(c, mem, 0x40)?;
     set_global_table(c, this, i, table);
     Ok(table)
 }
@@ -1098,7 +1094,7 @@ pub fn man_run_mission_setup_scripts(c: &mut Cpu, this: u32) -> R<()> {
                         0x2000_0000,
                         0,
                     )?;
-                    let table = gcall(c, LUNO_TABLE_CTOR, [mem, 8])?;
+                    let table = ssx3_game_luno::lunovm::call_table_ctor(c, mem, 8)?;
                     let name = rd32(c, def + MISSION_DEF_NAME);
                     let func = call_man_lookup_func(c, this, name)?;
                     if func != 0 {
@@ -1110,7 +1106,7 @@ pub fn man_run_mission_setup_scripts(c: &mut Cpu, this: u32) -> R<()> {
                         ssx3_game_luno::lunovm::call_register_dtor(c, tmp, 2)?;
                     }
                     if table != 0 {
-                        gcall(c, LUNO_TABLE_DTOR, [table, 3])?;
+                        ssx3_game_luno::lunovm::call_table_dtor(c, table, 3)?;
                     }
                 }
                 def = def.wrapping_add(MISSION_DEF_SIZE);
@@ -1608,7 +1604,7 @@ pub fn process_load_state(c: &mut Cpu, this: u32, stream: u32, a3: u32) -> R<()>
     let base = ssx3_game_world::wscriptcache::call_c_wscript_cache_get_data(c, cache, section)?;
     let old = read_process(c, this, |p| p.local);
     if old != 0 {
-        gcall(c, LUNO_TABLE_DTOR, [old, 3])?;
+        ssx3_game_luno::lunovm::call_table_dtor(c, old, 3)?;
     }
     with_process(c, this, |p| p.local = 0);
     let has = scratch::lend(c, 0x10, |c, buf| -> R<u32> {
@@ -1623,7 +1619,7 @@ pub fn process_load_state(c: &mut Cpu, this: u32, stream: u32, a3: u32) -> R<()>
             0x2000_0000,
             0,
         )?;
-        let table = gcall(c, LUNO_TABLE_CTOR, [mem, 8])?;
+        let table = ssx3_game_luno::lunovm::call_table_ctor(c, mem, 8)?;
         with_process(c, this, |p| p.local = table);
         ssx3_game_luno::lunovm::call_table_read(c, table, stream, base)?;
     }
@@ -1648,7 +1644,7 @@ pub fn process_load_state(c: &mut Cpu, this: u32, stream: u32, a3: u32) -> R<()>
 pub fn process_v04(c: &mut Cpu, this: u32) -> R<()> {
     let old = read_process(c, this, |p| p.local);
     if old != 0 {
-        gcall(c, LUNO_TABLE_DTOR, [old, 3])?;
+        ssx3_game_luno::lunovm::call_table_dtor(c, old, 3)?;
     }
     let mem = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
         c,
@@ -1657,7 +1653,7 @@ pub fn process_v04(c: &mut Cpu, this: u32) -> R<()> {
         0x2000_0000,
         0,
     )?;
-    let table = gcall(c, LUNO_TABLE_CTOR, [mem, 8])?;
+    let table = ssx3_game_luno::lunovm::call_table_ctor(c, mem, 8)?;
     let (script, man) = with_process(c, this, |p| {
         p.local = table;
         p.state = STATE_START;

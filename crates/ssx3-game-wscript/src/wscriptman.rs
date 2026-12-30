@@ -131,6 +131,7 @@ type R<T> = Result<T, Unwound>;
 // --- Guest functions still called by address. ------------------------------------------------
 
 /// `cLunoTable_dtor(table, flags)`: destroys (and, with bit 0, frees) the owned object.
+#[cfg(test)]
 const LUNO_TABLE_DTOR: u32 = 0x0022_4df0;
 /// `LunoVMRegister_AsId(reg)`: the cell the register's id is stored in.
 #[cfg(test)]
@@ -337,7 +338,7 @@ pub fn wscript_process_terminate(c: &mut Cpu, this: u32) -> R<()> {
     call_wscript_man_deactivate_process(c, man, this)?;
     let local = read_process(c, this, |p| p.local);
     if local != 0 {
-        gcall(c, LUNO_TABLE_DTOR, [local, DELETE_FLAGS])?;
+        ssx3_game_luno::lunovm::call_table_dtor(c, local, DELETE_FLAGS)?;
     }
     with_process(c, this, |p| p.local = 0);
     Ok(())
@@ -1082,6 +1083,7 @@ pub fn wscript_man_deactivate_all(c: &mut Cpu, this: u32) -> R<()> {
 /// `LunoVMRegister_SetRaw(reg, value, tag)`.
 const LUNO_REGISTER_SET_RAW: u32 = 0x0022_6600;
 /// `cLunoTable_ctor(mem, size)`.
+#[cfg(test)]
 const LUNO_TABLE_CTOR: u32 = 0x0022_4da0;
 /// `WScriptMan_PostTriggerEvent(man, id)`.
 #[cfg(test)]
@@ -1610,10 +1612,10 @@ fn run_trigger_func(c: &mut Cpu, this: u32) -> R<()> {
                 ALLOC_FLAGS,
                 0,
             )?;
-            let made = gcall(c, LUNO_TABLE_CTOR, [mem, 8])?;
+            let made = ssx3_game_luno::lunovm::call_table_ctor(c, mem, 8)?;
             ssx3_game_luno::lunovm::call_vm_call(c, out, arg_reg, made, result_reg)?;
             if made != 0 {
-                gcall(c, LUNO_TABLE_DTOR, [made, DELETE_FLAGS])?;
+                ssx3_game_luno::lunovm::call_table_dtor(c, made, DELETE_FLAGS)?;
             }
         }
         ssx3_game_luno::lunovm::call_register_dtor(c, result_reg, REG_DTOR_FLAGS)?;
@@ -2135,11 +2137,11 @@ fn run_script(c: &mut Cpu, man: u32, task: bool, obj: u32, data: u32) -> R<()> {
                 ALLOC_FLAGS,
                 0,
             )?;
-            let table = gcall(c, LUNO_TABLE_CTOR, [mem, 8])?;
+            let table = ssx3_game_luno::lunovm::call_table_ctor(c, mem, 8)?;
             let made = v0_64(c) != 0;
             ssx3_game_luno::lunovm::call_vm_call(c, out, arg_reg, table, result_reg)?;
             if made {
-                gcall(c, LUNO_TABLE_DTOR, [table, DELETE_FLAGS])?;
+                ssx3_game_luno::lunovm::call_table_dtor(c, table, DELETE_FLAGS)?;
             }
         }
         with_wscript_man(c, man, |m| {
