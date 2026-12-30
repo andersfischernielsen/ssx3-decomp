@@ -39,12 +39,13 @@
 //! low words the callers always pass sign-extended.
 
 use crate::abi::{arg, arg64, farg, ret, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::ps2f::{floats, lanes};
 use ssx3_game_base::race::{read_sphere_tree, with_sphere_tree};
 use ssx3_game_base::scratch::lend;
@@ -70,9 +71,6 @@ const OPERATOR_NEW: u32 = 0x0031_7e30;
 const MEM_COPY: u32 = 0x003e_6574;
 /// `EA_MemSet(dst, value, count)`.
 const MEM_SET: u32 = 0x003e_6448;
-
-/// The integer argument registers `a0`..`a3`, `t0`..`t3`.
-const ARG_REGS: [usize; 8] = [A0, A1, A2, A3, T0, T1, T2, T3];
 
 /// The game's `gp`: the `.lit4` constants are read at `gp - off`, the cache globals at `gp + off`.
 const GP_BASE: u32 = 0x004a_30f0;
@@ -250,15 +248,7 @@ fn normalise(v: V4) -> (VuF32, VuF32) {
 /// ones past the given list keep their values, except `a0`..`a3`, which are zeroed so nothing
 /// stale reaches the callee); its whole `v0`.
 fn call64(c: &mut Cpu, f: u32, args: &[u64]) -> R<u64> {
-    for (i, reg) in ARG_REGS.into_iter().enumerate() {
-        if let Some(v) = args.get(i) {
-            c.g[reg][0] = *v;
-        } else if i < 4 {
-            c.g[reg][0] = 0;
-        }
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, f, &Args::whole_zeroed(args, 4))?.v0)
 }
 
 /// The size of a bit tree of depth `last`: `1 + 8 + 64 + ...`, one term per level. The old loop
@@ -1011,6 +1001,9 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, elf_image, fill, put_vec};
+
+    /// The integer argument registers `a0`..`a3`, `t0`..`t3`.
+    const ARG_REGS: [usize; 8] = [A0, A1, A2, A3, T0, T1, T2, T3];
 
     const SEEDS: u32 = 300;
     /// The tree's raw offsets (the fixtures write the bytes the old body reads).

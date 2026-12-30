@@ -8,7 +8,7 @@
 //! The nash object, the overlap list's nodes and objects, the query, the rail segment and the
 //! intersection info record stay in guest RAM where the register-level code still reads them,
 //! through the named offsets below. The allocator, the cache constructor, destructor and filler,
-//! the object vtable methods and the volume collision are called by address (`gcall`; `call_ptr`
+//! the object vtable methods and the volume collision are called by address (`gcall`; `icall`
 //! where a whole register or `t0` is handed on), with exactly the registers the old bodies set
 //! for them, so the call logs match the old bodies'. A callee that unwinds ends the function at
 //! once, writing nothing more.
@@ -33,7 +33,7 @@
 //! bit, and the `v0` of the void functions. No kernel service is used.
 
 use crate::abi::{arg, arg64, ret, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::ps2f::{FpuF32, VuF32};
 use crate::worldsphtree::box_corners;
 use ssx3_ee_rt::Cpu;
@@ -347,13 +347,14 @@ fn overlap_list_collide_objects(
             false
         };
         if overlaps {
-            c.g[A0][0] = query;
-            c.g[A1][0] = sx(node);
-            c.g[A2][0] = sx(buf.wrapping_add(written << CONTACT_SHIFT));
-            c.g[A3][0] = sx(cap.wrapping_sub(written));
-            c.g[T0][0] = mode;
-            call_ptr(c, COLLIDE_VOLUME_OBJECT, JOB_RA)?;
-            written = written.wrapping_add(c.g[V0][0] as u32);
+            let args = Args::whole(&[
+                query,
+                sx(node),
+                sx(buf.wrapping_add(written << CONTACT_SHIFT)),
+                sx(cap.wrapping_sub(written)),
+                mode,
+            ]);
+            written = written.wrapping_add(icall(c, COLLIDE_VOLUME_OBJECT, &args)?.word());
         }
     }
     Ok(written)

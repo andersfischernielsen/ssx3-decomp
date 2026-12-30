@@ -16,11 +16,12 @@
 //! ignore them, and incidental `v0`/`v1` leftovers of the void entry. Kernel services: none.
 
 use crate::abi::arg64;
-use crate::call::{Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch;
 
 type R<T> = Result<T, Unwound>;
@@ -178,11 +179,7 @@ fn wr(c: &mut Cpu, a: u32, v: u32) {
 }
 
 fn call(c: &mut Cpu, target: u32, ret: u32, args: [u64; 4]) -> R<u64> {
-    for (r, v) in [A0, A1, A2, A3].into_iter().zip(args) {
-        c.g[r][0] = v;
-    }
-    call_ptr(c, target, ret)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(&args).returning_to(ret))?.v0)
 }
 
 fn sync_polls(state: u32) -> bool {

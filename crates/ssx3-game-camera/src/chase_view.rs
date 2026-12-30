@@ -6,15 +6,17 @@
 //! before the next call out or return. The status and MAC flags are not reproduced.
 
 use crate::abi;
-use crate::call::{Flow, VSlot, call_ptr};
+use crate::call::{Flow, VSlot};
 use crate::camera_dispatch::velocity_value;
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, Vec4, VuF32, add4, mul4, sub4, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, AT, GP, RA, V0, V1};
+use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim_model::read_model;
 use ssx3_game_base::camera_target::target_rider;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::{GameCamera, read_chase, read_rider, with_chase};
 use ssx3_game_base::tick;
 
@@ -257,8 +259,13 @@ fn pitch(c: &mut Cpu, orientation: Vec4) -> Flow {
     c.f[6] = (w * x).0;
     c.f[7] = axis.y.0;
     c.f[8] = (x * x).0;
-    c.f[12] = FpuF32(axis.z.0).div(FpuF32(size.0)).0;
-    call_ptr(c, ASIN, 0x0015_d918)
+    let sine = FpuF32(axis.z.0).div(FpuF32(size.0)).0;
+    icall(
+        c,
+        ASIN,
+        &Args::new().float(0, sine).returning_to(0x0015_d918),
+    )?;
+    Ok(())
 }
 
 fn a_get_pitch(c: &mut Cpu) {
@@ -266,12 +273,19 @@ fn a_get_pitch(c: &mut Cpu) {
     returning(c, |c| pitch(c, orientation));
 }
 
+/// `ChaseCameraAlgorithm_Reset(algorithm)`, the default chase algorithm at the camera's `+0xc0`.
+fn reset_default_chase(c: &mut Cpu, algorithm: Addr) -> Flow {
+    icall(
+        c,
+        0x0016_6f28,
+        &Args::whole(&[sx(algorithm.0)]).returning_to(0x0015_e040),
+    )?;
+    Ok(())
+}
+
 fn a_reset_default_chase(c: &mut Cpu) {
     let algorithm = Addr(abi::arg(c, 0)).off(0xc0);
-    returning(c, |c| {
-        abi::set_word(c, A0, algorithm.0);
-        call_ptr(c, 0x0016_6f28, 0x0015_e040)
-    });
+    returning(c, |c| reset_default_chase(c, algorithm));
 }
 
 /// Rider_GetHipsPosition, expressed as a value so the caller doesn't
@@ -424,7 +438,7 @@ fn heading(c: &mut Cpu, vu: &mut Vu0Left, flat: Vec4) -> Flow {
         c.f[2] = lo.0;
         let within = lo.le(cos);
         abi::set_fcc(c, within);
-        c.f[12] = if within {
+        let sine = if within {
             abi::set_word(c, AT, ONE.0);
             c.f[0] = ONE.0;
             cos.min(ONE).0
@@ -433,12 +447,13 @@ fn heading(c: &mut Cpu, vu: &mut Vu0Left, flat: Vec4) -> Flow {
             lo.0
         };
         vu.flush(c);
-        call_ptr(c, ASIN, if positive { 0x0016_67bc } else { 0x0016_6884 })?;
+        let resume = if positive { 0x0016_67bc } else { 0x0016_6884 };
+        let r = icall(c, ASIN, &Args::new().float(0, sine).returning_to(resume))?;
         let quarter = gp_float(c, if positive { 0x68b0 } else { 0x68a8 });
         if positive {
             c.f[1] = quarter.0;
         }
-        quarter - FpuF32(c.f[0])
+        quarter - FpuF32(r.f0)
     };
     c.f[0] = if positive {
         angle.0
@@ -455,11 +470,15 @@ fn compute_angles(c: &mut Cpu, vu: &mut Vu0Left, algorithm: Addr) -> Flow {
     flat.z = VuF32(0);
     let span = FpuF32(vu.length(flat).0);
     abi::set_word(c, V0, span.0);
-    c.f[12] = height.div(span).0;
+    let ratio = height.div(span).0;
     vu.flush(c);
-    call_ptr(c, ATAN, 0x0016_66b0)?;
+    let r = icall(
+        c,
+        ATAN,
+        &Args::new().float(0, ratio).returning_to(0x0016_66b0),
+    )?;
     c.f[3] = 0;
-    c.f[0] = (-FpuF32(c.f[0])).0;
+    c.f[0] = (-FpuF32(r.f0)).0;
     let pitch_bits = c.f[0];
     with_chase(c, algorithm.0, |a| a.pitch = pitch_bits);
     let yaw = if abi::c_lt_s(c, ZERO, span) {
@@ -522,11 +541,20 @@ fn request_shake(c: &mut Cpu, camera: u64, target: Addr, boost: FpuF32) -> Flow 
             (1, 0x0015_e5b4)
         }
     };
-    abi::set_reg(c, A0, camera);
-    abi::set_word(c, A1, preset);
-    c.f[12] = strength.0;
-    c.f[13] = 0;
-    call_ptr(c, 0x0015_e360, resume)
+    let args = Args::whole(&[camera, sx(preset)])
+        .float(0, strength.0)
+        .float(1, 0)
+        .returning_to(resume);
+    icall(c, 0x0015_e360, &args)?;
+    Ok(())
+}
+
+/// The shake preset's three parameters in f12..f14, returning to `resume`.
+fn shake_floats(args: Args, [p0, p1, p2]: [u32; 3], resume: u32) -> Args {
+    args.float(0, p0)
+        .float(1, p1)
+        .float(2, p2)
+        .returning_to(resume)
 }
 
 /// `mShaking` as the sign-extended word a load leaves in a register.
@@ -542,9 +570,12 @@ fn update_shake(c: &mut Cpu, camera: u64) -> Flow {
     let method = VSlot::read(c, table, 0x88);
     abi::set_reg(c, V1, table);
     abi::set_reg(c, V0, method.func);
-    abi::set_reg(c, A0, method.this(target));
-    call_ptr(c, method.func as u32, 0x0015_e4a0)?;
-    let boost = FpuF32(c.f[0]);
+    let r = icall(
+        c,
+        method.func as u32,
+        &Args::whole(&[method.this(target)]).returning_to(0x0015_e4a0),
+    )?;
+    let boost = FpuF32(r.f0);
     let disabled = Addr(abi::r32(c, GP).wrapping_sub(0x6a0)).read_u32(c) & 1;
     if disabled == 0 {
         let minimum = gp_float(c, 0x6c80);
@@ -568,19 +599,13 @@ fn update_shake(c: &mut Cpu, camera: u64) -> Flow {
             c.read_object::<GameCamera, _>(camera as u32, |g| g.shaking_last_frame) as i64 as u64;
         abi::set_reg(c, V0, previous);
         if previous == 0 {
-            abi::set_word(c, A0, algorithm.0);
-            abi::set_word(c, A1, PRESETS.0);
-            abi::set_word(c, A2, settings.0);
-            c.f[12..15].copy_from_slice(&parameters);
-            call_ptr(c, 0x0016_56b0, 0x0015_e618)?;
+            let args = Args::whole(&[sx(algorithm.0), sx(PRESETS.0), sx(settings.0)]);
+            icall(c, 0x0016_56b0, &shake_floats(args, parameters, 0x0015_e618))?;
         }
     }
     let active = request_word(c, camera as u32);
-    abi::set_word(c, A0, algorithm.0);
-    abi::set_reg(c, A1, active);
-    abi::set_reg(c, A2, flag);
-    c.f[12..15].copy_from_slice(&parameters);
-    call_ptr(c, 0x0016_5938, 0x0015_e634)?;
+    let args = Args::whole(&[sx(algorithm.0), active, flag]);
+    icall(c, 0x0016_5938, &shake_floats(args, parameters, 0x0015_e634))?;
     let last = request_word(c, camera as u32);
     abi::set_reg(c, V0, last);
     let state = c.object::<GameCamera>(camera as u32);
@@ -620,10 +645,7 @@ pub fn call_reset_default_chase(
     #[allow(clippy::redundant_closure_call)]
     (|c: &mut Cpu| {
         let algorithm = Addr(x0).off(0xc0);
-        returning(c, |c| {
-            abi::set_word(c, A0, algorithm.0);
-            call_ptr(c, 0x0016_6f28, 0x0015_e040)
-        });
+        returning(c, |c| reset_default_chase(c, algorithm));
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)

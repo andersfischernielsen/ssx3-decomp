@@ -30,7 +30,7 @@
 #![allow(unused_assignments)]
 
 use crate::abi::{arg, arg64, set_ret};
-use crate::call::{Unwound, call_ptr, gvcall};
+use crate::call::{Unwound, gvcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
@@ -263,11 +263,8 @@ fn alloc_new_block(c: &mut Cpu, this: u32, ret: u32) -> R<u32> {
     let free = pool_free_head(c, pool);
     let block = c.lend_span(pool, POOL_BYTES, |c| {
         c.lend_span(free, BLOCK_BYTES, |c| {
-            for (reg, value) in [(A0, sx(pool)), (A1, 0), (A2, 0), (A3, 0)] {
-                c.g[reg][0] = value;
-            }
-            call_ptr(c, WORLD_BLOCK_POOL_ALLOC_BLOCK, ret)?;
-            Ok(c.g[V0][0] as u32)
+            let args = Args::whole(&[sx(pool), 0, 0, 0]).returning_to(ret);
+            Ok(icall(c, WORLD_BLOCK_POOL_ALLOC_BLOCK, &args)?.word())
         })
     })?;
     let head = with_allocator(c, this, |a| {

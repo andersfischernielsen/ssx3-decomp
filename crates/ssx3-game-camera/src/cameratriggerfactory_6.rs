@@ -22,13 +22,14 @@
 //! callees that do not read them.
 
 use crate::abi::{arg, farg, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::camera_target::target_rider;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::{read_chase, with_chase};
 use ssx3_game_base::scratch::lend;
 
@@ -508,12 +509,7 @@ pub fn default_3_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> 
 
 /// Call `target(a0, a1)` with the whole 64-bit `a1` and return the low word of `v0`.
 fn call_with_whole_a1(c: &mut Cpu, target: u32, a0: u32, a1: u64) -> R<u32> {
-    c.g[A0][0] = sx(a0);
-    c.g[A1][0] = a1;
-    c.g[A2][0] = 0;
-    c.g[A3][0] = 0;
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0] as u32)
+    Ok(icall(c, target, &Args::whole(&[sx(a0), a1, 0, 0]))?.word())
 }
 
 /// Copy `len` bytes from `src` to `dst` (the old body's `ldl`/`ldr`+`sdl`/`sdr` pair plus word).

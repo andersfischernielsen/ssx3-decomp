@@ -5,8 +5,10 @@ use crate::call::{Flow, Unwound, VSlot, call_ptr};
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, Vec4, vu0_scratch};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0, V1};
+use ssx3_ee_rt::cpu::reg::{RA, V0, V1};
+use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 
 const MANAGER_VTABLE: u32 = 0x10d8;
 const DRAW_MODEL_SLOT: u32 = 0x2f8;
@@ -39,16 +41,21 @@ fn draw_model_simple(c: &mut Cpu, manager: u64, model: u64, x: u64, y: u64, flag
     // incoming result lanes. A method returning void can leave either live.
     abi::set_reg(c, V0, table);
     abi::set_reg(c, V1, draw.delta);
-    abi::set_reg(c, A0, draw.this(manager));
-    // The original model pointer is still in a1.
-    abi::set_reg(c, A2, field);
-    abi::set_word(c, A3, base.off(MODEL_TRANSFORM).0);
-    abi::set_reg(c, T0, x);
-    abi::set_reg(c, T1, y);
-    abi::set_reg(c, T2, flags);
-    abi::set_reg(c, T3, draw.func);
-    c.f[12] = FpuF32::ONE.0;
-    call_ptr(c, draw.func as u32, AFTER_DRAW)
+    // The original model pointer, whole, stays in a1.
+    let args = Args::whole(&[
+        draw.this(manager),
+        model,
+        field,
+        sx(base.off(MODEL_TRANSFORM).0),
+        x,
+        y,
+        flags,
+        draw.func,
+    ])
+    .float(0, FpuF32::ONE.0)
+    .returning_to(AFTER_DRAW);
+    icall(c, draw.func as u32, &args)?;
+    Ok(())
 }
 
 fn a_draw_model_simple(c: &mut Cpu) {
@@ -73,9 +80,8 @@ pub type Row = [u32; 4];
 /// overlaps the matrix still sees the refreshed rows. The old body loaded the rows into VU0
 /// VF1..VF4 (`lqc2`); they are left there as its residue (`VU0_SaveContext` exposes all four).
 pub fn world_to_clip_matrix_value(c: &mut Cpu, manager: u64) -> Result<[Row; 4], Unwound> {
-    abi::set_reg(c, A0, manager);
-    abi::set_reg(c, A1, manager);
-    call_ptr(c, ENSURE_VIEW_MATRICES, AFTER_ENSURE)?;
+    let args = Args::whole(&[manager, manager]).returning_to(AFTER_ENSURE);
+    icall(c, ENSURE_VIEW_MATRICES, &args)?;
     let matrix = Addr(manager as u32).off(WORLD_TO_CLIP);
     let rows: [Vec4; 4] = std::array::from_fn(|i| matrix.off(16 * i as u32).read_vec4(c));
     for (i, row) in rows.iter().enumerate() {
@@ -144,7 +150,7 @@ mod tests {
     use super::*;
     use crate::difftest::{DATA, Rng, SP as STACK, elf_image, fakes, fill, put_vec};
 
-    use ssx3_ee_rt::cpu::reg::{A1, SP};
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, SP, T0};
     use ssx3_ee_rt::vu0::Src;
 
     const GATE: u32 = DATA + 0x6d_1000;

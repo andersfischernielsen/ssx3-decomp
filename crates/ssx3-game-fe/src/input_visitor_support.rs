@@ -19,11 +19,12 @@
 //! their descendant lane contracts remain unresolved, not assumed unary.
 
 use crate::abi;
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, RA, V0};
+use ssx3_ee_rt::cpu::reg::{RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 
 const NODE_NEXT: u32 = 4;
 const NODE_VTABLE: u32 = 8;
@@ -36,14 +37,9 @@ fn field(object: u64, offset: u32) -> u32 {
 }
 
 fn legacy_call(c: &mut Cpu, target: u32, arguments: &[u64]) -> Result<u64, Unwound> {
-    assert!(arguments.len() <= 8);
     // Replace only the explicitly supplied prefix. Opaque lanes, including
     // clobbers from a preceding callback, remain at this legacy boundary.
-    for (index, &argument) in arguments.iter().enumerate() {
-        c.g[A0 + index][0] = argument;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(arguments))?.v0)
 }
 
 /// Visit each non-sentinel node until a full-width nonzero result is returned.
@@ -142,7 +138,7 @@ mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
     use fakes::{fall_back, hook};
-    use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2, T3};
 
     const GATE: u32 = DATA + 0x3f088;
     const MAGIC: u32 = 0x6e12_0016;

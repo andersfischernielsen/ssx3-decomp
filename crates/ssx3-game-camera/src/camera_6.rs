@@ -26,13 +26,14 @@
 //! (`int64_t id` in the C++).
 
 use crate::abi::{arg, arg64, farg, ret, set_fret, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall, gvcall};
+use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::camera_target::target_rider;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::{
     GameCamera, GameModule, read_air_predictor, read_chase, read_rider, with_chase,
 };
@@ -310,11 +311,11 @@ fn rider_is(c: &mut Cpu, this: u32, id: u64) -> R<bool> {
 
 /// `ChaseCameraAlgorithm_ResetForRider(this, id)` with the id passed as the 64-bit value.
 fn algorithm_reset_for_rider(c: &mut Cpu, this: u32, id: u64) -> R<()> {
-    c.g[A0][0] = sx(this);
-    c.g[A1][0] = id;
-    c.g[A2][0] = 0;
-    c.g[A3][0] = 0;
-    call_ptr(c, ALGORITHM_RESET_FOR_RIDER, JOB_RA)?;
+    icall(
+        c,
+        ALGORITHM_RESET_FOR_RIDER,
+        &Args::whole(&[sx(this), id, 0, 0]),
+    )?;
     Ok(())
 }
 

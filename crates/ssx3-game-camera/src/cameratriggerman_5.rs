@@ -19,11 +19,12 @@
 #[cfg(test)]
 const SIN_COS: u32 = 0x0031_be50;
 use crate::abi::{arg, arg64};
-use crate::call::{Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -304,10 +305,8 @@ pub fn camera_box_bound_obj_clamp_point(c: &mut Cpu, bound: u32, point: u32) -> 
 /// zero, clears the `+0x20` word of each trigger region in the list at `this + 0` (`count` at
 /// `this + 4`), and returns zero. Nonzero returns are the callee's whole 64-bit answer.
 pub fn camera_trigger_man_load(c: &mut Cpu, this: u64, file: u64) -> R<u64> {
-    c.g[A0][0] = this;
-    c.g[A1][0] = file;
-    call_ptr(c, CAMERA_TRIGGER_MAN_LOAD_FILE, LOAD_FILE_RET)?;
-    let err = c.g[V0][0];
+    let args = Args::whole(&[this, file]).returning_to(LOAD_FILE_RET);
+    let err = icall(c, CAMERA_TRIGGER_MAN_LOAD_FILE, &args)?.v0;
     if err != 0 {
         return Ok(err);
     }

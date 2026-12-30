@@ -22,13 +22,14 @@
 //! compares the whole register to zero).
 
 use crate::abi::{arg, ret, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::mod_state::{block_of, transform_of};
 use crate::transform_modifiers::MultiSplineModifier;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::obj_node::{MAGNET_BOX_AT, MODIFIER_BOX_AT, NODE_BOX_AT};
 
 type R<T> = Result<T, Unwound>;
@@ -64,12 +65,7 @@ const MODIFIER_BLOCK_GET_TRANSFORM_BOUNDS: u32 = 0x0035_2b88;
 /// Call the guest method at `f` with `this` (a whole register) and no other arguments; its whole
 /// `v0`.
 fn call_this(c: &mut Cpu, f: u32, this: u64) -> R<u64> {
-    c.g[A0][0] = this;
-    for reg in [A1, A2, A3] {
-        c.g[reg][0] = 0;
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, f, &Args::whole_zeroed(&[this], 4))?.v0)
 }
 
 /// A method found through a v-table: the method's address and its `this`.

@@ -26,8 +26,8 @@ use ssx3_game_base::emitter::{
     PARTICLE_IN_DYNAMIC, read_colour_emitter, read_dyn_emitter, read_particle_emitter,
 };
 
-use crate::call::{call_ptr, guest};
 use ssx3_game_base::emitter_rings::{read_colour, ring_quads};
+use ssx3_game_base::icall::{Args, icall};
 
 mod bezier;
 mod fog;
@@ -316,17 +316,17 @@ fn wm(c: &mut Cpu, a: u32, m: &vu0::M) {
 /// Call a guest function from a native draw function: `args` in a0..t3,
 /// `ret` the return address the generated caller uses; its v0.
 pub(crate) fn guest_call(c: &mut Cpu, target: u32, args: &[u32], ret: u32) -> u32 {
-    const R: [usize; 8] = [A0, A1, A2, A3, T0, T1, T2, T3];
     let ra = c.g[RA];
-    for (i, &a) in args.iter().enumerate() {
-        c.g[R[i]][0] = a as i32 as i64 as u64;
-    }
+    let lanes = args
+        .iter()
+        .enumerate()
+        .fold(Args::new(), |l, (i, &a)| l.int(i, a as i32 as i64 as u64));
     // (Host threads block in a thread switch and resume here. The host call
     // depth starts over: a callee at the depth cap would unwind to the
     // trampoline, which a native caller cannot follow; native draw functions
     // are shallow, so the host stack has room.)
     let depth = std::mem::replace(&mut c.depth, 0);
-    guest(c, |c| call_ptr(c, target, ret));
+    let r = icall(c, target, &lanes.returning_to(ret));
     c.depth = depth;
     if c.pc != ret {
         static ONCE: std::sync::Once = std::sync::Once::new();
@@ -338,7 +338,8 @@ pub(crate) fn guest_call(c: &mut Cpu, target: u32, args: &[u32], ret: u32) -> u3
         });
     }
     c.g[RA] = ra;
-    c.g[V0][0] as u32
+    // After an unwind, whatever v0 holds (as before).
+    r.map_or_else(|_| c.g[V0][0] as u32, |r| r.word())
 }
 
 fn q4(v: [u32; 4]) -> u128 {

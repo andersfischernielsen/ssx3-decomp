@@ -15,7 +15,7 @@
 //! registers other than the result.
 
 use crate::abi::{arg, arg64, farg};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::guest_call::call_words;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
@@ -24,6 +24,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SsxAudio, read_audio, with_audio};
 use ssx3_game_base::gamemode::read_game_mode_man;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
 use ssx3_game_base::replay::{is_playback, replay_state};
 use ssx3_game_base::tick;
@@ -663,9 +664,7 @@ pub fn speech_instance_update(c: &mut Cpu, this: u64, channel: u64) -> R<u64> {
     let vt = c.lw((speech as u32).wrapping_add(SPEECH_VTABLE)) as u32;
     let (object, before_next) = method(c, vt, SPEECH_SLOT_BEFORE_NEXT, speech as u32);
     // `a1` still holds the speech system; the later argument registers stay as they are.
-    c.g[A0][0] = object;
-    c.g[A1][0] = speech;
-    call_ptr(c, before_next, JOB_RA)?;
+    icall(c, before_next, &Args::whole(&[object, speech]))?;
     let built = call_words(c, SPCH_DEQUEUE_CHANNEL, &[channel])?;
     if built != 0 {
         c.sw(started_at, 0);

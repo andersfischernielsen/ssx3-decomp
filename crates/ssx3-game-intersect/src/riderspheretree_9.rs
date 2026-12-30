@@ -37,12 +37,13 @@
 //! read them.
 
 use crate::abi::{arg, arg64};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -207,14 +208,11 @@ fn vdot(a: V4, b: V4) -> VuF32 {
 /// Call the guest function `f` with whole 64-bit `a0`..`a3` and the `t0`.. registers `t` (the
 /// ones it reads; `gcall` only sets the word `a0`..`a3`); its whole `v0`.
 fn call_regs(c: &mut Cpu, f: u32, a: [u64; 4], t: &[u64]) -> R<u64> {
-    for (i, v) in a.into_iter().enumerate() {
-        c.g[A0 + i][0] = v;
-    }
-    for (i, v) in t.iter().enumerate() {
-        c.g[T0 + i][0] = *v;
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0])
+    let args = t
+        .iter()
+        .enumerate()
+        .fold(Args::whole(&a), |args, (i, &v)| args.int(4 + i, v));
+    Ok(icall(c, f, &args)?.v0)
 }
 
 /// `div` of two words: the remainder (the hardware's for a zero divisor: the dividend; and for

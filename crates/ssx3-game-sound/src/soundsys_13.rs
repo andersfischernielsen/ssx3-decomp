@@ -34,7 +34,7 @@ const CROWD_UPDATE_PITCH_BEND: u32 = 0x002a_68b0;
 #[cfg(test)]
 const FIND_VIEW_IN_RANGE: u32 = 0x0028_8b40;
 use crate::abi::{arg, arg64, mult, ret, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{Unwound, gcall};
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, Vec4, VuF32, mul4, sub4, vu0_scratch};
 use crate::sound_state::BankMonitorInstance;
@@ -43,6 +43,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SsxAudio, audio_vbase, read_audio, with_audio};
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::{Ai, GameCamera, GameModule, read_rider};
 use ssx3_game_base::script_engine::{read_script_engine, script_engine};
 use ssx3_game_base::vbase::vbase;
@@ -401,16 +402,8 @@ pub fn ssx_audio_system_start_ambience_loop(c: &mut Cpu, sys: u32) -> R<()> {
 fn speech_set_context(c: &mut Cpu, speech: u32, rider: u32, line: u32) -> R<bool> {
     let _ = ssx3_game_ai::rider_16::call_rider_get_character(c, rider)?;
     let character = c.g[V0][0];
-    c.f[12] = 0;
-    c.g[A0][0] = sx(speech);
-    c.g[A1][0] = 0;
-    c.g[A2][0] = line as u64;
-    c.g[A3][0] = sx(rider);
-    c.g[T0][0] = character;
-    c.g[T1][0] = 0;
-    c.g[T2][0] = 0;
-    call_ptr(c, SET_EVENT_CONTEXT, JOB_RA)?;
-    Ok(c.g[V0][0] != 0)
+    let args = Args::whole(&[sx(speech), 0, line as u64, sx(rider), character, 0, 0]).float(0, 0);
+    Ok(icall(c, SET_EVENT_CONTEXT, &args)?.v0 != 0)
 }
 
 /// Post a line through the speech post hook (`gp+0x173c`) with speech mask and priority.
@@ -418,11 +411,7 @@ fn speech_post_line(c: &mut Cpu, line: u32, mask: u64, priority: u64) -> R<()> {
     let _ = ssx3_game_sys::snd_lookup::call_make_id(c, 1, 0, line)?;
     let id = c.g[V0][0];
     let hook = c.lw(gp(c).wrapping_add(GP_SPEECH_POST_HOOK)) as u32;
-    c.g[A0][0] = id;
-    c.g[A1][0] = 2;
-    c.g[A2][0] = mask;
-    c.g[A3][0] = priority;
-    call_ptr(c, hook, JOB_RA)?;
+    icall(c, hook, &Args::whole(&[id, 2, mask, priority]))?;
     Ok(())
 }
 
@@ -568,14 +557,12 @@ fn speech_post_say(
     let _ = ssx3_game_sys::snd_lookup::call_make_id(c, 1, 0, line)?;
     let id = c.g[V0][0];
     let hook = c.lw(gp(c).wrapping_add(GP_SPEECH_POST_HOOK)) as u32;
-    c.g[A0][0] = id;
-    c.g[A1][0] = argc;
-    c.g[A2][0] = mask;
-    c.g[A3][0] = priority;
-    if let Some(t0) = extra {
-        c.g[T0][0] = t0;
-    }
-    call_ptr(c, hook, JOB_RA)?;
+    let args = Args::whole(&[id, argc, mask, priority]);
+    let args = match extra {
+        Some(t0) => args.int(4, t0),
+        None => args,
+    };
+    icall(c, hook, &args)?;
     Ok(())
 }
 

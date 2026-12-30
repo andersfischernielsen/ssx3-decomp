@@ -12,7 +12,7 @@
 //! DirtyRpc wrappers' callees are guest functions).
 
 use crate::abi::arg64;
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::lobbyapi_6::read_record;
 use crate::tags::{tag_field_find, tag_field_strnzcpy, write_text};
 use crate::tags_2::poll;
@@ -21,6 +21,7 @@ use crate::tagsunk_2::{call_through, call_wide};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -145,14 +146,7 @@ const PRESENCE_FORMAT: u32 = 0x0049_6bb8;
 
 /// Call `f` with all eight register arguments whole (`a0`..`a3`, `t0`..`t3`); returns whole `v0`.
 fn gcall_whole8(c: &mut Cpu, f: u32, a: [u64; 8]) -> R<u64> {
-    for i in 0..4 {
-        c.g[A0 + i][0] = a[i];
-    }
-    for i in 0..4 {
-        c.g[T0 + i][0] = a[4 + i];
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, f, &Args::whole(&a))?.v0)
 }
 
 // --- DirtyRpc_Call (0x003f4c68). ----------------------------------------------------------------

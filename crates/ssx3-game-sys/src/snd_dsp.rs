@@ -24,6 +24,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::float;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -1751,15 +1752,10 @@ pub fn stretch_run(c: &mut Cpu, this: u32, cnt: u32, buf: u32, dst: u32) -> R<u3
 /// Compare the float `f` with the double bits `rhs` the way the old body does: `fptodp` of `f`
 /// (in `f12`), then `dpcmp(double, rhs)`; the signed result.
 fn double_compare(c: &mut Cpu, f: FpuF32, rhs: u64) -> R<i64> {
-    c.f[12] = f.0;
     // The old body leaves the argument registers as they are for both calls (the callees
     // leave temporaries in `a2`/`a3` that the compare reads again), so nothing is cleared.
-    crate::call::call_ptr(c, FPTODP, crate::call::JOB_RA)?;
-    let double = c.g[V0][0];
-    c.g[A0][0] = double;
-    c.g[A1][0] = rhs;
-    crate::call::call_ptr(c, DPCMP, crate::call::JOB_RA)?;
-    Ok(c.g[V0][0] as i64)
+    let double = icall(c, FPTODP, &Args::new().float(0, f.0))?.v0;
+    Ok(icall(c, DPCMP, &Args::whole(&[double, rhs]))?.v0 as i64)
 }
 
 /// `void SND_DspStretch_SetRatio(TIMESTRETCHSTATE* self, int timeMult)` (0x3cb110): the stretch

@@ -21,10 +21,11 @@
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::{Cpu, Firmware};
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch::lend;
 
 use crate::abi;
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
 use crate::snd_state::{
     max_banks, output_channels, output_lfe, output_rate, output_rate_iop, read_hooks, read_set,
@@ -1825,12 +1826,7 @@ fn wait_round(c: &mut Cpu, round: &mut u32, pc: u32, what: &str) -> bool {
 /// Call the guest function at `f` with the 64-bit argument `a0` (the other argument registers
 /// zeroed); its full `v0`.
 fn gcall64(c: &mut Cpu, f: u32, a0: u64) -> R<u64> {
-    c.g[A0][0] = a0;
-    for i in 1..4 {
-        c.g[A0 + i][0] = 0;
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, f, &Args::whole_zeroed(&[a0], 4))?.v0)
 }
 
 /// `libkernl_TtyRingPop(ring)` (0x424e68): counts one byte less and advances the head, which

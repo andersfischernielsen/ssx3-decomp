@@ -32,12 +32,13 @@
 //! stale `a*`, `t*` and `f*`).
 
 use crate::abi::{arg, arg64, farg, ret, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::ps2f::{floats, lanes};
 use ssx3_game_base::race::{read_sphere_tree, with_sphere_tree};
 use ssx3_game_base::scratch::lend;
@@ -286,16 +287,17 @@ impl BoxQuery {
     /// a hit.
     fn collide(&self, c: &mut Cpu) -> R<bool> {
         let radius = Sphere(self.tree, None).radius(c).0;
-        c.g[A0][0] = self.min;
-        c.g[A1][0] = self.max;
-        // The callee reads the centre through this pointer into the tree.
-        c.g[A2][0] = sx(self.tree.wrapping_add(NODE_CENTER));
-        c.g[A3][0] = sx(self.buf.wrapping_add(BOX_HIT));
-        c.g[T0][0] = sx(self.buf.wrapping_add(BOX_NORMAL));
-        c.g[T1][0] = sx(self.buf.wrapping_add(BOX_DIST));
-        c.f[12] = radius;
-        call_ptr(c, COLLIDE_SPHERE_VS_BOX_EDGES, JOB_RA)?;
-        Ok(c.g[V0][0] != 0)
+        let args = Args::whole(&[
+            self.min,
+            self.max,
+            // The callee reads the centre through this pointer into the tree.
+            sx(self.tree.wrapping_add(NODE_CENTER)),
+            sx(self.buf.wrapping_add(BOX_HIT)),
+            sx(self.buf.wrapping_add(BOX_NORMAL)),
+            sx(self.buf.wrapping_add(BOX_DIST)),
+        ])
+        .float(0, radius);
+        Ok(icall(c, COLLIDE_SPHERE_VS_BOX_EDGES, &args)?.v0 != 0)
     }
 
     /// The hit's distance (from the lent buffer).
@@ -413,13 +415,9 @@ impl Probe {
         let contact = vsub(centre, vscale(self.n, vu(d)));
         wrq(c, self.contact_at, contact);
         let f12 = lit(c, eps);
-        c.g[A0][0] = self.p[0];
-        c.g[A1][0] = self.p[1];
-        c.g[A2][0] = self.p[2];
-        c.g[A3][0] = sx(self.contact_at);
-        c.f[12] = f12;
-        call_ptr(c, VU0_TRIANGLE_INTERSECT, JOB_RA)?;
-        if c.g[V0][0] != 0 {
+        let args =
+            Args::whole(&[self.p[0], self.p[1], self.p[2], sx(self.contact_at)]).float(0, f12);
+        if icall(c, VU0_TRIANGLE_INTERSECT, &args)?.v0 != 0 {
             return Ok(true);
         }
         Ok(self.sphere_touches(c, sphere, r * r))

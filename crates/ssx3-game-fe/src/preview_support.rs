@@ -1,9 +1,10 @@
 use crate::abi;
-use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
+use crate::call::{Flow, Unwound};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::float;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 
 const PREVIEW_BYTES: u32 = 0xce0;
 const REQUEST_CHAR: u32 = 0x0019_e588;
@@ -48,12 +49,9 @@ fn write_quad(c: &mut Cpu, address: u32, quad: [f32; 4]) {
 fn call_wide(c: &mut Cpu, target: u32, arguments: &[u64]) -> Result<u64, Unwound> {
     assert!(arguments.len() <= 4);
     let ra = c.g[RA][0];
-    for i in 0..4 {
-        c.g[A0 + i][0] = arguments.get(i).copied().unwrap_or(0);
-    }
-    call_ptr(c, target, JOB_RA)?;
+    let r = icall(c, target, &Args::whole_zeroed(arguments, 4))?;
     c.g[RA][0] = ra;
-    Ok(c.g[V0][0])
+    Ok(r.v0)
 }
 
 pub fn get_rider_preview(module: u32, index: i32) -> u32 {

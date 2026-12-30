@@ -9,7 +9,7 @@ use crate::difftest::{self, DATA, GAME_GP};
 use crate::{slogin, slogin_2, slogin_3, slogin_6, slogin_7, slogin_8};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
-use ssx3_ee_rt::funcs::call_indirect;
+use ssx3_game_base::icall::{Args, icall};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 
@@ -374,20 +374,12 @@ use Operation::*;
 
 /// `target(a0, a1)`: its answer, or `None` if the power went.
 fn call(c: &mut Cpu, target: u32, args: [u32; 2]) -> Option<u64> {
-    for r in [A0, A1, A2, A3] {
-        c.g[r][0] = 0;
-    }
-    c.g[A0][0] = sx(args[0]);
-    c.g[A1][0] = sx(args[1]);
     c.g[SP][0] = sx(difftest::SP);
-    c.g[RA][0] = sx(RETURN);
-    c.pc = target;
-    call_indirect(c, target);
-    if c.pc == POWER_CUT {
-        return None;
+    match icall(c, target, &Args::words(&args).returning_to(RETURN)) {
+        Ok(r) => Some(r.v0),
+        Err(_) if c.pc == POWER_CUT => None,
+        Err(_) => panic!("the call came back to {:#x}, not {RETURN:#x}", c.pc),
     }
-    assert_eq!(c.pc, RETURN);
-    Some(c.g[V0][0])
 }
 
 /// The icon's size and the checksum `SLogin_VerifyIconChecksum` wants of it.

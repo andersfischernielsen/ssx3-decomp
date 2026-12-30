@@ -23,10 +23,11 @@
 //! set from the same literal-pool words the old body loaded. Kernel services: none.
 
 use crate::abi::{arg, arg64};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -88,11 +89,7 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 /// Call `target` with the four integer argument lanes, preserving whole 64-bit values (the
 /// global-string functions forward incoming lanes unchanged).
 fn call_lanes(c: &mut Cpu, target: u32, a0: u64, a1: u64, a2: u64, a3: u64) -> R<u32> {
-    for (r, v) in [(A0, a0), (A1, a1), (A2, a2), (A3, a3)] {
-        c.g[r][0] = v;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0] as u32)
+    Ok(icall(c, target, &Args::whole(&[a0, a1, a2, a3]))?.word())
 }
 
 // --- BE_StaticInitDestroy (0x0015b028). --------------------------------------------------------

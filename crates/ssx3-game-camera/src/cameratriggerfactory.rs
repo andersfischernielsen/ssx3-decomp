@@ -6,7 +6,7 @@
 //! The objects and globals stay in guest RAM where the register-level code still reads them,
 //! through named offsets. Calls into code that is still register-level (the camera algorithm
 //! bases, the vector constructor, the heading getters/ring clear, the serializer reads, the trig
-//! helper and the virtual reset calls) stay `gcall`s / `call_ptr`s by address so the call logs
+//! helper and the virtual reset calls) stay `gcall`s / `icall`s by address so the call logs
 //! match the old bodies'.
 //!
 //! Floats: FPU arithmetic goes through [`FpuF32`] in the old operation order, and the VU0 macro
@@ -20,12 +20,13 @@
 //! bodies left in registers (including the stale `a1` of the reset's first virtual call).
 
 use crate::abi::{arg, ret, set_fret, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::{ChaseAlgorithm, Rider, read_rider, with_chase};
 use ssx3_game_base::scratch::lend;
 
@@ -542,22 +543,12 @@ pub fn bounded_camera_algorithm_base_ctor(c: &mut Cpu, this: u32) -> R<u32> {
 /// Call `target(a0)` and keep all 64 bits of the callee's `v0` (the old body forwards the whole
 /// register, including into the reset's second virtual call).
 fn call_one_full(c: &mut Cpu, target: u32, a0: u32) -> R<u64> {
-    c.g[A0][0] = sx(a0);
-    c.g[A1][0] = 0;
-    c.g[A2][0] = 0;
-    c.g[A3][0] = 0;
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(&[sx(a0), 0, 0, 0]))?.v0)
 }
 
 /// Call `target(a0, a1)` with the whole 64-bit `a1` and keep all 64 bits of `v0`.
 fn call_two_full(c: &mut Cpu, target: u32, a0: u32, a1: u64) -> R<u64> {
-    c.g[A0][0] = sx(a0);
-    c.g[A1][0] = a1;
-    c.g[A2][0] = 0;
-    c.g[A3][0] = 0;
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(&[sx(a0), a1, 0, 0]))?.v0)
 }
 
 /// `void* BoundedCameraAlgorithmBase_Reset(BoundedCameraAlgorithmBase* self)` (0x173678):

@@ -13,6 +13,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::pathfinder::read_track;
 
 type R<T> = Result<T, Unwound>;
@@ -47,22 +48,18 @@ pub fn path_plat_timer_callback(c: &mut Cpu) -> R<u64> {
 /// `uint PATH_PlatGetTimeMs()` (0x2af370): the EA timer in milliseconds,
 /// `(float)ticks / (float)rate * 1000`, through the soft-float conversion to unsigned.
 pub fn path_plat_get_time_ms(c: &mut Cpu) -> R<u64> {
-    call_ptr(c, EA_TIMER_GET_TICKS, JOB_RA)?;
-    let ticks = FpuF32::from_i32(c.g[V0][0] as i32);
+    let ticks = icall(c, EA_TIMER_GET_TICKS, &Args::new())?;
+    let ticks = FpuF32::from_i32(ticks.word() as i32);
     let rate = FpuF32::from_i32(Addr(EA_TIMER_RATE).read_u32(c) as i32);
     let ms = ticks.div(rate) * MS_PER_SECOND;
-    c.f[12] = ms.0;
-    call_ptr(c, FIXUNSSFSI, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, FIXUNSSFSI, &Args::new().float(0, ms.0))?.v0)
 }
 
 /// `int PATH_GetTrackStream(int track)` (0x3d3030): the stream handle of a music track, or -8
 /// when there is no such track. `PATH_FindTrack` gets, and its answer is tested as, the whole
 /// register.
 pub fn path_get_track_stream(c: &mut Cpu, track: u64) -> R<u64> {
-    c.g[A0][0] = track;
-    call_ptr(c, PATH_FIND_TRACK, JOB_RA)?;
-    let found = c.g[V0][0];
+    let found = icall(c, PATH_FIND_TRACK, &Args::whole(&[track]))?.v0;
     if found == 0 {
         return Ok(NO_TRACK);
     }

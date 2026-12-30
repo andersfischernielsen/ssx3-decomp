@@ -37,9 +37,10 @@
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 
 use crate::abi;
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::ps2f::FpuF32;
 
 type R<T> = Result<T, Unwound>;
@@ -324,12 +325,7 @@ const FIXUNSDFDI: u32 = 0x0042_d380;
 /// Call the guest function at `f` with the 64-bit arguments `a0`, `a1` (the rest zeroed); its
 /// whole `v0`.
 fn dcall(c: &mut Cpu, f: u32, a0: u64, a1: u64) -> R<u64> {
-    c.g[A0][0] = a0;
-    c.g[A1][0] = a1;
-    c.g[A2][0] = 0;
-    c.g[A3][0] = 0;
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, f, &Args::whole(&[a0, a1, 0, 0]))?.v0)
 }
 
 fn dcall_i32(c: &mut Cpu, f: u32, a0: u64, a1: u64) -> R<i32> {

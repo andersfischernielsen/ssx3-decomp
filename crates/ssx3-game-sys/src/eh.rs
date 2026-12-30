@@ -40,6 +40,7 @@ use ssx3_ee_rt::funcs::{GuestFn, call_indirect};
 
 use crate::abi;
 use crate::call::{Unwound, gcall};
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -1225,11 +1226,8 @@ fn open_frame(c: &mut Cpu, size: u32) -> u32 {
 /// A call whose return address is `ret`, a label inside the calling function: a throw through
 /// it finds the handler rows of that function (`gcall` returns to a fixed job address).
 fn call_at(c: &mut Cpu, f: u32, ret: u32, a: &[u32]) -> R<u32> {
-    for i in 0..4 {
-        c.g[A0 + i][0] = sx(a.get(i).copied().unwrap_or(0));
-    }
-    crate::call::call_ptr(c, f, ret)?;
-    Ok(c.g[V0][0] as u32)
+    debug_assert!(a.len() <= 4, "call_at sets a0..a3 only");
+    Ok(icall(c, f, &Args::words(a).returning_to(ret))?.word())
 }
 
 /// Copy `n` bytes (a multiple of 16) the way the compiled copy loops do: four doublewords

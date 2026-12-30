@@ -28,7 +28,7 @@
 use crate::abi::{arg, arg64, div, divu, farg, mult, reg, set_fret, set_ret};
 use crate::bankmonitor_2::{REQUEST_PLAYING, song_request_status};
 use crate::bankmonitor_20::path_track_status;
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::guest_call;
@@ -40,6 +40,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
     BANK_MANAGER, BANK_MONITOR, MUSIC_SYS, SsxAudio, read_audio_base, with_audio_base,
 };
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::vbase;
 use ssx3_game_sys::sndstrm::{StreamStatus, get_status_value};
@@ -186,14 +187,7 @@ fn gp(c: &Cpu, off: u32) -> u32 {
 /// Call a guest function with all eight register arguments (`a0`..`a3`, `t0`..`t3`) whole; the
 /// bank-monitor timer calls and the 64-bit callback words need the full registers.
 fn gcall_full(c: &mut Cpu, f: u32, a: &[u64; 8]) -> R<u32> {
-    for i in 0..4 {
-        c.g[A0 + i][0] = a[i];
-    }
-    for i in 0..4 {
-        c.g[T0 + i][0] = a[4 + i];
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0] as u32)
+    Ok(icall(c, f, &Args::whole(a))?.word())
 }
 
 /// A word of the audio system around the music system at `this` (a `cMusicSys` method's `this`).

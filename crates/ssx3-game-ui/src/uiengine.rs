@@ -16,13 +16,14 @@
 //! old-body `cUIGroup` walkers are dispatcher-shaped only because of the events they deliver;
 //! the native bodies are plain loops. Kernel services: none. No function is held out.
 
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -188,12 +189,7 @@ const GROUP_POS_Y: u32 = 0x48;
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`, unset lanes zeroed)
 /// and answer its whole 64-bit `v0`.
 fn call_guest(c: &mut Cpu, target: u32, args: &[u64]) -> R<u64> {
-    let regs = [A0, A1, A2, A3, T0, T1, T2, T3];
-    for (i, r) in regs.into_iter().enumerate() {
-        c.g[r][0] = args.get(i).copied().unwrap_or(0);
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole_zeroed(args, 8))?.v0)
 }
 
 /// `sx(addr)` as a whole argument word for a pointer computed in 32 bits.

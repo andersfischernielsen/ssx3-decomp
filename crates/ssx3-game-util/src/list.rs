@@ -16,11 +16,11 @@
 //! frames and the scratch values the old bodies left in registers.
 
 use crate::abi::{arg, ret, set_ret};
-use crate::call::{Flow, JOB_RA, Unwound, call_ptr, gcall, gvcall};
+use crate::call::{Flow, Unwound, gcall, gvcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{self, Args};
 
 type R<T> = Result<T, Unwound>;
 
@@ -211,13 +211,8 @@ pub fn visit_all(c: &mut Cpu, list: u32, argument: u32) -> R<u32> {
 /// float registers as they are; the callee's `v0` is the answer, untouched.
 pub fn node_forward(c: &mut Cpu, this: u64, node: u64) -> Flow {
     let table = c.lw(node as u32) as u32;
-    let at = table.wrapping_add(NODE_FORWARD_SLOT * 8);
-    let delta = c.lh(at) as u32;
-    let target = c.lw(at.wrapping_add(4)) as u32;
-    c.g[A0][0] = sx((node as u32).wrapping_add(delta));
-    c.g[A1][0] = this;
-    c.g[A2][0] = node;
-    call_ptr(c, target, JOB_RA)
+    let args = Args::whole(&[this, node]);
+    icall::method(c, node as u32, table, NODE_FORWARD_SLOT, &args).map(|_| ())
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------

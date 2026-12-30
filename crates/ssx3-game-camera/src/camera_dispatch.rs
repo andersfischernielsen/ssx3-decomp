@@ -7,9 +7,10 @@ use crate::call::{Flow, VSlot, call_ptr};
 use crate::chase_view::returning;
 use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, A1, A2, V0, V1};
+use ssx3_ee_rt::cpu::reg::{A0, A1, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::camera_target::{target_rider, with_rider_camera_target};
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::{GameCamera, read_chase, read_rider};
 
 const COMPUTE_VIEW: u32 = 0x0015_e668;
@@ -83,8 +84,12 @@ fn game_camera_update(c: &mut Cpu, camera: u64) -> Flow {
         CONTROLLER_UPDATE,
         0x0015_dfc0,
     )?;
-    abi::set_reg(c, A0, camera);
-    call_ptr(c, COMPUTE_VIEW, 0x0015_dfc8)
+    icall(
+        c,
+        COMPUTE_VIEW,
+        &Args::whole(&[camera]).returning_to(0x0015_dfc8),
+    )?;
+    Ok(())
 }
 
 fn a_game_camera_update(c: &mut Cpu) {
@@ -131,18 +136,23 @@ fn a_set_target_rider(c: &mut Cpu) {
     returning(c, |c| set_target_rider(c, camera, rider));
 }
 
-/// Copy the rider's hip position to `out`, which the callee gets in a0.
-fn target_position(c: &mut Cpu, target: Addr) -> Flow {
+/// Copy the rider's hip position to `out`, which the callee gets in a0 (the adapter's own a0,
+/// unchanged since its entry).
+fn target_position(c: &mut Cpu, out: u64, target: Addr) -> Flow {
     let rider = word(target_rider(c, target.0));
-    abi::set_reg(c, A1, rider);
-    call_ptr(c, GET_HIPS_POSITION, 0x0015_f580)
+    icall(
+        c,
+        GET_HIPS_POSITION,
+        &Args::whole(&[out, rider]).returning_to(0x0015_f580),
+    )?;
+    Ok(())
 }
 
 fn a_target_position(c: &mut Cpu) {
     let out = abi::arg64(c, 0);
     let target = Addr(abi::arg(c, 1));
     returning(c, |c| {
-        target_position(c, target)?;
+        target_position(c, out, target)?;
         abi::set_reg(c, V0, out);
         Ok(())
     });
@@ -159,13 +169,15 @@ pub(crate) fn velocity_value(
     let method = VSlot::read(c, table, RIDER_VELOCITY);
     abi::set_reg(c, V0, method.func);
     abi::set_reg(c, V1, interface);
-    abi::set_reg(c, A0, method.this(interface));
-    abi::set_reg(c, A1, table);
-    call_ptr(c, method.func as u32, 0x0015_f5dc)?;
+    let r = icall(
+        c,
+        method.func as u32,
+        &Args::whole(&[method.this(interface), table]).returning_to(0x0015_f5dc),
+    )?;
 
     // The game's getter answers `&rider.velocity`: the typed field. Any other answer is read
     // through a window (a quadword load ignores the low four address bits).
-    let at = Addr(abi::r32(c, V0));
+    let at = Addr(r.word());
     let velocity = if at.0 == (rider as u32).wrapping_add(VELOCITY_FIELD) && at.0 & 15 == 0 {
         crate::ps2f::Vec4::from_f32s(read_rider(c, rider as u32, |r| r.velocity))
     } else {
@@ -231,17 +243,21 @@ fn chase_reset(c: &mut Cpu, algorithm: u64) -> Flow {
     let index = VSlot::read(c, rider_table, RIDER_INDEX);
     abi::set_reg(c, V0, index.func);
     abi::set_reg(c, V1, index.delta);
-    abi::set_reg(c, A0, index.this(interface));
-    abi::set_reg(c, A1, rider_table);
-    abi::set_reg(c, A2, delta);
-    call_ptr(c, index.func as u32, 0x0016_6f68)?;
+    let rider_index = icall(
+        c,
+        index.func as u32,
+        &Args::whole(&[index.this(interface), rider_table, delta]).returning_to(0x0016_6f68),
+    )?
+    .v0;
 
     let method = reset.off(4).lw(c);
-    let rider_index = abi::reg(c, V0);
     abi::set_reg(c, V1, method);
-    abi::set_reg(c, A0, object);
-    abi::set_reg(c, A1, rider_index);
-    call_ptr(c, method as u32, 0x0016_6f78)
+    icall(
+        c,
+        method as u32,
+        &Args::whole(&[object, rider_index]).returning_to(0x0016_6f78),
+    )?;
+    Ok(())
 }
 
 fn a_chase_reset(c: &mut Cpu) {
@@ -350,7 +366,7 @@ pub(crate) mod tests {
         DATA, RA as CALLER, Rng, adopt_stale, elf_image, fakes, fill, maybe_stale, put_vec, store32,
     };
 
-    use ssx3_ee_rt::cpu::reg::{A3, RA, SP, T0, T1, T2, T3};
+    use ssx3_ee_rt::cpu::reg::{A2, A3, RA, SP, T0, T1, T2, T3};
     use ssx3_ee_rt::vu0::Src;
     use ssx3_game_base::camera_target::RiderCameraTarget;
     use ssx3_game_base::race::Rider;

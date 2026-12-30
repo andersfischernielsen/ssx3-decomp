@@ -31,7 +31,7 @@
 //! guest calls by address).
 
 use crate::abi::{arg, arg64, div};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
@@ -347,12 +347,8 @@ fn call8(c: &mut Cpu, f: u32, a: [u64; 8]) -> R<u64> {
 
 /// Call `f` with whole 64-bit `a0`..`a3` and `t0`, leaving `t1`..`t3` untouched.
 fn call_t0(c: &mut Cpu, f: u32, a: [u64; 4], t0: u64) -> R<u64> {
-    for (i, v) in a.into_iter().enumerate() {
-        c.g[A0 + i][0] = v;
-    }
-    c.g[T0][0] = t0;
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0])
+    let [a0, a1, a2, a3] = a;
+    Ok(icall(c, f, &Args::whole(&[a0, a1, a2, a3, t0]))?.v0)
 }
 
 // --- CrowdAudio_InstancePlayTrick / InstancePlayFall. ------------------------------------------

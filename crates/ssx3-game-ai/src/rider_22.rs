@@ -36,7 +36,7 @@
 //! Kernel services: none.
 
 use crate::abi::arg;
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, floats};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -44,6 +44,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{BoneRecord, skel_bone};
 use ssx3_game_base::anim::with_anim;
 use ssx3_game_base::anim_model::read_model;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::{AirPredictor, Rider, RiderSphereTree, read_rider, with_rider};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_intersect::overlap_gather::overlap_list_gather_all_box;
@@ -289,11 +290,7 @@ fn vrot(q: V4, v: V4) -> V4 {
 
 /// `gcall` for a callee that answers a 64-bit value in `v0`.
 fn gcall64(c: &mut Cpu, f: u32, a: [u32; 4]) -> R<u64> {
-    for (i, v) in a.iter().enumerate() {
-        c.g[A0 + i][0] = sx(*v);
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, f, &Args::words(&a))?.v0)
 }
 
 /// The record of bone `index` of the model's skeleton (`0x20` bytes a bone); a pointer in no live

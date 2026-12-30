@@ -12,11 +12,12 @@
 //! stays empty and the authored adapters are `CANDIDATES`.
 
 use crate::abi;
-use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
+use crate::call::{Flow, Unwound};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
+use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch::lend;
 
 // --- Shared guest layouts -----------------------------------------------------------------
@@ -196,16 +197,7 @@ fn write(c: &mut Cpu, base: u64, field: u32, value: u64) {
 /// Whole-register bridge to a guest function. Only the supplied lanes are written (a0..a3, then
 /// t0..t3); the others stay as the typed side's own registers hold them.
 fn bridge(c: &mut Cpu, target: u32, args: &[u64]) -> Result<u64, Unwound> {
-    assert!(args.len() <= 8);
-    for (i, &value) in args.iter().enumerate() {
-        if i < 4 {
-            c.g[A0 + i][0] = value;
-        } else {
-            c.g[T0 + i - 4][0] = value;
-        }
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(args))?.v0)
 }
 
 /// `(this + delta, fn)` of slot `slot` of the vtable pointer stored at `object + table_field`.
@@ -3543,7 +3535,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, fakes};
-    use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2, T3};
 
     const DATA: u32 = 0x0118_0000;
     const GATE: u32 = 0x0118_f000;

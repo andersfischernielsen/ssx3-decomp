@@ -21,7 +21,7 @@
 //! them, and `v0` leftovers of void functions. Kernel services: none.
 
 use crate::abi::{arg, arg64, ret, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::events::back_edge_unwinds;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -291,11 +291,7 @@ fn call_a(c: &mut Cpu, f: u32, a: [u64; 4]) -> R<u64> {
 
 /// Call `f` with whole 64-bit `a0`..`a3`, `t0`..`t2` (t3 untouched), return its whole `v0`.
 fn call_7(c: &mut Cpu, f: u32, a: [u64; 7]) -> R<u64> {
-    for (i, v) in a.into_iter().enumerate() {
-        c.g[A0 + i][0] = v;
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, f, &Args::whole(&a))?.v0)
 }
 
 /// Call `f` with whole 64-bit `a0`..`a3`, `t0`..`t3`, return its whole `v0`.

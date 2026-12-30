@@ -24,12 +24,13 @@
 //! the stale argument registers the base destructor does not read. Kernel services: none.
 
 use crate::abi::{arg, arg64, set_reg};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::{read_chase, with_chase};
 use ssx3_game_base::scratch::lend;
 
@@ -176,12 +177,8 @@ fn target_position(c: &mut Cpu, this: u32) -> R<V4> {
 fn chase_algorithm_deleting_dtor(c: &mut Cpu, this: u32, flags: u64, vtable: u32) -> R<u64> {
     set_reg(c, V0, sx(vtable));
     wr32(c, this.wrapping_add(ALGORITHM_VTABLE), vtable);
-    c.g[A0][0] = sx(this);
-    c.g[A1][0] = flags;
-    c.g[A2][0] = 0;
-    c.g[A3][0] = 0;
-    call_ptr(c, CHASE_CAMERA_ALGORITHM_DTOR, JOB_RA)?;
-    Ok(c.g[V0][0])
+    let args = Args::whole(&[sx(this), flags, 0, 0]);
+    Ok(icall(c, CHASE_CAMERA_ALGORITHM_DTOR, &args)?.v0)
 }
 
 /// `void SuperpipeChaseCameraAlgorithm_dtor(SuperpipeChaseCameraAlgorithm* this, uint flags)`

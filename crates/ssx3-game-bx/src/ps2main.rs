@@ -175,9 +175,7 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 /// Call `Math_Asin`/`Math_Sin`/`Math_Asin`-shaped float functions: the argument in `f12`, the
 /// result in `f0`.
 fn call_float1(c: &mut Cpu, target: u32, x: FpuF32) -> R<FpuF32> {
-    c.f[12] = x.0;
-    call_ptr(c, target, JOB_RA)?;
-    Ok(FpuF32(c.f[0]))
+    Ok(FpuF32(icall(c, target, &Args::new().float(0, x.0))?.f0))
 }
 
 /// Call `Math_Det3x3(a..i)` with `a..h` in `f12..f19` and `i` on the caller's stack (`sp + 0`),

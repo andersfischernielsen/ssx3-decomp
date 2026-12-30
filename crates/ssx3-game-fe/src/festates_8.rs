@@ -17,11 +17,11 @@
 //! (`OVScreenBEOptions_Init` and `_OnWidgetAction` wait for an owned `cVoipMan_GetStatus` core).
 
 use crate::abi;
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::ps2f::FpuF32;
 use ssx3_core::speakers::{Surround, store as store_surround, surround};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
+use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SsxAudio, read_audio};
@@ -92,16 +92,7 @@ fn call(c: &mut Cpu, target: u32, args: &[u64]) -> R<u64> {
 /// callee may read such a lane and for the calls before it in the same function, so the leftover
 /// chain stays the old one; an argument the old body sets explicitly (also to zero) is listed.
 fn call_keep(c: &mut Cpu, target: u32, args: &[u64]) -> R<u64> {
-    assert!(args.len() <= 8);
-    for (i, &value) in args.iter().enumerate() {
-        if i < 4 {
-            c.g[A0 + i][0] = value;
-        } else {
-            c.g[T0 + i - 4][0] = value;
-        }
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(args))?.v0)
 }
 
 /// [`vcall`] on top of [`call_keep`]: `this` and `rest` are set, the other lanes stay.
@@ -4343,7 +4334,7 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, GAME_GP, Rng, fakes};
-    use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2, T3};
     use ssx3_game_base::gamemode::GameModeMan;
     use ssx3_game_base::replay::Replay;
     use ssx3_game_base::view_man::GameViewMan;

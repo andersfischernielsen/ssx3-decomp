@@ -8,9 +8,10 @@ use crate::chase_view::{CHECK_DISTANCE, Vu0Left, WORLD_UP, gp_float, per_tick_fa
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32 as F, Vec4, VuF32};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, A1, A2, AT, V0, V1};
+use ssx3_ee_rt::cpu::reg::{A2, AT, V0, V1};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::{read_chase, with_chase};
 
 /// ChaseCameraAlgorithm_ApplyLowSpeedHold called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
@@ -443,23 +444,25 @@ fn a_apply_rail_pullback(c: &mut Cpu) {
         let target = sx(read_chase(c, camera.0, |x| x.target));
         let table = Addr(target as u32).lw(c);
         let sliding = VSlot::read(c, table, 0xc0);
-        abi::set_reg(c, A1, target);
         abi::set_reg(c, V1, table);
         abi::set_reg(c, V0, sliding.func);
-        abi::set_reg(c, A0, sliding.this(target));
-        call_ptr(c, sliding.func as u32, 0x0016_4208)?;
+        let args = Args::whole(&[sliding.this(target), target]).returning_to(0x0016_4208);
+        let on_rail = icall(c, sliding.func as u32, &args)?.v0;
 
-        let rail = if c.g[V0][0] != 0 { F::ONE } else { F::ZERO };
+        let rail = if on_rail != 0 { F::ONE } else { F::ZERO };
         let mut vu = Vu0Left::default();
         let result = rail_pullback(c, &mut vu, camera, rail, side, back, height, keep);
         vu.flush(c);
         abi::set_word(c, AT, F::ONE.0);
-        abi::set_reg(c, A0, algorithm);
         abi::set_gpr128(c, V0, result.offset.to_bits());
         abi::set_gpr128(c, V1, result.squares.to_bits());
         c.f[..4].copy_from_slice(&[result.factor.0, result.divisor.0, 0, rail.0]);
-        abi::set_fpr(c, 15, result.weight);
-        call_ptr(c, CHECK_DISTANCE, 0x0016_4384)
+        // f15 is the weight the old body leaves there, not an argument of the check.
+        let args = Args::whole(&[algorithm])
+            .float(3, result.weight.0)
+            .returning_to(0x0016_4384);
+        icall(c, CHECK_DISTANCE, &args)?;
+        Ok(())
     });
 }
 
@@ -727,6 +730,7 @@ mod tests {
     use super::*;
     use crate::chase_view::tests::{ALGO, RAIL, STATE, apply_boundary, apply_machine, target_slot};
     use crate::difftest::{GAME_GP, fresh, put_vec};
+    use ssx3_ee_rt::cpu::reg::A1;
     use ssx3_game_base::tick;
 
     fn put(c: &mut Cpu, addr: u32, value: [f32; 4]) {

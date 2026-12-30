@@ -21,11 +21,12 @@
 //! Kernel services: none.
 
 use crate::abi::{arg, arg64, ret, set_ret};
-use crate::call::{Unwound, VSlot, call_ptr, gvcall};
+use crate::call::{Unwound, VSlot, gvcall};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, T2, T3, V0};
+use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_sys::wprintf::{self, WArg};
 
 type R<T> = Result<T, Unwound>;
@@ -109,13 +110,9 @@ const LOC_ENTRY_VALUE: u32 = 0x04;
 // --- Helpers. ----------------------------------------------------------------------------------
 
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) returning to
-/// `ret_addr`.
-fn call_full(c: &mut Cpu, target: u32, ret_addr: u32, regs: [u64; 8]) -> R<()> {
-    for (r, v) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().zip(regs) {
-        c.g[r][0] = v;
-    }
-    call_ptr(c, target, ret_addr)?;
-    Ok(())
+/// `ret_addr`; its whole `v0`.
+fn call_full(c: &mut Cpu, target: u32, ret_addr: u32, regs: [u64; 8]) -> R<u64> {
+    Ok(icall(c, target, &Args::whole(&regs).returning_to(ret_addr))?.v0)
 }
 
 /// `gp + off` using the current guest `gp` register.
@@ -230,8 +227,7 @@ pub fn c_ps2_mem_card_has_slot_name(c: &mut Cpu, this: u32, slot: u32) -> R<u32>
     let name = this
         .wrapping_add(slot.wrapping_mul(SLOT_STRIDE))
         .wrapping_add(SLOT_NAME);
-    call_full(c, STRLEN, 0x002c_5544, [sx(name), 0, 0, 0, 0, 0, 0, 0])?;
-    Ok((c.g[V0][0] != 0) as u32)
+    Ok((call_full(c, STRLEN, 0x002c_5544, [sx(name), 0, 0, 0, 0, 0, 0, 0])? != 0) as u32)
 }
 
 /// `void cPS2MemCard_MarkSlotUsed(self, slot)` (0x2c5558): set the slot's `+0x1a4` flag; the old
@@ -339,7 +335,8 @@ pub fn c_ps2_mem_card_clear_dir_entry(c: &mut Cpu, this: u32) -> R<()> {
             0,
             0,
         ],
-    )
+    )?;
+    Ok(())
 }
 
 /// `void cPS2MemCard_MarkSlotsWithoutSpace(self)` (0x2c6280): query remaining space (vtable
@@ -353,25 +350,23 @@ pub fn cps2memcard_mark_slots_without_space(c: &mut Cpu, this_full: u64) -> R<u6
     let vt1 = c.lw(this);
     let slot20 = VSlot::read(c, vt1, 0xa0);
     let a0_1 = slot20.this(this_full);
-    call_full(
+    let mut remain = call_full(
         c,
         slot20.func as u32,
         0x002c_62bc,
         [a0_1, 0, 0, 0, 0, 0, 0, 0],
     )?;
-    let mut remain = c.g[V0][0];
 
     let vt2 = c.lw(this);
     let slot22 = VSlot::read(c, vt2, 0xb0);
     let a0_2 = slot22.this(this_full);
     let unit_word = c.lw(this.wrapping_add(CARD_IO_LEN));
-    call_full(
+    let unit = call_full(
         c,
         slot22.func as u32,
         0x002c_62d8,
         [a0_2, unit_word, 0, 0, 0, 0, 0, 0],
     )?;
-    let unit = c.g[V0][0];
 
     let count = c.lw(this.wrapping_add(CARD_SLOT_COUNT));
     if (count as i64) <= 0 {
@@ -385,13 +380,12 @@ pub fn cps2memcard_mark_slots_without_space(c: &mut Cpu, this_full: u64) -> R<u6
         let vt3 = c.lw(this);
         let slot67 = VSlot::read(c, vt3, 0x218);
         let a0_3 = slot67.this(this_full);
-        call_full(
+        let verdict = call_full(
             c,
             slot67.func as u32,
             0x002c_630c,
             [a0_3, sx(index), 0, 0, 0, 0, 0, 0],
         )?;
-        let verdict = c.g[V0][0];
 
         let count_now = if verdict != 0 {
             c.lw(this.wrapping_add(CARD_SLOT_COUNT))
@@ -494,7 +488,8 @@ pub fn c_ps2_mem_card_v15(c: &mut Cpu, ascii_full: u64) -> R<()> {
         USTR_FROM_ASCII_2,
         0x002c_64c0,
         [ascii_full, 0x004a_3968, 0, 0, 0, 0, 0, 0],
-    )
+    )?;
+    Ok(())
 }
 
 /// `UStr cPS2MemCard_v16(cPS2MemCard *this, int unused, char *ascii)` (0x2c64d0): call
@@ -505,7 +500,8 @@ pub fn c_ps2_mem_card_v16(c: &mut Cpu, ascii_full: u64) -> R<()> {
         USTR_FROM_ASCII_2,
         0x002c_64e8,
         [ascii_full, 0x004a_3968, 0, 0, 0, 0, 0, 0],
-    )
+    )?;
+    Ok(())
 }
 
 /// `void cPS2MemCard_v39(this, const char *name, int flag)` (0x002c66b8): copy `name` into the
@@ -574,13 +570,12 @@ pub fn c_ps2_mem_card_do_list_dir_all(c: &mut Cpu, this_full: u64) -> R<()> {
     )?;
     let fd = c.lw(this.wrapping_add(PORT_INDEX));
     let path = sx(this.wrapping_add(CARD_PATH_139));
-    call_full(
+    let result = call_full(
         c,
         SCE_MC_GET_DIR,
         0x002c_688c,
         [fd, 0, path, 0, 0x40, buffer, 0, 0],
     )?;
-    let result = c.g[V0][0];
     let failed = (result as i64) < 0;
     c.sw(gp_addr(c, GP_STATUS_OFFSET), result);
     if failed {
@@ -610,7 +605,8 @@ pub fn cps2memcard_get_dir_entry_name(c: &mut Cpu, this: u32, index: u32, dst_fu
         STRCPY,
         0x002c_68e4,
         [dst_full, sx(src), 0, 0, 0, 0, 0, 0],
-    )
+    )?;
+    Ok(())
 }
 
 /// `int cPS2MemCard_CountSaves(cPS2MemCard* self)` (0x2c68f0): count the slots whose `+0x1b0`
@@ -625,8 +621,7 @@ pub fn cps2_mem_card_count_saves(c: &mut Cpu, this: u32) -> R<u64> {
     let mut iterations: u32 = 0;
     loop {
         iterations = iterations.wrapping_add(1);
-        call_full(c, STRLEN, 0x002c_692c, [sx(name_ptr), 0, 0, 0, 0, 0, 0, 0])?;
-        let len = c.g[V0][0];
+        let len = call_full(c, STRLEN, 0x002c_692c, [sx(name_ptr), 0, 0, 0, 0, 0, 0, 0])?;
         name_ptr = name_ptr.wrapping_add(SLOT_STRIDE);
         let total_now = c.lw(this.wrapping_add(CARD_SLOT_COUNT));
         let next_nonempty = sx((nonempty as u32).wrapping_add(1));
@@ -683,13 +678,12 @@ pub fn cps2_mem_card_do_open(c: &mut Cpu, this_full: u64) -> R<()> {
     let port = c.lw(this.wrapping_add(PORT_INDEX));
     let path = sx(this.wrapping_add(CARD_NAME_F9));
     let mode = c.lw(this.wrapping_add(CARD_OPEN_MODE_14E0));
-    call_full(
+    let result = call_full(
         c,
         SCE_MC_OPEN,
         0x002c_69cc,
         [port, 0, path, mode, 0, 0, 0, 0],
     )?;
-    let result = c.g[V0][0];
     let ok = (result as i64) >= 0;
     c.sw(gp_addr(c, GP_STATUS_OFFSET), result);
     if ok {
@@ -715,8 +709,7 @@ pub fn cps2_mem_card_do_open(c: &mut Cpu, this_full: u64) -> R<()> {
 pub fn c_ps2_mem_card_do_close(c: &mut Cpu, this_full: u64) -> R<()> {
     let this = this_full as u32;
     let fd = c.lw(this.wrapping_add(CARD_FD));
-    call_full(c, SCE_MC_CLOSE, 0x002c_6a40, [fd, 0, 0, 0, 0, 0, 0, 0])?;
-    let result = c.g[V0][0];
+    let result = call_full(c, SCE_MC_CLOSE, 0x002c_6a40, [fd, 0, 0, 0, 0, 0, 0, 0])?;
     c.sw(gp_addr(c, GP_STATUS_OFFSET), result);
     call_full(
         c,
@@ -734,13 +727,12 @@ pub fn c_ps2_mem_card_do_seek(c: &mut Cpu, this_full: u64) -> R<()> {
     let fd = c.lw(this.wrapping_add(CARD_FD));
     let offset = c.lw(this.wrapping_add(CARD_SEEK_OFFSET_14E4));
     let origin = c.lw(this.wrapping_add(CARD_SEEK_ORIGIN_14E8));
-    call_full(
+    let result = call_full(
         c,
         SCE_MC_SEEK,
         0x002c_6aa8,
         [fd, offset, origin, 0, 0, 0, 0, 0],
     )?;
-    let result = c.g[V0][0];
     let failed = (result as i64) < 0;
     c.sw(gp_addr(c, GP_STATUS_OFFSET), result);
     if failed {
@@ -766,8 +758,7 @@ pub fn c_ps2_mem_card_do_seek(c: &mut Cpu, this_full: u64) -> R<()> {
 pub fn c_ps2_mem_card_do_flush(c: &mut Cpu, this_full: u64) -> R<()> {
     let this = this_full as u32;
     let fd = c.lw(this.wrapping_add(CARD_FD));
-    call_full(c, SCE_MC_FLUSH, 0x002c_6b18, [fd, 0, 0, 0, 0, 0, 0, 0])?;
-    let result = c.g[V0][0];
+    let result = call_full(c, SCE_MC_FLUSH, 0x002c_6b18, [fd, 0, 0, 0, 0, 0, 0, 0])?;
     let ok = (result as i64) >= 0;
     c.sw(gp_addr(c, GP_STATUS_OFFSET), result);
     if ok {
@@ -795,8 +786,7 @@ pub fn c_ps2_mem_card_do_read(c: &mut Cpu, this_full: u64) -> R<()> {
     let fd = c.lw(this.wrapping_add(CARD_FD));
     let ptr = c.lw(this.wrapping_add(CARD_IO_PTR));
     let len = c.lw(this.wrapping_add(CARD_IO_LEN));
-    call_full(c, SCE_MC_READ, 0x002c_6b98, [fd, ptr, len, 0, 0, 0, 0, 0])?;
-    let result = c.g[V0][0];
+    let result = call_full(c, SCE_MC_READ, 0x002c_6b98, [fd, ptr, len, 0, 0, 0, 0, 0])?;
     let failed = (result as i64) < 0;
     c.sw(gp_addr(c, GP_STATUS_OFFSET), result);
     if failed {
@@ -824,8 +814,7 @@ pub fn c_ps2_mem_card_do_write(c: &mut Cpu, this_full: u64) -> R<()> {
     let fd = c.lw(this.wrapping_add(CARD_FD));
     let ptr = c.lw(this.wrapping_add(CARD_IO_PTR));
     let len = c.lw(this.wrapping_add(CARD_IO_LEN));
-    call_full(c, SCE_MC_WRITE, 0x002c_6c18, [fd, ptr, len, 0, 0, 0, 0, 0])?;
-    let result = c.g[V0][0];
+    let result = call_full(c, SCE_MC_WRITE, 0x002c_6c18, [fd, ptr, len, 0, 0, 0, 0, 0])?;
     let failed = (result as i64) < 0;
     c.sw(gp_addr(c, GP_STATUS_OFFSET), result);
     if failed {
@@ -886,8 +875,7 @@ pub fn c_ps2_mem_card_do_mkdir(c: &mut Cpu, this_full: u64) -> R<()> {
     let this = this_full as u32;
     let port = c.lw(this.wrapping_add(PORT_INDEX));
     let path = sx(this.wrapping_add(CARD_NAME_F9));
-    call_full(c, SCE_MC_MKDIR, 0x002c_6ca8, [port, 0, path, 0, 0, 0, 0, 0])?;
-    let result = c.g[V0][0];
+    let result = call_full(c, SCE_MC_MKDIR, 0x002c_6ca8, [port, 0, path, 0, 0, 0, 0, 0])?;
     let failed = (result as i64) < 0;
     c.sw(gp_addr(c, GP_STATUS_OFFSET), result);
     if failed {
@@ -942,13 +930,12 @@ pub fn c_ps2_mem_card_do_delete(c: &mut Cpu, this_full: u64) -> R<()> {
     let this = this_full as u32;
     let port = c.lw(this.wrapping_add(PORT_INDEX));
     let path = sx(this.wrapping_add(CARD_NAME_F9));
-    call_full(
+    let result = call_full(
         c,
         SCE_MC_DELETE,
         0x002c_6d38,
         [port, 0, path, 0, 0, 0, 0, 0],
     )?;
-    let result = c.g[V0][0];
     let failed = (result as i64) < 0;
     c.sw(gp_addr(c, GP_STATUS_OFFSET), result);
     if failed {
@@ -982,13 +969,12 @@ pub fn loc_string_table_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<
         call_full(c, MEM_FREE, 0x002c_6d98, [owned, 0, 0, 0, 0, 0, 0, 0])?;
     }
     if flags_full & 1 != 0 {
-        call_full(
+        Ok(call_full(
             c,
             OPERATOR_DELETE,
             0x002c_6dac,
             [this_full, 0, 0, 0, 0, 0, 0, 0],
-        )?;
-        Ok(c.g[V0][0])
+        )?)
     } else {
         Ok(0)
     }
@@ -1549,6 +1535,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1};
     use ssx3_ee_rt::cpu::sx;
 
     /// This module's gate word and magic (`target/gate/native/n26/gates.tsv` row

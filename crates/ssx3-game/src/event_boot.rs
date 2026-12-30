@@ -31,8 +31,8 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 
-use crate::call::Flow;
-use crate::call::call_ptr;
+use crate::call::{Flow, Unwound};
+use ssx3_game_base::icall::{Args, Ret, icall};
 
 const INIT_LOAD_SCREEN_UPDATE: u32 = 0x0023_2588;
 /// The race states that end the boot (no more presses): the countdown's and free ride's
@@ -423,11 +423,12 @@ fn init_load_screen_update(c: &mut Cpu) {
     c.pc = back;
 }
 
-pub(crate) fn call(c: &mut Cpu, target: u32, args: &[u32], back: u32) -> Flow {
-    for (i, a) in args.iter().enumerate() {
-        c.g[A0 + i][0] = sx(*a);
-    }
-    call_ptr(c, target, back)
+pub(crate) fn call(c: &mut Cpu, target: u32, args: &[u32], back: u32) -> Result<Ret, Unwound> {
+    let lanes = args
+        .iter()
+        .enumerate()
+        .fold(Args::new(), |l, (i, &a)| l.int(i, sx(a)));
+    icall(c, target, &lanes.returning_to(back))
 }
 
 /// `iface->commit()`: the `BEInterface` vtable (at +0xc) entry at +8.
@@ -435,14 +436,13 @@ pub(crate) fn commit(c: &mut Cpu, iface: u32, back: u32) -> Flow {
     let vt = c.bus.read32(iface + 0xc);
     let delta = c.bus.read16(vt + 8) as i16 as i32;
     let f = c.bus.read32(vt + 0xc);
-    call(c, f, &[iface.wrapping_add(delta as u32)], back)
+    call(c, f, &[iface.wrapping_add(delta as u32)], back)?;
+    Ok(())
 }
 
-pub(crate) fn interface(c: &mut Cpu, n: u32, back: u32) -> Result<u32, crate::call::Unwound> {
-    call(c, BE_LIBRARY_GET_INSTANCE, &[], back)?;
-    let lib = c.g[V0][0] as u32;
-    call(c, BE_LIBRARY_GET_INTERFACE, &[lib, n], back)?;
-    Ok(c.g[V0][0] as u32)
+pub(crate) fn interface(c: &mut Cpu, n: u32, back: u32) -> Result<u32, Unwound> {
+    let lib = call(c, BE_LIBRARY_GET_INSTANCE, &[], back)?.word();
+    Ok(call(c, BE_LIBRARY_GET_INTERFACE, &[lib, n], back)?.word())
 }
 
 fn start(c: &mut Cpu, ev: &Event, rider: Option<u32>, back: u32) -> Flow {
@@ -469,11 +469,11 @@ fn start(c: &mut Cpu, ev: &Event, rider: Option<u32>, back: u32) -> Flow {
     call(c, BE_NEW_RACE_INT_SET_EVENT, &[race, ev.event], back)?;
     commit(c, race, back)?;
     // Rules "Start": the pre-game load screen becomes the app's next state.
-    call(c, EA_MEM_ALLOC_NAMED, &[8, 0x0045_ce60, 0x100, 0], back)?;
-    let state = c.g[V0][0] as u32;
+    let state = call(c, EA_MEM_ALLOC_NAMED, &[8, 0x0045_ce60, 0x100, 0], back)?.word();
     call(c, PRE_GAME_LOAD_SCREEN_CTOR, &[state], back)?;
     let app = c.bus.read32(gp.wrapping_sub(0x848));
-    call(c, APP_SET_NEXT_STATE, &[app, state], back)
+    call(c, APP_SET_NEXT_STATE, &[app, state], back)?;
+    Ok(())
 }
 
 #[cfg(test)]

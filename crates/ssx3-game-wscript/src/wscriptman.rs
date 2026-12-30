@@ -101,7 +101,7 @@ const MAN_DEACTIVATE_MISSION: u32 = 0x0030_9b00;
 #[cfg(test)]
 const RIDER_RESET_MISSION_METRIX: u32 = 0x0010_f2b8;
 use crate::abi::{arg, ret, set_fcc, set_fret, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall, gvcall};
+use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -110,6 +110,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim_model::{
     AnimModel, LodRef, ModelPart, read_model, read_record, with_model,
 };
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
 use ssx3_game_base::replay::{is_playback, replay_state};
 use ssx3_game_base::scratch;
@@ -1545,11 +1546,11 @@ fn set_section_function(c: &mut Cpu, man: u32, handle: u32, reg: u32) -> R<()> {
     let world = read_wscript_man(c, man, |m| m.world);
     crate::object_slots::call_world_get_section_script_func(c, world, handle)?;
     let value = v0_64(c);
-    c.g[A0][0] = sx(reg);
-    c.g[A1][0] = value;
-    c.g[A2][0] = 0;
-    c.g[A3][0] = 0;
-    call_ptr(c, LUNO_REGISTER_SET_RAW, JOB_RA)?;
+    icall(
+        c,
+        LUNO_REGISTER_SET_RAW,
+        &Args::whole(&[sx(reg), value, 0, 0]),
+    )?;
     Ok(())
 }
 

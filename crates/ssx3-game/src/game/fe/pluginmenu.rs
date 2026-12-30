@@ -251,7 +251,8 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_fe::feasyncfile_3::FeAsyncEntry;
 use ssx3_plugin::hooks::Prev;
 
-use crate::call::{Flow, Unwound, VSlot, call_ptr};
+use crate::call::{Flow, Unwound, VSlot};
+use ssx3_game_base::icall::{Args, icall};
 
 static PLAN: OnceLock<MenuPlan> = OnceLock::new();
 /// Which peaks have a usable picture of their own (`plug_<n>.ssh` in the
@@ -484,9 +485,8 @@ fn vcall(c: &mut Cpu, obj: u32, slot: u32, arg: u64, back: u32) -> Flow {
     let table = c.bus.read32(obj + 8);
     let delta = c.bus.read16(table + slot) as i16 as i32;
     let target = c.bus.read32(table + slot + 4);
-    c.g[A0][0] = sx(obj.wrapping_add(delta as u32));
-    c.g[A1][0] = arg;
-    call_ptr(c, target, back)?;
+    let this = sx(obj.wrapping_add(delta as u32));
+    icall(c, target, &Args::whole(&[this, arg]).returning_to(back))?;
     Ok(())
 }
 
@@ -509,10 +509,9 @@ fn row_of(c: &mut Cpu, widget: u32) -> Option<Widget> {
 // ---- calling the game's UI
 
 fn find_object(c: &mut Cpu, this: u32, name: &str, back: u32) -> Result<u32, Unwound> {
-    c.g[A0][0] = sx(c.bus.read32(this + THIS_SCREEN));
-    c.g[A1][0] = sx(str_hash(name.as_bytes()));
-    call_ptr(c, FIND_OBJECT, back)?;
-    Ok(c.g[V0][0] as u32)
+    let screen = sx(c.bus.read32(this + THIS_SCREEN));
+    let args = Args::whole(&[screen, sx(str_hash(name.as_bytes()))]).returning_to(back);
+    Ok(icall(c, FIND_OBJECT, &args)?.word())
 }
 
 /// Show or hide an object through its own vtable, as the stock `SetMode` does.
@@ -545,9 +544,9 @@ fn set_ascii(c: &mut Cpu, obj: u32, text: &str, back: u32) -> Flow {
         for (i, b) in text.bytes().chain(std::iter::once(0)).enumerate() {
             c.bus.write8(at + i as u32, b);
         }
-        c.g[A0][0] = sx(obj);
-        c.g[A1][0] = sx(at);
-        call_ptr(c, SET_STRING, back)
+        let args = Args::whole(&[sx(obj), sx(at)]).returning_to(back);
+        icall(c, SET_STRING, &args)?;
+        Ok(())
     })
 }
 
@@ -558,11 +557,10 @@ fn set_label(c: &mut Cpu, obj: u32, label: &Label, back: u32) -> Flow {
     match label {
         Label::Ascii(s) => set_ascii(c, obj, s, back),
         Label::Key(hash) => {
-            c.g[A0][0] = sx(obj);
-            c.g[A1][0] = sx(*hash);
-            call_ptr(c, SET_TEXT_ID, back)?;
-            c.g[A0][0] = sx(obj);
-            call_ptr(c, REFRESH_TEXT, back)
+            let args = Args::whole(&[sx(obj), sx(*hash)]).returning_to(back);
+            icall(c, SET_TEXT_ID, &args)?;
+            icall(c, REFRESH_TEXT, &Args::whole(&[sx(obj)]).returning_to(back))?;
+            Ok(())
         }
     }
 }
@@ -579,9 +577,9 @@ fn sound(c: &mut Cpu, this: u32, n: u32, back: u32) -> Flow {
     }
     let vt = c.bus.read32(player);
     let m = VSlot::read(c, vt as u64, 0x10);
-    c.g[A0][0] = sx(player.wrapping_add(m.delta as u32));
-    c.g[A1][0] = n as u64;
-    call_ptr(c, m.func as u32, back)
+    let args = Args::whole(&[sx(player.wrapping_add(m.delta as u32)), n as u64]);
+    icall(c, m.func as u32, &args.returning_to(back))?;
+    Ok(())
 }
 
 // ---- the hooks
@@ -723,8 +721,11 @@ fn context(c: &mut Cpu, this: u32, back: u32) -> Flow {
         HEADING.store(0, Ordering::Relaxed);
         if c.bus.read32(this + THIS_VARIANT) >= PICTURE_VARIANT {
             // Back on the game's own row: its picture again.
-            c.g[A0][0] = sx(this);
-            call_ptr(c, LOAD_MAP_IMAGE, back)?;
+            icall(
+                c,
+                LOAD_MAP_IMAGE,
+                &Args::whole(&[sx(this)]).returning_to(back),
+            )?;
         }
         return Ok(());
     };
@@ -834,14 +835,10 @@ fn request_picture(c: &mut Cpu, this: u32, p: usize, back: u32) -> Flow {
     let world = c.bus.read32(gp(c, GP_WORLD));
     let manager = c.bus.read32(world + 0x11c);
     let slot = c.bus.read32(this + THIS_SLOT);
-    c.g[A0][0] = sx(manager);
-    c.g[A1][0] = sx(slot);
-    call_ptr(c, UNLOAD_FE_ASYNC_FILE, back)?;
-    c.g[A0][0] = sx(manager);
-    c.g[A1][0] = 0;
-    c.g[A2][0] = sx(slot);
-    c.g[A3][0] = 1;
-    call_ptr(c, LOAD_1_PEAK_PIC, back)?;
+    let unload = Args::whole(&[sx(manager), sx(slot)]).returning_to(back);
+    icall(c, UNLOAD_FE_ASYNC_FILE, &unload)?;
+    let load = Args::whole(&[sx(manager), 0, sx(slot), 1]).returning_to(back);
+    icall(c, LOAD_1_PEAK_PIC, &load)?;
     let request = manager.wrapping_add(slot.wrapping_mul(0x11c));
     let name: Vec<u8> = format!("|{member}")
         .bytes()
@@ -935,15 +932,13 @@ fn row_action(
     let mode = c.bus.read32(gp(c, GP_MODE));
     match action {
         1 | 2 => {
-            c.g[A0][0] = sx(this);
-            c.g[A1][0] = sx(w);
-            c.g[A2][0] = 1;
             let colour = if action == 1 {
                 SET_HIGHLIGHT_COLOR
             } else {
                 SET_UNLOCKED_COLOR
             };
-            call_ptr(c, colour, back)?;
+            let args = Args::whole(&[sx(this), sx(w), 1]).returning_to(back);
+            icall(c, colour, &args)?;
             if action == 1 && matches!(mode, 1 | 2) {
                 grow_highlight(c, this, w, if mode == 1 { "pghl" } else { "ehl" }, back)?;
             }
@@ -993,13 +988,19 @@ fn accept(c: &mut Cpu, this: u32, row: Widget, mode: u32, back: u32) -> Result<u
 
 /// `SetMode`, the panel headings, and the map picture.
 fn show_mode(c: &mut Cpu, this: u32, mode: u32, back: u32) -> Flow {
-    c.g[A0][0] = sx(this);
-    c.g[A1][0] = mode as u64;
-    call_ptr(c, SET_MODE, back)?;
-    c.g[A0][0] = sx(this);
-    call_ptr(c, UPDATE_MODE_PANELS, back)?;
-    c.g[A0][0] = sx(this);
-    call_ptr(c, LOAD_MAP_IMAGE, back)
+    let this = sx(this);
+    icall(
+        c,
+        SET_MODE,
+        &Args::whole(&[this, mode as u64]).returning_to(back),
+    )?;
+    icall(
+        c,
+        UPDATE_MODE_PANELS,
+        &Args::whole(&[this]).returning_to(back),
+    )?;
+    icall(c, LOAD_MAP_IMAGE, &Args::whole(&[this]).returning_to(back))?;
+    Ok(())
 }
 
 /// The front-end tail of the stock event accept (`es_start_event`) with the
@@ -1066,8 +1067,11 @@ fn start_event(
         event.id, event.template, event.world
     );
     crate::plugin_host::event_started(c, &event.id, back)?;
-    c.g[A0][0] = sx(this);
-    call_ptr(c, HIDE_MAP_PIC, back)?;
+    icall(
+        c,
+        HIDE_MAP_PIC,
+        &Args::whole(&[sx(this)]).returning_to(back),
+    )?;
     Ok(1)
 }
 

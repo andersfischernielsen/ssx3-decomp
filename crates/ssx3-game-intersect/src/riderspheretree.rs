@@ -43,12 +43,13 @@
 //! `Intersect`'s inputs before its hit (no guest store in between).
 
 use crate::abi::{arg, arg64, farg, ret, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::float;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::ps2f::{floats, lanes};
 use ssx3_game_base::race::{read_sphere_tree, with_sphere_tree};
 
@@ -236,12 +237,10 @@ fn set_sphere_pos(c: &mut Cpu, tree: u32, i: u32, p: V4) {
 /// masked to bit 0.
 fn rider_sphere_tree_dtor(c: &mut Cpu, this: u64, flags: u64, a2: u64, a3: u64) -> R<()> {
     let free = flags & 1;
-    c.g[A1][0] = free;
     if free != 0 {
-        c.g[A0][0] = this;
-        c.g[A2][0] = a2;
-        c.g[A3][0] = a3;
-        call_ptr(c, BUILTIN_DELETE, JOB_RA)?;
+        icall(c, BUILTIN_DELETE, &Args::whole(&[this, free, a2, a3]))?;
+    } else {
+        c.g[A1][0] = free;
     }
     Ok(())
 }

@@ -5,12 +5,13 @@
 //! omit those lanes. See the n13 `menu_preview_fx_support/audit-proofs.tsv`.
 
 use crate::abi;
-use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
+use crate::call::{Flow, Unwound};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::{read_anim, read_sequence};
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::attached_emitter_fx::{read_attached_fx, with_attached_fx};
 
 mod bolt {
@@ -56,12 +57,9 @@ const EVALUATE_POSE: u32 = 0x0031_2598;
 
 fn legacy_call(c: &mut Cpu, target: u32, arguments: &[u64]) -> Result<u64, Unwound> {
     let return_address = c.g[RA][0];
-    for (index, &argument) in arguments.iter().enumerate() {
-        c.g[A0 + index][0] = argument;
-    }
-    call_ptr(c, target, JOB_RA)?;
+    let r = icall(c, target, &Args::whole(arguments))?;
     c.g[RA][0] = return_address;
-    Ok(c.g[V0][0])
+    Ok(r.v0)
 }
 
 pub(crate) fn bolt_on_fx_interface_dtor(c: &mut Cpu, this: u64, flags: u64) -> Flow {

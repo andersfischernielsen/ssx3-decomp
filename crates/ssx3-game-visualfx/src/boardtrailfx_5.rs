@@ -27,12 +27,13 @@
 //! services: none.
 
 use crate::abi::{arg, arg64, farg};
-use crate::call::{Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::{read_board_trail_fx, with_board_trail_fx};
 use ssx3_game_base::scratch::lend;
@@ -130,11 +131,7 @@ fn quad(words: [u32; 4]) -> u128 {
 /// Call `target` with up to four explicit whole register lanes in `a0`..`a3`; trailing lanes
 /// are zeroed so stale caller-saved arguments are not passed on.
 fn call4(c: &mut Cpu, target: u32, ret: u32, args: [u64; 4]) -> R<u64> {
-    for (r, v) in [A0, A1, A2, A3].into_iter().zip(args) {
-        c.g[r][0] = v;
-    }
-    call_ptr(c, target, ret)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(&args).returning_to(ret))?.v0)
 }
 
 /// The cosine of a per-tick turn of `acos(k)` at 60 Hz, at `hz` ticks per second (the same turn

@@ -4,7 +4,7 @@
 //! installed until their boundaries and remaining dynamic ABI edges are qualified.
 
 use crate::abi;
-use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
+use crate::call::{Flow, Unwound};
 use crate::text_support::{set_string, set_string_bytes};
 use crate::ui_boundaries::str_hash_bytes;
 use ssx3_ee_rt::Cpu;
@@ -336,12 +336,7 @@ fn hash_of(bytes: &[u8]) -> u64 {
 /// `call` with every unpassed argument lane (a0..a3, t0..t3) written as zero: for callees that
 /// read only the lanes passed (the old leftovers came from register-level code no longer run).
 fn call_zeroed(c: &mut Cpu, target: u32, arguments: &[u64]) -> R<u64> {
-    assert!(arguments.len() <= 8);
-    for index in 0..8 {
-        c.g[A0 + index][0] = arguments.get(index).copied().unwrap_or(0);
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole_zeroed(arguments, 8))?.v0)
 }
 
 fn localized_caption(c: &mut Cpu, globals: u32, key: u32) -> R<u64> {

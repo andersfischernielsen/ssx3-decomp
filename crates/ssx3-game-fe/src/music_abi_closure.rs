@@ -10,13 +10,14 @@
 //! register snapshot; this module does not claim their narrower contracts.
 
 use crate::abi;
-use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
+use crate::call::{Flow, Unwound};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
+use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{MUSIC_SYS, read_audio, read_audio_base, with_audio, with_audio_base};
+use ssx3_game_base::icall::{Args, icall};
 
 #[cfg(test)]
 const PLAYER_SEQUENCE: u32 = 0x418;
@@ -46,10 +47,7 @@ fn legacy_call(c: &mut Cpu, target: u32, arguments: &[u64]) -> Result<(), Unwoun
     // Prepare only this call site's explicit arguments. Unresolved legacy
     // interfaces retain their incoming lanes, including a previous call's
     // clobbers; none are captured or reconstructed as native locals.
-    for (index, &argument) in arguments.iter().enumerate() {
-        c.g[A0 + index][0] = argument;
-    }
-    call_ptr(c, target, JOB_RA)
+    icall(c, target, &Args::whole(arguments)).map(|_| ())
 }
 
 pub fn set_event_state(c: &mut Cpu, player: u64, event: u64) -> Result<bool, Unwound> {
@@ -343,7 +341,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
-    use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2, T3};
 
     const GATE: u32 = DATA + 0x3f07c;
     const MAGIC: u32 = 0x6e12_0014;

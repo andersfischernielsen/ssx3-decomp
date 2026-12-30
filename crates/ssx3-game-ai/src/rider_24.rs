@@ -27,11 +27,12 @@
 //! sub-constructors, ...). Kernel services: none.
 
 use crate::abi::{arg, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, floats};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::profile_bolts::bolt_slot;
 use ssx3_game_base::race::{
     GameModule, IntHint, OverlapList, PathIntersectInfo, read_rider, with_rider,
@@ -533,12 +534,8 @@ pub fn rider_add_bolt_files_to_load_list(c: &mut Cpu, rider: u32, list: u32, n: 
         lend(c, 0x100, |c, buf| {
             for i in 0..n.max(0) as u32 {
                 let item = rd32(c, list.wrapping_add(i << 2));
-                for (k, v) in [iface, b, a, item].iter().enumerate() {
-                    c.g[A0 + k][0] = sx(*v);
-                }
-                c.g[T0][0] = sx(buf);
-                call_ptr(c, BOLT_NAME_LOOKUP, JOB_RA)?;
-                if c.g[V0][0] == 0 {
+                let found = icall(c, BOLT_NAME_LOOKUP, &Args::words(&[iface, b, a, item, buf]))?;
+                if found.v0 == 0 {
                     continue;
                 }
                 let first = c.lb(buf);
@@ -918,6 +915,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, elf_image};
+    use ssx3_ee_rt::cpu::sx;
 
     /// The gate word of this module's fakes and its magic.
     const GATE: u32 = DATA + 0x64e0;

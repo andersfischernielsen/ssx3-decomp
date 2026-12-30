@@ -36,7 +36,7 @@
 //! frame. `UNIT` (1, 1) and the shadow colour (1, 0, 0, 0) are constants lent per call.
 
 use crate::abi;
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::festates_4::hud_draw as text_elem_draw;
 use crate::festatesskip_2::{self as hud_text, set_draw_layer};
 use crate::hud_elements::{
@@ -45,11 +45,12 @@ use crate::hud_elements::{
 };
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, T2, T3, V0};
+use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
 use ssx3_game_base::hud::read_hud;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::{Ai, GameModule, HudFx, read_hud_fx, read_metrix, read_rider};
 use ssx3_game_base::replay::{is_playback, replay_state};
 use ssx3_game_base::scratch::lend;
@@ -479,9 +480,6 @@ pub fn lerp_colour(a: [FpuF32; 4], b: [FpuF32; 4], k: FpuF32) -> [FpuF32; 4] {
     [0, 1, 2, 3].map(|i| a[i] + (b[i] - a[i]) * k)
 }
 
-/// The argument registers in order.
-const ARGS: [usize; 8] = [A0, A1, A2, A3, T0, T1, T2, T3];
-
 /// A guest call with up to eight whole-register words in `a0..a3, t0..t3` (the unlisted ones
 /// zeroed), floats in `f12, f13, ...` (the unlisted ones untouched) and words at `sp + 0, 8, ...`
 /// (an outgoing area below the current `sp`). Returns the whole `v0`.
@@ -493,16 +491,12 @@ pub fn call_stack(
     stack: &[u64],
 ) -> Res<u64> {
     assert!(regs.len() <= 8, "at most eight register arguments");
-    for (i, f) in fregs.iter().enumerate() {
-        c.f[12 + i] = f.0;
-    }
-    let go = |c: &mut Cpu| -> Res<u64> {
-        for (i, reg) in ARGS.into_iter().enumerate() {
-            c.g[reg][0] = regs.get(i).copied().unwrap_or(0);
-        }
-        call_ptr(c, target, JOB_RA)?;
-        Ok(c.g[V0][0])
-    };
+    assert!(fregs.len() <= 8, "at most eight float register arguments");
+    let args = fregs
+        .iter()
+        .enumerate()
+        .fold(Args::whole_zeroed(regs, 8), |a, (i, f)| a.float(i, f.0));
+    let go = |c: &mut Cpu| -> Res<u64> { Ok(icall(c, target, &args)?.v0) };
     if stack.is_empty() {
         go(c)
     } else {
@@ -1300,7 +1294,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::difftest::hold_live_at;
     use crate::difftest::{self, GAME_GP, Rng, fakes};
-    use ssx3_ee_rt::cpu::reg::{S4, S5, S6, SP, V1};
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, S4, S5, S6, SP, T0, T1, T2, T3, V1};
     use ssx3_game_base::difftest::Portable as _;
     use ssx3_game_base::race::Rider;
     use ssx3_game_base::replay::adopt_replay;

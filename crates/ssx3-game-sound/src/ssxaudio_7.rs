@@ -21,7 +21,7 @@
 //! the loaded image (it is read from guest memory as the old body does).
 
 use crate::abi::{arg, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall, gvcall};
+use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -31,6 +31,7 @@ use ssx3_game_base::audio::{
     with_audio_base,
 };
 use ssx3_game_base::gamemode::read_game_mode_man;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
 use ssx3_game_base::vbase::vbase;
 
@@ -505,15 +506,9 @@ pub fn ssx_audio_system_schedule_trigger_timer(c: &mut Cpu, this: u32) -> R<()> 
     let holder = vbase(c, this.wrapping_add(MUSIC_SYS));
     let mgr = vbase(c, holder);
     let callback = c.bus.read64(TRIGGER_CALLBACK);
-    c.g[A0][0] = sx(mgr.wrapping_add(BANK_MANAGER));
-    c.g[A1][0] = sx(0xfa);
-    c.g[A2][0] = callback;
-    c.g[A3][0] = 0;
-    c.g[T0][0] = 0;
-    c.g[T1][0] = 0;
-    c.g[T2][0] = 0;
-    c.g[T3][0] = 0;
-    call_ptr(c, MONITOR_CREATE, JOB_RA)?;
+    let manager = sx(mgr.wrapping_add(BANK_MANAGER));
+    let args = Args::whole(&[manager, sx(0xfa), callback, 0, 0, 0, 0, 0]);
+    icall(c, MONITOR_CREATE, &args)?;
     Ok(())
 }
 
@@ -614,11 +609,7 @@ fn pop_ring(c: &mut Cpu, this: u32, ring: Ring) -> u64 {
 /// Call a callee with up to four arguments and return the full 64-bit `v0` (the old body compares
 /// the whole `ASYNCFILE_cancel` answer against 1 before XORing it).
 fn gcall64(c: &mut Cpu, f: u32, args: [u32; 4]) -> R<u64> {
-    for (i, v) in args.iter().enumerate() {
-        c.g[A0 + i][0] = sx(*v);
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, f, &Args::words(&args))?.v0)
 }
 
 /// Complete one busy async load: cancel and release the handle, then report the end through the

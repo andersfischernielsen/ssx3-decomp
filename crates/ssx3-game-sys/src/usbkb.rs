@@ -18,12 +18,12 @@
 //! reports no keyboard slots and `sceUsbKbInit` gives up with -1 before it installs the handler.
 
 use crate::abi::{arg, ret, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{Unwound, gcall};
 use crate::waits::{self, At, MAX_WAIT};
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::{Cpu, Time};
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -110,13 +110,8 @@ fn is_down(c: &mut Cpu) -> bool {
 fn call_rpc(c: &mut Cpu, kind: u32, rsize: u32) -> R<u32> {
     lend(c, 0x10, |c, base| {
         wr(c, base, 0);
-        let args = [CLIENT, kind, 1, SEND, 0x10, SEND2, rsize, END_CALLBACK];
-        const REGS: [usize; 8] = [A0, A1, A2, A3, T0, T1, T2, T3];
-        for (r, v) in REGS.iter().zip(args) {
-            c.g[*r][0] = sx(v);
-        }
-        call_ptr(c, SIF_CALL_RPC, JOB_RA)?;
-        Ok(c.g[V0][0] as u32)
+        let args = Args::words(&[CLIENT, kind, 1, SEND, 0x10, SEND2, rsize, END_CALLBACK]);
+        Ok(icall(c, SIF_CALL_RPC, &args)?.word())
     })
 }
 
@@ -469,12 +464,7 @@ fn port(c: &mut Cpu, idx: u32) -> u32 {
 
 /// A call with six register arguments (`a0..a3`, `t0`, `t1`).
 fn call6(c: &mut Cpu, f: u32, a: [u32; 6]) -> R<u32> {
-    const REGS: [usize; 6] = [A0, A1, A2, A3, T0, T1];
-    for (r, v) in REGS.iter().zip(a) {
-        c.g[*r][0] = sx(v);
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0] as u32)
+    Ok(icall(c, f, &Args::words(&a))?.word())
 }
 
 /// `int sceUsbKbSetRepeat(int idx, int delay, int rate)` (0x40c728): set the repeat delay and
@@ -1342,8 +1332,10 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::call::JOB_RA;
     use crate::difftest::fakes::{self, kernel_map as map};
     use crate::difftest::{DATA, elf_image, put_c_str};
+    use ssx3_ee_rt::cpu::sx;
 
     const STATES: u32 = DATA + 0x1000;
     const OUT: u32 = DATA + 0x3000;

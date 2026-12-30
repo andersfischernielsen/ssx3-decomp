@@ -21,7 +21,7 @@
 //! that ignore them. Kernel services: none.
 
 use crate::abi::{arg, arg64};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::tagsunk_2::{call_through, call_wide};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -156,12 +156,8 @@ fn call_regs(c: &mut Cpu, f: u32, regs: [u64; 4]) -> R<u64> {
 
 /// As [`call_regs`], with the fifth register argument `t0` (the `0x11` record size).
 fn call_regs_t0(c: &mut Cpu, f: u32, regs: [u64; 4], t0: u64) -> R<u64> {
-    for (i, v) in regs.into_iter().enumerate() {
-        c.g[A0 + i][0] = v;
-    }
-    c.g[T0][0] = t0;
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0])
+    let [a0, a1, a2, a3] = regs;
+    Ok(icall(c, f, &Args::whole(&[a0, a1, a2, a3, t0]))?.v0)
 }
 
 fn login_word(c: &mut Cpu) -> u32 {

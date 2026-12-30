@@ -23,7 +23,7 @@
 //! whole. Kernel services: none.
 
 use crate::abi::{arg, arg64, ret, set_fret, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall, gvcall};
+use crate::call::{Unwound, gcall, gvcall};
 use crate::chase_post::{ChaseTuning, store_tuning};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
@@ -31,6 +31,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::camera_target::target_rider;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::{Ai, GameModule, read_chase, with_chase};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::tick;
@@ -213,22 +214,12 @@ fn div_rem(n: i32, d: i32) -> i32 {
 
 /// A call passing two whole 64-bit registers, leaving the callee's whole `v0`.
 fn raw_call2(c: &mut Cpu, target: u32, a0: u64, a1: u64) -> R<u64> {
-    c.g[A0][0] = a0;
-    c.g[A1][0] = a1;
-    c.g[A2][0] = 0;
-    c.g[A3][0] = 0;
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(&[a0, a1, 0, 0]))?.v0)
 }
 
 /// A call passing three whole 64-bit registers, leaving the callee's whole `v0`.
 fn raw_call3(c: &mut Cpu, target: u32, a0: u64, a1: u64, a2: u64) -> R<u64> {
-    c.g[A0][0] = a0;
-    c.g[A1][0] = a1;
-    c.g[A2][0] = a2;
-    c.g[A3][0] = 0;
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(&[a0, a1, a2, 0]))?.v0)
 }
 
 /// Whether the camera target's rider (virtual method 7 of the object at `+0x6c0` of the
@@ -248,11 +239,8 @@ fn rider_matches(c: &mut Cpu, this: u32, id: u64) -> R<bool> {
 
 /// `ChaseCameraAlgorithm_ResetForRider(this, id)` with the whole 64-bit id.
 fn algorithm_reset_for_rider(c: &mut Cpu, this: u32, id: u64) -> R<()> {
-    c.g[A0][0] = sx(this);
-    c.g[A1][0] = id;
-    c.g[A2][0] = 0;
-    c.g[A3][0] = 0;
-    call_ptr(c, CHASE_CAMERA_RESET_FOR_RIDER, JOB_RA)?;
+    let args = Args::whole(&[sx(this), id, 0, 0]);
+    icall(c, CHASE_CAMERA_RESET_FOR_RIDER, &args)?;
     Ok(())
 }
 

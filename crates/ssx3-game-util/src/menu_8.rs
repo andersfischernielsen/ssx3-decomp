@@ -26,13 +26,14 @@
 //! unwritten (or copied from vertex 0, as the old body does) here.
 
 use crate::abi::{arg, c_lt_s, div, farg, mult, set_fcc, set_ret};
-use crate::call::{Unwound, call_ptr, gcall, gvcall};
+use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -231,11 +232,8 @@ fn extend_double(c: &mut Cpu, bits: u32) -> R<u64> {
 
 /// A call whose argument registers (`a0`..`a3`, `t0`) are full 64-bit words (soft doubles).
 fn call64(c: &mut Cpu, f: u32, a: &[u64]) -> R<u32> {
-    for (i, r) in [A0, A1, A2, A3, T0].into_iter().enumerate() {
-        c.g[r][0] = a.get(i).copied().unwrap_or(0);
-    }
-    call_ptr(c, f, crate::call::JOB_RA)?;
-    Ok(c.g[V0][0] as u32)
+    assert!(a.len() <= 5);
+    Ok(icall(c, f, &Args::whole_zeroed(a, 5))?.word())
 }
 
 /// The font of the item's menu system (`owner->MenuSys->font`).

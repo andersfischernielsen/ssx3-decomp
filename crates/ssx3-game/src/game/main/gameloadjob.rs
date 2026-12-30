@@ -4,10 +4,11 @@
 //! replay set-up and the preload wait: a frame sleep each instead of `THREAD_yieldticks` /
 //! `EAThread_Yield`.
 
-use crate::call::{Callee, Flow, JOB_RA, Unwound, call_ptr};
+use crate::call::{Callee, Flow, JOB_RA, Unwound};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::exec::Ctx;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::{Ai, GameModule};
 
 pub(crate) const BE_GET_BE: u32 = 0x0014_dc80;
@@ -38,14 +39,7 @@ const AI_INIT: u32 = 0x0012_8818;
 /// A guest call: the given words go to `a0..a3` (zero when not listed), then `t0..t3` (the ones not
 /// listed keep what they hold); the callee's `v0` comes back.
 fn call(c: &mut Cpu, f: u32, args: &[u32]) -> Result<u32, Unwound> {
-    for i in 0..4 {
-        c.g[A0 + i][0] = sx(args.get(i).copied().unwrap_or(0));
-    }
-    for (i, &v) in args.iter().enumerate().skip(4) {
-        c.g[T0 + i - 4][0] = sx(v);
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0] as u32)
+    Ok(icall(c, f, &Args::words(args))?.word())
 }
 
 /// `operator new(size, name, flags, 0)`.
@@ -70,8 +64,11 @@ fn lw(c: &mut Cpu, a: u32) -> u32 {
 fn progress_set(c: &mut Cpu, gp: u32, pct_bits: u32) -> Result<(), Unwound> {
     let appman = lw(c, gp + 0x2a74);
     c.g[AT][0] = pct_bits as u64;
-    c.mtc1(1, 12);
-    call(c, LOAD_PROGRESS_SET, &[appman + 0x38])?;
+    icall(
+        c,
+        LOAD_PROGRESS_SET,
+        &Args::words(&[appman + 0x38]).float(0, pct_bits),
+    )?;
     Ok(())
 }
 

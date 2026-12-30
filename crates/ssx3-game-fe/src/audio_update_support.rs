@@ -22,13 +22,14 @@
 //! 0x2adc10. Other direct forwarding targets are named below.
 
 use crate::abi;
-use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
+use crate::call::{Flow, Unwound};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, RA, V0};
+use ssx3_ee_rt::cpu::reg::{RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{MUSIC_SYS, SsxAudio, audio_vbase, read_audio_base, with_audio_base};
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::vbase::vbase;
 
 #[cfg(test)]
@@ -84,14 +85,9 @@ pub(crate) fn set_player_sequence(c: &mut Cpu, player: u64, playing: i32) {
 }
 
 fn legacy_call(c: &mut Cpu, target: u32, arguments: &[u64]) -> Result<u64, Unwound> {
-    assert!(arguments.len() <= 8);
     // Only explicit call-site arguments change. Opaque forwarding lanes stay
     // at the boundary, including clobbers from the preceding legacy call.
-    for (index, &argument) in arguments.iter().enumerate() {
-        c.g[A0 + index][0] = argument;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(arguments))?.v0)
 }
 
 pub fn post_event(c: &mut Cpu, player: u64, event: u64) -> Flow {
@@ -295,7 +291,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
-    use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2, T3};
 
     const GATE: u32 = DATA + 0x3f080;
     const MAGIC: u32 = 0x6e12_0015;

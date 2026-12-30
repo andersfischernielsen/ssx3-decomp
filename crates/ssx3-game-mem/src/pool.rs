@@ -25,10 +25,11 @@
 //! pushes; the upper halves never matter to them.
 
 use crate::abi;
-use crate::call::{Flow, JOB_RA, call_ptr};
+use crate::call::Flow;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA};
+use ssx3_ee_rt::cpu::reg::{GP, RA};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 
 /// Storage sizes of the seven pools in bytes: the range of block addresses a pool owns, and the
 /// offset of its free-list head word from its base.
@@ -125,11 +126,7 @@ pub fn mem_pool_free(c: &mut Cpu, block: u64) -> Flow {
 /// Calls `MEM_Pool<N>Free(base, block)`: both registers whole, `a2`/`a3` zeroed (the push reads
 /// only `a0` and `a1`).
 fn call_push(c: &mut Cpu, push: u32, base: u64, block: u64) -> Flow {
-    c.g[A0][0] = base;
-    c.g[A1][0] = block;
-    c.g[A2][0] = 0;
-    c.g[A3][0] = 0;
-    call_ptr(c, push, JOB_RA)
+    icall(c, push, &Args::whole_zeroed(&[base, block], 4)).map(|_| ())
 }
 
 /// Pushes `block` on the free list whose head word is at `head`: the block's first word takes
@@ -229,9 +226,10 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::call::JOB_RA;
     use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, RA as FIXTURE_RA, Rng, fresh};
-    use ssx3_ee_rt::cpu::reg::SP as SP_REG;
+    use ssx3_ee_rt::cpu::reg::{A0, A1, SP as SP_REG};
 
     /// The gate word of the fakes (the real pushes run while it is off) and its magic.
     const GATE: u32 = DATA + 0x82c0;

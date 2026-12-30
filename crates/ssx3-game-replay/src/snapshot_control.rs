@@ -13,6 +13,7 @@ use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::replay::{
     FRAME_LIST_AT, FREE_FRAME_LIST_AT, read_frame, read_frame_list, read_replay, replay_state,
@@ -76,14 +77,11 @@ fn stop_recording(c: &mut Cpu, replay: u32) -> bool {
 /// `void Replay_FreeSnapshot(Replay* replay, Snapshot* snapshot)` (0x270238): move a snapshot to
 /// the free list and empty its stream.
 fn free_snapshot(c: &mut Cpu, replay: u64, snapshot: u64) -> Flow {
-    c.g[A0][0] = field(replay, FRAME_LIST_AT);
-    c.g[A1][0] = snapshot;
-    call_ptr(c, LIST_REMOVE, JOB_RA)?;
-    c.g[A0][0] = snapshot;
-    call_ptr(c, STREAM_RESET, JOB_RA)?;
-    c.g[A0][0] = field(replay, FREE_FRAME_LIST_AT);
-    c.g[A1][0] = snapshot;
-    call_ptr(c, LIST_PUSH_BACK, JOB_RA)
+    let frames = field(replay, FRAME_LIST_AT);
+    icall(c, LIST_REMOVE, &Args::whole(&[frames, snapshot]))?;
+    icall(c, STREAM_RESET, &Args::whole(&[snapshot]))?;
+    let free = field(replay, FREE_FRAME_LIST_AT);
+    icall(c, LIST_PUSH_BACK, &Args::whole(&[free, snapshot])).map(|_| ())
 }
 
 /// `void Replay_SeekToSnapshot(Replay* replay, Snapshot* snapshot)` (0x2702f8): playback goes on
@@ -103,10 +101,8 @@ fn seek_to_snapshot(c: &mut Cpu, replay: u32, snapshot: u64) -> Flow {
         let list = sx(read_replay(c, replay, |r| r.input_cache[i]));
         c.g[V0][0] = list;
         if list != 0 {
-            c.g[A0][0] = list;
             let tick = read_replay(c, replay, |r| r.playback_tick);
-            c.g[A1][0] = sx(tick as u32);
-            call_ptr(c, RUN_LIST_SEEK, JOB_RA)?;
+            icall(c, RUN_LIST_SEEK, &Args::whole(&[list, sx(tick as u32)]))?;
         }
     }
     Ok(())
@@ -128,16 +124,15 @@ fn cancel_instant_replay(c: &mut Cpu, replay: u32) {
     }
 }
 
-/// `void Replay_Finish(Replay* replay)` (0x2706f0).
+/// `void Replay_Finish(Replay* replay)` (0x2706f0). The end of playback gets the replay in `a0`
+/// (where the original leaves it) and `a1`..`a3` as they came in.
 fn finish(c: &mut Cpu, replay: u64) -> Flow {
     let playing = read_replay(c, replay as u32, |r| r.auto_replay);
     c.g[V0][0] = sx(playing);
     if playing != 0 {
-        call_ptr(c, END_PLAYBACK, JOB_RA)?;
+        icall(c, END_PLAYBACK, &Args::whole(&[replay]))?;
     }
-    c.g[A0][0] = replay;
-    c.g[A1][0] = STATE_FINISHED;
-    call_ptr(c, SET_STATE, JOB_RA)
+    icall(c, SET_STATE, &Args::whole(&[replay, STATE_FINISHED])).map(|_| ())
 }
 
 /// Return to the caller at `ra`; an unwind leaves the machine as it is.

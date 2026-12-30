@@ -10,6 +10,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, AT, GP, S0, S1, S2, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::camera_target::target_rider;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::{GameModule, read_algorithm_base};
 use ssx3_game_base::replay::{is_playback, read_replay, replay_state};
 
@@ -94,7 +95,8 @@ fn a_set_override_algorithm(c: &mut Cpu) {
 }
 
 /// The chase target's velocity method returns a vector by value.
-fn rider_speed(c: &mut Cpu, ctl: Addr) -> Result<FpuF32, crate::call::Unwound> {
+/// Also returns the target's rider (sign-extended), the next call's argument.
+fn rider_speed(c: &mut Cpu, ctl: Addr) -> Result<(FpuF32, u64), crate::call::Unwound> {
     let target = ctl.off(TARGET).lw(c);
     let table = Addr(target as u32).lw(c);
     let receiver = VSlot::read(c, table, TARGET_VELOCITY).this(target);
@@ -109,8 +111,7 @@ fn rider_speed(c: &mut Cpu, ctl: Addr) -> Result<FpuF32, crate::call::Unwound> {
     abi::set_word(c, V1, speed.0);
     c.f[1] = speed.0;
     abi::set_fret(c, scale);
-    abi::set_reg(c, A0, rider);
-    Ok(speed * scale)
+    Ok((speed * scale, rider))
 }
 
 /// Keep the default algorithm up to date, enter spoke mode on a handplant,
@@ -122,23 +123,26 @@ fn update_auto_mode(c: &mut Cpu, controller: u64) -> Flow {
         if current != KEEP_AUTO {
             abi::set_reg(c, V0, KEEP_AUTO);
             abi::set_reg(c, V1, current);
-            abi::set_reg(c, A1, DEFAULT);
-            call_ptr(c, 0x0016_1ef0, 0x0016_1af0)?;
+            let args = Args::new()
+                .int(0, controller)
+                .int(1, DEFAULT)
+                .returning_to(0x0016_1af0);
+            icall(c, 0x0016_1ef0, &args)?;
         }
     }
     ctl.off(AUTO).sw(c, DEFAULT);
 
-    let kmh = rider_speed(c, ctl)?;
-    call_ptr(c, 0x0011_fe98, 0x0016_1b4c)?;
-    let handplant = abi::reg(c, V0) == 5;
+    let (kmh, rider) = rider_speed(c, ctl)?;
+    let args = Args::new().int(0, rider).returning_to(0x0016_1b4c);
+    let handplant = icall(c, 0x0011_fe98, &args)?.v0 == 5;
     let spoke = ctl.off(SPOKE).lw(c);
     abi::set_reg(c, V1, spoke);
     if spoke == 0 {
         abi::set_reg(c, V0, 1);
         if handplant {
             ctl.off(SPOKE).sw(c, 1);
-            abi::set_reg(c, A0, controller);
-            call_ptr(c, 0x0016_21a8, 0x0016_1b70)?;
+            let args = Args::new().int(0, controller).returning_to(0x0016_1b70);
+            icall(c, 0x0016_21a8, &args)?;
         }
     } else {
         let limit = FpuF32(35.0f32.to_bits());
@@ -147,8 +151,8 @@ fn update_auto_mode(c: &mut Cpu, controller: u64) -> Flow {
         abi::set_fret(c, limit);
         if abi::c_lt_s(c, limit, kmh) {
             ctl.off(SPOKE).sw(c, 0);
-            abi::set_reg(c, A0, controller);
-            call_ptr(c, 0x0016_2218, 0x0016_1b9c)?;
+            let args = Args::new().int(0, controller).returning_to(0x0016_1b9c);
+            icall(c, 0x0016_2218, &args)?;
         }
     }
     Ok(())
@@ -169,12 +173,15 @@ fn tick_algorithm(c: &mut Cpu, node: Addr, fading: bool, resume: u32) -> Flow {
     let algorithm = node.lw(c);
     let table = Addr(algorithm as u32).off(ALGORITHM_VTABLE).lw(c);
     let method = VSlot::read(c, table, ALGORITHM_TICK);
-    abi::set_reg(c, A2, algorithm);
-    abi::set_reg(c, A1, fading as u64);
     abi::set_reg(c, V0, table);
     abi::set_reg(c, V1, method.func);
-    abi::set_reg(c, A0, method.this(algorithm));
-    call_ptr(c, method.func as u32, resume)
+    let args = Args::new()
+        .int(0, method.this(algorithm))
+        .int(1, fading as u64)
+        .int(2, algorithm)
+        .returning_to(resume);
+    icall(c, method.func as u32, &args)?;
+    Ok(())
 }
 
 /// Smoothstep in the game's rounding order. The head leaves the quadratic
@@ -300,10 +307,8 @@ impl Fade {
             let node = Addr(self.node as u32);
             if self.finished(c, node) {
                 let list = Addr(self.controller as u32).off(LIST).lw(c);
-                abi::set_reg(c, A0, list);
-                abi::set_reg(c, A1, self.node);
-                call_ptr(c, 0x0015_ca50, 0x0016_1d54)?;
-                self.node = abi::reg(c, V0);
+                let args = Args::whole(&[list, self.node]).returning_to(0x0016_1d54);
+                self.node = icall(c, 0x0015_ca50, &args)?.v0;
             } else {
                 tick_algorithm(c, node, true, 0x0016_1d74)?;
                 self.node = node.off(NEXT).lw(c);
@@ -362,11 +367,12 @@ fn override_timer(c: &mut Cpu, controller: u64, app: Addr) -> Flow {
     abi::set_fret(c, elapsed);
     if abi::c_lt_s(c, limit, elapsed) {
         timer.sw(c, 0);
-        abi::set_reg(c, A0, controller);
         abi::set_word(c, AT, ONE.0);
-        c.f[12] = ONE.0;
-        abi::set_reg(c, A2, 0);
-        call_ptr(c, 0x0016_2060, 0x0016_1e28)?;
+        // a1 still holds the saved algorithm written above: the id to restore.
+        let args = Args::whole(&[controller, saved, 0])
+            .float(0, ONE.0)
+            .returning_to(0x0016_1e28);
+        icall(c, 0x0016_2060, &args)?;
     }
     Ok(())
 }
@@ -376,7 +382,8 @@ fn chase_cam_controller_update(c: &mut Cpu, mut controller: u64) -> Flow {
     let frozen = pool(c, FREEZE_GP).lw(c) & 1;
     abi::set_reg(c, V0, frozen);
     if frozen == 0 {
-        call_ptr(c, 0x0016_1ab0, 0x0016_1bf0)?;
+        let args = Args::new().int(0, controller).returning_to(0x0016_1bf0);
+        icall(c, 0x0016_1ab0, &args)?;
         let list = Addr(Addr(controller as u32).off(LIST).read_u32(c));
         let head = Addr(list.read_u32(c));
         tick_algorithm(c, head, false, 0x0016_1c14)?;

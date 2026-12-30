@@ -9,11 +9,12 @@
 //! Kernel services: none.
 
 use crate::abi::{arg, arg64, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -817,14 +818,7 @@ pub(crate) fn field_lend(frame: u32, offset: u32, text: &[u8]) -> u32 {
 }
 
 fn field_call(c: &mut Cpu, target: u32, args: [u64; 3]) -> R<u64> {
-    for (r, value) in [A0, A1, A2, A3]
-        .into_iter()
-        .zip(args.into_iter().chain([0]))
-    {
-        c.g[r][0] = value;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole_zeroed(&args, 4))?.v0)
 }
 
 impl TagRecord {

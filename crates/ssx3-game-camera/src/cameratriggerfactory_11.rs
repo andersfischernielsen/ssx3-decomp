@@ -11,7 +11,7 @@
 //! constructs (or destroys) the manager at `0x4c5830`. Calls into code that is still
 //! register-level (`CameraTriggerMan_ctor`/`_dtor`, `__builtin_delete`, the chase base
 //! destructor, the static init called by the global ctor/dtor thunks, the fifteen chase update
-//! passes and the virtual update slot of `Member10_CallV05`) stay `gcall`/`call_ptr`s by
+//! passes and the virtual update slot of `Member10_CallV05`) stay `gcall`/`icall`s by
 //! address so the call logs match the old bodies'.
 //!
 //! Floats: the update only copies `.lit4` words into `f12`..`f19` (and the fixed literals into
@@ -25,12 +25,13 @@
 //! argument lanes the callees do not read. Kernel services: none.
 
 use crate::abi::{arg, arg64, set_reg, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -397,12 +398,12 @@ pub fn subject_script_camera_algo_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<
 fn chase_camera_algorithm_dtor(c: &mut Cpu, this: u32, flags: u64, vtable: u32) -> R<u64> {
     set_reg(c, V0, sx(vtable));
     wr32(c, this.wrapping_add(ALGORITHM_VTABLE), vtable);
-    c.g[A0][0] = sx(this);
-    c.g[A1][0] = flags;
-    c.g[A2][0] = 0;
-    c.g[A3][0] = 0;
-    call_ptr(c, CHASE_CAMERA_BASE_DTOR, JOB_RA)?;
-    Ok(c.g[V0][0])
+    let r = icall(
+        c,
+        CHASE_CAMERA_BASE_DTOR,
+        &Args::whole(&[sx(this), flags, 0, 0]),
+    )?;
+    Ok(r.v0)
 }
 
 /// `void Default_2ChaseCameraAlgorithm_dtor(void* this)` (0x176aa8).

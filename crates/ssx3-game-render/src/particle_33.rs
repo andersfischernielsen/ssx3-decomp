@@ -28,7 +28,7 @@
 //! ignore them, and the unreachable negative-size clamp arms. Kernel services: none.
 
 use crate::abi::arg64;
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -376,12 +376,7 @@ pub fn draw_shadow_volume(c: &mut Cpu, self_full: u64, strips_full: u64, n_full:
     let delta = c.lh(vt.wrapping_add(VT_SLOT_WIDTH));
     let func = c.lw(vt.wrapping_add(VT_SLOT_WIDTH + 4)) as u32;
     let this_full = sx(self_lo.wrapping_add(delta as u32));
-    c.g[A0][0] = this_full;
-    c.g[A1][0] = 0;
-    c.g[A2][0] = 0;
-    c.g[A3][0] = 0;
-    call_ptr(c, func, JOB_RA)?;
-    let width = c.g[V0][0];
+    let width = icall(c, func, &Args::whole_zeroed(&[this_full], 4))?.v0;
 
     let pkt_lane = c.lw(gp.wrapping_add(GP_PACKET_SCRATCH));
     let pkt = pkt_lane as u32;

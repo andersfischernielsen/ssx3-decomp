@@ -18,11 +18,12 @@
 //! `EndOfHeap` and `__getreent` are still called by address.
 
 use crate::abi::{arg, ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -126,12 +127,7 @@ fn fin0(c: &mut Cpu, ra: u64, r: R<()>) {
 
 /// A call with two full 64-bit register arguments (`__udivdi3`, `__muldi3`): its whole `v0`.
 fn call64(c: &mut Cpu, f: u32, a0: u64, a1: u64) -> R<u64> {
-    c.g[A0][0] = a0;
-    c.g[A1][0] = a1;
-    c.g[A2][0] = 0;
-    c.g[A3][0] = 0;
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, f, &Args::whole(&[a0, a1, 0, 0]))?.v0)
 }
 
 /// `remainder_size = size - nb` as the compiled code forms it: a 64-bit signed value, negative

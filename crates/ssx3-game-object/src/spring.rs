@@ -5,7 +5,7 @@
 //! The spring object, its `0x50`-byte chain nodes, the replay stream vtable and the global process
 //! list stay in guest RAM at their addresses and layout because other areas are still
 //! register-level; fields are accessed through the named offsets below. Calls into code that is
-//! still register-level stay `call_full`/`call_ptr` by address with whole 64-bit argument lanes,
+//! still register-level stay `call_full`/`icall` by address with whole 64-bit argument lanes,
 //! so the call logs match the generated bodies' (same-unit calls included).
 //!
 //! Floats: `FlexBridge_SpringsStep` reproduces the old FPU/VU0 operation order through
@@ -24,7 +24,7 @@
 //! than overrunning them silently; the old body would write past its stack frame.
 
 use crate::abi::{addu, arg, arg64};
-use crate::call::{Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -379,10 +379,8 @@ pub fn flex_bridge_springs_save(c: &mut Cpu, this: u64, stream: u64) -> R<()> {
     let vt = c.lw(stream_lo) as u32;
     let delta = c.lh(vt.wrapping_add(STREAM_VSLOT_OFFSET));
     let func = c.lw(vt.wrapping_add(STREAM_VSLOT_FN)) as u32;
-    c.g[A0][0] = addu(stream, delta);
-    c.g[A1][0] = this;
-    c.g[A2][0] = 0x24;
-    call_ptr(c, func, 0x0035_460c)?;
+    let args = Args::whole(&[addu(stream, delta), this, 0x24]).returning_to(0x0035_460c);
+    icall(c, func, &args)?;
 
     let n = c.lw(this_lo) as u32;
     let vt = c.lw(stream_lo) as u32;
@@ -390,10 +388,8 @@ pub fn flex_bridge_springs_save(c: &mut Cpu, this: u64, stream: u64) -> R<()> {
     let nodes = c.lw(this_lo.wrapping_add(SP_NODES));
     let delta = c.lh(vt.wrapping_add(STREAM_VSLOT_OFFSET));
     let func = c.lw(vt.wrapping_add(STREAM_VSLOT_FN)) as u32;
-    c.g[A0][0] = addu(stream, delta);
-    c.g[A1][0] = nodes;
-    c.g[A2][0] = bytes;
-    call_ptr(c, func, 0x0035_4634)
+    let args = Args::whole(&[addu(stream, delta), nodes, bytes]).returning_to(0x0035_4634);
+    icall(c, func, &args).map(|_| ())
 }
 
 // --- GameProcess_ctor (0x354648). --------------------------------------------------------------

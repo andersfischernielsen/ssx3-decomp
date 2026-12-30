@@ -9,7 +9,7 @@
 //! Calls into code that is still register-level (the trigger volume's virtual slots, the
 //! target's virtual slots, the rider's index query, `Math_Atan`, `Math_SinCos`, `logf`, the
 //! string/BigFile constructors and destructors, `World_SdbHasSections` and the BE queries) stay
-//! `gcall`/`call_ptr`s by address so the call logs match the old bodies'. Scratch buffers that
+//! `gcall`/`icall`s by address so the call logs match the old bodies'. Scratch buffers that
 //! a callee fills (`boundBox`, the target position/forward vectors, the sine/cosine pair, the
 //! BXString/BigFile/section-name records) are lent guest memory (`scratch::lend`), read back at
 //! once.
@@ -29,13 +29,14 @@
 //! leave for callees that do not read them. Kernel services: none.
 
 use crate::abi::{arg, arg64, farg, set_reg, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::camera_target::target_rider;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -126,12 +127,7 @@ fn gp_f32(c: &mut Cpu, off: u32) -> FpuF32 {
 
 /// Call `f` with four whole 64-bit register arguments and keep its whole `v0`.
 fn call_full_args(c: &mut Cpu, f: u32, a0: u64, a1: u64, a2: u64, a3: u64) -> R<u64> {
-    c.g[A0][0] = a0;
-    c.g[A1][0] = a1;
-    c.g[A2][0] = a2;
-    c.g[A3][0] = a3;
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, f, &Args::whole(&[a0, a1, a2, a3]))?.v0)
 }
 
 /// Call `f(a0, a1)` with sign-extended 32-bit arguments and keep its whole `v0`.

@@ -4,7 +4,7 @@
 //! in guest RAM for the other lobby routines.
 
 use crate::abi::{arg64, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::tags::{TagRecord, tag_field_find, write_text};
 use crate::tags_3::{FieldString, string_value, tag_field_get_number};
@@ -482,13 +482,15 @@ fn account_request(
     lend(c, frame, |c, base| {
         record.lend(c, base);
         c.g[V0][0] = last_set;
-        c.f[12] = 20.0f32.to_bits();
-        c.g[A0][0] = this;
-        c.g[A1][0] = request.state;
-        c.g[A2][0] = sx(u32::from_be_bytes(request.command));
-        c.g[A3][0] = sx(base);
-        c.g[T0][0] = request.callback;
-        call_ptr(c, LOBBY_MAN_SEND_REQUEST, JOB_RA)
+        let args = Args::whole(&[
+            this,
+            request.state,
+            sx(u32::from_be_bytes(request.command)),
+            sx(base),
+            request.callback,
+        ])
+        .float(0, 20.0f32.to_bits());
+        icall(c, LOBBY_MAN_SEND_REQUEST, &args)
     })?;
 
     let head = if request.vtable_first {
