@@ -23,10 +23,12 @@
 
 use crate::abi;
 use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::festates_6::fs_rider_characters;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::gamemode::read_game_mode_man;
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
@@ -1842,11 +1844,11 @@ const FS_BUTTON_IDS: u32 = la(0x0047_0000, -0x19b8);
 const FS_GP_ENGINE: i32 = -0x848;
 const FS_GP_PRACTICE: i32 = -0xfb4;
 const FS_GP_SECONDS: i32 = -0x5794;
-/// The application object's fields: library, race player, race setup, string table.
+/// The application object's fields: library, race player, game-mode manager, string table.
 const FS_ENGINE_LIBRARY: u32 = 0x78;
 const FS_ENGINE_RACE: u32 = 0x84;
 const FS_ENGINE_STRINGS: u32 = 0x8c;
-const FS_ENGINE_SETUP: u32 = 0xc0;
+const FS_ENGINE_MODE_MAN: u32 = 0xc0;
 /// The vtable slot of `setStatic`.
 const FS_SET_STATIC: u32 = 0x40;
 
@@ -2008,7 +2010,7 @@ fn fs_race_count(c: &mut Cpu) -> u64 {
     sx(c.read_object::<Ai, _>(inner, |a| a.riders_allocated) as u32)
 }
 
-/// What the screen reads once: the BE interfaces, the race setup and the two human players.
+/// What the screen reads once: the BE interfaces, the game-mode manager and the two human players.
 struct Standings {
     /// `BE_GetInterface(1)` (the race player interface), low word.
     player: u64,
@@ -2016,9 +2018,9 @@ struct Standings {
     track_info: u64,
     /// `BE_GetInterface(2)` (the character interface), low word.
     net: u64,
-    /// `app->raceSetup`.
-    setup: u64,
-    /// `setup->mode`.
+    /// The game-mode manager.
+    manager: u32,
+    /// The manager's `heat_num`.
     mode: u64,
     /// The human player count and the track kind (signed bytes).
     players: i64,
@@ -2036,15 +2038,15 @@ fn standings_load(c: &mut Cpu) -> R<Standings> {
     let library = call(c, BE_GET_INSTANCE, &[])?;
     let net = sx(call(c, BE_GET_INTERFACE, &[library, 2])? as u32);
     let engine = gpw(c, FS_GP_ENGINE);
-    let setup = rd(c, engine, FS_ENGINE_SETUP);
-    let mode = rd(c, setup, 0);
+    let manager = rd(c, engine, FS_ENGINE_MODE_MAN) as u32;
+    let mode = read_game_mode_man(c, manager, |m| sx(m.heat_num as u32));
     let players = c.lb(FS_PLAYERS) as i64;
     let track = c.lb(FS_TRACK) as i64;
     Ok(Standings {
         player,
         track_info,
         net,
-        setup,
+        manager,
         mode,
         players,
         track,
@@ -2191,9 +2193,7 @@ fn standings_row_shown(c: &mut Cpu, this: u64, s: &Standings, i: u64) -> R<bool>
     let text = match human {
         Some(index) => call(c, FS_GET_DISPLAY_NAME, &[s.player, index])?,
         None => {
-            let slot = add32(s.setup, (rider as u32) << 2);
-            let character = rd(c, slot, 0x18);
-            let outfit = rd(c, slot, 0x40);
+            let (character, outfit) = fs_rider_characters(c, s.manager, rider as u32);
             call(c, FS_GET_CHAR_NAME, &[s.net, character, outfit])?
         }
     };
@@ -2388,7 +2388,7 @@ fn standings_buttons(c: &mut Cpu, this: u64, s: &Standings, ids: &[u64; 5]) -> R
             // `i < 5` always: every button has a caption offline.
             let key = fs_word(c, FS_BUTTON_NAMES, ids[i]);
             fs_set_text(c, button, key)?;
-            if i == 0 && ids[0] == 1 && rd(c, s.setup, 0x70) == 3 {
+            if i == 0 && ids[0] == 1 && read_game_mode_man(c, s.manager, |m| m.next_heat) == 3 {
                 fs_set_text(c, button, FS_BUTTON_REPLAY as u64)?;
             }
             wr(c, button, 0x18, ids[i]);
@@ -5149,7 +5149,7 @@ mod tests {
         c.bus.write32(TI_APP + FS_ENGINE_LIBRARY, TI_BE);
         c.bus.write32(TI_APP + FS_ENGINE_RACE, TI_RACE);
         c.bus.write32(TI_APP + FS_ENGINE_STRINGS, TI_LOC);
-        c.bus.write32(TI_APP + FS_ENGINE_SETUP, TI_SETUP);
+        c.bus.write32(TI_APP + FS_ENGINE_MODE_MAN, TI_SETUP);
         c.bus.write32(TI_LOC + 4, TI_LOC_VT);
         c.bus
             .write16(TI_LOC_VT + 0x20, [0u16, 4, 0xfffc, 8][seed as usize % 4]);
@@ -5194,6 +5194,15 @@ mod tests {
             };
             c.bus.write64(TI_ANSWERS + 8 * n, value);
         }
+        // The buttons' ids: the first one's 1 can become the replay caption.
+        for (k, id) in [[1u32, 1, 2, 3][seed as usize % 4], 2, 3, 4, 5]
+            .into_iter()
+            .enumerate()
+        {
+            c.bus.write32(FS_BUTTON_IDS + 4 * k as u32, id);
+        }
+        // The manager is held typed, as in the game: a raw read of its words goes wrong.
+        crate::difftest::adopt_stale::<ssx3_game_base::gamemode::GameModeMan>(c, TI_SETUP);
         c.pc = 0x001e_6718;
         c.g[A0][0] = wide(TI_THIS, seed);
     }

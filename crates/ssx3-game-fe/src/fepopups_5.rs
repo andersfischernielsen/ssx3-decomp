@@ -22,6 +22,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::gamemode::read_game_mode_man;
 use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
@@ -2748,7 +2749,7 @@ pub fn peak_results_init(c: &mut Cpu, this: u64) -> Ret {
     let interface = call(c, PEAK_BE_GET_INTERFACE, &[handle, 1])?;
     let strings = gword(c, GP_STRINGS);
     let track = c.lb(PEAK_TRACK);
-    let record = rd(c, strings, 0xc0);
+    let manager = rd(c, strings, 0xc0) as u32;
     let player = call(c, PEAK_BE_PLAYER_SLOT, &[interface, 0])?;
     let heading = peak_object(c, this, 0x004a_21b0)?;
     peak_text_id(c, heading, 0x0046_e5f0)?;
@@ -2765,7 +2766,7 @@ pub fn peak_results_init(c: &mut Cpu, this: u64) -> Ret {
     if seconds_track {
         peak_text_id(c, first, 0x0046_e918)?;
         peak_text_id(c, third, 0x0046_e938)?;
-        let word = rd(c, record, 0x78);
+        let word = read_game_mode_man(c, manager, |m| sx(m.time_limit));
         let text = peak_time_text(c, word, GP_SECONDS_SCALE)?;
         call(c, TEXT_SET_STRING, &[second, text])?;
         if c.lw(PEAK_DNF) != 0 {
@@ -2780,7 +2781,7 @@ pub fn peak_results_init(c: &mut Cpu, this: u64) -> Ret {
         peak_text_id(c, third, 0x0046_e970)?;
         // The old frame's 32-byte text buffer: scratch below the caller's stack pointer.
         lend(c, 0xe0, |c, buffer| -> Result<(), Unwound> {
-            let count = rd(c, record, 0x7c);
+            let count = read_game_mode_man(c, manager, |m| sx(m.point_target));
             call(c, SPRINTF, &[sx(buffer), FMT_INT_2, count])?;
             call(c, TEXT_SET_STRING, &[second, sx(buffer)])?;
             if c.lw(PEAK_DNF) == 0 {
@@ -5171,6 +5172,7 @@ mod tests {
                         [0, 1][((seed + slot) / 3) as usize % 2],
                     );
                 }
+                crate::difftest::adopt_stale::<ssx3_game_base::gamemode::GameModeMan>(c, POPUP);
                 put(c, this, 0, 0, 0, 0);
             }
             0x001c_ac30 | 0x001d_dc48 | 0x001d_f3e0 | 0x001d_f6a8 | 0x001d_f9d8 | 0x001d_fe30
