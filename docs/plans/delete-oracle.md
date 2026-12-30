@@ -79,7 +79,7 @@ changes them, and it changes nothing else.
      register-level call (`call_ptr`) has those lanes as `p`: digested whole, never a
      parameter of the direct call, which may drop only a 0 there.
    - (b, c) **Done for the calls a script can convert.** `tools/direct_calls.py` writes
-     `call_<name>` beside the adapter of each callee with a signature (3,040 wrappers; float
+     `call_<name>` beside the adapter of each callee with a signature (3,041 wrappers; float
      lanes are parameters, folded from the `c.f[12..15] = value;` lines above a site): the
      adapter's body on the arguments, run as `gcall` runs it, recorded through `ports::Direct`
      with the declared lanes. It still writes the argument registers `gcall` wrote, for
@@ -89,7 +89,7 @@ changes them, and it changes nothing else.
      `SSX3_DIRECT=0` (or a list of hex addresses) turns direct calls off, to compare or bisect.
      A site drops the arguments its callee does not declare when they are 0 or have no effect.
      Constant-target `gcall` sites outside the wrappers: 4,030 before the last two rounds,
-     1,643 now. A site under a `// Stays on `gcall`: reason` line is left alone.
+     1,621 now. A site under a `// Stays on `gcall`: reason` line is left alone.
      - The audit modules (`ssx3-game/src/game/native_audit_*`) moved to the crates that own
        their functions, and the C library helpers to a new `ssx3-game-libc`, so their callers
        can depend on them.
@@ -112,7 +112,7 @@ changes them, and it changes nothing else.
        and `seg`, `util` to `fe`, `ai` to `misc`, `animation` to `ai`, ...), 712 into callees
        with no signature (they read argument registers themselves: variadics, floats past f15,
        forwarding fixtures), the 111 held sites, 107 that pass a `t` lane the signature leaves
-       out, 22 that pass a nonzero value in a `p` lane and 22 with a computed argument list.
+       out and 22 that pass a nonzero value in a `p` lane.
      - The four `cLunoTable` functions that `direct_calls.py` kept on `gcall` (a typed view's
        refcount differed in `lunovm::tests::vm_execute_boundary`) call directly now: the
        difference no longer shows, in the tests or the game runs.
