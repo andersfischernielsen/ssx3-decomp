@@ -489,7 +489,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
 
     /// This module's fixture range, gate word and magic.
@@ -719,11 +719,11 @@ mod tests {
             $(
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($fake));
+                        return fall_back(c);
                     }
                     if c.bus.read32(REAL_BODY) == $target {
                         journal(c, $target, $lanes);
-                        return fall_back(c, prev_cell($fake));
+                        return fall_back(c);
                     }
                     fake_call(c, $target, $lanes, $effect);
                 }
@@ -731,7 +731,7 @@ mod tests {
             fn arm(c: &mut Cpu) {
                 static ONCE: std::sync::Once = std::sync::Once::new();
                 ONCE.call_once(|| {
-                    $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $fake, prev_cell($fake));)*
+                    $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $fake);)*
                 });
                 c.bus.write32(GATE, MAGIC);
             }

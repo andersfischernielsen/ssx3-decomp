@@ -930,7 +930,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1011,7 +1011,7 @@ mod tests {
         ($name:ident, $gen:path, $cell:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let v = c.bus.read32($cell);
                 c.g[V0][0] = sx(v);
@@ -1115,7 +1115,7 @@ mod tests {
     /// returns 0; mode 2 returns the scripted error; otherwise returns 0 untouched.
     fn fake_003f6ee0(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_003f6ee0));
+            return fall_back(c);
         }
         let result = match c.bus.read32(CB_MODE) {
             1 => {
@@ -1134,7 +1134,7 @@ mod tests {
     /// size through the pointer and answers 0.
     fn fake_003fcf98(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_003fcf98));
+            return fall_back(c);
         }
         let out = c.g[A1][0];
         let result = if out == 0 {
@@ -1151,26 +1151,26 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x003f_7920, fake_003f7920, prev_cell(fake_003f7920));
-            hook(0x003f_7958, fake_003f7958, prev_cell(fake_003f7958));
-            hook(0x003f_cf00, fake_003fcf00, prev_cell(fake_003fcf00));
-            hook(0x003f_8178, fake_003f8178, prev_cell(fake_003f8178));
-            hook(0x003f_7bd0, fake_003f7bd0, prev_cell(fake_003f7bd0));
-            hook(0x003f_7c00, fake_003f7c00, prev_cell(fake_003f7c00));
-            hook(0x003f_7d98, fake_003f7d98, prev_cell(fake_003f7d98));
-            hook(0x003f_7e90, fake_003f7e90, prev_cell(fake_003f7e90));
-            hook(0x003f_6c50, fake_003f6c50, prev_cell(fake_003f6c50));
-            hook(0x003f_6c70, fake_003f6c70, prev_cell(fake_003f6c70));
-            hook(0x003f_6dc8, fake_003f6dc8, prev_cell(fake_003f6dc8));
-            hook(0x003f_6e70, fake_003f6e70, prev_cell(fake_003f6e70));
-            hook(0x003f_6d98, fake_003f6d98, prev_cell(fake_003f6d98));
-            hook(0x003f_6c60, fake_003f6c60, prev_cell(fake_003f6c60));
-            hook(0x003f_6e98, fake_003f6e98, prev_cell(fake_003f6e98));
-            hook(0x003f_7de0, fake_003f7de0, prev_cell(fake_003f7de0));
-            hook(0x003f_8258, fake_003f8258, prev_cell(fake_003f8258));
-            hook(0x003f_7a30, fake_003f7a30, prev_cell(fake_003f7a30));
-            hook(0x003f_6ee0, fake_003f6ee0, prev_cell(fake_003f6ee0));
-            hook(0x003f_cf98, fake_003fcf98, prev_cell(fake_003fcf98));
+            hook(0x003f_7920, fake_003f7920);
+            hook(0x003f_7958, fake_003f7958);
+            hook(0x003f_cf00, fake_003fcf00);
+            hook(0x003f_8178, fake_003f8178);
+            hook(0x003f_7bd0, fake_003f7bd0);
+            hook(0x003f_7c00, fake_003f7c00);
+            hook(0x003f_7d98, fake_003f7d98);
+            hook(0x003f_7e90, fake_003f7e90);
+            hook(0x003f_6c50, fake_003f6c50);
+            hook(0x003f_6c70, fake_003f6c70);
+            hook(0x003f_6dc8, fake_003f6dc8);
+            hook(0x003f_6e70, fake_003f6e70);
+            hook(0x003f_6d98, fake_003f6d98);
+            hook(0x003f_6c60, fake_003f6c60);
+            hook(0x003f_6e98, fake_003f6e98);
+            hook(0x003f_7de0, fake_003f7de0);
+            hook(0x003f_8258, fake_003f8258);
+            hook(0x003f_7a30, fake_003f7a30);
+            hook(0x003f_6ee0, fake_003f6ee0);
+            hook(0x003f_cf98, fake_003fcf98);
         });
         c.bus.write32(GATE, MAGIC);
     }

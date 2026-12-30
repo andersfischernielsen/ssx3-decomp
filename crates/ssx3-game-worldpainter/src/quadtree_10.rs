@@ -687,7 +687,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::sx;
 
@@ -771,7 +771,7 @@ mod tests {
 
     fn fake_operator_new(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_operator_new));
+            return fall_back(c);
         }
         let answer = c.bus.read64(ANS_NEW);
         finish_fake(c, UNWIND_NEW, answer);
@@ -779,7 +779,7 @@ mod tests {
 
     fn fake_mem_free(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_mem_free));
+            return fall_back(c);
         }
         let answer = c.bus.read64(ANS_FREE);
         finish_fake(c, UNWIND_FREE, answer);
@@ -787,7 +787,7 @@ mod tests {
 
     fn fake_mem_copy(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_mem_copy));
+            return fall_back(c);
         }
         let dst = c.g[A0][0] as u32;
         let src = c.g[A1][0] as u32;
@@ -804,21 +804,21 @@ mod tests {
 
     fn fake_mutex_lock(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_mutex_lock));
+            return fall_back(c);
         }
         finish_fake(c, UNWIND_LOCK, 0);
     }
 
     fn fake_mutex_unlock(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_mutex_unlock));
+            return fall_back(c);
         }
         finish_fake(c, UNWIND_UNLOCK, 0);
     }
 
     fn fake_resize(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_resize));
+            return fall_back(c);
         }
         let answer = c.bus.read64(ANS_RESIZE);
         finish_fake(c, UNWIND_RESIZE, answer);
@@ -827,12 +827,12 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0031_7e30, fake_operator_new, prev_cell(fake_operator_new));
-            hook(0x0031_9bd8, fake_resize, prev_cell(fake_resize));
-            hook(0x0025_23a8, fake_mem_free, prev_cell(fake_mem_free));
-            hook(0x003e_6574, fake_mem_copy, prev_cell(fake_mem_copy));
-            hook(0x003e_5700, fake_mutex_lock, prev_cell(fake_mutex_lock));
-            hook(0x003e_5760, fake_mutex_unlock, prev_cell(fake_mutex_unlock));
+            hook(0x0031_7e30, fake_operator_new);
+            hook(0x0031_9bd8, fake_resize);
+            hook(0x0025_23a8, fake_mem_free);
+            hook(0x003e_6574, fake_mem_copy);
+            hook(0x003e_5700, fake_mutex_lock);
+            hook(0x003e_5760, fake_mutex_unlock);
         });
         c.bus.write32(GATE, MAGIC);
     }

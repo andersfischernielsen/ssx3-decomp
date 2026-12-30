@@ -289,7 +289,7 @@ mod tests {
     /// The `enabled` word of elements 5 and 6 (the aliasing cases below).
     const ENABLE_BC4: u32 = 0x174 + ELEMENT_BC4 * SPRAY_STRIDE;
     const ENABLE_9B4: u32 = 0x174 + ELEMENT_9B4 * SPRAY_STRIDE;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -362,7 +362,7 @@ mod tests {
     /// `LensFX_AddSource` leaf's port (0x2e2fa8) or unwind on the fixture's flag.
     fn fake_add_source(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_add_source));
+            return fall_back(c);
         }
         let n = c.bus.read32(CFG + CFG_ADD_CALLS);
         c.bus.write32(CFG + CFG_ADD_CALLS, n.wrapping_add(1));
@@ -376,13 +376,13 @@ mod tests {
             return;
         }
         // The leaf's port runs.
-        fall_back(c, prev_cell(fake_add_source));
+        fall_back(c);
     }
 
     /// Journal the whole incoming `a0` self lane, then answer `v0` or unwind.
     fn fake_update_visibility(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_update_visibility));
+            return fall_back(c);
         }
         c.bus.write64(JOURNAL, c.g[A0][0]);
         c.g[V0][0] = c.bus.read64(CFG + CFG_UPDATE_RET);
@@ -396,12 +396,8 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x002e_2fa8, fake_add_source, prev_cell(fake_add_source));
-            hook(
-                0x002e_3130,
-                fake_update_visibility,
-                prev_cell(fake_update_visibility),
-            );
+            hook(0x002e_2fa8, fake_add_source);
+            hook(0x002e_3130, fake_update_visibility);
         });
     }
 

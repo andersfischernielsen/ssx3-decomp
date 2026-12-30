@@ -614,7 +614,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back($c, fakes::prev_cell($name));
+                        return fakes::fall_back($c);
                     }
                     $body
                 }
@@ -625,9 +625,7 @@ mod tests {
                 ONCE.call_once(|| {
                     $(fakes::hook(
                         ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
-                        $name,
-                        fakes::prev_cell($name),
-                    );)*
+                        $name);)*
                 });
                 c.bus.write32(GATE, MAGIC);
             }

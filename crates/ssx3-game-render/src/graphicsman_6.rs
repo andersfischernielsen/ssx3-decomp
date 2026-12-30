@@ -457,7 +457,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
@@ -494,7 +494,7 @@ mod tests {
 
     fn fake_width(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_width));
+            return fall_back(c);
         }
         let n = next_call(c);
         if n == c.bus.read32(CFG_UNWIND) {
@@ -509,7 +509,7 @@ mod tests {
 
     fn fake_height(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_height));
+            return fall_back(c);
         }
         let n = next_call(c);
         if n == c.bus.read32(CFG_UNWIND) {
@@ -525,8 +525,8 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0039_5330, fake_width, prev_cell(fake_width));
-            hook(0x0039_5350, fake_height, prev_cell(fake_height));
+            hook(0x0039_5330, fake_width);
+            hook(0x0039_5350, fake_height);
         });
     }
 

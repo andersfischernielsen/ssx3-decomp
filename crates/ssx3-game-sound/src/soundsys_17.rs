@@ -556,7 +556,7 @@ mod tests {
     const RIDER_VIEW: u32 = 0x870;
     const RIDER_HUMAN: u32 = 0x874;
     const RIDER_LOCAL: u32 = 0x87c;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_game_base::vbase::VbPtr;
 
@@ -604,7 +604,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
@@ -693,25 +693,25 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0028_8ae0, fake_is_replay, prev_cell(fake_is_replay));
-            hook(0x0028_5d98, fake_find_rider, prev_cell(fake_find_rider));
-            hook(0x0028_8b40, fake_find_view, prev_cell(fake_find_view));
-            hook(0x0029_0b58, fake_curve, prev_cell(fake_curve));
-            hook(0x0029_1710, fake_surface, prev_cell(fake_surface));
-            hook(0x0028_7968, fake_gain, prev_cell(fake_gain));
-            hook(0x0028_8a20, fake_listener, prev_cell(fake_listener));
-            hook(0x0029_06b8, fake_play, prev_cell(fake_play));
-            hook(0x0029_4678, fake_update_air, prev_cell(fake_update_air));
-            hook(0x003b_58a0, fake_snd_lock, prev_cell(fake_snd_lock));
-            hook(0x003b_8ab8, fake_handle_done, prev_cell(fake_handle_done));
-            hook(0x003b_58d8, fake_snd_unlock, prev_cell(fake_snd_unlock));
-            hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
-            hook(0x0014_dc80, fake_get_be, prev_cell(fake_get_be));
-            hook(0x0014_dd58, fake_iface, prev_cell(fake_iface));
-            hook(0x002a_9988, fake_radius, prev_cell(fake_radius));
-            hook(0x002a_d5f0, fake_stop_handle, prev_cell(fake_stop_handle));
-            hook(0x002a_7438, fake_crowd_stop, prev_cell(fake_crowd_stop));
-            hook(0x002a_73a8, fake_crowd_cheer, prev_cell(fake_crowd_cheer));
+            hook(0x0028_8ae0, fake_is_replay);
+            hook(0x0028_5d98, fake_find_rider);
+            hook(0x0028_8b40, fake_find_view);
+            hook(0x0029_0b58, fake_curve);
+            hook(0x0029_1710, fake_surface);
+            hook(0x0028_7968, fake_gain);
+            hook(0x0028_8a20, fake_listener);
+            hook(0x0029_06b8, fake_play);
+            hook(0x0029_4678, fake_update_air);
+            hook(0x003b_58a0, fake_snd_lock);
+            hook(0x003b_8ab8, fake_handle_done);
+            hook(0x003b_58d8, fake_snd_unlock);
+            hook(0x0041_6210, fake_memset);
+            hook(0x0014_dc80, fake_get_be);
+            hook(0x0014_dd58, fake_iface);
+            hook(0x002a_9988, fake_radius);
+            hook(0x002a_d5f0, fake_stop_handle);
+            hook(0x002a_7438, fake_crowd_stop);
+            hook(0x002a_73a8, fake_crowd_cheer);
         });
         c.bus.write32(GATE, MAGIC);
     }

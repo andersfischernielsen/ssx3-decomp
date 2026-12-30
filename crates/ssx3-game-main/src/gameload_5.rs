@@ -959,7 +959,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::difftest::{adopt_stale, hold_live};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
@@ -1267,7 +1267,7 @@ mod tests {
 
     fn fake_input_sync_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_input_sync_dtor));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1275,7 +1275,7 @@ mod tests {
 
     fn fake_occlusion_man_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_occlusion_man_dtor));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1284,16 +1284,8 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x0023_70a0,
-                fake_input_sync_dtor,
-                prev_cell(fake_input_sync_dtor),
-            );
-            hook(
-                0x0024_2518,
-                fake_occlusion_man_dtor,
-                prev_cell(fake_occlusion_man_dtor),
-            );
+            hook(0x0023_70a0, fake_input_sync_dtor);
+            hook(0x0024_2518, fake_occlusion_man_dtor);
         });
         c.bus.write32(GATE, MAGIC);
     }
@@ -1591,7 +1583,7 @@ mod tests {
 
     fn fake_alloc_named(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_alloc_named));
+            return fall_back(c);
         }
         let p = c.bus.read32(L_NEXT);
         c.bus.write32(L_NEXT, p.wrapping_add(0x80));
@@ -1602,7 +1594,7 @@ mod tests {
 
     fn fake_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_free));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1611,7 +1603,7 @@ mod tests {
 
     fn fake_memcpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_memcpy));
+            return fall_back(c);
         }
         let dst = c.g[A0][0] as u32;
         let src = c.g[A1][0] as u32;
@@ -1627,7 +1619,7 @@ mod tests {
 
     fn fake_strlen(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_strlen));
+            return fall_back(c);
         }
         let ptr = c.g[A0][0] as u32;
         let mut n = 0u32;
@@ -1642,7 +1634,7 @@ mod tests {
     /// `func_00144BC0(iface)`: the race record.
     fn fake_race_record(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_race_record));
+            return fall_back(c);
         }
         c.g[V0][0] = L_REC as u64;
         c.pc = c.g[RA][0] as u32;
@@ -1652,7 +1644,7 @@ mod tests {
     /// `func_0022D278(sectionMan, id)`: not loaded for the first `L_LIMIT` queries.
     fn fake_section_loaded(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_section_loaded));
+            return fall_back(c);
         }
         let n = c.bus.read32(L_CNT);
         c.bus.write32(L_CNT, n.wrapping_add(1));
@@ -1664,16 +1656,12 @@ mod tests {
     fn arm_load(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0031_7e30, fake_alloc_named, prev_cell(fake_alloc_named));
-            hook(0x0031_7e98, fake_free, prev_cell(fake_free));
-            hook(0x0041_605c, fake_memcpy, prev_cell(fake_memcpy));
-            hook(0x0041_6810, fake_strlen, prev_cell(fake_strlen));
-            hook(0x0014_4bc0, fake_race_record, prev_cell(fake_race_record));
-            hook(
-                0x0022_d278,
-                fake_section_loaded,
-                prev_cell(fake_section_loaded),
-            );
+            hook(0x0031_7e30, fake_alloc_named);
+            hook(0x0031_7e98, fake_free);
+            hook(0x0041_605c, fake_memcpy);
+            hook(0x0041_6810, fake_strlen);
+            hook(0x0014_4bc0, fake_race_record);
+            hook(0x0022_d278, fake_section_loaded);
         });
         c.bus.write32(GATE, MAGIC);
     }

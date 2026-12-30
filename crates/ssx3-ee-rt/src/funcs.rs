@@ -254,7 +254,9 @@ mod game {
         }
 
         fn port_at(&self, i: usize) -> GuestFn {
-            let p = self.slots[i].as_ref().map_or(0, |s| s.load(Ordering::Relaxed));
+            let p = self.slots[i]
+                .as_ref()
+                .map_or(0, |s| s.load(Ordering::Relaxed));
             // SAFETY: only `set` writes a slot, and it writes a `GuestFn`.
             if p == 0 {
                 no_port
@@ -412,6 +414,27 @@ pub fn fall_back(c: &mut Cpu) {
     } else {
         run_fake(c, start, game::game().fakes(start), i - 1)
     }
+}
+
+/// Run what is below the interception `fake` of the function at `addr`: the interception under
+/// it, or the port in the slot. Panics when `fake` does not intercept that function.
+pub fn fall_back_from(c: &mut Cpu, addr: u32, fake: GuestFn) {
+    let stack = game::game().fakes(addr);
+    let i = stack
+        .iter()
+        .position(|&f| f as usize == fake as usize)
+        .unwrap_or_else(|| panic!("no such interception of {addr:#x}"));
+    if i == 0 {
+        game::game().get(addr).unwrap_or(game::no_port)(c)
+    } else {
+        run_fake(c, addr, stack, i - 1)
+    }
+}
+
+/// The function whose interception is running, if one is.
+pub fn intercepting() -> Option<u32> {
+    let (start, i) = INTERCEPTING.get();
+    (i != usize::MAX).then_some(start)
 }
 
 /// Run the game function at `addr` as a guest call to it does: the call recorded, then its slot.

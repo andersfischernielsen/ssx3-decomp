@@ -958,7 +958,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::Rng;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP};
     use ssx3_game_base::race::Rider;
@@ -1052,7 +1052,7 @@ mod tests {
         ($name:ident, $generated:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 c.g[V0][0] = 0;
                 c.pc = c.g[RA][0] as u32;
@@ -1090,7 +1090,7 @@ mod tests {
 
     fn fake_load_type_data(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_load_type_data));
+            return fall_back(c);
         }
         let patch = c.bus.read32(CFG);
         if patch != u32::MAX {
@@ -1103,7 +1103,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_alloc));
+            return fall_back(c);
         }
         c.g[V0][0] = ALLOC_RESULT as u64;
         c.pc = c.g[RA][0] as u32;
@@ -1111,7 +1111,7 @@ mod tests {
 
     fn fake_noise(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_noise));
+            return fall_back(c);
         }
         let phase_bits = c.f[12] as u32;
         c.f[0] = if phase_bits & 1 != 0 {
@@ -1125,7 +1125,7 @@ mod tests {
 
     fn fake_virtual_velocity(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_virtual_velocity));
+            return fall_back(c);
         }
         // The fixture picks the rider's own velocity (the game's getter) or a separate vector.
         let at = match c.bus.read32(VEL_ANSWER) {
@@ -1138,7 +1138,7 @@ mod tests {
 
     fn fake_bone_lookup(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_bone_lookup));
+            return fall_back(c);
         }
         let n = c.bus.read32(BONE_COUNTER);
         c.bus.write32(BONE_COUNTER, n.wrapping_add(1));
@@ -1149,7 +1149,7 @@ mod tests {
 
     fn fake_spawn(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_spawn));
+            return fall_back(c);
         }
         let n = c.bus.read32(JOURNAL_COUNT);
         let at = JOURNAL_START + 0x40 * n;
@@ -1178,33 +1178,21 @@ mod tests {
     }
 
     fn arm_hooks() {
-        hook(0x002f_8ff8, fake_free_part1, prev_cell(fake_free_part1));
-        hook(0x002f_a5f8, fake_free_part2, prev_cell(fake_free_part2));
-        hook(0x0031_7e98, fake_mem_free, prev_cell(fake_mem_free));
-        hook(0x002f_18d8, fake_init, prev_cell(fake_init));
-        hook(0x002f_1a00, fake_reset, prev_cell(fake_reset));
-        hook(
-            0x002f_17d0,
-            fake_load_type_data,
-            prev_cell(fake_load_type_data),
-        );
-        hook(0x002f_22c8, fake_find_bones, prev_cell(fake_find_bones));
-        hook(0x002d_1928, fake_noise, prev_cell(fake_noise));
-        hook(0x0037_10d0, fake_spawn, prev_cell(fake_spawn));
-        hook(
-            0x0037_1380,
-            fake_render_emitter,
-            prev_cell(fake_render_emitter),
-        );
-        hook(0x0031_0c48, fake_bone_lookup, prev_cell(fake_bone_lookup));
-        hook(0x0031_7e30, fake_alloc, prev_cell(fake_alloc));
-        hook(0x002f_83b0, fake_init_part1, prev_cell(fake_init_part1));
-        hook(0x002f_9838, fake_init_part2, prev_cell(fake_init_part2));
-        hook(
-            0x002f_19f0,
-            fake_virtual_velocity,
-            prev_cell(fake_virtual_velocity),
-        );
+        hook(0x002f_8ff8, fake_free_part1);
+        hook(0x002f_a5f8, fake_free_part2);
+        hook(0x0031_7e98, fake_mem_free);
+        hook(0x002f_18d8, fake_init);
+        hook(0x002f_1a00, fake_reset);
+        hook(0x002f_17d0, fake_load_type_data);
+        hook(0x002f_22c8, fake_find_bones);
+        hook(0x002d_1928, fake_noise);
+        hook(0x0037_10d0, fake_spawn);
+        hook(0x0037_1380, fake_render_emitter);
+        hook(0x0031_0c48, fake_bone_lookup);
+        hook(0x0031_7e30, fake_alloc);
+        hook(0x002f_83b0, fake_init_part1);
+        hook(0x002f_9838, fake_init_part2);
+        hook(0x002f_19f0, fake_virtual_velocity);
     }
 
     fn prepare(c: &mut Cpu, seed: u32, salt: u64) -> Rng {

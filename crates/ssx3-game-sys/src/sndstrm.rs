@@ -3723,7 +3723,7 @@ mod status_value_tests {
 
     fn external<const A: u32>(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(external::<A>));
+            return fakes::fall_back(c);
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -3838,7 +3838,6 @@ mod status_value_tests {
                 fakes::hook(
                     ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                     external::<$addr>,
-                    fakes::prev_cell(external::<$addr>),
                 );
             };
         }
@@ -4172,7 +4171,7 @@ mod tests {
 
     fn gated<const A: u32>(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(gated::<A>));
+            return fakes::fall_back(c);
         }
         fake_call(c, A)
     }
@@ -4182,9 +4181,7 @@ mod tests {
             fn hook_all() {
                 $( fakes::hook(
                     ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
-                    gated::<$addr>,
-                    fakes::prev_cell(gated::<$addr>),
-                ); )*
+                    gated::<$addr>); )*
             }
         };
     }
@@ -5019,7 +5016,7 @@ mod tests {
 
     fn gated2<const A: u32>(c: &mut Cpu) {
         if c.bus.read32(GATE2) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(gated2::<A>));
+            return fakes::fall_back(c);
         }
         fake_call2(c, A)
     }
@@ -5029,9 +5026,7 @@ mod tests {
             fn hook_all2() {
                 $( fakes::hook(
                     ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
-                    gated2::<$addr>,
-                    fakes::prev_cell(gated2::<$addr>),
-                ); )*
+                    gated2::<$addr>); )*
             }
         };
     }
@@ -5641,7 +5636,7 @@ mod tests {
 
     fn gated3<const A: u32>(c: &mut Cpu) {
         if c.bus.read32(GATE3) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(gated3::<A>));
+            return fakes::fall_back(c);
         }
         fake_call3(c, A)
     }
@@ -5651,9 +5646,7 @@ mod tests {
             fn hook_all3() {
                 $( fakes::hook(
                     ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
-                    gated3::<$addr>,
-                    fakes::prev_cell(gated3::<$addr>),
-                ); )*
+                    gated3::<$addr>); )*
             }
         };
     }

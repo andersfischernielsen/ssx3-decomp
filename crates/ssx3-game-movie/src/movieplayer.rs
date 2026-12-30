@@ -5023,7 +5023,7 @@ mod unit_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::{DATA, Rng, hold_live};
     use ssx3_ee_rt::cpu::sx;
 
@@ -5121,7 +5121,7 @@ mod tests {
         ($name:ident, $addr:expr, $generated:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 fakes::fake_call(c, $addr);
             }
@@ -5182,7 +5182,7 @@ mod tests {
     /// `UpdateStates`, counting its calls.
     fn fake_update_states(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_update_states));
+            return fall_back(c);
         }
         let n = c.bus.read32(COUNT);
         c.bus.write32(COUNT, n + 1);
@@ -5194,7 +5194,7 @@ mod tests {
     fn arm(c: &mut Cpu) {
         macro_rules! hooks {
             ($(($slot:path, $fake:ident)),* $(,)?) => {$(
-                hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, prev_cell($fake));
+                hook(ssx3_game_base::ports::named(stringify!($slot)), $fake);
             )*};
         }
         hooks! {
@@ -5482,12 +5482,8 @@ mod tests {
 
     /// The fakes of the callees of this list (`SetMode`, `RequestCardInfo`), hooked once.
     fn arm_extra(c: &mut Cpu) {
-        hook(0x0023_d570, fake_set_mode, prev_cell(fake_set_mode));
-        hook(
-            0x0023_fb20,
-            fake_request_card_info,
-            prev_cell(fake_request_card_info),
-        );
+        hook(0x0023_d570, fake_set_mode);
+        hook(0x0023_fb20, fake_request_card_info);
         c.bus.write32(GATE, MAGIC);
     }
 
@@ -6039,7 +6035,7 @@ mod tests {
     /// A sort that exchanges the first and the last entry: the nearest two are read after it.
     fn fake_qsort(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC || c.bus.read32(REAL_SORT) != 0 {
-            return fall_back(c, prev_cell(fake_qsort));
+            return fall_back(c);
         }
         let first = arg(c, 0);
         let last = first + 8 * (arg(c, 1) - 1);
@@ -6065,7 +6061,7 @@ mod tests {
     fn arm_z(c: &mut Cpu) {
         macro_rules! hooks {
             ($(($slot:path, $fake:ident)),* $(,)?) => {$(
-                hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, prev_cell($fake));
+                hook(ssx3_game_base::ports::named(stringify!($slot)), $fake);
             )*};
         }
         hooks! {
@@ -6723,7 +6719,7 @@ mod tests {
         ($(($addr:literal, $slot:ident, $gen:ident, $fake:ident)),* $(,)?) => {
             $( gated!($fake, $addr, ssx3_game_base::difftest::fakes::deleted_body); )*
             fn arm_handlers() {
-                $( hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::s06::$slot)), $fake, prev_cell($fake)); )*
+                $( hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::s06::$slot)), $fake); )*
             }
         };
     }
@@ -6788,7 +6784,7 @@ mod tests {
     fn arm_n(c: &mut Cpu) {
         macro_rules! hooks {
             ($(($slot:path, $fake:ident)),* $(,)?) => {$(
-                hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, prev_cell($fake));
+                hook(ssx3_game_base::ports::named(stringify!($slot)), $fake);
             )*};
         }
         hooks! {
@@ -7250,11 +7246,11 @@ mod tests {
 
     /// The fakes of the callees of this list, hooked once.
     fn arm_q(c: &mut Cpu) {
-        hook(0x0023_fb58, fake_reset, prev_cell(fake_reset));
-        hook(0x0024_10d0, fake_clamp, prev_cell(fake_clamp));
+        hook(0x0023_fb58, fake_reset);
+        hook(0x0024_10d0, fake_clamp);
         macro_rules! hooks {
             ($(($slot:path, $fake:ident)),* $(,)?) => {$(
-                hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, prev_cell($fake));
+                hook(ssx3_game_base::ports::named(stringify!($slot)), $fake);
             )*};
         }
         hooks! {

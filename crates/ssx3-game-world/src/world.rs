@@ -1193,7 +1193,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::events::{drive, schedule, take_resumes};
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back_from, hook};
     use crate::difftest::maybe_stale;
     use crate::difftest::{self, DATA, GAME_GP, Rng, hold_live};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
@@ -1279,7 +1279,7 @@ mod tests {
     macro_rules! gated {
         ($c:ident, $name:ident, $gen:path) => {
             if $c.bus.read32(GATE) != MAGIC {
-                return fall_back($c, prev_cell($name));
+                return fall_back_from($c, $name);
             }
         };
     }
@@ -1435,59 +1435,19 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0031_7d70, fake_malloc, prev_cell(fake_malloc));
-            hook(
-                0x003a_7dd0,
-                fake_world_cache_ctor,
-                prev_cell(fake_world_cache_ctor),
-            );
-            hook(
-                0x003a_c7c8,
-                fake_wscript_cache_ctor,
-                prev_cell(fake_wscript_cache_ctor),
-            );
-            hook(0x002b_b130, fake_painter_ctor, prev_cell(fake_painter_ctor));
-            hook(
-                0x0032_dc10,
-                fake_world_path_init,
-                prev_cell(fake_world_path_init),
-            );
-            hook(
-                0x003a_7e38,
-                fake_world_cache_dtor,
-                prev_cell(fake_world_cache_dtor),
-            );
-            hook(
-                0x003a_c8f0,
-                fake_wscript_cache_dtor,
-                prev_cell(fake_wscript_cache_dtor),
-            );
-            hook(0x002b_b140, fake_painter_dtor, prev_cell(fake_painter_dtor));
-            hook(
-                0x0032_de20,
-                fake_free_sphere_tree_cache,
-                prev_cell(fake_free_sphere_tree_cache),
-            );
-            hook(
-                0x0031_7e50,
-                fake_builtin_delete,
-                prev_cell(fake_builtin_delete),
-            );
-            hook(
-                0x003a_6800,
-                fake_world_reset_sections,
-                prev_cell(fake_world_reset_sections),
-            );
-            hook(
-                0x003a_9800,
-                fake_get_section_count,
-                prev_cell(fake_get_section_count),
-            );
-            hook(
-                0x003a_9858,
-                fake_is_section_resident,
-                prev_cell(fake_is_section_resident),
-            );
+            hook(0x0031_7d70, fake_malloc);
+            hook(0x003a_7dd0, fake_world_cache_ctor);
+            hook(0x003a_c7c8, fake_wscript_cache_ctor);
+            hook(0x002b_b130, fake_painter_ctor);
+            hook(0x0032_dc10, fake_world_path_init);
+            hook(0x003a_7e38, fake_world_cache_dtor);
+            hook(0x003a_c8f0, fake_wscript_cache_dtor);
+            hook(0x002b_b140, fake_painter_dtor);
+            hook(0x0032_de20, fake_free_sphere_tree_cache);
+            hook(0x0031_7e50, fake_builtin_delete);
+            hook(0x003a_6800, fake_world_reset_sections);
+            hook(0x003a_9800, fake_get_section_count);
+            hook(0x003a_9858, fake_is_section_resident);
         });
         c.bus.write32(GATE, MAGIC);
     }
@@ -2252,28 +2212,16 @@ mod tests {
     fn arm_load(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0031_7e30, fake_alloc_named, prev_cell(fake_alloc_named));
-            hook(0x0031_7e98, fake_free, prev_cell(fake_free));
-            hook(0x0041_605c, fake_memcpy, prev_cell(fake_memcpy));
-            hook(0x0041_6810, fake_strlen, prev_cell(fake_strlen));
-            hook(0x003e_1908, fake_file_loadz, prev_cell(fake_file_loadz));
-            hook(0x003a_7f90, fake_cache_reset, prev_cell(fake_cache_reset));
-            hook(0x003a_7fc0, fake_cache_load, prev_cell(fake_cache_load));
-            hook(
-                0x003a_9800,
-                fake_get_section_count,
-                prev_cell(fake_get_section_count),
-            );
-            hook(
-                0x003a_c800,
-                fake_wscript_alloc,
-                prev_cell(fake_wscript_alloc),
-            );
-            hook(
-                0x002b_b1d0,
-                fake_painter_resize,
-                prev_cell(fake_painter_resize),
-            );
+            hook(0x0031_7e30, fake_alloc_named);
+            hook(0x0031_7e98, fake_free);
+            hook(0x0041_605c, fake_memcpy);
+            hook(0x0041_6810, fake_strlen);
+            hook(0x003e_1908, fake_file_loadz);
+            hook(0x003a_7f90, fake_cache_reset);
+            hook(0x003a_7fc0, fake_cache_load);
+            hook(0x003a_9800, fake_get_section_count);
+            hook(0x003a_c800, fake_wscript_alloc);
+            hook(0x002b_b1d0, fake_painter_resize);
         });
         c.bus.write32(GATE, MAGIC);
     }

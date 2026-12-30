@@ -912,7 +912,6 @@ mod tests {
     use super::*;
     use crate::difftest::{self, Rng, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
-    use std::sync::atomic::AtomicUsize;
 
     const DATA: u32 = 0x0118_0000;
     const GATE: u32 = 0x0118_f000;
@@ -1214,16 +1213,15 @@ mod tests {
     macro_rules! hooks {
         ($(($fake:ident, $previous:ident, $shard:ident, $slot:ident, $old:ident, $target:expr)),* $(,)?) => {
             $(
-                static $previous: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, &$previous);
+                        return fakes::fall_back(c);
                     }
                     fake(c, $target);
                 }
             )*
             fn install() {
-                $(fakes::hook(ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)), $fake, &$previous);)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)), $fake);)*
             }
         };
     }
@@ -1747,7 +1745,6 @@ mod n37_top_times {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
-    use std::sync::atomic::AtomicUsize;
 
     const SPRINTF: u32 = 0x0041_7828;
     const FREE_TEXT: u32 = 0x003a_0b38;
@@ -1819,15 +1816,15 @@ mod n37_top_times {
     /// producer, on the old side as on the typed one (a replay has no generated code).
     fn run_port(c: &mut Cpu, target: u32) {
         match target {
-            SPRINTF => fakes::fall_back(c, &P_FORMAT),
-            FROM_ASCII => fakes::fall_back(c, &P_FROM),
-            USPRINTF => fakes::fall_back(c, &P_USPRINTF),
-            UCOPY => fakes::fall_back(c, &P_UCOPY),
-            HASH => fakes::fall_back(c, &P_HASH),
-            HIDE_OBJECT => fakes::fall_back(c, &P_HIDE),
-            SHOW_OBJECT => fakes::fall_back(c, &P_SHOW),
-            SET_STRING => fakes::fall_back(c, &P_SET_STRING),
-            SET_WIDE_FN => fakes::fall_back(c, &P_SET_WIDE),
+            SPRINTF => fakes::fall_back(c),
+            FROM_ASCII => fakes::fall_back(c),
+            USPRINTF => fakes::fall_back(c),
+            UCOPY => fakes::fall_back(c),
+            HASH => fakes::fall_back(c),
+            HIDE_OBJECT => fakes::fall_back(c),
+            SHOW_OBJECT => fakes::fall_back(c),
+            SET_STRING => fakes::fall_back(c),
+            SET_WIDE_FN => fakes::fall_back(c),
             _ => unreachable!(),
         }
     }
@@ -1950,16 +1947,15 @@ mod n37_top_times {
     macro_rules! gated {
         ($(($name:ident, $previous:ident, $slot:path, $generated:path, $target:expr)),* $(,)?) => {
             $(
-                static $previous: AtomicUsize = AtomicUsize::new(0);
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, &$previous);
+                        return fakes::fall_back(c);
                     }
                     fake(c, $target);
                 }
             )*
             fn install() {
-                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $name, &$previous);)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $name);)*
             }
         };
     }

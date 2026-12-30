@@ -1221,7 +1221,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, fall_back_from, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1314,14 +1314,14 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -1340,13 +1340,13 @@ mod tests {
         fake_delete s10 OVERRIDE_00317E50 f_00317e50__generated |c| answer(c, 0);
         fake_str_copy s10 OVERRIDE_00317FE8 f_00317fe8__generated |c| {
             if c.bus.read32(CFG + CFG_REAL_STR) != 0 {
-                return fall_back(c, prev_cell(fake_str_copy));
+                return fall_back_from(c, fake_str_copy);
             }
             answer(c, 0)
         };
         fake_str_dtor s10 OVERRIDE_00318260 f_00318260__generated |c| {
             if c.bus.read32(CFG + CFG_REAL_STR) != 0 {
-                return fall_back(c, prev_cell(fake_str_dtor));
+                return fall_back_from(c, fake_str_dtor);
             }
             answer(c, 0)
         };

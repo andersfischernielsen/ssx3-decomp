@@ -722,7 +722,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2};
 
@@ -743,7 +743,7 @@ mod tests {
 
     fn fake_line_close(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_line_close));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, LINE_STRIP_CLOSE, ra);
@@ -754,7 +754,7 @@ mod tests {
 
     fn fake_operator_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_operator_delete));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, OPERATOR_DELETE, ra);
@@ -765,7 +765,7 @@ mod tests {
 
     fn fake_pack_position(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_pack_position));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         let n = c.bus.read32(CTRL_COUNT);
@@ -779,7 +779,7 @@ mod tests {
 
     fn fake_emit_shadow_strips(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_emit_shadow_strips));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         // Journal the t-register arguments (not in the boundary log) whole 64-bit.
@@ -797,7 +797,7 @@ mod tests {
 
     fn fake_empty_hook(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_empty_hook));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, GRAPHICS_MAN_EMPTY_HOOK, ra);
@@ -809,23 +809,11 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0038_4dc0, fake_line_close, prev_cell(fake_line_close));
-            hook(
-                0x0031_7e50,
-                fake_operator_delete,
-                prev_cell(fake_operator_delete),
-            );
-            hook(
-                0x0038_5a38,
-                fake_pack_position,
-                prev_cell(fake_pack_position),
-            );
-            hook(
-                0x0038_7ec0,
-                fake_emit_shadow_strips,
-                prev_cell(fake_emit_shadow_strips),
-            );
-            hook(0x0036_9ff0, fake_empty_hook, prev_cell(fake_empty_hook));
+            hook(0x0038_4dc0, fake_line_close);
+            hook(0x0031_7e50, fake_operator_delete);
+            hook(0x0038_5a38, fake_pack_position);
+            hook(0x0038_7ec0, fake_emit_shadow_strips);
+            hook(0x0036_9ff0, fake_empty_hook);
         });
     }
 

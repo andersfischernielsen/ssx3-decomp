@@ -1315,7 +1315,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, SP as TEST_SP, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, SP as SP_REG, T0, T1, T2, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1388,7 +1388,7 @@ mod tests {
 
     fn fake_add_light(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_add_light));
+            return fall_back(c);
         }
         c.bus.write64(LOG_T0, c.g[T0][0]);
         if c.bus.read32(CFG_ADD_UNWIND) != 0 {
@@ -1400,7 +1400,7 @@ mod tests {
 
     fn fake_ea_mem_alloc_named(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ea_mem_alloc_named));
+            return fall_back(c);
         }
         if c.bus.read32(CFG_ALLOC_UNWIND) != 0 {
             unwind(c);
@@ -1412,7 +1412,7 @@ mod tests {
 
     fn fake_graphics_man_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_graphics_man_ctor));
+            return fall_back(c);
         }
         if c.bus.read32(CFG_CTOR_UNWIND) != 0 {
             unwind(c);
@@ -1424,7 +1424,7 @@ mod tests {
 
     fn fake_tex_man_unlock_vram(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_tex_man_unlock_vram));
+            return fall_back(c);
         }
         if c.bus.read32(CFG_TEX_UNWIND) != 0 {
             unwind(c);
@@ -1435,7 +1435,7 @@ mod tests {
 
     fn fake_free_texture(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_free_texture));
+            return fall_back(c);
         }
         if c.bus.read32(CFG_FREE_UNWIND) != 0 {
             unwind(c);
@@ -1446,7 +1446,7 @@ mod tests {
 
     fn fake_builtin_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_builtin_delete));
+            return fall_back(c);
         }
         if c.bus.read32(CFG_DELETE_UNWIND) != 0 {
             unwind(c);
@@ -1457,7 +1457,7 @@ mod tests {
 
     fn fake_lock_texture(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_lock_texture));
+            return fall_back(c);
         }
         if c.bus.read32(CFG_LOCK_UNWIND) != 0 {
             unwind(c);
@@ -1469,7 +1469,7 @@ mod tests {
 
     fn fake_select_matching_display_mode(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_select_matching_display_mode));
+            return fall_back(c);
         }
         c.bus.write64(LOG_SMD, c.g[T0][0]);
         c.bus.write64(LOG_SMD + 8, c.g[T1][0]);
@@ -1484,7 +1484,7 @@ mod tests {
 
     fn fake_find_display_mode(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_find_display_mode));
+            return fall_back(c);
         }
         c.bus.write64(LOG_FIND, c.g[T0][0]);
         c.bus.write64(LOG_FIND + 8, c.g[T1][0]);
@@ -1499,7 +1499,7 @@ mod tests {
 
     fn fake_select_display_mode(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_select_display_mode));
+            return fall_back(c);
         }
         if c.bus.read32(CFG_SELECT_UNWIND) != 0 {
             unwind(c);
@@ -1511,7 +1511,7 @@ mod tests {
 
     fn fake_get_screen_height(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_screen_height));
+            return fall_back(c);
         }
         if c.bus.read32(CFG_HEIGHT_UNWIND) != 0 {
             unwind(c);
@@ -1523,7 +1523,7 @@ mod tests {
 
     fn fake_set_scissor_clamped(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_set_scissor_clamped));
+            return fall_back(c);
         }
         c.bus.write64(LOG_SSC, c.g[T0][0]);
         c.bus.write32(LOG_SSC + 8, c.f[12]);
@@ -1539,7 +1539,7 @@ mod tests {
 
     fn fake_defer_man_set_scissor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_defer_man_set_scissor));
+            return fall_back(c);
         }
         if c.bus.read32(CFG_DEFER_UNWIND) != 0 {
             unwind(c);
@@ -1550,7 +1550,7 @@ mod tests {
 
     fn fake_update_view_matrices(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_update_view_matrices));
+            return fall_back(c);
         }
         if c.bus.read32(CFG_UPD_UNWIND) != 0 {
             unwind(c);
@@ -1561,7 +1561,7 @@ mod tests {
 
     fn fake_copy_view_state(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_copy_view_state));
+            return fall_back(c);
         }
         if c.bus.read32(CFG_COPY_UNWIND) != 0 {
             unwind(c);
@@ -1572,7 +1572,7 @@ mod tests {
 
     fn fake_is_valid(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_is_valid));
+            return fall_back(c);
         }
         if c.bus.read32(CFG_VALID_UNWIND) != 0 {
             unwind(c);
@@ -1584,7 +1584,7 @@ mod tests {
 
     fn fake_grid_mesh_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_grid_mesh_ctor));
+            return fall_back(c);
         }
         c.bus.write64(LOG_GRID_CTOR, c.g[T0][0]);
         if c.bus.read32(CFG_GRID_CTOR_UNWIND) != 0 {
@@ -1597,7 +1597,7 @@ mod tests {
 
     fn fake_grid_mesh_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_grid_mesh_dtor));
+            return fall_back(c);
         }
         if c.bus.read32(CFG_DTOR_UNWIND) != 0 {
             unwind(c);
@@ -1609,80 +1609,24 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0037_d758, fake_add_light, prev_cell(fake_add_light));
-            hook(
-                0x0031_7d70,
-                fake_ea_mem_alloc_named,
-                prev_cell(fake_ea_mem_alloc_named),
-            );
-            hook(
-                0x0031_7e50,
-                fake_builtin_delete,
-                prev_cell(fake_builtin_delete),
-            );
-            hook(
-                0x0036_7b60,
-                fake_tex_man_unlock_vram,
-                prev_cell(fake_tex_man_unlock_vram),
-            );
-            hook(
-                0x0039_5288,
-                fake_graphics_man_ctor,
-                prev_cell(fake_graphics_man_ctor),
-            );
-            hook(0x0037_cb50, fake_free_texture, prev_cell(fake_free_texture));
-            hook(0x0037_d738, fake_lock_texture, prev_cell(fake_lock_texture));
-            hook(
-                0x0037_6468,
-                fake_select_matching_display_mode,
-                prev_cell(fake_select_matching_display_mode),
-            );
-            hook(
-                0x0037_62f8,
-                fake_find_display_mode,
-                prev_cell(fake_find_display_mode),
-            );
-            hook(
-                0x0037_64c0,
-                fake_select_display_mode,
-                prev_cell(fake_select_display_mode),
-            );
-            hook(
-                0x0039_5350,
-                fake_get_screen_height,
-                prev_cell(fake_get_screen_height),
-            );
-            hook(
-                0x0037_6938,
-                fake_set_scissor_clamped,
-                prev_cell(fake_set_scissor_clamped),
-            );
-            hook(
-                0x0036_4b88,
-                fake_defer_man_set_scissor,
-                prev_cell(fake_defer_man_set_scissor),
-            );
-            hook(
-                0x0037_d968,
-                fake_update_view_matrices,
-                prev_cell(fake_update_view_matrices),
-            );
-            hook(
-                0x0039_50c0,
-                fake_copy_view_state,
-                prev_cell(fake_copy_view_state),
-            );
-            hook(0x0039_6108, fake_is_valid, prev_cell(fake_is_valid));
-            hook(
-                0x0038_5138,
-                fake_grid_mesh_ctor,
-                prev_cell(fake_grid_mesh_ctor),
-            );
-            hook(
-                0x0038_5290,
-                fake_grid_mesh_dtor,
-                prev_cell(fake_grid_mesh_dtor),
-            );
+            hook(0x0037_d758, fake_add_light);
+            hook(0x0031_7d70, fake_ea_mem_alloc_named);
+            hook(0x0031_7e50, fake_builtin_delete);
+            hook(0x0036_7b60, fake_tex_man_unlock_vram);
+            hook(0x0039_5288, fake_graphics_man_ctor);
+            hook(0x0037_cb50, fake_free_texture);
+            hook(0x0037_d738, fake_lock_texture);
+            hook(0x0037_6468, fake_select_matching_display_mode);
+            hook(0x0037_62f8, fake_find_display_mode);
+            hook(0x0037_64c0, fake_select_display_mode);
+            hook(0x0039_5350, fake_get_screen_height);
+            hook(0x0037_6938, fake_set_scissor_clamped);
+            hook(0x0036_4b88, fake_defer_man_set_scissor);
+            hook(0x0037_d968, fake_update_view_matrices);
+            hook(0x0039_50c0, fake_copy_view_state);
+            hook(0x0039_6108, fake_is_valid);
+            hook(0x0038_5138, fake_grid_mesh_ctor);
+            hook(0x0038_5290, fake_grid_mesh_dtor);
         });
     }
 

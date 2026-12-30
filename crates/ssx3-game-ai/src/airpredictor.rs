@@ -842,7 +842,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, SP as STACK_TOP, elf_image, fill, put_vec};
 
     const SEEDS: u32 = 300;
@@ -882,7 +882,7 @@ mod tests {
     /// `AirPredictor_Reset(ap)`: does nothing (it has its own test).
     fn fake_reset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_reset));
+            return fall_back(c);
         }
         answer(c, 0);
     }
@@ -891,7 +891,7 @@ mod tests {
     /// air time back at the clock and the flight at the launch (a function of its arguments).
     fn fake_set_launch(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_set_launch));
+            return fall_back(c);
         }
         let (ap, pos, vel) = (c.g[A0][0] as u32, c.g[A1][0] as u32, c.g[A2][0] as u32);
         c.bus.write32(ap + AP_SIM_STATE, 0);
@@ -913,7 +913,7 @@ mod tests {
     /// or 3 from state 2) once it passes the threshold.
     fn fake_simulate(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_simulate));
+            return fall_back(c);
         }
         let ap = c.g[A0][0] as u32;
         let total = f32::from_bits(c.bus.read32(ap + AP_TOTAL_AIR_TIME)) + 0.03;
@@ -927,9 +927,9 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x0011_3198, fake_reset, prev_cell(fake_reset));
-        hook(0x0011_3618, fake_set_launch, prev_cell(fake_set_launch));
-        hook(0x0011_3200, fake_simulate, prev_cell(fake_simulate));
+        hook(0x0011_3198, fake_reset);
+        hook(0x0011_3618, fake_set_launch);
+        hook(0x0011_3200, fake_simulate);
         c.bus.write32(GATE, MAGIC);
     }
 

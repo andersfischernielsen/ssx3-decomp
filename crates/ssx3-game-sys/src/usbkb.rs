@@ -1400,7 +1400,7 @@ mod tests {
 
     fn fake_call_rpc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(fake_call_rpc));
+            return fakes::fall_back(c);
         }
         c.g[V0][0] = sx(c.bus.read32(CALL_RESULT));
         crate::abi::ret(c);
@@ -1410,7 +1410,7 @@ mod tests {
     /// says the server is not there yet).
     fn fake_bind_rpc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(fake_bind_rpc));
+            return fakes::fall_back(c);
         }
         let r = c.bus.read32(BIND_RESULT);
         let late = c.bus.read32(BIND_LATE);
@@ -1426,7 +1426,7 @@ mod tests {
 
     fn fake_get_info(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(fake_get_info));
+            return fakes::fall_back(c);
         }
         let out = c.g[A0][0] as u32;
         let n = c.bus.read32(INFO_COUNT);
@@ -1437,7 +1437,7 @@ mod tests {
 
     fn fake_sync(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(fake_sync));
+            return fakes::fall_back(c);
         }
         let out = c.g[A1][0] as u32;
         let v = c.bus.read32(SYNC_STORE);
@@ -1447,10 +1447,10 @@ mod tests {
     }
 
     fn hook_fakes() {
-        fakes::hook(0x0042_6d18, fake_call_rpc, fakes::prev_cell(fake_call_rpc));
-        fakes::hook(0x0042_6b48, fake_bind_rpc, fakes::prev_cell(fake_bind_rpc));
-        fakes::hook(0x0040_c2e8, fake_get_info, fakes::prev_cell(fake_get_info));
-        fakes::hook(0x0040_c810, fake_sync, fakes::prev_cell(fake_sync));
+        fakes::hook(0x0042_6d18, fake_call_rpc);
+        fakes::hook(0x0042_6b48, fake_bind_rpc);
+        fakes::hook(0x0040_c2e8, fake_get_info);
+        fakes::hook(0x0040_c810, fake_sync);
     }
 
     /// The command fixtures: `sceSifCallRpc` fails (-1) or succeeds (0) by seed, so both the

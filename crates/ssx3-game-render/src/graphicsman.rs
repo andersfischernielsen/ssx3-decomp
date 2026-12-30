@@ -732,7 +732,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::sx;
 
@@ -819,7 +819,7 @@ mod tests {
 
     fn fake_vfx_plants_get_sway_matrix(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_vfx_plants_get_sway_matrix));
+            return fall_back(c);
         }
         let pos = c.g[A0][0] as u32;
         for i in 0..4u32 {
@@ -832,11 +832,7 @@ mod tests {
 
     fn prepare_armed(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
         let r = prepare(c, seed, entry);
-        hook(
-            0x0038_f2a8,
-            fake_vfx_plants_get_sway_matrix,
-            prev_cell(fake_vfx_plants_get_sway_matrix),
-        );
+        hook(0x0038_f2a8, fake_vfx_plants_get_sway_matrix);
         c.bus.write32(GATE, MAGIC);
         r
     }

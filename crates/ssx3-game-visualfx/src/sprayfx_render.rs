@@ -250,7 +250,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::race::rider_handler::BoardSparkFx;
@@ -334,7 +334,7 @@ mod tests {
     /// `mEmitter_Render`: the real body runs while the gate is off; with it on the call answers 0.
     fn fake_emitter_render(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_emitter_render));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -342,11 +342,7 @@ mod tests {
 
     /// Hook the fake into its override slot (once per process) and open the gate for this machine.
     fn arm(c: &mut Cpu) {
-        hook(
-            0x0037_1688,
-            fake_emitter_render,
-            prev_cell(fake_emitter_render),
-        );
+        hook(0x0037_1688, fake_emitter_render);
         c.bus.write32(GATE, MAGIC);
     }
 

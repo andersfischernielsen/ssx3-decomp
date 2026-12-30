@@ -835,7 +835,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, SP, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, AT, RA, T0, T1, T2, T3, V0, V1};
@@ -963,7 +963,7 @@ mod tests {
 
     fn fake_flex_bridge_springs_step(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_flex_bridge_springs_step));
+            return fall_back(c);
         }
         let ret = c.bus.read64(CFG + CFG_STEP_RET);
         let unwind = c.bus.read32(CFG + CFG_STEP_UNWIND) != 0;
@@ -972,7 +972,7 @@ mod tests {
 
     fn fake_flex_bridge_update_verts(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_flex_bridge_update_verts));
+            return fall_back(c);
         }
         let ret = c.bus.read64(CFG + CFG_VERTS_RET);
         let unwind = c.bus.read32(CFG + CFG_VERTS_UNWIND) != 0;
@@ -981,7 +981,7 @@ mod tests {
 
     fn fake_world_obj_save(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_world_obj_save));
+            return fall_back(c);
         }
         mutate(c, CFG_WORLD_MUT_ADDR, CFG_WORLD_MUT_VAL);
         let ret = c.bus.read64(CFG + CFG_WORLD_RET);
@@ -991,7 +991,7 @@ mod tests {
 
     fn fake_flex_bridge_springs_save(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_flex_bridge_springs_save));
+            return fall_back(c);
         }
         mutate(c, CFG_SPRINGS_MUT_ADDR, CFG_SPRINGS_MUT_VAL);
         let ret = c.bus.read64(CFG + CFG_SPRINGS_RET);
@@ -1001,7 +1001,7 @@ mod tests {
 
     fn fake_flex_rail_update_space_node(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_flex_rail_update_space_node));
+            return fall_back(c);
         }
         let ret = c.bus.read64(CFG + CFG_RAIL_UPDATE_RET);
         let unwind = c.bus.read32(CFG + CFG_RAIL_UPDATE_UNWIND) != 0;
@@ -1010,7 +1010,7 @@ mod tests {
 
     fn fake_operator_new(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_operator_new));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, OPERATOR_NEW, ra);
@@ -1018,7 +1018,7 @@ mod tests {
 
     fn fake_operator_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_operator_delete));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, OPERATOR_DELETE, ra);
@@ -1026,7 +1026,7 @@ mod tests {
 
     fn fake_world_get_nash(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_world_get_nash));
+            return fall_back(c);
         }
         let ret = c.bus.read64(CFG + CFG_NASH_RET);
         let unwind = c.bus.read32(CFG + CFG_NASH_UNWIND) != 0;
@@ -1035,7 +1035,7 @@ mod tests {
 
     fn fake_spatial_hash_update(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_spatial_hash_update));
+            return fall_back(c);
         }
         let bbox = c.g[A3][0] as u32;
         let old = c.g[T0][0] as u32;
@@ -1064,47 +1064,15 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x0035_3fc0,
-                fake_flex_bridge_springs_step,
-                prev_cell(fake_flex_bridge_springs_step),
-            );
-            hook(
-                0x0034_75d8,
-                fake_flex_bridge_update_verts,
-                prev_cell(fake_flex_bridge_update_verts),
-            );
-            hook(
-                0x0034_fe90,
-                fake_world_obj_save,
-                prev_cell(fake_world_obj_save),
-            );
-            hook(
-                0x0035_45d8,
-                fake_flex_bridge_springs_save,
-                prev_cell(fake_flex_bridge_springs_save),
-            );
-            hook(
-                0x0034_8058,
-                fake_flex_rail_update_space_node,
-                prev_cell(fake_flex_rail_update_space_node),
-            );
-            hook(
-                0x002d_1be0,
-                fake_world_get_nash,
-                prev_cell(fake_world_get_nash),
-            );
-            hook(
-                0x0032_91e0,
-                fake_spatial_hash_update,
-                prev_cell(fake_spatial_hash_update),
-            );
-            hook(0x0031_7e30, fake_operator_new, prev_cell(fake_operator_new));
-            hook(
-                0x0031_7e98,
-                fake_operator_delete,
-                prev_cell(fake_operator_delete),
-            );
+            hook(0x0035_3fc0, fake_flex_bridge_springs_step);
+            hook(0x0034_75d8, fake_flex_bridge_update_verts);
+            hook(0x0034_fe90, fake_world_obj_save);
+            hook(0x0035_45d8, fake_flex_bridge_springs_save);
+            hook(0x0034_8058, fake_flex_rail_update_space_node);
+            hook(0x002d_1be0, fake_world_get_nash);
+            hook(0x0032_91e0, fake_spatial_hash_update);
+            hook(0x0031_7e30, fake_operator_new);
+            hook(0x0031_7e98, fake_operator_delete);
         });
         c.bus.write32(GATE, MAGIC);
     }

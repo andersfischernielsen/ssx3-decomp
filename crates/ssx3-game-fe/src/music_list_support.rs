@@ -612,7 +612,6 @@ mod tests {
     const TEXTURE_SIZE: u32 = TextureElement::STRIDE;
     const TEXTURE_HASH: u32 = 0x1c;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
-    use std::sync::atomic::AtomicUsize;
 
     const GATE: u32 = DATA + 0x3f070;
     const MAGIC: u32 = 0x6e12_0011;
@@ -691,10 +690,9 @@ mod tests {
 
     macro_rules! fake {
         ($name:ident, $previous:ident, $generated:path, $body:expr) => {
-            static $previous: AtomicUsize = AtomicUsize::new(0);
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back(c, &$previous);
+                    return fakes::fall_back(c);
                 }
                 ($body)(c);
             }
@@ -1028,15 +1026,11 @@ mod tests {
         }
         c.bus.write32(GATE, MAGIC);
         c.bus.write32(UNWIND_AT, u32::MAX);
-        fakes::hook(0x003a_4a88, fake_show, &PREV_SHOW);
-        fakes::hook(0x0039_79c0, fake_list_count, &PREV_LIST_COUNT);
+        fakes::hook(0x003a_4a88, fake_show);
+        fakes::hook(0x0039_79c0, fake_list_count);
         macro_rules! hook {
             ($slot:path, $fake:ident, $previous:ident) => {
-                fakes::hook(
-                    ssx3_game_base::ports::named(stringify!($slot)),
-                    $fake,
-                    &$previous,
-                );
+                fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $fake);
             };
         }
         hook!(ee::s13::OVERRIDE_003A0C50, fake_string, PREV_STRING);

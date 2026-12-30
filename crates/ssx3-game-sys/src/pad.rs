@@ -766,7 +766,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, boundary_mapped, kernel_map};
     use crate::difftest::{DATA, Rng};
-    use std::sync::atomic::AtomicUsize;
 
     const MB: u32 = DATA + 0x1d_0000;
     const MB_GATE: u32 = MB;
@@ -781,10 +780,9 @@ mod tests {
     const PARAM: u32 = DATA + 0x1d_3000;
     const RESULT: u32 = DATA + 0x1d_4000;
 
-    static PREV_RPC: AtomicUsize = AtomicUsize::new(0);
     fn fake_rpc(c: &mut Cpu) {
         if c.bus.read32(MB_GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_RPC);
+            return fakes::fall_back(c);
         }
         let sp = c.g[SP][0] as u32;
         let t3 = c.g[T3][0] as u32;
@@ -799,28 +797,26 @@ mod tests {
         c.g[V0][0] = sx(res);
     }
 
-    static PREV_DMA: AtomicUsize = AtomicUsize::new(0);
     fn fake_dma(c: &mut Cpu) {
         if c.bus.read32(MB_GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_DMA);
+            return fakes::fall_back(c);
         }
         let index = (c.g[A0][0] as u32 & 1) * 4 + (c.g[A1][0] as u32 & 3);
         fakes::fake_call(c, GET_DMA_BUFFER);
         c.g[V0][0] = sx(FRAMES + 0x100 * index);
     }
 
-    static PREV_PRINTF: AtomicUsize = AtomicUsize::new(0);
     fn fake_printf(c: &mut Cpu) {
         if c.bus.read32(MB_GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_PRINTF);
+            return fakes::fall_back(c);
         }
         fakes::fake_call(c, PRINTF);
     }
 
     fn install() {
-        fakes::hook(0x0042_6d18, fake_rpc, &PREV_RPC);
-        fakes::hook(0x003f_f9a8, fake_dma, &PREV_DMA);
-        fakes::hook(0x0042_5c60, fake_printf, &PREV_PRINTF);
+        fakes::hook(0x0042_6d18, fake_rpc);
+        fakes::hook(0x003f_f9a8, fake_dma);
+        fakes::hook(0x0042_5c60, fake_printf);
     }
 
     /// The result in `v0` goes to RAM, so the oracle compares it.

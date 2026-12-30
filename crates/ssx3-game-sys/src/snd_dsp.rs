@@ -4590,7 +4590,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, elf_image, fill};
     use ssx3_ee_rt::cpu::sx;
-    use std::sync::atomic::AtomicUsize;
 
     /// Where the wrappers store `v0` / `f0`.
     const RES: u32 = DATA + 0x6000;
@@ -4643,17 +4642,16 @@ mod tests {
     macro_rules! callee_fakes {
         ($($name:ident $prev:ident $addr:literal $shard:ident $slot:ident $gen:ident;)*) => {
             $(
-                static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$prev);
+                        return fall_back(c);
                     }
                     fakes::fake_call(c, $addr)
                 }
             )*
             fn install() {
                 $(
-                    hook(ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)), $name, &$prev);
+                    hook(ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)), $name);
                 )*
             }
         };
@@ -5245,17 +5243,16 @@ mod tests {
     macro_rules! extra_fakes {
         ($($name:ident $prev:ident $addr:literal $shard:ident $slot:ident $gen:ident;)*) => {
             $(
-                static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$prev);
+                        return fall_back(c);
                     }
                     fakes::fake_call(c, $addr)
                 }
             )*
             fn install_extra() {
                 $(
-                    hook(ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)), $name, &$prev);
+                    hook(ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)), $name);
                 )*
             }
         };
@@ -5841,10 +5838,9 @@ mod tests {
     macro_rules! script_fakes {
         ($($name:ident $prev:ident $addr:literal $shard:ident $slot:ident $gen:ident $script:expr;)*) => {
             $(
-                static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$prev);
+                        return fall_back(c);
                     }
                     fakes::fake_call(c, $addr);
                     if c.bus.read32(GATE + $script) == MAGIC {
@@ -5855,7 +5851,7 @@ mod tests {
             )*
             fn install_script() {
                 $(
-                    hook(ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)), $name, &$prev);
+                    hook(ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)), $name);
                 )*
             }
         };

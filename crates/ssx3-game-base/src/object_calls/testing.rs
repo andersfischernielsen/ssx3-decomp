@@ -145,8 +145,8 @@ pub fn forget_sp(c: &mut Cpu, call: u32) {
 }
 
 /// The body of a callee that runs for real, as [`crate::scripted_callees`] installs it.
-pub fn real<F: Fn(&mut Cpu) + Copy + 'static>(c: &mut Cpu, gate: u32, me: F) {
-    fakes::fall_back(c, fakes::prev_cell(me));
+pub fn real(c: &mut Cpu, gate: u32) {
+    fakes::fall_back(c);
     after_real(c, gate);
 }
 
@@ -335,10 +335,10 @@ macro_rules! scripted_callees {
         )*
         const GATE: u32 = $crate::object_calls::testing::gate(module_path!());
         fn $arm() {
-            use $crate::difftest::fakes::{hook, prev_cell};
+            use $crate::difftest::fakes::{hook};
             static ONCE: std::sync::Once = std::sync::Once::new();
             ONCE.call_once(|| {
-                $(hook($crate::ports::named(stringify!($slot)), $name, prev_cell($name));)*
+                $(hook($crate::ports::named(stringify!($slot)), $name);)*
             });
         }
     };
@@ -353,12 +353,12 @@ macro_rules! scripted_callees {
             let target = $c.pc;
             $crate::object_calls::testing::$how($c, target);
         } else {
-            use $crate::difftest::fakes::{fall_back, prev_cell};
-            fall_back($c, prev_cell($name));
+            use $crate::difftest::fakes::{fall_back, fall_back_from};
+            fall_back_from($c, $name);
         }
     };
     (@real $c:ident, $name:ident, $shard:ident, $generated:ident) => {
-        $crate::object_calls::testing::real($c, GATE, $name);
+        $crate::object_calls::testing::real($c, GATE);
     };
 }
 

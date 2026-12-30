@@ -948,7 +948,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
 
@@ -1013,7 +1013,7 @@ mod tests {
 
     fn fake_find_index(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_find_index));
+            return fall_back(c);
         }
         let s = c.g[A0][0];
         let name = c.g[A1][0];
@@ -1030,7 +1030,7 @@ mod tests {
 
     fn fake_get_entry(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_entry));
+            return fall_back(c);
         }
         let s = c.g[A0][0];
         let index = c.g[A1][0];
@@ -1048,8 +1048,8 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0038_ac50, fake_find_index, prev_cell(fake_find_index));
-            hook(0x0038_abf8, fake_get_entry, prev_cell(fake_get_entry));
+            hook(0x0038_ac50, fake_find_index);
+            hook(0x0038_abf8, fake_get_entry);
         });
         c.bus.write32(GATE, MAGIC);
     }

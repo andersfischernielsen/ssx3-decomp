@@ -318,7 +318,7 @@ mod tests {
     /// The real `Rider_BuildWorldMatrix`: its port, the slot's previous occupant (both sides
     /// call the same one, so a replay without the oracle runs it too).
     fn build_world_matrix(c: &mut Cpu) {
-        fakes::fall_back(c, fakes::prev_cell(matrix_call));
+        fakes::fall_back_from(c, matrix_call);
     }
 
     fn matrix_call(c: &mut Cpu) {
@@ -420,7 +420,7 @@ mod tests {
     // of the sole guest call. (The rider stays untyped: the journals lie inside its block.)
     #[test]
     fn rider_rotate_around_axis_boundary() {
-        fakes::hook(0x0011_e098, matrix_call, fakes::prev_cell(matrix_call));
+        fakes::hook(0x0011_e098, matrix_call);
         fakes::boundary_mapped(
             |c| run(c, a_rider_rotate_around_axis),
             104,

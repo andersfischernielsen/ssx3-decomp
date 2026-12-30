@@ -761,7 +761,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::SP as STACK_TOP;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, fill};
     use ssx3_ee_rt::cpu::sx;
 
@@ -793,7 +793,7 @@ mod tests {
         ($name:ident, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name));
+                    return fall_back($c);
                 }
                 $body
             }
@@ -895,21 +895,13 @@ mod tests {
     });
 
     fn hook_load_fakes() {
-        hook(0x0036_7150, fake_load_nb, prev_cell(fake_load_nb));
-        hook(0x0036_7260, fake_load_b, prev_cell(fake_load_b));
-        hook(
-            0x0036_6ce0,
-            fake_load_vram_alloc,
-            prev_cell(fake_load_vram_alloc),
-        );
-        hook(
-            0x0036_6e90,
-            fake_load_copy_to_temp,
-            prev_cell(fake_load_copy_to_temp),
-        );
-        hook(0x0041_6ce0, fake_load_strncpy, prev_cell(fake_load_strncpy));
-        hook(0x0031_7e30, fake_load_new, prev_cell(fake_load_new));
-        hook(0x003e_6574, fake_load_memcopy, prev_cell(fake_load_memcopy));
+        hook(0x0036_7150, fake_load_nb);
+        hook(0x0036_7260, fake_load_b);
+        hook(0x0036_6ce0, fake_load_vram_alloc);
+        hook(0x0036_6e90, fake_load_copy_to_temp);
+        hook(0x0041_6ce0, fake_load_strncpy);
+        hook(0x0031_7e30, fake_load_new);
+        hook(0x003e_6574, fake_load_memcopy);
     }
 
     fn new_load(c: &mut Cpu) {
@@ -1193,10 +1185,10 @@ mod tests {
     });
 
     fn hook_gtn_fakes() {
-        hook(0x0041_65a8, fake_gtn_strcmp, prev_cell(fake_gtn_strcmp));
-        hook(0x0041_66f4, fake_gtn_strcpy, prev_cell(fake_gtn_strcpy));
-        hook(0x003b_3900, fake_gtn_shps, prev_cell(fake_gtn_shps));
-        hook(0x0036_73d0, fake_gtn_vtable, prev_cell(fake_gtn_vtable));
+        hook(0x0041_65a8, fake_gtn_strcmp);
+        hook(0x0041_66f4, fake_gtn_strcpy);
+        hook(0x003b_3900, fake_gtn_shps);
+        hook(0x0036_73d0, fake_gtn_vtable);
     }
 
     fn new_gtn(c: &mut Cpu) {
@@ -1329,7 +1321,7 @@ mod tests {
     });
 
     fn hook_init_fakes() {
-        hook(0x0036_5e40, fake_init_vh, prev_cell(fake_init_vh));
+        hook(0x0036_5e40, fake_init_vh);
     }
 
     fn new_init(c: &mut Cpu) {

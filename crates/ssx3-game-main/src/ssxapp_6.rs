@@ -554,7 +554,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0022_82d0, a_ssxapp_boot_load, "
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
 
@@ -602,7 +602,7 @@ mod tests {
         ($name:ident, $target:expr, $shard:ident, $generated:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $target, ra);
@@ -770,7 +770,7 @@ mod tests {
     /// files can exist or not), logging the call first.
     fn fake_bxfile_exists(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_bxfile_exists));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, BXFILE_EXISTS, ra);
@@ -786,7 +786,7 @@ mod tests {
     /// first word after every call, so each `Cfg_82D0()` read must happen after its own call.
     fn fake_bx_audio(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_bx_audio));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, BX_AUDIO, ra);
@@ -805,7 +805,7 @@ mod tests {
     /// the call first.
     fn fake_track_strcmp(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_track_strcmp));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, TRACK_STRCMP, ra);
@@ -817,139 +817,39 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x0022_8ee0,
-                fake_ssx_load_net_modules,
-                prev_cell(fake_ssx_load_net_modules),
-            );
-            hook(
-                0x0031_7f38,
-                fake_bxfile_exists,
-                prev_cell(fake_bxfile_exists),
-            );
-            hook(
-                0x003d_ed50,
-                fake_filesys_addbigsync,
-                prev_cell(fake_filesys_addbigsync),
-            );
-            hook(
-                0x0025_6188,
-                fake_dnas_add_overlay,
-                prev_cell(fake_dnas_add_overlay),
-            );
-            hook(
-                0x0031_7d70,
-                fake_mem_alloc_named,
-                prev_cell(fake_mem_alloc_named),
-            );
-            hook(
-                0x0027_7f20,
-                fake_script_engine_ctor,
-                prev_cell(fake_script_engine_ctor),
-            );
-            hook(
-                0x0027_8210,
-                fake_script_engine_init,
-                prev_cell(fake_script_engine_init),
-            );
-            hook(
-                0x0022_6b60,
-                fake_input_map_load,
-                prev_cell(fake_input_map_load),
-            );
-            hook(
-                0x0024_4400,
-                fake_input_set_pad,
-                prev_cell(fake_input_set_pad),
-            );
-            hook(
-                0x0024_4408,
-                fake_input_set_map,
-                prev_cell(fake_input_set_map),
-            );
-            hook(0x0031_7670, fake_str_hash, prev_cell(fake_str_hash));
-            hook(
-                0x0039_84b0,
-                fake_font_add_entry,
-                prev_cell(fake_font_add_entry),
-            );
-            hook(
-                0x0039_8568,
-                fake_font_load_fonts,
-                prev_cell(fake_font_load_fonts),
-            );
-            hook(0x0014_dc80, fake_be_get_be, prev_cell(fake_be_get_be));
-            hook(
-                0x0014_dd58,
-                fake_be_get_interface,
-                prev_cell(fake_be_get_interface),
-            );
-            hook(
-                0x0022_8c08,
-                fake_apply_display_options,
-                prev_cell(fake_apply_display_options),
-            );
-            hook(0x0022_8a78, fake_load_locale, prev_cell(fake_load_locale));
-            hook(
-                0x0031_1870,
-                fake_anim_event_map_init,
-                prev_cell(fake_anim_event_map_init),
-            );
-            hook(
-                0x0031_4d98,
-                fake_anim_map_ctor,
-                prev_cell(fake_anim_map_ctor),
-            );
-            hook(
-                0x0031_4dd8,
-                fake_anim_map_init,
-                prev_cell(fake_anim_map_init),
-            );
-            hook(0x0031_1048, fake_anim_db_ctor, prev_cell(fake_anim_db_ctor));
-            hook(0x0028_b180, fake_bx_audio, prev_cell(fake_bx_audio));
-            hook(0x0028_9d08, fake_audio_mode, prev_cell(fake_audio_mode));
-            hook(0x0028_4bb0, fake_audio_init, prev_cell(fake_audio_init));
-            hook(
-                0x0031_a6b8,
-                fake_loader_priority,
-                prev_cell(fake_loader_priority),
-            );
-            hook(
-                0x0028_7410,
-                fake_audio_sfx_volume,
-                prev_cell(fake_audio_sfx_volume),
-            );
-            hook(
-                0x0028_7488,
-                fake_audio_speech_volume,
-                prev_cell(fake_audio_speech_volume),
-            );
-            hook(
-                0x0028_7520,
-                fake_audio_music_volume,
-                prev_cell(fake_audio_music_volume),
-            );
-            hook(
-                0x0028_7558,
-                fake_audio_dj_speech,
-                prev_cell(fake_audio_dj_speech),
-            );
-            hook(
-                0x0028_75d0,
-                fake_audio_arcade_sfx,
-                prev_cell(fake_audio_arcade_sfx),
-            );
-            hook(
-                0x002b_4b08,
-                fake_world_trigger_init,
-                prev_cell(fake_world_trigger_init),
-            );
-            hook(0x0041_65a8, fake_track_strcmp, prev_cell(fake_track_strcmp));
-            hook(
-                0x0031_84e8,
-                fake_bxstring_assign_track,
-                prev_cell(fake_bxstring_assign_track),
-            );
+            hook(0x0022_8ee0, fake_ssx_load_net_modules);
+            hook(0x0031_7f38, fake_bxfile_exists);
+            hook(0x003d_ed50, fake_filesys_addbigsync);
+            hook(0x0025_6188, fake_dnas_add_overlay);
+            hook(0x0031_7d70, fake_mem_alloc_named);
+            hook(0x0027_7f20, fake_script_engine_ctor);
+            hook(0x0027_8210, fake_script_engine_init);
+            hook(0x0022_6b60, fake_input_map_load);
+            hook(0x0024_4400, fake_input_set_pad);
+            hook(0x0024_4408, fake_input_set_map);
+            hook(0x0031_7670, fake_str_hash);
+            hook(0x0039_84b0, fake_font_add_entry);
+            hook(0x0039_8568, fake_font_load_fonts);
+            hook(0x0014_dc80, fake_be_get_be);
+            hook(0x0014_dd58, fake_be_get_interface);
+            hook(0x0022_8c08, fake_apply_display_options);
+            hook(0x0022_8a78, fake_load_locale);
+            hook(0x0031_1870, fake_anim_event_map_init);
+            hook(0x0031_4d98, fake_anim_map_ctor);
+            hook(0x0031_4dd8, fake_anim_map_init);
+            hook(0x0031_1048, fake_anim_db_ctor);
+            hook(0x0028_b180, fake_bx_audio);
+            hook(0x0028_9d08, fake_audio_mode);
+            hook(0x0028_4bb0, fake_audio_init);
+            hook(0x0031_a6b8, fake_loader_priority);
+            hook(0x0028_7410, fake_audio_sfx_volume);
+            hook(0x0028_7488, fake_audio_speech_volume);
+            hook(0x0028_7520, fake_audio_music_volume);
+            hook(0x0028_7558, fake_audio_dj_speech);
+            hook(0x0028_75d0, fake_audio_arcade_sfx);
+            hook(0x002b_4b08, fake_world_trigger_init);
+            hook(0x0041_65a8, fake_track_strcmp);
+            hook(0x0031_84e8, fake_bxstring_assign_track);
         });
         c.bus.write32(GATE, MAGIC);
     }

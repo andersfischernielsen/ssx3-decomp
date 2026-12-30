@@ -289,7 +289,6 @@ mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
-    use std::sync::atomic::AtomicUsize;
 
     const GATE: u32 = DATA + 0x3f07c;
     const MAGIC: u32 = 0x6e12_0014;
@@ -352,11 +351,9 @@ mod tests {
         arguments
     }
 
-    static PREV_POST_EVENT: AtomicUsize = AtomicUsize::new(0);
-
     fn fake_post_event(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_POST_EVENT);
+            return fakes::fall_back(c);
         }
         let arguments = record(c, POST_EVENT, true);
         if c.bus.read32(FLAGS) != 0 {
@@ -369,11 +366,9 @@ mod tests {
         }
     }
 
-    static PREV_MUSIC_UPDATE: AtomicUsize = AtomicUsize::new(0);
-
     fn fake_music_update(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_MUSIC_UPDATE);
+            return fakes::fall_back(c);
         }
         let arguments = record(c, MUSIC_UPDATE, true);
         assert_eq!(arguments[0], sx(AUDIO + AUDIO_PLAYER));
@@ -398,11 +393,9 @@ mod tests {
         }
     }
 
-    static PREV_MASTER_VOLUME: AtomicUsize = AtomicUsize::new(0);
-
     fn fake_master_volume(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_MASTER_VOLUME);
+            return fakes::fall_back(c);
         }
         // Installed native snd::set_master_volume takes only the integer
         // volume. Its incoming float and extended integer lanes are unused.
@@ -421,9 +414,9 @@ mod tests {
         c.bus.write32(OUTCOME, 0);
         c.bus.write64(RESULT, 0);
         c.bus.write32(UNWIND_PC, 0);
-        fakes::hook(0x002b_3b88, fake_post_event, &PREV_POST_EVENT);
-        fakes::hook(0x002b_4388, fake_music_update, &PREV_MUSIC_UPDATE);
-        fakes::hook(0x003b_8160, fake_master_volume, &PREV_MASTER_VOLUME);
+        fakes::hook(0x002b_3b88, fake_post_event);
+        fakes::hook(0x002b_4388, fake_music_update);
+        fakes::hook(0x003b_8160, fake_master_volume);
         // The real MusicPlayer table (0x4838f8) holds POST_EVENT in this slot; the
         // fixtures point the player at their own TABLE instead.
         c.g[A0][0] = wide(seed, PLAYER);

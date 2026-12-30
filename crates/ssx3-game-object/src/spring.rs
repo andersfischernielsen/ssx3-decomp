@@ -575,7 +575,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, FAKE, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -610,7 +610,7 @@ mod tests {
 
     fn fake_operator_new(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_operator_new));
+            return fall_back(c);
         }
         let v = c.bus.read64(CFG + CFG_ALLOC_RET);
         c.g[V0][0] = v;
@@ -623,7 +623,7 @@ mod tests {
 
     fn fake_process_list_add(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_process_list_add));
+            return fall_back(c);
         }
         if c.bus.read32(CFG + CFG_CTOR_UNWIND) != 0 {
             c.g[V0][0] = 0x1234_5678_9abc_def0;
@@ -631,16 +631,12 @@ mod tests {
             return;
         }
         // The callee's port (the slot `arm` found), so that a replay runs it too.
-        fall_back(c, prev_cell(fake_process_list_add));
+        fall_back(c);
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x0031_7e30, fake_operator_new, prev_cell(fake_operator_new));
-        hook(
-            0x0035_4c08,
-            fake_process_list_add,
-            prev_cell(fake_process_list_add),
-        );
+        hook(0x0031_7e30, fake_operator_new);
+        hook(0x0035_4c08, fake_process_list_add);
         c.bus.write32(GATE, MAGIC);
     }
 

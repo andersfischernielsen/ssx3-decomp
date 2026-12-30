@@ -945,7 +945,7 @@ mod tests {
     const RIDER_UP: u32 = 0x370;
     const RIDER_AXIS: u32 = 0x3b0;
     const RIDER_FLAG_PTR: u32 = 0x88c;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill, put_vec, store32};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, AT, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
@@ -1012,7 +1012,7 @@ mod tests {
 
     fn fake_spray_configure(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_spray_configure));
+            return fall_back(c);
         }
         let mode = c.bus.read32(CFG + CFG_MODE);
         let n = c.bus.read32(CFG + CFG_CALLS);
@@ -1063,7 +1063,7 @@ mod tests {
 
     fn fake_spray_update(p: &mut Cpu) {
         if p.bus.read32(GATE) != MAGIC {
-            return fall_back(p, prev_cell(fake_spray_update));
+            return fall_back(p);
         }
         put64(p, JOURNAL + 8, p.g[A0][0]);
         let ans = p.bus.read64(CFG + CFG_ANSWER_UPDATE);
@@ -1073,12 +1073,8 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(
-            0x002e_26b8,
-            fake_spray_configure,
-            prev_cell(fake_spray_configure),
-        );
-        hook(0x002e_2550, fake_spray_update, prev_cell(fake_spray_update));
+        hook(0x002e_26b8, fake_spray_configure);
+        hook(0x002e_2550, fake_spray_update);
         put32(c, GATE, MAGIC);
     }
 
@@ -1363,7 +1359,7 @@ mod tests {
 
     fn fake_spawn_at(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_spawn_at));
+            return fall_back(c);
         }
         c.bus.write64(SPAWN_LOG, c.g[A0][0]);
         c.bus.write64(SPAWN_LOG + 0x08, c.g[T0][0]);
@@ -1389,7 +1385,7 @@ mod tests {
 
     fn fake_get_velocity(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_velocity));
+            return fall_back(c);
         }
         c.bus.write64(SPAWN_LOG + 0x60, c.g[A0][0]);
         if c.bus.read32(SPAWN_CTL + CTL_MUTATE) != 0 {
@@ -1410,15 +1406,15 @@ mod tests {
     /// The real scatter, folded: its calls and its subtree stay out of the old side's trace.
     fn fake_scatter_fold(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_scatter_fold));
+            return fall_back(c);
         }
         fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
     }
 
     fn arm_emitters(c: &mut Cpu) {
-        hook(0x0037_17c0, fake_spawn_at, prev_cell(fake_spawn_at));
-        hook(0x0014_0910, fake_get_velocity, prev_cell(fake_get_velocity));
-        hook(0x002d_e398, fake_scatter_fold, prev_cell(fake_scatter_fold));
+        hook(0x0037_17c0, fake_spawn_at);
+        hook(0x0014_0910, fake_get_velocity);
+        hook(0x002d_e398, fake_scatter_fold);
         put32(c, GATE, MAGIC);
     }
 

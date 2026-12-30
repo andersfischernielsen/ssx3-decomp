@@ -558,7 +558,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row `lightman_6`).
@@ -651,40 +651,20 @@ mod tests {
     // --- Gated fakes. -------------------------------------------------------------------------
 
     fn install_spr_fakes() {
-        hook(
-            0x0038_f598,
-            fake_spr_stream_end_block,
-            prev_cell(fake_spr_stream_end_block),
-        );
+        hook(0x0038_f598, fake_spr_stream_end_block);
     }
 
     fn install_filter_fakes() {
-        hook(
-            0x0039_0458,
-            fake_reset_color_filter,
-            prev_cell(fake_reset_color_filter),
-        );
-        hook(0x0038_f460, fake_begin_block, prev_cell(fake_begin_block));
-        hook(
-            0x0039_05e8,
-            fake_emit_filter_packet,
-            prev_cell(fake_emit_filter_packet),
-        );
-        hook(
-            0x0038_f668,
-            fake_end_block_aligned,
-            prev_cell(fake_end_block_aligned),
-        );
-        hook(
-            0x0036_8138,
-            fake_emit_path3_window,
-            prev_cell(fake_emit_path3_window),
-        );
+        hook(0x0039_0458, fake_reset_color_filter);
+        hook(0x0038_f460, fake_begin_block);
+        hook(0x0039_05e8, fake_emit_filter_packet);
+        hook(0x0038_f668, fake_end_block_aligned);
+        hook(0x0036_8138, fake_emit_path3_window);
     }
 
     fn fake_spr_stream_end_block(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_spr_stream_end_block));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         let v = c.bus.read64(SPR_CFG);
@@ -697,7 +677,7 @@ mod tests {
 
     fn fake_reset_color_filter(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_reset_color_filter));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, PS2_GRAPHICS_MAN_RESET_COLOR_FILTER, ra);
@@ -705,7 +685,7 @@ mod tests {
 
     fn fake_begin_block(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_begin_block));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         let v = c.bus.read64(FILTER_CFG + CFG_BEGIN_RET);
@@ -718,7 +698,7 @@ mod tests {
 
     fn fake_emit_filter_packet(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_emit_filter_packet));
+            return fall_back(c);
         }
         let cursor = c.g[A2][0] as u32;
         let cell = c.bus.read32(FILTER_CFG + CFG_EMIT_CELL);
@@ -732,7 +712,7 @@ mod tests {
 
     fn fake_end_block_aligned(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_end_block_aligned));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         let v = c.bus.read64(FILTER_CFG + CFG_END_RET);
@@ -745,7 +725,7 @@ mod tests {
 
     fn fake_emit_path3_window(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_emit_path3_window));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, TEX_MAN_EMIT_PATH3_WINDOW, ra);

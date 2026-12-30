@@ -916,7 +916,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, SP, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1013,7 +1013,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
@@ -1114,45 +1114,25 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0031_7d70, fake_alloc_named, prev_cell(fake_alloc_named));
-            hook(0x0031_7e30, fake_operator_new, prev_cell(fake_operator_new));
-            hook(
-                0x0031_7e50,
-                fake_operator_delete,
-                prev_cell(fake_operator_delete),
-            );
-            hook(0x0031_7e98, fake_free, prev_cell(fake_free));
-            hook(
-                0x0014_dc80,
-                fake_library_instance,
-                prev_cell(fake_library_instance),
-            );
-            hook(0x0014_e048, fake_data_size, prev_cell(fake_data_size));
-            hook(0x003e_62d0, fake_crc16, prev_cell(fake_crc16));
-            hook(0x0041_605c, fake_memcpy, prev_cell(fake_memcpy));
-            hook(0x0041_6ce0, fake_strncpy, prev_cell(fake_strncpy));
-            hook(
-                0x0014_5970,
-                fake_get_new_player,
-                prev_cell(fake_get_new_player),
-            );
-            hook(0x0014_7f78, fake_get_char, prev_cell(fake_get_char));
-            hook(0x0014_f900, fake_get_bagt, prev_cell(fake_get_bagt));
-            hook(0x0015_32a0, fake_get_mission, prev_cell(fake_get_mission));
-            hook(0x0015_4948, fake_get_score, prev_cell(fake_get_score));
-            hook(0x0014_f250, fake_get_option, prev_cell(fake_get_option));
-            hook(
-                0x0015_15b8,
-                fake_restore_equip,
-                prev_cell(fake_restore_equip),
-            );
-            hook(0x0015_bb08, fake_discard, prev_cell(fake_discard));
-            hook(0x0022_8a78, fake_init_locale, prev_cell(fake_init_locale));
-            hook(
-                0x0022_8c08,
-                fake_apply_display,
-                prev_cell(fake_apply_display),
-            );
+            hook(0x0031_7d70, fake_alloc_named);
+            hook(0x0031_7e30, fake_operator_new);
+            hook(0x0031_7e50, fake_operator_delete);
+            hook(0x0031_7e98, fake_free);
+            hook(0x0014_dc80, fake_library_instance);
+            hook(0x0014_e048, fake_data_size);
+            hook(0x003e_62d0, fake_crc16);
+            hook(0x0041_605c, fake_memcpy);
+            hook(0x0041_6ce0, fake_strncpy);
+            hook(0x0014_5970, fake_get_new_player);
+            hook(0x0014_7f78, fake_get_char);
+            hook(0x0014_f900, fake_get_bagt);
+            hook(0x0015_32a0, fake_get_mission);
+            hook(0x0015_4948, fake_get_score);
+            hook(0x0014_f250, fake_get_option);
+            hook(0x0015_15b8, fake_restore_equip);
+            hook(0x0015_bb08, fake_discard);
+            hook(0x0022_8a78, fake_init_locale);
+            hook(0x0022_8c08, fake_apply_display);
         });
         c.bus.write32(GATE, MAGIC);
     }

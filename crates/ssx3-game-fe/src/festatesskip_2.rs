@@ -2559,7 +2559,7 @@ mod tests {
             $(
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($fake));
+                        return fakes::fall_back(c);
                     }
                     if c.bus.read32(NATIVE) == MAGIC {
                         match $address {
@@ -2576,7 +2576,7 @@ mod tests {
             )*
 
             fn install_fakes() {
-                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, fakes::prev_cell($fake));)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $fake);)*
             }
         };
     }

@@ -777,7 +777,7 @@ mod tests {
     const R_PREDICTOR: u32 = 0x788;
     const R_OVERLAPS: u32 = 0x860;
     const R_RECORD_INDEX: u32 = 0x86c;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, put_floats};
 
     /// The gate word of this module's fakes and its magic.
@@ -876,7 +876,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     let v: u32 = $body;
                     $c.g[V0][0] = sx(v);
@@ -885,7 +885,7 @@ mod tests {
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

@@ -663,7 +663,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, SP, T0, V0};
@@ -704,7 +704,7 @@ mod tests {
         ($fake:ident, $target:expr, $shard:ident, $generated:ident) => {
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($fake));
+                    return fall_back(c);
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $target, ra);
@@ -724,13 +724,9 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0014_dc80, fake_be_get, prev_cell(fake_be_get));
-            hook(0x0014_dd58, fake_be_iface, prev_cell(fake_be_iface));
-            hook(
-                0x0032_6c60,
-                fake_pad_queue_flush,
-                prev_cell(fake_pad_queue_flush),
-            );
+            hook(0x0014_dc80, fake_be_get);
+            hook(0x0014_dd58, fake_be_iface);
+            hook(0x0032_6c60, fake_pad_queue_flush);
         });
         c.bus.write32(GATE, MAGIC);
     }
@@ -842,7 +838,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     if $target == IOP_LOAD_MODULE {
                         record_module_args(c);
@@ -858,9 +854,7 @@ mod tests {
                     $(
                         hook(
                             ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
-                            $name,
-                            prev_cell($name),
-                        );
+                            $name);
                     )*
                 });
             }
@@ -881,7 +875,7 @@ mod tests {
     /// `sprintf` runs for real inside the old body (folded); the typed side formats natively.
     fn net_sprintf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(net_sprintf));
+            return fall_back(c);
         }
         fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
     }
@@ -889,7 +883,7 @@ mod tests {
     fn arm_net_sprintf() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0041_7828, net_sprintf, prev_cell(net_sprintf));
+            hook(0x0041_7828, net_sprintf);
         });
     }
 
@@ -1007,7 +1001,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                     $c.pc = $c.g[RA][0] as u32;
@@ -1047,7 +1041,7 @@ mod tests {
 
     fn fake_assign_cstr(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_assign_cstr));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, BX_ASSIGN_CSTR, ra);
@@ -1056,11 +1050,11 @@ mod tests {
     fn arm_leaves(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0031_7e30, fake_alloc_named, prev_cell(fake_alloc_named));
-            hook(0x0031_7e98, fake_free, prev_cell(fake_free));
-            hook(0x0041_605c, fake_memcpy, prev_cell(fake_memcpy));
-            hook(0x0041_6810, fake_strlen, prev_cell(fake_strlen));
-            hook(0x0031_84e8, fake_assign_cstr, prev_cell(fake_assign_cstr));
+            hook(0x0031_7e30, fake_alloc_named);
+            hook(0x0031_7e98, fake_free);
+            hook(0x0041_605c, fake_memcpy);
+            hook(0x0041_6810, fake_strlen);
+            hook(0x0031_84e8, fake_assign_cstr);
         });
         c.bus.write32(GATE, MAGIC);
     }

@@ -6004,7 +6004,7 @@ mod tests {
 
     fn gated<const A: u32>(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(gated::<A>));
+            return fakes::fall_back(c);
         }
         fake_call(c, A)
     }
@@ -6012,7 +6012,7 @@ mod tests {
     macro_rules! hook_all {
         ($(($addr:literal, $slot:path)),* $(,)?) => {
             fn hook_all() {
-                $( fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), gated::<$addr>, fakes::prev_cell(gated::<$addr>)); )*
+                $( fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), gated::<$addr>); )*
             }
         };
     }
@@ -7271,7 +7271,7 @@ mod tests {
 
     fn gated_fs<const A: u32>(c: &mut Cpu) {
         if c.bus.read32(GATE_FS) != FS_MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(gated_fs::<A>));
+            return fakes::fall_back(c);
         }
         fake_call_fs(c, A)
     }
@@ -7279,7 +7279,7 @@ mod tests {
     macro_rules! hook_fs {
         ($(($addr:literal, $slot:path)),* $(,)?) => {
             fn hook_fs() {
-                $( fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), gated_fs::<$addr>, fakes::prev_cell(gated_fs::<$addr>)); )*
+                $( fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), gated_fs::<$addr>); )*
             }
         };
     }
@@ -8267,7 +8267,7 @@ mod tests {
     macro_rules! hook_w2 {
         ($(($addr:literal, $slot:path)),* $(,)?) => {
             fn hook_w2() {
-                $( fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), gated_fs::<$addr>, fakes::prev_cell(gated_fs::<$addr>)); )*
+                $( fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), gated_fs::<$addr>); )*
             }
         };
     }
@@ -8525,7 +8525,7 @@ mod tests {
         /// The real clear and copy (their ports, as the slot held them), except that a copy of
         /// an unbounded size unwinds.
         fn real_memory<const A: u32>(c: &mut Cpu) {
-            let port = |c: &mut Cpu| fakes::fall_back(c, fakes::prev_cell(real_memory::<A>));
+            let port = |c: &mut Cpu| fakes::fall_back(c);
             if c.bus.read32(SETTINGS_GATE) != SETTINGS_MAGIC {
                 return port(c);
             }
@@ -8550,16 +8550,8 @@ mod tests {
 
         fn fixture(c: &mut Cpu, seed: u32) {
             let mut r = base_w2(c, seed, 0x003d_e928_0013, 0x003d_e928);
-            fakes::hook(
-                0x003e_6220,
-                real_memory::<EA_MEM_ZERO>,
-                fakes::prev_cell(real_memory::<EA_MEM_ZERO>),
-            );
-            fakes::hook(
-                0x003e_6574,
-                real_memory::<EA_MEM_COPY>,
-                fakes::prev_cell(real_memory::<EA_MEM_COPY>),
-            );
+            fakes::hook(0x003e_6220, real_memory::<EA_MEM_ZERO>);
+            fakes::hook(0x003e_6574, real_memory::<EA_MEM_COPY>);
             c.bus.write32(GATE, 0);
             c.bus.write32(GATE_FS, 0);
             c.bus.write32(SETTINGS_GATE, SETTINGS_MAGIC);
@@ -9306,7 +9298,7 @@ mod tests {
     macro_rules! hook_w3 {
         ($(($addr:literal, $slot:path)),* $(,)?) => {
             fn hook_w3() {
-                $( fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), gated_fs::<$addr>, fakes::prev_cell(gated_fs::<$addr>)); )*
+                $( fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), gated_fs::<$addr>); )*
             }
         };
     }
@@ -10094,7 +10086,7 @@ mod tests {
     macro_rules! hook_w4 {
         ($(($addr:literal, $slot:path)),* $(,)?) => {
             fn hook_w4() {
-                $( fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), gated_fs::<$addr>, fakes::prev_cell(gated_fs::<$addr>)); )*
+                $( fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), gated_fs::<$addr>); )*
             }
         };
     }
@@ -10566,7 +10558,7 @@ mod tests {
 
     fn gated_result<const A: u32>(c: &mut Cpu) {
         if c.bus.read32(RESULT_GATE) != RESULT_MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(gated_result::<A>));
+            return fakes::fall_back(c);
         }
         match A {
             EA_FILE_CD_LOOKUP => ssx3_game_base::difftest::fakes::deleted_body(c),
@@ -10578,7 +10570,7 @@ mod tests {
     macro_rules! hook_results {
         ($(($addr:literal, $slot:path)),* $(,)?) => {
             fn hook_results() {
-                $( fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), gated_result::<$addr>, fakes::prev_cell(gated_result::<$addr>)); )*
+                $( fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), gated_result::<$addr>); )*
             }
         };
     }

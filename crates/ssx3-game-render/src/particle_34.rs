@@ -902,7 +902,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::Cpu;
     use ssx3_game_base::wake::adopt_wake_verts;
@@ -962,7 +962,7 @@ mod tests {
 
     fn fake_update_view_matrices(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_update_view_matrices));
+            return fall_back(c);
         }
         let n = c.bus.read32(CTRL_UPDATE_CALLS).wrapping_add(1);
         c.bus.write32(CTRL_UPDATE_CALLS, n);
@@ -976,7 +976,7 @@ mod tests {
 
     fn fake_ea_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ea_memset));
+            return fall_back(c);
         }
         let n = c.bus.read32(CTRL_MEMSET_CALLS).wrapping_add(1);
         c.bus.write32(CTRL_MEMSET_CALLS, n);
@@ -992,7 +992,7 @@ mod tests {
 
     fn fake_emit_board_wake_strips(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_emit_board_wake_strips));
+            return fall_back(c);
         }
         let n = c.bus.read32(CTRL_EMIT_CALLS);
         c.bus.write32(CTRL_EMIT_CALLS, n.wrapping_add(1));
@@ -1012,17 +1012,9 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x0037_d968,
-                fake_update_view_matrices,
-                prev_cell(fake_update_view_matrices),
-            );
-            hook(0x003e_6448, fake_ea_memset, prev_cell(fake_ea_memset));
-            hook(
-                0x0038_85e0,
-                fake_emit_board_wake_strips,
-                prev_cell(fake_emit_board_wake_strips),
-            );
+            hook(0x0037_d968, fake_update_view_matrices);
+            hook(0x003e_6448, fake_ea_memset);
+            hook(0x0038_85e0, fake_emit_board_wake_strips);
         });
     }
 

@@ -614,7 +614,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng};
     use crate::difftest::{hold_live, maybe_stale};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
@@ -793,7 +793,7 @@ mod tests {
 
     fn fake_query(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_query));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG_QUERY_RET);
         c.pc = c.g[RA][0] as u32;
@@ -801,7 +801,7 @@ mod tests {
 
     fn fake_replay(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_replay));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -809,7 +809,7 @@ mod tests {
 
     fn fake_add_fade(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_add_fade));
+            return fall_back(c);
         }
         let buf = c.g[A1][0] as u32;
         for i in 0..3u32 {
@@ -822,7 +822,7 @@ mod tests {
 
     fn fake_add_debounce(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_add_debounce));
+            return fall_back(c);
         }
         let buf = c.g[A1][0] as u32;
         for i in 0..3u32 {
@@ -836,10 +836,10 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0014_06c0, fake_query, prev_cell(fake_query));
-            hook(0x0027_09d8, fake_replay, prev_cell(fake_replay));
-            hook(0x0035_5878, fake_add_fade, prev_cell(fake_add_fade));
-            hook(0x0035_5888, fake_add_debounce, prev_cell(fake_add_debounce));
+            hook(0x0014_06c0, fake_query);
+            hook(0x0027_09d8, fake_replay);
+            hook(0x0035_5878, fake_add_fade);
+            hook(0x0035_5888, fake_add_debounce);
         });
     }
 

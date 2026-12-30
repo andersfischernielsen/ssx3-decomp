@@ -942,7 +942,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, SP as STACK_TOP, fill, fresh, hold_live, put_vec};
     use ssx3_game_base::obj_node::BoundBox;
     use std::collections::HashMap;
@@ -1017,7 +1017,7 @@ mod tests {
     /// direction, answers a whole number made of the arguments.
     fn fake_collide(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_collide));
+            return fall_back(c);
         }
         let dir = quad(c, T0);
         let mut rec = vec![0x32ca78];
@@ -1037,7 +1037,7 @@ mod tests {
     /// content too: `SpatialHash_Move` hands a copy in its frame); the table stays as it is.
     fn fake_remove(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_remove));
+            return fall_back(c);
         }
         let key = quad(c, A3);
         let at = quad(c, T0);
@@ -1056,7 +1056,7 @@ mod tests {
     /// `SpatialHash_Insert`: records the whole arguments and the key.
     fn fake_insert(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_insert));
+            return fall_back(c);
         }
         let key = quad(c, A3);
         let mut rec = vec![0x328c20];
@@ -1073,7 +1073,7 @@ mod tests {
     /// the pool, zeroed.
     fn fake_alloc(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_alloc));
+            return fall_back(c);
         }
         let p = c.bus.read32(POOL_NEXT);
         c.bus.write32(POOL_NEXT, p + POOL_BLOCK);
@@ -1086,7 +1086,7 @@ mod tests {
     /// `__builtin_delete`: records the pointer.
     fn fake_delete(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_delete));
+            return fall_back(c);
         }
         let a0 = reg32(c, A0);
         log(c, &[0x317e50, a0]);
@@ -1094,11 +1094,11 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x0032_ca78, fake_collide, prev_cell(fake_collide));
-        hook(0x0032_84b8, fake_remove, prev_cell(fake_remove));
-        hook(0x0032_8c20, fake_insert, prev_cell(fake_insert));
-        hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
-        hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
+        hook(0x0032_ca78, fake_collide);
+        hook(0x0032_84b8, fake_remove);
+        hook(0x0032_8c20, fake_insert);
+        hook(0x0031_7d70, fake_alloc);
+        hook(0x0031_7e50, fake_delete);
         c.bus.write32(GATE, MAGIC);
     }
 

@@ -1521,7 +1521,6 @@ mod tests {
     use super::*;
     use crate::difftest::{self, GAME_GP, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
-    use std::sync::atomic::AtomicUsize;
 
     const DATA: u32 = 0x0114_0000;
     const GATE: u32 = 0x0114_f000;
@@ -1735,17 +1734,16 @@ mod tests {
     macro_rules! fake_interfaces {
         ($(($name:ident, $previous:ident, $shard:ident, $slot:ident, $old:ident, $target:expr, $argc:expr, $id:expr)),* $(,)?) => {
             $(
-                static $previous: AtomicUsize = AtomicUsize::new(0);
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, &$previous);
+                        return fakes::fall_back(c);
                     }
                     let args = record(c, $target, $argc);
                     answer(c, $target, $id, args);
                 }
             )*
             fn install() {
-                $(fakes::hook(ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)), $name, &$previous);)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)), $name);)*
             }
         };
     }
@@ -2623,15 +2621,13 @@ mod n37_tests {
             fn install() {
                 $(fakes::hook(
                     ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)),
-                    $name,
-                    fakes::prev_cell($name),
-                );)*
+                    $name);)*
             }
         };
         (@one fake $name:ident $shard:ident $generated:ident $target:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back(c, fakes::prev_cell($name));
+                    return fakes::fall_back(c);
                 }
                 fake_body(c, $target);
             }
@@ -2639,7 +2635,7 @@ mod n37_tests {
         (@one fold $name:ident $shard:ident $generated:ident $target:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back(c, fakes::prev_cell($name));
+                    return fakes::fall_back(c);
                 }
                 fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
             }

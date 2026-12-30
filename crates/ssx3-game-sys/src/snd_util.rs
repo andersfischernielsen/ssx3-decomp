@@ -1322,7 +1322,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng};
 
     const SEEDS: u32 = 200;
@@ -1455,7 +1455,7 @@ mod tests {
         ($name:ident, $k:expr, $gen:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let v = scripted(c, $k);
                 c.g[V0][0] = sx(v);
@@ -1594,7 +1594,7 @@ mod tests {
     /// the script at `NEXT_IDX` into `*cursor` and answer 1, then 0.
     fn fake_next(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_next));
+            return fall_back(c);
         }
         let n = c.bus.read32(NEXT_N);
         c.bus.write32(NEXT_N, n + 1);
@@ -1612,7 +1612,7 @@ mod tests {
     /// `SND_GetConfig(out)`: writes a block derived from `SEED_WORD`.
     fn fake_get_config(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_config));
+            return fall_back(c);
         }
         let out = c.g[A0][0] as u32;
         let seed = c.bus.read32(SEED_WORD);
@@ -1627,7 +1627,7 @@ mod tests {
     /// `SND_SetConfig(cfg)`: keeps a copy of the block at `SNAP`.
     fn fake_set_config(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_set_config));
+            return fall_back(c);
         }
         let cfg = c.g[A0][0] as u32;
         for i in 0..BLOCK_WORDS {
@@ -1641,38 +1641,34 @@ mod tests {
     /// Hook the fakes into the override slots (once per process) and gate them on for this
     /// machine.
     fn arm(c: &mut Cpu) {
-        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 24] = [
-            (0x003b_a6e8, fake_handle, prev_cell(fake_handle)),
-            (0x003b_aa00, fake_next, prev_cell(fake_next)),
-            (0x003c_2440, fake_stop_voices, prev_cell(fake_stop_voices)),
-            (0x003b_a740, fake_calc_send, prev_cell(fake_calc_send)),
-            (0x003c_27e0, fake_apply_send, prev_cell(fake_apply_send)),
-            (0x003c_4318, fake_get_pos, prev_cell(fake_get_pos)),
-            (0x003b_58a0, fake_lock, prev_cell(fake_lock)),
-            (0x003b_58d8, fake_unlock, prev_cell(fake_unlock)),
-            (
-                0x003b_64d8,
-                fake_bank_validate,
-                prev_cell(fake_bank_validate),
-            ),
-            (0x003b_8ab8, fake_is_done, prev_cell(fake_is_done)),
-            (0x003c_6540, fake_patch, prev_cell(fake_patch)),
-            (0x003b_b820, fake_parse, prev_cell(fake_parse)),
-            (0x003b_5e98, fake_free, prev_cell(fake_free)),
-            (0x003b_4dd8, fake_get_config, prev_cell(fake_get_config)),
-            (0x003b_4fc0, fake_set_config, prev_cell(fake_set_config)),
-            (0x003b_5320, fake_shutdown, prev_cell(fake_shutdown)),
-            (0x003b_98c0, fake_stop_all, prev_cell(fake_stop_all)),
-            (0x003b_5948, fake_rm_tick, prev_cell(fake_rm_tick)),
-            (0x003b_8d98, fake_slot, prev_cell(fake_slot)),
-            (0x003b_89e0, fake_stop, prev_cell(fake_stop)),
-            (0x003b_9fc8, fake_status, prev_cell(fake_status)),
-            (0x003c_51e8, fake_copy, prev_cell(fake_copy)),
-            (0x0042_6f08, fake_check, prev_cell(fake_check)),
-            (0x0042_6d18, fake_call_rpc, prev_cell(fake_call_rpc)),
+        let slots: [(u32, fn(&mut Cpu)); 24] = [
+            (0x003b_a6e8, fake_handle),
+            (0x003b_aa00, fake_next),
+            (0x003c_2440, fake_stop_voices),
+            (0x003b_a740, fake_calc_send),
+            (0x003c_27e0, fake_apply_send),
+            (0x003c_4318, fake_get_pos),
+            (0x003b_58a0, fake_lock),
+            (0x003b_58d8, fake_unlock),
+            (0x003b_64d8, fake_bank_validate),
+            (0x003b_8ab8, fake_is_done),
+            (0x003c_6540, fake_patch),
+            (0x003b_b820, fake_parse),
+            (0x003b_5e98, fake_free),
+            (0x003b_4dd8, fake_get_config),
+            (0x003b_4fc0, fake_set_config),
+            (0x003b_5320, fake_shutdown),
+            (0x003b_98c0, fake_stop_all),
+            (0x003b_5948, fake_rm_tick),
+            (0x003b_8d98, fake_slot),
+            (0x003b_89e0, fake_stop),
+            (0x003b_9fc8, fake_status),
+            (0x003c_51e8, fake_copy),
+            (0x0042_6f08, fake_check),
+            (0x0042_6d18, fake_call_rpc),
         ];
-        for (slot, f, prev) in slots {
-            hook(slot, f, prev);
+        for (slot, f) in slots {
+            hook(slot, f);
         }
         c.bus.write32(GATE, MAGIC);
     }

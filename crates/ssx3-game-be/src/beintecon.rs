@@ -1021,7 +1021,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1095,7 +1095,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_alloc));
+            return fall_back(c);
         }
         c.g[V0][0] = (F + 0x3_0000) as u64;
         c.pc = c.g[RA][0] as u32;
@@ -1103,7 +1103,7 @@ mod tests {
 
     fn fake_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_free));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1111,7 +1111,7 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_delete));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         c.g[V0][0] = fakes::mix(a0 ^ MAGIC as u64);
@@ -1120,7 +1120,7 @@ mod tests {
 
     fn fake_bolt_equipped(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_bolt_equipped));
+            return fall_back(c);
         }
         let id = (c.g[A1][0] as u32) & 7;
         let answer = c.bus.read32(CFG_BOLT_ANS + 4 * id);
@@ -1130,7 +1130,7 @@ mod tests {
 
     fn fake_apply_deps(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_apply_deps));
+            return fall_back(c);
         }
         let id = (c.g[A1][0] as u32) & 7;
         let on = c.g[A2][0] != 0;
@@ -1142,7 +1142,7 @@ mod tests {
 
     fn fake_first_child(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_first_child));
+            return fall_back(c);
         }
         let key = (c.g[A2][0] as u32) & 7;
         let answer = c.bus.read32(CFG_FIRST_PTR + 4 * key);
@@ -1152,7 +1152,7 @@ mod tests {
 
     fn fake_count_children(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_count_children));
+            return fall_back(c);
         }
         let key = (c.g[A2][0] as u32) & 7;
         let answer = c.bus.read32(CFG_COUNT + 4 * key);
@@ -1163,21 +1163,13 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
-            hook(0x0031_7e98, fake_free, prev_cell(fake_free));
-            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
-            hook(
-                0x0015_1c90,
-                fake_bolt_equipped,
-                prev_cell(fake_bolt_equipped),
-            );
-            hook(0x0015_1ef0, fake_apply_deps, prev_cell(fake_apply_deps));
-            hook(0x0014_d558, fake_first_child, prev_cell(fake_first_child));
-            hook(
-                0x0014_d4c8,
-                fake_count_children,
-                prev_cell(fake_count_children),
-            );
+            hook(0x0031_7d70, fake_alloc);
+            hook(0x0031_7e98, fake_free);
+            hook(0x0031_7e50, fake_delete);
+            hook(0x0015_1c90, fake_bolt_equipped);
+            hook(0x0015_1ef0, fake_apply_deps);
+            hook(0x0014_d558, fake_first_child);
+            hook(0x0014_d4c8, fake_count_children);
         });
     }
 

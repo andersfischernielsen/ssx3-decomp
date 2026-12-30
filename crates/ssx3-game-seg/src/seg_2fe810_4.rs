@@ -657,7 +657,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -746,7 +746,7 @@ mod tests {
         ($name:ident, $gen:ident, $idx:expr, $v:expr) => {
             fn $name(c: &mut Cpu) {
                 if !armed(c) {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 if let Some(n) = tick(c, $idx) {
                     let f = $v;
@@ -758,7 +758,7 @@ mod tests {
 
     fn fake_get_bits(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(c, prev_cell(fake_get_bits));
+            return fall_back(c);
         }
         if let Some(n) = tick(c, CTL_GET_BITS) {
             let v = if n < 16 {
@@ -772,7 +772,7 @@ mod tests {
 
     fn fake_setup_frame_buffers(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(c, prev_cell(fake_setup_frame_buffers));
+            return fall_back(c);
         }
         if let Some(n) = tick(c, CTL_SETUP_FB) {
             for (i, reg) in [T0, T1, T2, T3].into_iter().enumerate() {
@@ -793,7 +793,7 @@ mod tests {
     /// from the call index. `FormPredictions` itself runs real code on both sides.
     fn fake_setup_pred_block(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(c, prev_cell(fake_setup_pred_block));
+            return fall_back(c);
         }
         if let Some(n) = tick(c, CTL_FORM_PRED) {
             let sp = c.g[SP][0] as u32;
@@ -821,7 +821,7 @@ mod tests {
 
     fn fake_fetch_ref_blocks(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(c, prev_cell(fake_fetch_ref_blocks));
+            return fall_back(c);
         }
         if let Some(n) = tick(c, CTL_FETCH_REF) {
             let slot = c.bus.read32(CFG_FETCH_SLOT);
@@ -895,33 +895,21 @@ mod tests {
     fn install_fakes() {
         static ONCE: Once = Once::new();
         ONCE.call_once(|| {
-            hook(0x0040_72e8, fake_get_bits, prev_cell(fake_get_bits));
-            hook(0x0040_34a8, fake_error, prev_cell(fake_error));
-            hook(0x0040_6e20, fake_ipu_wait, prev_cell(fake_ipu_wait));
-            hook(0x0040_6df0, fake_ipu_cmd, prev_cell(fake_ipu_cmd));
-            hook(0x0040_3ad0, fake_load_iq, prev_cell(fake_load_iq));
-            hook(0x0040_76f8, fake_ext_data, prev_cell(fake_ext_data));
-            hook(0x0040_2d78, fake_wa_restore, prev_cell(fake_wa_restore));
-            hook(0x0040_2d88, fake_wa_alloc, prev_cell(fake_wa_alloc));
-            hook(
-                0x0040_39f0,
-                fake_setup_frame_buffers,
-                prev_cell(fake_setup_frame_buffers),
-            );
-            hook(0x0040_3600, fake_set_pic, prev_cell(fake_set_pic));
-            hook(0x0040_5b48, fake_set_mpeg1, prev_cell(fake_set_mpeg1));
-            hook(0x0040_3470, fake_errorf, prev_cell(fake_errorf));
-            hook(
-                0x0040_4758,
-                fake_setup_pred_block,
-                prev_cell(fake_setup_pred_block),
-            );
-            hook(
-                0x0040_8988,
-                fake_fetch_ref_blocks,
-                prev_cell(fake_fetch_ref_blocks),
-            );
-            hook(0x0040_94e8, fake_restart_dma, prev_cell(fake_restart_dma));
+            hook(0x0040_72e8, fake_get_bits);
+            hook(0x0040_34a8, fake_error);
+            hook(0x0040_6e20, fake_ipu_wait);
+            hook(0x0040_6df0, fake_ipu_cmd);
+            hook(0x0040_3ad0, fake_load_iq);
+            hook(0x0040_76f8, fake_ext_data);
+            hook(0x0040_2d78, fake_wa_restore);
+            hook(0x0040_2d88, fake_wa_alloc);
+            hook(0x0040_39f0, fake_setup_frame_buffers);
+            hook(0x0040_3600, fake_set_pic);
+            hook(0x0040_5b48, fake_set_mpeg1);
+            hook(0x0040_3470, fake_errorf);
+            hook(0x0040_4758, fake_setup_pred_block);
+            hook(0x0040_8988, fake_fetch_ref_blocks);
+            hook(0x0040_94e8, fake_restart_dma);
         });
     }
 

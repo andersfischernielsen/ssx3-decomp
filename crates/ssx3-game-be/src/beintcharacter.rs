@@ -319,7 +319,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_words};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -413,7 +413,7 @@ mod tests {
 
     fn fake_get_character(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_character));
+            return fall_back(c);
         }
         if check_unwind(c) {
             return;
@@ -425,7 +425,7 @@ mod tests {
 
     fn fake_get_alt_character(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_alt_character));
+            return fall_back(c);
         }
         if check_unwind(c) {
             return;
@@ -436,7 +436,7 @@ mod tests {
 
     fn fake_get_be(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_be));
+            return fall_back(c);
         }
         if check_unwind(c) {
             return;
@@ -447,7 +447,7 @@ mod tests {
 
     fn fake_get_interface(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_interface));
+            return fall_back(c);
         }
         if check_unwind(c) {
             return;
@@ -458,7 +458,7 @@ mod tests {
 
     fn fake_is_sharing(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_is_sharing));
+            return fall_back(c);
         }
         if check_unwind(c) {
             return;
@@ -470,23 +470,11 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x0014_a080,
-                fake_get_character,
-                prev_cell(fake_get_character),
-            );
-            hook(
-                0x0014_a0b0,
-                fake_get_alt_character,
-                prev_cell(fake_get_alt_character),
-            );
-            hook(0x0014_dc80, fake_get_be, prev_cell(fake_get_be));
-            hook(
-                0x0014_dd58,
-                fake_get_interface,
-                prev_cell(fake_get_interface),
-            );
-            hook(0x0014_77e8, fake_is_sharing, prev_cell(fake_is_sharing));
+            hook(0x0014_a080, fake_get_character);
+            hook(0x0014_a0b0, fake_get_alt_character);
+            hook(0x0014_dc80, fake_get_be);
+            hook(0x0014_dd58, fake_get_interface);
+            hook(0x0014_77e8, fake_is_sharing);
         });
     }
 

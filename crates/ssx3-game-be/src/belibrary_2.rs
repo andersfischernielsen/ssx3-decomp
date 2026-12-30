@@ -475,7 +475,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -603,7 +603,7 @@ mod tests {
 
     fn fake_belibrary_get_instance(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(c, prev_cell(fake_belibrary_get_instance));
+            return fall_back(c);
         }
         if check_unwind_texture(c) {
             return;
@@ -614,7 +614,7 @@ mod tests {
 
     fn fake_belibrary_get_interface(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(c, prev_cell(fake_belibrary_get_interface));
+            return fall_back(c);
         }
         if check_unwind_texture(c) {
             return;
@@ -625,7 +625,7 @@ mod tests {
 
     fn fake_be_get_char_profile_data(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(c, prev_cell(fake_be_get_char_profile_data));
+            return fall_back(c);
         }
         if check_unwind_texture(c) {
             return;
@@ -636,7 +636,7 @@ mod tests {
 
     fn fake_strcpy(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(c, prev_cell(fake_strcpy));
+            return fall_back(c);
         }
         if check_unwind_texture(c) {
             return;
@@ -656,7 +656,7 @@ mod tests {
 
     fn fake_strchr(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(c, prev_cell(fake_strchr));
+            return fall_back(c);
         }
         if check_unwind_texture(c) {
             return;
@@ -680,7 +680,7 @@ mod tests {
 
     fn fake_bolts_get_char_bolt_count(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(c, prev_cell(fake_bolts_get_char_bolt_count));
+            return fall_back(c);
         }
         if check_unwind_texture(c) {
             return;
@@ -691,7 +691,7 @@ mod tests {
 
     fn fake_bolts_get_char_bolts(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(c, prev_cell(fake_bolts_get_char_bolts));
+            return fall_back(c);
         }
         if check_unwind_texture(c) {
             return;
@@ -702,7 +702,7 @@ mod tests {
 
     fn fake_find_bolt_index(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(c, prev_cell(fake_find_bolt_index));
+            return fall_back(c);
         }
         let n = c.bus.read32(CFG_SCRIPT_CALLS);
         c.bus.write32(CFG_SCRIPT_CALLS, n.wrapping_add(1));
@@ -723,38 +723,14 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x0014_d448,
-                fake_find_bolt_index,
-                prev_cell(fake_find_bolt_index),
-            );
-            hook(
-                0x0014_dc80,
-                fake_belibrary_get_instance,
-                prev_cell(fake_belibrary_get_instance),
-            );
-            hook(
-                0x0014_dd58,
-                fake_belibrary_get_interface,
-                prev_cell(fake_belibrary_get_interface),
-            );
-            hook(
-                0x0014_ad28,
-                fake_be_get_char_profile_data,
-                prev_cell(fake_be_get_char_profile_data),
-            );
-            hook(0x0041_66f4, fake_strcpy, prev_cell(fake_strcpy));
-            hook(0x0041_6404, fake_strchr, prev_cell(fake_strchr));
-            hook(
-                0x0014_d988,
-                fake_bolts_get_char_bolt_count,
-                prev_cell(fake_bolts_get_char_bolt_count),
-            );
-            hook(
-                0x0014_d998,
-                fake_bolts_get_char_bolts,
-                prev_cell(fake_bolts_get_char_bolts),
-            );
+            hook(0x0014_d448, fake_find_bolt_index);
+            hook(0x0014_dc80, fake_belibrary_get_instance);
+            hook(0x0014_dd58, fake_belibrary_get_interface);
+            hook(0x0014_ad28, fake_be_get_char_profile_data);
+            hook(0x0041_66f4, fake_strcpy);
+            hook(0x0041_6404, fake_strchr);
+            hook(0x0014_d988, fake_bolts_get_char_bolt_count);
+            hook(0x0014_d998, fake_bolts_get_char_bolts);
         });
         c.bus.write32(GATE, MAGIC);
     }

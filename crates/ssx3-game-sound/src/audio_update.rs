@@ -1041,10 +1041,9 @@ mod tests {
     const RIDER_ID: u32 = 0x870;
     const RIDER_HUMAN: u32 = 0x874;
     const RIDER_LOCAL: u32 = 0x87c;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image};
     use ssx3_game_base::replay::adopt_replay;
-    use std::sync::atomic::AtomicUsize;
 
     /// This module's gate word and magic, and its private fixture range (`DATA + 0x65_0000` ..
     /// `+ 0x66_0000`: everything the fakes, the fixtures and the bodies under test touch).
@@ -1145,9 +1144,9 @@ mod tests {
     /// registers; not `sp`, the old bodies had frames and the typed ones have none), makes the
     /// stores the fixture gave this callee, clobbers the caller-saved registers, answers (by callee, else by call index) in all 64 bits of `v0`,
     /// and returns, or unwinds at the chosen call. With the gate off it runs what the slot held.
-    fn fake_common(c: &mut Cpu, prev: &'static AtomicUsize, lanes: u32) {
+    fn fake_common(c: &mut Cpu, lanes: u32) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev);
+            return fall_back(c);
         }
         let callee = c.pc;
         let n = c.bus.read32(FAKE_N);
@@ -1211,13 +1210,13 @@ mod tests {
         ($(($fake:ident, $shard:ident, $slot:ident, $lanes:expr)),* $(,)?) => {
             $(
                 fn $fake(c: &mut Cpu) {
-                    fake_common(c, prev_cell($fake), $lanes);
+                    fake_common(c, $lanes);
                 }
             )*
             fn arm(c: &mut Cpu) {
                 static ONCE: std::sync::Once = std::sync::Once::new();
                 ONCE.call_once(|| {
-                    $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $fake, prev_cell($fake));)*
+                    $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $fake);)*
                 });
                 c.bus.write32(GATE, MAGIC);
             }

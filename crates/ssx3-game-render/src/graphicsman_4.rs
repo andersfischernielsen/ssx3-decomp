@@ -1086,7 +1086,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1435,7 +1435,7 @@ mod tests {
 
     fn fake_operator_new(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_operator_new));
+            return fall_back(c);
         }
         let ptr = c.bus.read32(ALLOC_PTR);
         c.g[V0][0] = sx(ptr) as u64;
@@ -1444,7 +1444,7 @@ mod tests {
 
     fn fake_match_blended_matrix(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_match_blended_matrix));
+            return fall_back(c);
         }
         let idx = c.bus.read32(SCRIPT_IDX);
         let answer = c.bus.read32(SCRIPT.wrapping_add(4 * idx));
@@ -1467,12 +1467,8 @@ mod tests {
     fn install_alloc_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0031_7e30, fake_operator_new, prev_cell(fake_operator_new));
-            hook(
-                0x0036_9a78,
-                fake_match_blended_matrix,
-                prev_cell(fake_match_blended_matrix),
-            );
+            hook(0x0031_7e30, fake_operator_new);
+            hook(0x0036_9a78, fake_match_blended_matrix);
         });
     }
 
@@ -1593,7 +1589,7 @@ mod tests {
 
     fn fake_draw_tri_strip(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_draw_tri_strip));
+            return fall_back(c);
         }
         let verts = c.g[A2][0] as u32;
         let n = c.bus.read32(DRAW_JCOUNT);
@@ -1617,11 +1613,7 @@ mod tests {
     fn install_draw_fake() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x0037_9860,
-                fake_draw_tri_strip,
-                prev_cell(fake_draw_tri_strip),
-            );
+            hook(0x0037_9860, fake_draw_tri_strip);
         });
     }
 

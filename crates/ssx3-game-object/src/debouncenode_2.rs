@@ -763,7 +763,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::spline3d::spline_modifier_get_path_length;
@@ -846,7 +846,7 @@ mod tests {
         ($name:ident, $module:ident, $generated:ident, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name));
+                    return fall_back($c);
                 }
                 $body
                 $c.pc = $c.g[RA][0] as u32;
@@ -861,7 +861,7 @@ mod tests {
 
     fn fake_is_node_visible(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_is_node_visible));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read32(CFG_VIS) as u64;
         c.pc = c.g[RA][0] as u32;
@@ -871,7 +871,7 @@ mod tests {
         ($name:ident, $module:ident, $generated:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 zero_v0(c);
                 c.pc = c.g[RA][0] as u32;
@@ -939,7 +939,6 @@ mod tests {
                     hook(
                         ssx3_game_base::ports::named(stringify!(ssx3_ee::$module::$slot)),
                         $fake,
-                        prev_cell($fake),
                     );
                 };
             }

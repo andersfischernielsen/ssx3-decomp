@@ -408,7 +408,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
@@ -470,7 +470,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_alloc));
+            return fall_back(c);
         }
         let n = c.bus.read32(CFG + CFG_ALLOC_CNT);
         c.bus.write32(CFG + CFG_ALLOC_CNT, n.wrapping_add(1));
@@ -485,7 +485,7 @@ mod tests {
 
     fn fake_list_clear(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_list_clear));
+            return fall_back(c);
         }
         if c.bus.read32(CFG + CFG_CLEAR_MUTATE) != 0 {
             let addr = c.bus.read32(CFG + CFG_CLEAR_MUTATE_ADDR);
@@ -500,7 +500,7 @@ mod tests {
         ($name:ident, $shard:ident, $gen:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let v = c.bus.read64(CFG + CFG_VOID_ANS);
                 clobber(c, v);
@@ -518,26 +518,14 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
-            hook(0x0031_82d8, fake_ctor_cstr, prev_cell(fake_ctor_cstr));
-            hook(0x0031_8260, fake_string_dtor, prev_cell(fake_string_dtor));
-            hook(
-                0x0031_7e50,
-                fake_operator_delete,
-                prev_cell(fake_operator_delete),
-            );
-            hook(
-                0x0026_8890,
-                fake_init_string_fields,
-                prev_cell(fake_init_string_fields),
-            );
-            hook(
-                0x0026_0f10,
-                fake_reset_account_info,
-                prev_cell(fake_reset_account_info),
-            );
-            hook(0x0025_b800, fake_disconnect, prev_cell(fake_disconnect));
-            hook(0x001d_b718, fake_list_clear, prev_cell(fake_list_clear));
+            hook(0x0031_7d70, fake_alloc);
+            hook(0x0031_82d8, fake_ctor_cstr);
+            hook(0x0031_8260, fake_string_dtor);
+            hook(0x0031_7e50, fake_operator_delete);
+            hook(0x0026_8890, fake_init_string_fields);
+            hook(0x0026_0f10, fake_reset_account_info);
+            hook(0x0025_b800, fake_disconnect);
+            hook(0x001d_b718, fake_list_clear);
         });
         c.bus.write32(GATE, MAGIC);
     }

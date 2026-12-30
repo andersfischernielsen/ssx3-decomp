@@ -1472,7 +1472,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx as sx_test;
@@ -1553,7 +1553,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_alloc));
+            return fall_back(c);
         }
         fakes::fake_call(c, 0x0031_7d70);
         c.g[V0][0] = c.bus.read64(MAIL_ALLOC);
@@ -1561,7 +1561,7 @@ mod tests {
 
     fn fake_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ctor));
+            return fall_back(c);
         }
         fakes::fake_call(c, 0x002c_3fa8);
         c.g[V0][0] = c.bus.read64(MAIL_CTOR);
@@ -1569,7 +1569,7 @@ mod tests {
 
     fn fake_init(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_init));
+            return fall_back(c);
         }
         fakes::fake_call(c, 0x002c_4050);
         c.g[V0][0] = c.bus.read64(MAIL_INIT);
@@ -1577,28 +1577,28 @@ mod tests {
 
     fn fake_close(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_close));
+            return fall_back(c);
         }
         fakes::fake_call(c, 0x002c_6360);
     }
 
     fn fake_mem_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mem_free));
+            return fall_back(c);
         }
         fakes::fake_call(c, 0x0025_23a8);
     }
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_delete));
+            return fall_back(c);
         }
         fakes::fake_call(c, 0x0031_7e50);
     }
 
     fn fake_strcpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_strcpy));
+            return fall_back(c);
         }
         if c.bus.read32(REAL_TEXT) != 0 {
             // The typed side builds the text itself: the real copy runs unrecorded.
@@ -1609,28 +1609,28 @@ mod tests {
 
     fn fake_sprintf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_sprintf));
+            return fall_back(c);
         }
         fakes::fake_call(c, 0x0041_7828);
     }
 
     fn fake_set_state(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_set_state));
+            return fall_back(c);
         }
         fakes::fake_call(c, 0x002c_48c0);
     }
 
     fn fake_mem_set(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mem_set));
+            return fall_back(c);
         }
         fakes::fake_call(c, 0x003e_6448);
     }
 
     fn fake_get_dir(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_dir));
+            return fall_back(c);
         }
         fakes::fake_call(c, 0x0040_a688);
         c.bus.write64(J_T0, c.g[T0][0]);
@@ -1640,7 +1640,7 @@ mod tests {
 
     fn fake_format(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_format));
+            return fall_back(c);
         }
         fakes::fake_call(c, 0x0040_a998);
         c.g[V0][0] = c.bus.read64(MAIL_FORMAT);
@@ -1648,7 +1648,7 @@ mod tests {
 
     fn fake_get_info(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_info));
+            return fall_back(c);
         }
         fakes::fake_call(c, 0x0040_a498);
         c.bus.write64(J_INFO_T0, c.g[T0][0]);
@@ -1657,7 +1657,7 @@ mod tests {
 
     fn fake_ustr_to_ascii(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ustr_to_ascii));
+            return fall_back(c);
         }
         if c.bus.read32(REAL_TEXT) != 0 {
             return fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
@@ -1682,7 +1682,7 @@ mod tests {
 
     fn fake_text_sink(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_text_sink));
+            return fall_back(c);
         }
         fakes::fake_call(c, 0x002c_4720);
         journal_text(c);
@@ -1690,33 +1690,29 @@ mod tests {
 
     fn fake_read_save(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_read_save));
+            return fall_back(c);
         }
         fakes::fake_call(c, 0x002c_4788);
         journal_text(c);
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
-        hook(0x002c_3fa8, fake_ctor, prev_cell(fake_ctor));
-        hook(0x002c_4050, fake_init, prev_cell(fake_init));
-        hook(0x002c_6360, fake_close, prev_cell(fake_close));
-        hook(0x0025_23a8, fake_mem_free, prev_cell(fake_mem_free));
-        hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
-        hook(0x0041_66f4, fake_strcpy, prev_cell(fake_strcpy));
-        hook(0x0041_7828, fake_sprintf, prev_cell(fake_sprintf));
-        hook(0x002c_48c0, fake_set_state, prev_cell(fake_set_state));
-        hook(0x003e_6448, fake_mem_set, prev_cell(fake_mem_set));
-        hook(0x0040_a688, fake_get_dir, prev_cell(fake_get_dir));
-        hook(0x0040_a998, fake_format, prev_cell(fake_format));
-        hook(0x0040_a498, fake_get_info, prev_cell(fake_get_info));
-        hook(
-            0x002c_2580,
-            fake_ustr_to_ascii,
-            prev_cell(fake_ustr_to_ascii),
-        );
-        hook(0x002c_4720, fake_text_sink, prev_cell(fake_text_sink));
-        hook(0x002c_4788, fake_read_save, prev_cell(fake_read_save));
+        hook(0x0031_7d70, fake_alloc);
+        hook(0x002c_3fa8, fake_ctor);
+        hook(0x002c_4050, fake_init);
+        hook(0x002c_6360, fake_close);
+        hook(0x0025_23a8, fake_mem_free);
+        hook(0x0031_7e50, fake_delete);
+        hook(0x0041_66f4, fake_strcpy);
+        hook(0x0041_7828, fake_sprintf);
+        hook(0x002c_48c0, fake_set_state);
+        hook(0x003e_6448, fake_mem_set);
+        hook(0x0040_a688, fake_get_dir);
+        hook(0x0040_a998, fake_format);
+        hook(0x0040_a498, fake_get_info);
+        hook(0x002c_2580, fake_ustr_to_ascii);
+        hook(0x002c_4720, fake_text_sink);
+        hook(0x002c_4788, fake_read_save);
         c.bus.write32(GATE, MAGIC);
     }
 

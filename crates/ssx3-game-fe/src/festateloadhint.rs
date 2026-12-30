@@ -1168,7 +1168,6 @@ mod tests {
     use super::*;
     use crate::difftest::{self, fakes};
     use ssx3_ee_rt::cpu::reg::{A2, T0, T1, T2, T3};
-    use std::sync::atomic::AtomicUsize;
 
     const VERIFY_CHANGED: u32 = 0x48;
     const VERIFY_COUNTDOWN: u32 = 0x4c;
@@ -1240,10 +1239,9 @@ mod tests {
 
     macro_rules! fake {
         ($name:ident, $previous:ident, $generated:path, $target:expr) => {
-            static $previous: AtomicUsize = AtomicUsize::new(0);
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back(c, &$previous);
+                    return fakes::fall_back(c);
                 }
                 if $target == HASH
                     && (difftest::SP - 0x4000..difftest::SP).contains(&(c.g[A0][0] as u32))
@@ -1251,7 +1249,7 @@ mod tests {
                     // Compose the actual hash of the old sprintf's private
                     // output (the hash's port, so that a replay runs it too); the
                     // owned native side hashes its Rust bytes.
-                    return fakes::fall_back(c, &$previous);
+                    return fakes::fall_back(c);
                 }
                 fake_body(c, $target);
             }
@@ -1297,13 +1295,12 @@ mod tests {
     // `UIText_SetString` is a plain fake, except while `REAL_STRING` is set: the widget tests of
     // the load screen run the real setter (its port, so that a replay runs it too) and map its
     // private internals away.
-    static PREV_STRING: AtomicUsize = AtomicUsize::new(0);
     fn set_string(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_STRING);
+            return fakes::fall_back(c);
         }
         if c.bus.read32(REAL_STRING) != 0 {
-            return fakes::fall_back(c, &PREV_STRING);
+            return fakes::fall_back(c);
         }
         fake_body(c, SET_STRING);
     }
@@ -1523,9 +1520,8 @@ mod tests {
     // replay runs them too. Gate open or closed, they run the same.
     macro_rules! real {
         ($name:ident, $previous:ident, $generated:path) => {
-            static $previous: AtomicUsize = AtomicUsize::new(0);
             fn $name(c: &mut Cpu) {
-                fakes::fall_back(c, &$previous);
+                fakes::fall_back(c);
             }
         };
     }
@@ -1597,15 +1593,14 @@ mod tests {
     );
     // `sprintf` runs real (its port) on the old side; the widget tests (`REAL_STRING` set) fold
     // it, as the typed side formats natively, so its subtree stays out of the comparison.
-    static PREV_REAL_SPRINTF: AtomicUsize = AtomicUsize::new(0);
     fn real_sprintf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_REAL_SPRINTF);
+            return fakes::fall_back(c);
         }
         if c.bus.read32(REAL_STRING) != 0 {
-            return fakes::fold(c, |c| fakes::fall_back(c, &PREV_REAL_SPRINTF));
+            return fakes::fold(c, |c| fakes::fall_back(c));
         }
-        fakes::fall_back(c, &PREV_REAL_SPRINTF);
+        fakes::fall_back(c);
     }
     real!(
         real_hash_elf,
@@ -1797,11 +1792,7 @@ mod tests {
     fn install() {
         macro_rules! hook {
             ($slot:path, $fake:ident, $previous:ident) => {
-                fakes::hook(
-                    ssx3_game_base::ports::named(stringify!($slot)),
-                    $fake,
-                    &$previous,
-                );
+                fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $fake);
             };
         }
         hook!(ee::s01::OVERRIDE_0014DC80, get_be, PREV_BE);

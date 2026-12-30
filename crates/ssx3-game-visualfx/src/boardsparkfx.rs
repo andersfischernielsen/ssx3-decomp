@@ -583,7 +583,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::vectors::value_or_stack;
     use crate::difftest::{DATA, GAME_GP, fill};
     use ssx3_ee_rt::Cpu;
@@ -725,7 +725,7 @@ mod tests {
 
     fn fake_rider_main_state(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_rider_main_state));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_STATE);
         return_or_unwind(c, 1 << 1);
@@ -733,7 +733,7 @@ mod tests {
 
     fn fake_get_word(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_word));
+            return fall_back(c);
         }
         let count = c.bus.read32(CFG + CFG_GW_COUNT);
         put32(c, CFG + CFG_GW_COUNT, count.wrapping_add(1));
@@ -750,7 +750,7 @@ mod tests {
 
     fn fake_dynamic_update(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_dynamic_update));
+            return fall_back(c);
         }
         journal_entry(c, 0x0037_17c0, true, false);
         c.g[V0][0] = 0;
@@ -760,17 +760,9 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x0011_fe98,
-                fake_rider_main_state,
-                prev_cell(fake_rider_main_state),
-            );
-            hook(0x0027_43c0, fake_get_word, prev_cell(fake_get_word));
-            hook(
-                0x0037_17c0,
-                fake_dynamic_update,
-                prev_cell(fake_dynamic_update),
-            );
+            hook(0x0011_fe98, fake_rider_main_state);
+            hook(0x0027_43c0, fake_get_word);
+            hook(0x0037_17c0, fake_dynamic_update);
         });
     }
 

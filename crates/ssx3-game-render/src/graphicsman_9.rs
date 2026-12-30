@@ -390,7 +390,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::sx;
 
@@ -418,7 +418,7 @@ mod tests {
         ($name:ident, $gen:path, $addr:expr, $tcount:expr, $slots:expr, $ret:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let n = c.bus.read32(COUNT);
                 c.bus.write32(COUNT, n.wrapping_add(1));
@@ -477,18 +477,10 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x0036_b9d8,
-                fake_blur_downsample,
-                prev_cell(fake_blur_downsample),
-            );
-            hook(0x0036_c188, fake_blended_fill, prev_cell(fake_blended_fill));
-            hook(
-                0x0036_c398,
-                fake_bloom_composite,
-                prev_cell(fake_bloom_composite),
-            );
-            hook(0x0036_8138, fake_path3_window, prev_cell(fake_path3_window));
+            hook(0x0036_b9d8, fake_blur_downsample);
+            hook(0x0036_c188, fake_blended_fill);
+            hook(0x0036_c398, fake_bloom_composite);
+            hook(0x0036_8138, fake_path3_window);
         });
     }
 

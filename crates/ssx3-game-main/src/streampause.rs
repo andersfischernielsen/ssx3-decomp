@@ -590,7 +590,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, elf_image, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
 
@@ -680,7 +680,7 @@ mod tests {
         ($fake:ident, $body:expr, $shard:ident, $generated:ident) => {
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($fake));
+                    return fall_back(c);
                 }
                 ($body)(c);
             }
@@ -722,20 +722,12 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
-            hook(
-                0x0031_7d70,
-                fake_mem_alloc_one,
-                prev_cell(fake_mem_alloc_one),
-            );
-            hook(0x0022_6830, fake_ssxapp_ctor, prev_cell(fake_ssxapp_ctor));
-            hook(0x0031_7930, fake_random_init, prev_cell(fake_random_init));
-            hook(
-                0x0031_8260,
-                fake_bxstring_dtor,
-                prev_cell(fake_bxstring_dtor),
-            );
-            hook(0x0031_6d28, fake_app_man_dtor, prev_cell(fake_app_man_dtor));
+            hook(0x0031_7e50, fake_delete);
+            hook(0x0031_7d70, fake_mem_alloc_one);
+            hook(0x0022_6830, fake_ssxapp_ctor);
+            hook(0x0031_7930, fake_random_init);
+            hook(0x0031_8260, fake_bxstring_dtor);
+            hook(0x0031_6d28, fake_app_man_dtor);
         });
         c.bus.write32(GATE, MAGIC);
     }

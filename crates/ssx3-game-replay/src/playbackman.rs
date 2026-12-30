@@ -2876,7 +2876,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng};
     use ssx3_game_base::replay::{adopt_replay, adopt_replay_frame};
-    use std::sync::atomic::AtomicUsize;
 
     const SEEDS: u32 = 200;
     /// Gate (this unit's own word, not the frame pointer unit's), call counter, the words
@@ -3006,10 +3005,9 @@ mod tests {
     macro_rules! gate_fakes {
         ($(($fake:ident, $prev:ident, $addr:expr, $slot:path, $generated:path)),* $(,)?) => {
             $(
-                static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$prev);
+                        return fall_back(c);
                     }
                     fake_answer(c, $addr);
                 }
@@ -3017,7 +3015,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and gate them on for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, &$prev); )*
+                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $fake); )*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -3679,10 +3677,9 @@ mod tests {
     macro_rules! gate_fakes_b {
         ($(($fake:ident, $prev:ident, $addr:expr, $slot:path, $generated:path, $post:expr)),* $(,)?) => {
             $(
-                static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$prev);
+                        return fall_back(c);
                     }
                     fake_answer(c, $addr);
                     let post: fn(&mut Cpu) = $post;
@@ -3691,7 +3688,7 @@ mod tests {
             )*
             /// `arm` and the fakes of the second list's callees.
             fn arm_b(c: &mut Cpu) {
-                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, &$prev); )*
+                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $fake); )*
                 arm(c);
             }
         };
@@ -3749,9 +3746,6 @@ mod tests {
     const SW_STREAM: u32 = 0x0026_ee68;
     const SW_GAME: u32 = 0x0026_ef30;
     const SW_WORLD: u32 = 0x0027_02f8;
-    static PB_SW_STREAM: AtomicUsize = AtomicUsize::new(0);
-    static PB_SW_GAME: AtomicUsize = AtomicUsize::new(0);
-    static PB_SW_WORLD: AtomicUsize = AtomicUsize::new(0);
 
     fn sw_log(c: &mut Cpu, tag: u32, with_len: bool) {
         let (a0, a1, a2) = (c.g[A0][0] as u32, c.g[A1][0] as u32, c.g[A2][0] as u32);
@@ -3764,29 +3758,29 @@ mod tests {
 
     fn sw_stream(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, &PB_SW_STREAM);
+            return fall_back(c);
         }
         sw_log(c, 1, true);
     }
 
     fn sw_game(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, &PB_SW_GAME);
+            return fall_back(c);
         }
         sw_log(c, 2, false);
     }
 
     fn sw_world(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, &PB_SW_WORLD);
+            return fall_back(c);
         }
         sw_log(c, 3, false);
     }
 
     fn arm_w(c: &mut Cpu) {
-        hook(0x0026_ee68, sw_stream, &PB_SW_STREAM);
-        hook(0x0026_ef30, sw_game, &PB_SW_GAME);
-        hook(0x0027_02f8, sw_world, &PB_SW_WORLD);
+        hook(0x0026_ee68, sw_stream);
+        hook(0x0026_ef30, sw_game);
+        hook(0x0027_02f8, sw_world);
         arm_b(c);
     }
 

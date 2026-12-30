@@ -229,7 +229,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, RA as FIXTURE_RA, Rng, fresh};
     use ssx3_ee_rt::cpu::reg::SP as SP_REG;
 
@@ -271,7 +271,7 @@ mod tests {
         ($name:ident, $target:expr, $gen:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let n = c.bus.read32(CALLS);
                 c.bus.write32(CALLS, n + 1);
@@ -324,13 +324,13 @@ mod tests {
 
     /// Hooks the fakes, opens the gate and names the call that unwinds.
     fn arm(c: &mut Cpu, unwind_at: u32) {
-        hook(0x0032_0488, fake8, prev_cell(fake8));
-        hook(0x0032_0498, fake16, prev_cell(fake16));
-        hook(0x0032_04a8, fake32, prev_cell(fake32));
-        hook(0x0032_04b8, fake64, prev_cell(fake64));
-        hook(0x0032_04d0, fake128, prev_cell(fake128));
-        hook(0x0032_04e8, fake256, prev_cell(fake256));
-        hook(0x0032_0500, fake512, prev_cell(fake512));
+        hook(0x0032_0488, fake8);
+        hook(0x0032_0498, fake16);
+        hook(0x0032_04a8, fake32);
+        hook(0x0032_04b8, fake64);
+        hook(0x0032_04d0, fake128);
+        hook(0x0032_04e8, fake256);
+        hook(0x0032_0500, fake512);
         c.bus.write32(GATE, MAGIC);
         c.bus.write32(CALLS, 0);
         c.bus.write32(UNWIND_AT, unwind_at);

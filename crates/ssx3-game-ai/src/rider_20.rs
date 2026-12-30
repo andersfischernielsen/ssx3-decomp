@@ -705,7 +705,7 @@ mod tests {
     const MA_PLAY_RATE: u32 = 0x14;
     const MA_BLEND_IN: u32 = 0x18;
     const MA_CUSTOM: u32 = 0x1c;
-    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, put_vec};
 
     /// The gate word of this module's fakes and its magic.
@@ -814,14 +814,14 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     fake_one(c, $addr);
                 }
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

@@ -943,7 +943,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, elf_image};
     use ssx3_ee_rt::cpu::sx;
 
@@ -984,7 +984,7 @@ mod tests {
     /// `Math_SinCos(angle, &sin, &cos)`: writes a sine and a cosine that depend on the angle.
     fn fake_sincos(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_sincos));
+            return fall_back(c);
         }
         let angle = f32::from_bits(c.f[12]);
         let (s, k) = (c.g[A0][0] as u32, c.g[A1][0] as u32);
@@ -994,7 +994,7 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x0031_be50, fake_sincos, prev_cell(fake_sincos));
+        hook(0x0031_be50, fake_sincos);
         c.bus.write32(GATE, MAGIC);
     }
 

@@ -531,7 +531,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
@@ -587,7 +587,7 @@ mod tests {
 
     fn fake_rider_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_rider_ctor));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -595,7 +595,7 @@ mod tests {
 
     fn fake_rider_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_rider_dtor));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -603,7 +603,7 @@ mod tests {
 
     fn fake_operator_new(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_operator_new));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG_RET);
         c.pc = c.g[RA][0] as u32;
@@ -611,7 +611,7 @@ mod tests {
 
     fn fake_operator_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_operator_delete));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -619,7 +619,7 @@ mod tests {
 
     fn fake_mem_man_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mem_man_free));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -627,7 +627,7 @@ mod tests {
 
     fn fake_dyn_emitter_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_dyn_emitter_free));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -635,7 +635,7 @@ mod tests {
 
     fn fake_m_emitter_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_m_emitter_dtor));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -643,7 +643,7 @@ mod tests {
 
     fn fake_m_emitter_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_m_emitter_free));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -651,7 +651,7 @@ mod tests {
 
     fn fake_anger_reset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_anger_reset));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -660,31 +660,15 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0011_b698, fake_rider_ctor, prev_cell(fake_rider_ctor));
-            hook(0x0011_b978, fake_rider_dtor, prev_cell(fake_rider_dtor));
-            hook(0x0031_7e30, fake_operator_new, prev_cell(fake_operator_new));
-            hook(
-                0x0031_7e50,
-                fake_operator_delete,
-                prev_cell(fake_operator_delete),
-            );
-            hook(0x0031_7e98, fake_mem_man_free, prev_cell(fake_mem_man_free));
-            hook(
-                0x0037_0cf8,
-                fake_dyn_emitter_free,
-                prev_cell(fake_dyn_emitter_free),
-            );
-            hook(
-                0x0037_14f8,
-                fake_m_emitter_dtor,
-                prev_cell(fake_m_emitter_dtor),
-            );
-            hook(
-                0x0037_15b0,
-                fake_m_emitter_free,
-                prev_cell(fake_m_emitter_free),
-            );
-            hook(0x002d_4be0, fake_anger_reset, prev_cell(fake_anger_reset));
+            hook(0x0011_b698, fake_rider_ctor);
+            hook(0x0011_b978, fake_rider_dtor);
+            hook(0x0031_7e30, fake_operator_new);
+            hook(0x0031_7e50, fake_operator_delete);
+            hook(0x0031_7e98, fake_mem_man_free);
+            hook(0x0037_0cf8, fake_dyn_emitter_free);
+            hook(0x0037_14f8, fake_m_emitter_dtor);
+            hook(0x0037_15b0, fake_m_emitter_free);
+            hook(0x002d_4be0, fake_anger_reset);
         });
         c.bus.write32(GATE, MAGIC);
     }

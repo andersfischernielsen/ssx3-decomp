@@ -950,7 +950,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1022,7 +1022,7 @@ mod tests {
 
     fn fake_cmem_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_cmem_alloc));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG_ALLOC);
         c.pc = c.g[RA][0] as u32;
@@ -1030,7 +1030,7 @@ mod tests {
 
     fn fake_cmem_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_cmem_delete));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         c.g[V0][0] = fakes::mix(a0);
@@ -1039,7 +1039,7 @@ mod tests {
 
     fn fake_get_profile(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_profile));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG_PROFILE);
         c.pc = c.g[RA][0] as u32;
@@ -1047,7 +1047,7 @@ mod tests {
 
     fn fake_get_character(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_character));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG_CHARACTER);
         c.pc = c.g[RA][0] as u32;
@@ -1055,7 +1055,7 @@ mod tests {
 
     fn fake_alt_character(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_alt_character));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG_ALT);
         c.pc = c.g[RA][0] as u32;
@@ -1063,7 +1063,7 @@ mod tests {
 
     fn fake_slot_value(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_slot_value));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG_SLOT);
         c.pc = c.g[RA][0] as u32;
@@ -1071,7 +1071,7 @@ mod tests {
 
     fn fake_mem_fill(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mem_fill));
+            return fall_back(c);
         }
         let at = c.g[A0][0] as u32;
         let val = c.g[A1][0] as u8;
@@ -1086,21 +1086,13 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0031_7d70, fake_cmem_alloc, prev_cell(fake_cmem_alloc));
-            hook(0x0031_7e50, fake_cmem_delete, prev_cell(fake_cmem_delete));
-            hook(0x0014_a0e0, fake_get_profile, prev_cell(fake_get_profile));
-            hook(
-                0x0014_a080,
-                fake_get_character,
-                prev_cell(fake_get_character),
-            );
-            hook(
-                0x0014_a0b0,
-                fake_alt_character,
-                prev_cell(fake_alt_character),
-            );
-            hook(0x0014_fea8, fake_slot_value, prev_cell(fake_slot_value));
-            hook(0x003e_6448, fake_mem_fill, prev_cell(fake_mem_fill));
+            hook(0x0031_7d70, fake_cmem_alloc);
+            hook(0x0031_7e50, fake_cmem_delete);
+            hook(0x0014_a0e0, fake_get_profile);
+            hook(0x0014_a080, fake_get_character);
+            hook(0x0014_a0b0, fake_alt_character);
+            hook(0x0014_fea8, fake_slot_value);
+            hook(0x003e_6448, fake_mem_fill);
         });
         put32(c, GATE, MAGIC);
     }

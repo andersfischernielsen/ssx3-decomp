@@ -478,7 +478,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -591,7 +591,7 @@ mod tests {
     /// bodies when the module gate is not armed (other modules' tests in the same process).
     fn fake_malloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_malloc));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG_ALLOC);
         c.pc = c.g[RA][0] as u32;
@@ -599,7 +599,7 @@ mod tests {
 
     fn fake_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_free));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -607,7 +607,7 @@ mod tests {
 
     fn fake_abort(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_abort));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -616,9 +616,9 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0041_88c0, fake_malloc, prev_cell(fake_malloc));
-            hook(0x0041_8910, fake_free, prev_cell(fake_free));
-            hook(0x0041_8790, fake_abort, prev_cell(fake_abort));
+            hook(0x0041_88c0, fake_malloc);
+            hook(0x0041_8910, fake_free);
+            hook(0x0041_8790, fake_abort);
         });
     }
 

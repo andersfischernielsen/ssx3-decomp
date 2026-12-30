@@ -1066,7 +1066,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use crate::driver_fakes::{self, BASE, LOCK, Row, Script, UNLOCK};
     use crate::path_fakes::{self, TRACK};
@@ -1122,7 +1122,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
@@ -1182,28 +1182,12 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(
-            0x003d_32b8,
-            fake_track_get_beat_pos,
-            prev_cell(fake_track_get_beat_pos),
-        );
-        hook(0x003d_5450, fake_select_map, prev_cell(fake_select_map));
-        hook(
-            0x002a_f608,
-            fake_plat_fade_volume,
-            prev_cell(fake_plat_fade_volume),
-        );
-        hook(
-            0x002a_f428,
-            fake_get_track_volume,
-            prev_cell(fake_get_track_volume),
-        );
-        hook(0x002a_f4b0, fake_get_aux_send, prev_cell(fake_get_aux_send));
-        hook(
-            0x002a_f480,
-            fake_get_track_handle,
-            prev_cell(fake_get_track_handle),
-        );
+        hook(0x003d_32b8, fake_track_get_beat_pos);
+        hook(0x003d_5450, fake_select_map);
+        hook(0x002a_f608, fake_plat_fade_volume);
+        hook(0x002a_f428, fake_get_track_volume);
+        hook(0x002a_f4b0, fake_get_aux_send);
+        hook(0x002a_f480, fake_get_track_handle);
         c.bus.write32(GATE, MAGIC);
     }
 

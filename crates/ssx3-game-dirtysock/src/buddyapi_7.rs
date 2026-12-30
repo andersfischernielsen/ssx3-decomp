@@ -583,7 +583,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T3, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -615,7 +615,7 @@ mod tests {
 
     fn fake_voip_rpc_call(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_voip_rpc_call));
+            return fall_back(c);
         }
         // The five lanes the real VoipRpc_Call consumes (its a0-a3 and t0).
         c.bus.write64(VOIP_JOURNAL, c.g[A0][0]);
@@ -635,7 +635,7 @@ mod tests {
 
     fn fake_voip_get_shared_status(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_voip_get_shared_status));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG_SHARED_V0);
         c.pc = c.g[RA][0] as u32;
@@ -643,7 +643,7 @@ mod tests {
 
     fn fake_sif_check_stat(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_sif_check_stat));
+            return fall_back(c);
         }
         let n = c.bus.read32(CHECK_COUNTER);
         c.bus.write32(CHECK_COUNTER, n.wrapping_add(1));
@@ -658,7 +658,7 @@ mod tests {
 
     fn fake_sif_call_rpc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_sif_call_rpc));
+            return fall_back(c);
         }
         // The callee consumes t0..t3 and a1; journal them (t-lanes are beyond the oracle's log).
         c.bus.write64(SIF_JOURNAL, c.g[T0][0]);
@@ -679,7 +679,7 @@ mod tests {
 
     fn fake_sif_bind_rpc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_sif_bind_rpc));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -688,23 +688,11 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x003f_6960,
-                fake_voip_rpc_call,
-                prev_cell(fake_voip_rpc_call),
-            );
-            hook(
-                0x003f_6c40,
-                fake_voip_get_shared_status,
-                prev_cell(fake_voip_get_shared_status),
-            );
-            hook(
-                0x0042_6f08,
-                fake_sif_check_stat,
-                prev_cell(fake_sif_check_stat),
-            );
-            hook(0x0042_6d18, fake_sif_call_rpc, prev_cell(fake_sif_call_rpc));
-            hook(0x0042_6b48, fake_sif_bind_rpc, prev_cell(fake_sif_bind_rpc));
+            hook(0x003f_6960, fake_voip_rpc_call);
+            hook(0x003f_6c40, fake_voip_get_shared_status);
+            hook(0x0042_6f08, fake_sif_check_stat);
+            hook(0x0042_6d18, fake_sif_call_rpc);
+            hook(0x0042_6b48, fake_sif_bind_rpc);
         });
         c.bus.write32(GATE, MAGIC);
     }

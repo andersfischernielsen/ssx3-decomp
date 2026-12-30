@@ -629,7 +629,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
@@ -724,7 +724,7 @@ mod tests {
         ($name:ident, $addr:expr, $generated:path) => {
             fn $name(c: &mut Cpu) {
                 if !gated(c) {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $addr, ra);
@@ -762,7 +762,7 @@ mod tests {
     /// whole-64-bit `v0` test is exercised.
     fn fake_attach_modifier(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_attach_modifier));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, WORLD_OBJ_FACTORY_ATTACH_MODIFIER, ra);
@@ -779,7 +779,7 @@ mod tests {
     /// complete `v0` on to the constructor is checked.
     fn fake_alloc(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_alloc));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, EA_MEM_ALLOC_NAMED, ra);
@@ -791,29 +791,13 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x0030_bac8,
-                fake_add_collect_items,
-                prev_cell(fake_add_collect_items),
-            );
-            hook(
-                0x0030_b928,
-                fake_define_collect_set,
-                prev_cell(fake_define_collect_set),
-            );
-            hook(
-                0x002f_ae38,
-                fake_attach_modifier,
-                prev_cell(fake_attach_modifier),
-            );
-            hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
-            hook(0x0035_9228, fake_ctor_delta, prev_cell(fake_ctor_delta));
-            hook(0x0035_8c80, fake_ctor_combo, prev_cell(fake_ctor_combo));
-            hook(
-                0x0034_3010,
-                fake_ctor_conveyor,
-                prev_cell(fake_ctor_conveyor),
-            );
+            hook(0x0030_bac8, fake_add_collect_items);
+            hook(0x0030_b928, fake_define_collect_set);
+            hook(0x002f_ae38, fake_attach_modifier);
+            hook(0x0031_7d70, fake_alloc);
+            hook(0x0035_9228, fake_ctor_delta);
+            hook(0x0035_8c80, fake_ctor_combo);
+            hook(0x0034_3010, fake_ctor_conveyor);
         });
         c.bus.write32(GATE, MAGIC);
     }

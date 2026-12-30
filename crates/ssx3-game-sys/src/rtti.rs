@@ -2142,7 +2142,7 @@ mod tests {
 
     fn fake_dyncast(c: &mut Cpu) {
         if c.bus.read32(DC_GATE) != DC_MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(fake_dyncast));
+            return fakes::fall_back(c);
         }
         let n = c.bus.read32(DC_N);
         for (i, reg) in [A0, A1, A2, A3, T0, T1].into_iter().enumerate() {
@@ -2171,7 +2171,7 @@ mod tests {
     store_v0!(t_rtti2, a_throw_type_match_rtti_2);
     #[test]
     fn throw_type_match_rtti_2_matches() {
-        fakes::hook(0x0041_5840, fake_dyncast, fakes::prev_cell(fake_dyncast));
+        fakes::hook(0x0041_5840, fake_dyncast);
         run_with(t_rtti2, 0x0041_5260, 1500, rtti_map, &|c, r, seed| {
             for k in 0..8u32 {
                 put_str(c, NAMES + 0x10 * k, &[b'n', b'0' + k as u8]);
@@ -2234,7 +2234,7 @@ mod tests {
     store_v0!(t_isp, a_is_pointer);
     #[test]
     fn is_pointer_matches() {
-        fakes::hook(0x0041_5840, fake_dyncast, fakes::prev_cell(fake_dyncast));
+        fakes::hook(0x0041_5840, fake_dyncast);
         run(t_isp, 0x0041_5728, &|c, _r, seed| {
             c.bus
                 .write16(POOL_VT, if seed % 2 == 0 { 8 } else { 0xfff8u16 });

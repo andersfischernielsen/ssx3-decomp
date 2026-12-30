@@ -824,7 +824,7 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[];
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
 
     /// This module's gate word and magic (`target/gate/native/n32/gates.tsv` row `misc_3`).
@@ -845,7 +845,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
@@ -857,9 +857,7 @@ mod tests {
                     $(
                         hook(
                             ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
-                            $name,
-                            prev_cell($name),
-                        );
+                            $name);
                     )*
                 });
                 c.bus.write32(GATE, MAGIC);
@@ -1355,7 +1353,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(SPD_GATE) != SPD_MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
@@ -1367,9 +1365,7 @@ mod tests {
                     $(
                         hook(
                             ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
-                            $name,
-                            prev_cell($name),
-                        );
+                            $name);
                     )*
                 });
                 c.bus.write32(SPD_GATE, SPD_MAGIC);
@@ -1574,7 +1570,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(SF_GATE) != SF_MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
@@ -1586,9 +1582,7 @@ mod tests {
                     $(
                         hook(
                             ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
-                            $name,
-                            prev_cell($name),
-                        );
+                            $name);
                     )*
                 });
                 c.bus.write32(SF_GATE, SF_MAGIC);

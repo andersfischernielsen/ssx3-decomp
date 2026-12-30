@@ -380,7 +380,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, store32};
     use ssx3_game_base::replay::{adopt_replay, adopt_replay_frame};
 
@@ -490,7 +490,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     answer(c, $addr);
                 }
@@ -499,7 +499,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and gate them on for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $name, prev_cell($name)); )*
+                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $name); )*
                 c.bus.write32(GATE, MAGIC);
             }
         };

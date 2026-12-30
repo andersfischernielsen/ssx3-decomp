@@ -583,7 +583,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, SP as TEST_SP};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, SP as SP_REG, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
@@ -615,7 +615,7 @@ mod tests {
     /// fixture range, unique per block (calls alternate Begin, End).
     fn fake_begin_block(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_begin_block));
+            return fall_back(c);
         }
         let n = next_call(c);
         let block = F + 0x2000 + ((n / 2) % 16) * 0x400;
@@ -627,7 +627,7 @@ mod tests {
     /// `SprStream_EndBlockAligned` gated fake: returns the next handle word.
     fn fake_end_block_aligned(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_end_block_aligned));
+            return fall_back(c);
         }
         let n = next_call(c);
         let next = F + 0x800 + ((n / 2) % 16) * 8;
@@ -639,12 +639,8 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0038_f460, fake_begin_block, prev_cell(fake_begin_block));
-            hook(
-                0x0038_f668,
-                fake_end_block_aligned,
-                prev_cell(fake_end_block_aligned),
-            );
+            hook(0x0038_f460, fake_begin_block);
+            hook(0x0038_f668, fake_end_block_aligned);
         });
     }
 

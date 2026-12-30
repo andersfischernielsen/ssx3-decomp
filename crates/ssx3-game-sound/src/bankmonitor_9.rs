@@ -1138,7 +1138,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
 
     const GATE: u32 = DATA + 0x2210;
@@ -1180,7 +1180,7 @@ mod tests {
         ($name:ident, $addr:expr, $shard:ident, $slot:ident, $gen:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let v = c.bus.read64(ans_addr($addr));
                 answer(c, v);
@@ -1290,7 +1290,7 @@ mod tests {
     /// `strcmp`: answers 0 only when the first argument is the configured matching name.
     fn fake_004165a8(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_004165a8));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0] as u32;
         let match_ptr = c.bus.read32(CFG_STRCMP_MATCH);
@@ -1305,7 +1305,7 @@ mod tests {
     /// `PATHI_selectPlayer`: answers from the two configured tables keyed by the player index.
     fn fake_003d5450(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_003d5450));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         let v = if a0 == u64::MAX {
@@ -1321,7 +1321,7 @@ mod tests {
     /// call log) and answers from the table.
     fn fake_002b1b98(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_002b1b98));
+            return fall_back(c);
         }
         c.bus.write64(J_CREATE_T0, c.g[T0][0]);
         c.bus.write64(J_CREATE_T1, c.g[T1][0]);
@@ -1332,23 +1332,23 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x003d_6778, fake_003d6778, prev_cell(fake_003d6778));
-        hook(0x002a_df60, fake_002adf60, prev_cell(fake_002adf60));
-        hook(0x002b_9100, fake_002b9100, prev_cell(fake_002b9100));
-        hook(0x003d_6840, fake_003d6840, prev_cell(fake_003d6840));
-        hook(0x003d_6c58, fake_003d6c58, prev_cell(fake_003d6c58));
-        hook(0x0025_2fa0, fake_00252fa0, prev_cell(fake_00252fa0));
-        hook(0x003d_6c60, fake_003d6c60, prev_cell(fake_003d6c60));
-        hook(0x003d_6768, fake_003d6768, prev_cell(fake_003d6768));
-        hook(0x002a_fd10, fake_002afd10, prev_cell(fake_002afd10));
-        hook(0x0041_6210, fake_00416210, prev_cell(fake_00416210));
-        hook(0x002b_3838, fake_002b3838, prev_cell(fake_002b3838));
-        hook(0x002b_3ac0, fake_002b3ac0, prev_cell(fake_002b3ac0));
-        hook(0x002b_43d8, fake_002b43d8, prev_cell(fake_002b43d8));
-        hook(0x002a_f7a0, fake_002af7a0, prev_cell(fake_002af7a0));
-        hook(0x0041_65a8, fake_004165a8, prev_cell(fake_004165a8));
-        hook(0x003d_5450, fake_003d5450, prev_cell(fake_003d5450));
-        hook(0x002b_1b98, fake_002b1b98, prev_cell(fake_002b1b98));
+        hook(0x003d_6778, fake_003d6778);
+        hook(0x002a_df60, fake_002adf60);
+        hook(0x002b_9100, fake_002b9100);
+        hook(0x003d_6840, fake_003d6840);
+        hook(0x003d_6c58, fake_003d6c58);
+        hook(0x0025_2fa0, fake_00252fa0);
+        hook(0x003d_6c60, fake_003d6c60);
+        hook(0x003d_6768, fake_003d6768);
+        hook(0x002a_fd10, fake_002afd10);
+        hook(0x0041_6210, fake_00416210);
+        hook(0x002b_3838, fake_002b3838);
+        hook(0x002b_3ac0, fake_002b3ac0);
+        hook(0x002b_43d8, fake_002b43d8);
+        hook(0x002a_f7a0, fake_002af7a0);
+        hook(0x0041_65a8, fake_004165a8);
+        hook(0x003d_5450, fake_003d5450);
+        hook(0x002b_1b98, fake_002b1b98);
         c.bus.write32(GATE, MAGIC);
     }
 

@@ -200,14 +200,14 @@ mod tests {
 
     fn game_update(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(game_update));
+            return fakes::fall_back(c);
         }
         fake_update(c, GAME_UPDATE);
     }
 
     fn base_update(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(base_update));
+            return fakes::fall_back(c);
         }
         fake_update(c, BASE_UPDATE);
     }
@@ -254,8 +254,8 @@ mod tests {
     /// `fake_update`). Every case runs twice, the second time over a live typed manager.
     #[test]
     fn game_view_man_update_cameras_boundary() {
-        fakes::hook(0x0015_df98, game_update, fakes::prev_cell(game_update));
-        fakes::hook(0x0016_8060, base_update, fakes::prev_cell(base_update));
+        fakes::hook(0x0015_df98, game_update);
+        fakes::hook(0x0016_8060, base_update);
 
         let shapes: [(u32, u32); 15] = [
             (3, 3),

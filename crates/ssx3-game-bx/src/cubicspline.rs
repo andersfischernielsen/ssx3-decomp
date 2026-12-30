@@ -783,7 +783,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, mix, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook, mix};
     use crate::difftest::{DATA, GAME_GP, Rng};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -849,7 +849,7 @@ mod tests {
         ($name:ident, $target:expr, $gen:path, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name));
+                    return fall_back($c);
                 }
                 if $c.bus.read32(CFG + CFG_UNWIND) == $target {
                     $c.g[V0][0] = 0;
@@ -1010,27 +1010,23 @@ mod tests {
     fn install() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x003e_6448, fake_memset, prev_cell(fake_memset));
-            hook(0x0031_d5a8, fake_eval_segment, prev_cell(fake_eval_segment));
-            hook(0x0031_d8b0, fake_solve, prev_cell(fake_solve));
-            hook(0x0032_02c0, fake_pool8, prev_cell(fake_pool8));
-            hook(0x0032_02f8, fake_pool16, prev_cell(fake_pool16));
-            hook(0x0032_0330, fake_pool32, prev_cell(fake_pool32));
-            hook(0x0032_0368, fake_pool64, prev_cell(fake_pool64));
-            hook(0x0032_03b8, fake_pool128, prev_cell(fake_pool128));
-            hook(0x0032_0408, fake_pool256, prev_cell(fake_pool256));
-            hook(0x0032_0448, fake_pool512, prev_cell(fake_pool512));
-            hook(
-                0x0031_9a90,
-                fake_alloc_internal,
-                prev_cell(fake_alloc_internal),
-            );
-            hook(0x0031_9e48, fake_pool_alloc, prev_cell(fake_pool_alloc));
-            hook(0x0031_e818, fake_malloc, prev_cell(fake_malloc));
-            hook(0x0041_5fb8, fake_errno, prev_cell(fake_errno));
-            hook(0x0031_ed60, fake_free, prev_cell(fake_free));
-            hook(0x0031_eee8, fake_consolidate, prev_cell(fake_consolidate));
-            hook(0x0031_e6d8, fake_trim, prev_cell(fake_trim));
+            hook(0x003e_6448, fake_memset);
+            hook(0x0031_d5a8, fake_eval_segment);
+            hook(0x0031_d8b0, fake_solve);
+            hook(0x0032_02c0, fake_pool8);
+            hook(0x0032_02f8, fake_pool16);
+            hook(0x0032_0330, fake_pool32);
+            hook(0x0032_0368, fake_pool64);
+            hook(0x0032_03b8, fake_pool128);
+            hook(0x0032_0408, fake_pool256);
+            hook(0x0032_0448, fake_pool512);
+            hook(0x0031_9a90, fake_alloc_internal);
+            hook(0x0031_9e48, fake_pool_alloc);
+            hook(0x0031_e818, fake_malloc);
+            hook(0x0041_5fb8, fake_errno);
+            hook(0x0031_ed60, fake_free);
+            hook(0x0031_eee8, fake_consolidate);
+            hook(0x0031_e6d8, fake_trim);
         });
     }
 

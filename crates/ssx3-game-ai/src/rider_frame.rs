@@ -387,7 +387,7 @@ fn rider_clear_nearby_lights(c: &mut Cpu) {
 #[cfg(test)]
 pub(crate) mod scripted {
     use super::{FIND_STRONGEST_LIGHTS, MEM_SET};
-    use crate::difftest::fakes::{self, MapFn, fall_back, hook, mix, prev_cell};
+    use crate::difftest::fakes::{self, MapFn, fall_back, hook, mix};
     use crate::difftest::{DATA, RA as CALLER, Rng, fresh};
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, T0, V0, V1};
@@ -559,7 +559,7 @@ pub(crate) mod scripted {
                 "a guest call for the hips"
             );
         }
-        fall_back(c, prev_cell(get_hips_position))
+        fall_back(c)
     }
 
     macro_rules! callees {
@@ -567,19 +567,17 @@ pub(crate) mod scripted {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != OPEN {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     callee(c, $target)
                 }
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 hook(
                     0x0011_ff48,
-                    get_hips_position,
-                    prev_cell(get_hips_position),
-                );
+                    get_hips_position);
                 c.bus.write32(GATE, OPEN);
                 c.hooks.miss = callee;
             }

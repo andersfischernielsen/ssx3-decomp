@@ -294,7 +294,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, RA as FIXTURE_RA, Rng, fresh};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, S0, S1, S2, S3, S4, SP as SP_REG, T0, T1, T2, T3};
 
@@ -324,7 +324,7 @@ mod tests {
         ($name:ident, $target:expr, $gen:path, $regs:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let n = c.bus.read32(CALLS);
                 c.bus.write32(CALLS, n + 1);
@@ -388,17 +388,13 @@ mod tests {
 
     /// Hooks the fakes, opens the gate and scripts the answers of the first three calls.
     fn arm(c: &mut Cpu, unwind_at: u32, answers: [u64; 3]) {
-        hook(0x003e_5700, fake_lock, prev_cell(fake_lock));
-        hook(0x003e_5760, fake_unlock, prev_cell(fake_unlock));
-        hook(
-            0x0031_9a90,
-            fake_alloc_internal,
-            prev_cell(fake_alloc_internal),
-        );
-        hook(0x0031_7d70, fake_alloc_named, prev_cell(fake_alloc_named));
-        hook(0x0031_a088, fake_is_pool, prev_cell(fake_is_pool));
-        hook(0x0031_9f68, fake_pool_free, prev_cell(fake_pool_free));
-        hook(0x0032_00c0, fake_heap_free, prev_cell(fake_heap_free));
+        hook(0x003e_5700, fake_lock);
+        hook(0x003e_5760, fake_unlock);
+        hook(0x0031_9a90, fake_alloc_internal);
+        hook(0x0031_7d70, fake_alloc_named);
+        hook(0x0031_a088, fake_is_pool);
+        hook(0x0031_9f68, fake_pool_free);
+        hook(0x0032_00c0, fake_heap_free);
         c.bus.write32(GATE, MAGIC);
         c.bus.write32(CALLS, 0);
         c.bus.write32(UNWIND_AT, unwind_at);

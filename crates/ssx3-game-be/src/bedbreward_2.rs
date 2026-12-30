@@ -643,7 +643,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
 
@@ -666,7 +666,7 @@ mod tests {
         ($name:ident, $generated:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 c.g[V0][0] = 0;
                 c.pc = c.g[RA][0] as u32;
@@ -712,26 +712,18 @@ mod tests {
     callee_fake!(fake_bx_dtor, ssx3_game_base::difftest::fakes::deleted_body);
 
     fn arm(c: &mut Cpu) {
-        hook(0x0031_84e8, fake_assign_cstr, prev_cell(fake_assign_cstr));
-        hook(0x0031_7fe8, fake_bx_copy, prev_cell(fake_bx_copy));
-        hook(0x0041_66f4, fake_strcpy, prev_cell(fake_strcpy));
-        hook(0x0031_82d8, fake_bx_ctor, prev_cell(fake_bx_ctor));
-        hook(0x0014_c620, fake_bolts_init, prev_cell(fake_bolts_init));
-        hook(0x0015_a778, fake_rewards_ctor, prev_cell(fake_rewards_ctor));
-        hook(
-            0x0015_a488,
-            fake_rewards_new_ctor,
-            prev_cell(fake_rewards_new_ctor),
-        );
-        hook(0x0015_c228, fake_clear_option, prev_cell(fake_clear_option));
-        hook(0x0015_1368, fake_profile_dtor, prev_cell(fake_profile_dtor));
-        hook(0x0015_a7d0, fake_rewards_dtor, prev_cell(fake_rewards_dtor));
-        hook(
-            0x0014_c658,
-            fake_bolts_destroy,
-            prev_cell(fake_bolts_destroy),
-        );
-        hook(0x0031_8260, fake_bx_dtor, prev_cell(fake_bx_dtor));
+        hook(0x0031_84e8, fake_assign_cstr);
+        hook(0x0031_7fe8, fake_bx_copy);
+        hook(0x0041_66f4, fake_strcpy);
+        hook(0x0031_82d8, fake_bx_ctor);
+        hook(0x0014_c620, fake_bolts_init);
+        hook(0x0015_a778, fake_rewards_ctor);
+        hook(0x0015_a488, fake_rewards_new_ctor);
+        hook(0x0015_c228, fake_clear_option);
+        hook(0x0015_1368, fake_profile_dtor);
+        hook(0x0015_a7d0, fake_rewards_dtor);
+        hook(0x0014_c658, fake_bolts_destroy);
+        hook(0x0031_8260, fake_bx_dtor);
         c.bus.write32(GATE, MAGIC);
     }
 

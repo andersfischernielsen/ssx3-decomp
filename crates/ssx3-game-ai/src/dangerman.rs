@@ -677,7 +677,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::sx;
@@ -720,7 +720,7 @@ mod tests {
     /// `DangerMan_ReleaseDanger(man, source)`: does nothing.
     fn fake_release(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_release));
+            return fall_back(c);
         }
         answer(c, 0);
     }
@@ -728,7 +728,7 @@ mod tests {
     /// `DangerMan_GetRiderDangerLevel(man, rider)`: a small number from the rider.
     fn fake_level(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_level));
+            return fall_back(c);
         }
         let rider = c.g[A1][0] as u32;
         answer(c, rider.wrapping_mul(7) & 3);
@@ -737,7 +737,7 @@ mod tests {
     /// `DangerMan_Reset(man)`: does nothing (it has its own test).
     fn fake_reset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_reset));
+            return fall_back(c);
         }
         answer(c, 0);
     }
@@ -745,16 +745,16 @@ mod tests {
     /// `DangerMan_RemoveDanger(man, handle*)`: does nothing.
     fn fake_remove(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_remove));
+            return fall_back(c);
         }
         answer(c, 0);
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x0014_41a0, fake_release, prev_cell(fake_release));
-        hook(0x0014_41b8, fake_level, prev_cell(fake_level));
-        hook(0x0010_1688, fake_reset, prev_cell(fake_reset));
-        hook(0x0010_1888, fake_remove, prev_cell(fake_remove));
+        hook(0x0014_41a0, fake_release);
+        hook(0x0014_41b8, fake_level);
+        hook(0x0010_1688, fake_reset);
+        hook(0x0010_1888, fake_remove);
         c.bus.write32(GATE, MAGIC);
     }
 

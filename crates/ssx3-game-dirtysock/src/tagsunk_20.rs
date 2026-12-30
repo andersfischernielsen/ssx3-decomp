@@ -570,7 +570,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::DATA;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -637,7 +637,7 @@ mod tests {
 
     fn fake_ea_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ea_alloc));
+            return fall_back(c);
         }
         let n = c.bus.read32(CFG + CFG_ALLOC_CNT);
         c.bus.write32(CFG + CFG_ALLOC_CNT, n.wrapping_add(1));
@@ -647,14 +647,14 @@ mod tests {
 
     fn fake_tag_find(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_tag_find));
+            return fall_back(c);
         }
         answer(c, sx(TAG_TOKEN));
     }
 
     fn fake_tag_get_number(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_tag_get_number));
+            return fall_back(c);
         }
         let n = c.bus.read32(CFG + CFG_NUM_CNT);
         c.bus.write32(CFG + CFG_NUM_CNT, n.wrapping_add(1));
@@ -664,7 +664,7 @@ mod tests {
 
     fn fake_lobby_api_status(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_lobby_api_status));
+            return fall_back(c);
         }
         let v = c.bus.read32(CFG + CFG_STATUS_RET);
         answer(c, sx(v));
@@ -672,14 +672,14 @@ mod tests {
 
     fn fake_lobby_api_destroy_list(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_lobby_api_destroy_list));
+            return fall_back(c);
         }
         answer(c, 0);
     }
 
     fn fake_lobby_man_get_rank_list_count(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_lobby_man_get_rank_list_count));
+            return fall_back(c);
         }
         let v = c.bus.read64(CFG + CFG_RANK_COUNT);
         answer(c, v);
@@ -687,7 +687,7 @@ mod tests {
 
     fn fake_lobby_man_on_rank_list_changed(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_lobby_man_on_rank_list_changed));
+            return fall_back(c);
         }
         let v = c.bus.read64(CFG + CFG_RANKCHG_RET);
         answer(c, v);
@@ -695,45 +695,21 @@ mod tests {
 
     fn fake_lobby_man_send_snapshot(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_lobby_man_send_snapshot));
+            return fall_back(c);
         }
         let v = c.bus.read64(CFG + CFG_SNAPSHOT_RET);
         answer(c, v);
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x0031_7d70, fake_ea_alloc, prev_cell(fake_ea_alloc));
-        hook(0x003e_b6d8, fake_tag_find, prev_cell(fake_tag_find));
-        hook(
-            0x003e_cf30,
-            fake_tag_get_number,
-            prev_cell(fake_tag_get_number),
-        );
-        hook(
-            0x003e_8f08,
-            fake_lobby_api_status,
-            prev_cell(fake_lobby_api_status),
-        );
-        hook(
-            0x003e_8688,
-            fake_lobby_api_destroy_list,
-            prev_cell(fake_lobby_api_destroy_list),
-        );
-        hook(
-            0x0025_f338,
-            fake_lobby_man_get_rank_list_count,
-            prev_cell(fake_lobby_man_get_rank_list_count),
-        );
-        hook(
-            0x0025_9a60,
-            fake_lobby_man_on_rank_list_changed,
-            prev_cell(fake_lobby_man_on_rank_list_changed),
-        );
-        hook(
-            0x0025_e420,
-            fake_lobby_man_send_snapshot,
-            prev_cell(fake_lobby_man_send_snapshot),
-        );
+        hook(0x0031_7d70, fake_ea_alloc);
+        hook(0x003e_b6d8, fake_tag_find);
+        hook(0x003e_cf30, fake_tag_get_number);
+        hook(0x003e_8f08, fake_lobby_api_status);
+        hook(0x003e_8688, fake_lobby_api_destroy_list);
+        hook(0x0025_f338, fake_lobby_man_get_rank_list_count);
+        hook(0x0025_9a60, fake_lobby_man_on_rank_list_changed);
+        hook(0x0025_e420, fake_lobby_man_send_snapshot);
         c.bus.write32(GATE, MAGIC);
     }
 

@@ -1007,7 +1007,7 @@ mod tests {
 
     fn fake_decode_stream(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(fake_decode_stream));
+            return fakes::fall_back(c);
         }
         if c.bus.read32(CFG_UNWIND) != 0 {
             c.pc = 0xdead_0000;
@@ -1018,11 +1018,7 @@ mod tests {
     }
 
     fn arm_decode(c: &mut Cpu) {
-        fakes::hook(
-            0x002c_76c0,
-            fake_decode_stream,
-            fakes::prev_cell(fake_decode_stream),
-        );
+        fakes::hook(0x002c_76c0, fake_decode_stream);
         c.bus.write32(GATE, MAGIC);
     }
 

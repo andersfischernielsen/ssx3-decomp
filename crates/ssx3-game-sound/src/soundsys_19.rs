@@ -624,7 +624,7 @@ mod tests {
     const RIDER_VIEW_INDEX: u32 = 0x870;
     const RIDER_HUMAN: u32 = 0x874;
     const RIDER_LOCAL: u32 = 0x87c;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -725,7 +725,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
@@ -736,9 +736,7 @@ mod tests {
                 ONCE.call_once(|| {
                     $(hook(
                         ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
-                        $name,
-                        prev_cell($name),
-                    );)*
+                        $name);)*
                 });
                 c.bus.write32(GATE, MAGIC);
             }

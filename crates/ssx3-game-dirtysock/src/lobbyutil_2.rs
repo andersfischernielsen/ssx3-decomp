@@ -971,7 +971,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1046,7 +1046,7 @@ mod tests {
 
     fn fake_hash_grow(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_hash_grow));
+            return fall_back(c);
         }
         let table = c.g[A0][0] as u32;
         let ok = c.bus.read32(CFG + CFG_GROW_OK);
@@ -1060,7 +1060,7 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x003e_e900, fake_hash_grow, prev_cell(fake_hash_grow));
+        hook(0x003e_e900, fake_hash_grow);
         c.bus.write32(GATE, MAGIC);
     }
 

@@ -245,7 +245,7 @@ fn a_merge_pending(c: &mut Cpu) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{FAKE, fall_back, hook};
     use crate::difftest::{adopt_stale, fresh};
     use ssx3_game_base::obj_node::{BUCKET_SENTINELS, Bucket, BucketMan, NodeLinks};
     use ssx3_game_base::object_calls::testing::*;
@@ -278,7 +278,7 @@ mod tests {
         if gated(c, GATE) && RUNS_TYPED_NEXT.get() {
             a_next(c);
         } else {
-            fall_back(c, prev_cell(next));
+            fall_back(c);
         }
         after_real(c, GATE);
     }
@@ -305,7 +305,7 @@ mod tests {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             let slot = 0x0035_4ef8;
-            hook(slot, next, prev_cell(next));
+            hook(slot, next);
         });
     }
 

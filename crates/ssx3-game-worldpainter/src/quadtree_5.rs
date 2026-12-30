@@ -965,7 +965,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, elf_image, fill};
     use ssx3_ee_rt::cpu::reg::{A0, GP, RA};
     use ssx3_ee_rt::cpu::sx;
@@ -983,7 +983,7 @@ mod tests {
 
     fn fake_ea_mem_copy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ea_mem_copy));
+            return fall_back(c);
         }
         let dst = c.g[A0][0] as u32;
         let src = c.g[A1][0] as u32;
@@ -1000,7 +1000,7 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x003e_6574, fake_ea_mem_copy, prev_cell(fake_ea_mem_copy));
+            hook(0x003e_6574, fake_ea_mem_copy);
         });
         c.bus.write32(GATE, MAGIC);
     }

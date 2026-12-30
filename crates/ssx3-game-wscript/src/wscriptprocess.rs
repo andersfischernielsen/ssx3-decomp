@@ -2730,7 +2730,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::hold_live;
     use crate::difftest::store32;
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale};
@@ -2850,7 +2850,7 @@ mod tests {
         ($name:ident, $shard:ident, $gen:ident, $body:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let v: u32 = ($body)(&mut *c);
                 answer(c, v);
@@ -2911,10 +2911,10 @@ mod tests {
     fn arm(c: &mut Cpu) {
         macro_rules! slots {
             ($(($shard:ident, $slot:ident, $f:ident)),* $(,)?) => {
-                [$((ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $f as fn(&mut Cpu), prev_cell($f))),*]
+                [$((ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $f as fn(&mut Cpu))),*]
             };
         }
-        let list: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 16] = slots![
+        let list: [(u32, fn(&mut Cpu)); 16] = slots![
             (s10, OVERRIDE_0030AC98, f_call_process_func),
             (s10, OVERRIDE_0030B898, f_is_process_active),
             (s10, OVERRIDE_0030ADA8, f_call_task_func),
@@ -2932,8 +2932,8 @@ mod tests {
             (s10, OVERRIDE_00317E98, f_mem_free),
             (s10, OVERRIDE_00317E50, f_delete),
         ];
-        for (slot, f, prev) in list {
-            hook(slot, f, prev);
+        for (slot, f) in list {
+            hook(slot, f);
         }
         c.bus.write32(GATE, MAGIC);
     }
@@ -3326,10 +3326,9 @@ mod tests {
             fn $arm(c: &mut Cpu) {
                 let list = [$((
                     ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
-                    $name as fn(&mut Cpu), prev_cell($name),
-                )),*];
-                for (slot, f, prev) in list {
-                    hook(slot, f, prev);
+                    $name as fn(&mut Cpu),)),*];
+                for (slot, f) in list {
+                    hook(slot, f);
                 }
                 let _ = c;
             }

@@ -192,7 +192,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::sx;
 
@@ -283,9 +283,9 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x0031_4418, fake_collect, prev_cell(fake_collect));
-        hook(0x0030_f2b0, fake_blend, prev_cell(fake_blend));
-        hook(0x0038_9cb8, fake_light, prev_cell(fake_light));
+        hook(0x0031_4418, fake_collect);
+        hook(0x0030_f2b0, fake_blend);
+        hook(0x0038_9cb8, fake_light);
         c.bus.write32(GATE, MAGIC);
         put32(c, REC, 0);
     }
@@ -295,7 +295,7 @@ mod tests {
     /// (`REC + 4`, when set): the lists pointer is read again for each layer.
     fn fake_collect(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_collect));
+            return fall_back(c);
         }
         let list = c.g[A0][0] as u32;
         let room = c.g[A2][0] as u32;
@@ -316,7 +316,7 @@ mod tests {
 
     fn fake_blend(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_blend));
+            return fall_back(c);
         }
         answer(c, 0);
     }
@@ -324,7 +324,7 @@ mod tests {
     /// `Irradiance_AddCameraRelativeLight` records its arguments and the scale.
     fn fake_light(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_light));
+            return fall_back(c);
         }
         let n = c.bus.read32(REC);
         let at = REC + 0x10 + 0x10 * n;

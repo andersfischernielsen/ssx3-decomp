@@ -951,7 +951,6 @@ mod tests {
     use super::*;
     use crate::difftest::{self, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
-    use std::sync::atomic::AtomicUsize;
 
     const DATA: u32 = 0x0100_0000;
     const GATE: u32 = DATA + 0xf000;
@@ -1215,16 +1214,15 @@ mod tests {
     macro_rules! fake_slots {
         ($(($fake:ident, $previous:ident, $slot:path, $generated:path, $target:expr)),* $(,)?) => {
             $(
-                static $previous: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, &$previous);
+                        return fakes::fall_back(c);
                     }
                     respond(c, $target);
                 }
             )*
             fn install_fakes() {
-                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, &$previous);)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $fake);)*
             }
         };
     }
@@ -1700,13 +1698,12 @@ mod tests {
     macro_rules! real_slots {
         ($(($real:ident, $previous:ident, $slot:path, $generated:path)),* $(,)?) => {
             $(
-                static $previous: AtomicUsize = AtomicUsize::new(0);
                 fn $real(c: &mut Cpu) {
-                    fakes::fall_back(c, &$previous);
+                    fakes::fall_back(c);
                 }
             )*
             fn install_real() {
-                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $real, &$previous);)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $real);)*
             }
         };
     }
@@ -2324,7 +2321,7 @@ mod tests {
     /// Stands in for what the host puts in the slot of `UIState_Render` (the wide menu layout).
     fn host_render(c: &mut Cpu) {
         if c.bus.read32(HOST_RENDER) != HOST_RENDER_MAGIC {
-            fakes::fall_back(c, fakes::prev_cell(host_render));
+            fakes::fall_back(c);
             return;
         }
         let state = c.g[A0][0];
@@ -2336,7 +2333,7 @@ mod tests {
     // that runs the typed body directly leaves it at 4:3.
     #[test]
     fn render_goes_through_the_slot_of_the_base_render() {
-        fakes::hook(0x0039_e6b8, host_render, fakes::prev_cell(host_render));
+        fakes::hook(0x0039_e6b8, host_render);
         let mut c = difftest::fresh();
         c.bus.write32(HOST_RENDER, HOST_RENDER_MAGIC);
         c.g[A0][0] = u64::from(SELF);

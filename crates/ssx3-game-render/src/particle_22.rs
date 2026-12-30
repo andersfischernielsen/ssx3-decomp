@@ -683,7 +683,7 @@ mod tests {
     const FONT_DEF: u32 = 0x08;
     const FONT_FIRST: u32 = 0x0c;
     const FONT_LAST: u32 = 0x10;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -755,7 +755,7 @@ mod tests {
 
     fn fake_update_view(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_update_view));
+            return fall_back(c);
         }
         let n = c.bus.read32(CTRL_UPDATE_CALLS).wrapping_add(1);
         c.bus.write32(CTRL_UPDATE_CALLS, n);
@@ -771,7 +771,7 @@ mod tests {
 
     fn fake_begin_block(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_begin_block));
+            return fall_back(c);
         }
         let n = c.bus.read32(CTRL_BEGIN_CALLS).wrapping_add(1);
         c.bus.write32(CTRL_BEGIN_CALLS, n);
@@ -789,7 +789,7 @@ mod tests {
 
     fn fake_end_block(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_end_block));
+            return fall_back(c);
         }
         let n = c.bus.read32(CTRL_END_CALLS).wrapping_add(1);
         c.bus.write32(CTRL_END_CALLS, n);
@@ -808,9 +808,9 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0037_d968, fake_update_view, prev_cell(fake_update_view));
-            hook(0x0038_f460, fake_begin_block, prev_cell(fake_begin_block));
-            hook(0x0038_f668, fake_end_block, prev_cell(fake_end_block));
+            hook(0x0037_d968, fake_update_view);
+            hook(0x0038_f460, fake_begin_block);
+            hook(0x0038_f668, fake_end_block);
         });
         c.bus.write32(GATE, MAGIC);
     }

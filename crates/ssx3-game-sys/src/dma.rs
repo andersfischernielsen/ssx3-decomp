@@ -953,7 +953,7 @@ mod tests {
     /// fixture's way to end a wait: MADR reaching its target), else the real function.
     fn fake_printf(c: &mut Cpu) {
         if c.bus.read32(PRINTF_GATE) != PRINTF_MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(fake_printf));
+            return fakes::fall_back(c);
         }
         let n = c.bus.read32(PRINTF_COUNT);
         c.bus.write32(PRINTF_COUNT, n + 1);
@@ -967,7 +967,7 @@ mod tests {
     }
 
     fn hook_printf(c: &mut Cpu, set_at: u32, set_to: u32) {
-        fakes::hook(0x0042_5c60, fake_printf, fakes::prev_cell(fake_printf));
+        fakes::hook(0x0042_5c60, fake_printf);
         c.bus.write32(PRINTF_GATE, PRINTF_MAGIC);
         c.bus.write32(PRINTF_COUNT, 0);
         c.bus.write32(PRINTF_SET_AT, set_at);

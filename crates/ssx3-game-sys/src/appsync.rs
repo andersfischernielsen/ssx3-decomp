@@ -256,7 +256,6 @@ mod tests {
         fall_back, hook,
     };
     use crate::difftest::{DATA, GAME_GP, RA as START_RA, fresh};
-    use std::sync::atomic::AtomicUsize;
 
     // Fixture objects. `MAN2`/`APP_VT2`/`MAN_VT2` are what the callees switch the tables to, so
     // that a typed side that read a table pointer early (or cached a slot) calls the wrong
@@ -291,30 +290,27 @@ mod tests {
     /// every other test of the process runs the real bodies.
     const GATE: u32 = DATA + 0x3_8100;
     const GATE_ON: u32 = 0xa550_6a7e;
-    static TIMER_PREV: AtomicUsize = AtomicUsize::new(0);
-    static SYNC_PREV: AtomicUsize = AtomicUsize::new(0);
-    static SIGNAL_PREV: AtomicUsize = AtomicUsize::new(0);
 
-    fn gated(c: &mut Cpu, prev: &AtomicUsize, target: u32) {
+    fn gated(c: &mut Cpu, target: u32) {
         if c.bus.read32(GATE) == GATE_ON {
             mutate(c, target);
         } else {
-            fall_back(c, prev);
+            fall_back(c);
         }
     }
     fn fake_timer(c: &mut Cpu) {
-        gated(c, &TIMER_PREV, TIMER_FN);
+        gated(c, TIMER_FN);
     }
     fn fake_sync(c: &mut Cpu) {
-        gated(c, &SYNC_PREV, SYNC_FN);
+        gated(c, SYNC_FN);
     }
     fn fake_signal(c: &mut Cpu) {
-        gated(c, &SIGNAL_PREV, SIGNAL_FN);
+        gated(c, SIGNAL_FN);
     }
     fn install_fakes() {
-        hook(0x0022_7f58, fake_timer, &TIMER_PREV);
-        hook(0x0031_aac8, fake_sync, &SYNC_PREV);
-        hook(0x0031_ab10, fake_signal, &SIGNAL_PREV);
+        hook(0x0022_7f58, fake_timer);
+        hook(0x0031_aac8, fake_sync);
+        hook(0x0031_ab10, fake_signal);
     }
 
     /// `this` adjustments of the slots: none, small, negative, large, the 16-bit minimum.

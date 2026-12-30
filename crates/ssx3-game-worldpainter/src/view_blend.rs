@@ -233,14 +233,14 @@ mod tests {
 
     fn camera(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(camera));
+            return fakes::fall_back(c);
         }
         answer(c, 0x002b_da38);
     }
 
     fn fog(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(fog));
+            return fakes::fall_back(c);
         }
         answer(c, 0x002b_da48);
     }
@@ -259,8 +259,8 @@ mod tests {
     /// Even groups (no uncached alias) on odd seeds: the kind is a live object, and the source
     /// is the separate record: raw code does not read or write a live object's block.
     fn check_blend<K: GuestObject>(typed: GuestFn, pc: u32, table: u32, size: u32) {
-        fakes::hook(0x002b_da38, camera, fakes::prev_cell(camera));
-        fakes::hook(0x002b_da48, fog, fakes::prev_cell(fog));
+        fakes::hook(0x002b_da38, camera);
+        fakes::hook(0x002b_da48, fog);
         fakes::boundary(typed, 56, &|c, seed| {
             let mut r = fakes::machine(c, seed, u64::from(pc), 0);
             c.pc = pc;

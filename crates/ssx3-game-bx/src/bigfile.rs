@@ -933,7 +933,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, fall_back_from, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, SP};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1089,7 +1089,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
@@ -1101,9 +1101,7 @@ mod tests {
                     $(
                         hook(
                             ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
-                            $name,
-                            prev_cell($name),
-                        );
+                            $name);
                     )*
                 });
                 c.bus.write32(GATE, MAGIC);
@@ -1126,7 +1124,7 @@ mod tests {
         };
         fake_footer s14 OVERRIDE_003E2610 f_003e2610__generated |c| {
             if c.bus.read32(CFG_REAL_FOOTER) != 0 {
-                return fall_back(c, prev_cell(fake_footer));
+                return fall_back_from(c, fake_footer);
             }
             let (a1, a2) = (c.g[A1][0], c.g[A2][0]);
             let ja0 = jv_big(c);
@@ -1142,7 +1140,7 @@ mod tests {
         };
         fake_find s14 OVERRIDE_003E2CE0 f_003e2ce0__generated |c| {
             if c.bus.read32(CFG_REAL_FIND) != 0 {
-                return fall_back(c, prev_cell(fake_find));
+                return fall_back_from(c, fake_find);
             }
             let (a0, a1, a2, a3, t0) =
                 (c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0], c.g[T0][0]);
@@ -1157,7 +1155,7 @@ mod tests {
         };
         fake_ea_find s14 OVERRIDE_003E2768 f_003e2768__generated |c| {
             if c.bus.read32(CFG_REAL_FIND) != 0 {
-                return fall_back(c, prev_cell(fake_ea_find));
+                return fall_back_from(c, fake_ea_find);
             }
             let (a0, a1, a2, a3, t0) =
                 (c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0], c.g[T0][0]);

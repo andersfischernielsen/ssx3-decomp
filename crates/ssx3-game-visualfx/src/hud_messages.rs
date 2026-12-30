@@ -115,7 +115,7 @@ fn a_show_number_delayed(c: &mut Cpu) {
 mod tests {
     use super::*;
     const TEXT: u32 = HudFx::TEXT;
-    use crate::difftest::fakes::{fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{fall_back, hook};
     use ssx3_game_base::object_calls::testing::*;
     use ssx3_game_base::{journaled, scripted_callees};
 
@@ -140,13 +140,13 @@ mod tests {
 
     fn sprintf_with_lanes(c: &mut Cpu) {
         log_lanes(c);
-        fall_back(c, prev_cell(sprintf_with_lanes));
+        fall_back(c);
     }
 
     fn arm_with_lanes() {
         arm();
         let slot = 0x0041_7828;
-        hook(slot, sprintf_with_lanes, prev_cell(sprintf_with_lanes));
+        hook(slot, sprintf_with_lanes);
     }
 
     const MESSAGE: u32 = BASE + 0x1000;

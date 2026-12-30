@@ -416,7 +416,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -510,42 +510,42 @@ mod tests {
 
     fn fake_mutex_lock(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mutex_lock));
+            return fall_back(c);
         }
         answer(c, EA_MUTEX_LOCK);
     }
 
     fn fake_mutex_unlock(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mutex_unlock));
+            return fall_back(c);
         }
         answer(c, EA_MUTEX_UNLOCK);
     }
 
     fn fake_net_conn_query(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_net_conn_query));
+            return fall_back(c);
         }
         answer(c, NET_CONN_QUERY);
     }
 
     fn fake_net_conn_status(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_net_conn_status));
+            return fall_back(c);
         }
         answer(c, NET_CONN_STATUS);
     }
 
     fn fake_net_conn_disconnect(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_net_conn_disconnect));
+            return fall_back(c);
         }
         answer(c, NET_CONN_DISCONNECT);
     }
 
     fn fake_comm_disconnect(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_comm_disconnect));
+            return fall_back(c);
         }
         answer(c, C_COMM_SYSTEM_DISCONNECT);
     }
@@ -553,28 +553,12 @@ mod tests {
     fn arm() {
         static ONCE: Once = Once::new();
         ONCE.call_once(|| {
-            hook(0x003e_5700, fake_mutex_lock, prev_cell(fake_mutex_lock));
-            hook(0x003e_5760, fake_mutex_unlock, prev_cell(fake_mutex_unlock));
-            hook(
-                0x003f_3bc8,
-                fake_net_conn_query,
-                prev_cell(fake_net_conn_query),
-            );
-            hook(
-                0x003f_3cc0,
-                fake_net_conn_status,
-                prev_cell(fake_net_conn_status),
-            );
-            hook(
-                0x003f_40b8,
-                fake_net_conn_disconnect,
-                prev_cell(fake_net_conn_disconnect),
-            );
-            hook(
-                0x0025_5fa0,
-                fake_comm_disconnect,
-                prev_cell(fake_comm_disconnect),
-            );
+            hook(0x003e_5700, fake_mutex_lock);
+            hook(0x003e_5760, fake_mutex_unlock);
+            hook(0x003f_3bc8, fake_net_conn_query);
+            hook(0x003f_3cc0, fake_net_conn_status);
+            hook(0x003f_40b8, fake_net_conn_disconnect);
+            hook(0x0025_5fa0, fake_comm_disconnect);
         });
     }
 

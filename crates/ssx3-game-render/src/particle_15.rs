@@ -803,7 +803,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -898,7 +898,7 @@ mod tests {
 
     fn fake_mem_copy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mem_copy));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, EA_MEM_COPY, ra);
@@ -906,7 +906,7 @@ mod tests {
 
     fn fake_lock_texture(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_lock_texture));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, TEX_MAN_LOCK_TEXTURE, ra);
@@ -914,7 +914,7 @@ mod tests {
 
     fn fake_renderer_set_display_mode(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_renderer_set_display_mode));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         let sp = c.g[SP][0] as u32;
@@ -936,7 +936,7 @@ mod tests {
 
     fn fake_strncmp(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_strncmp));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         let name = c.g[A0][0] as u32;
@@ -948,7 +948,7 @@ mod tests {
 
     fn fake_get_texture_by_name(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_texture_by_name));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, GET_TEXTURE_BY_NAME, ra);
@@ -956,7 +956,7 @@ mod tests {
 
     fn fake_alloc_blended(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_alloc_blended));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, ALLOC_BLENDED_MATRIX_HISTORY, ra);
@@ -964,7 +964,7 @@ mod tests {
 
     fn fake_match_blended(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_match_blended));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         c.bus.write32(JOURNAL + 0x40, c.g[T0][0] as u32);
@@ -979,7 +979,7 @@ mod tests {
 
     fn fake_dynamic_emitter_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_dynamic_emitter_alloc));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, DYNAMIC_EMITTER_ALLOC_DATA, ra);
@@ -987,7 +987,7 @@ mod tests {
 
     fn fake_operator_new(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_operator_new));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, OPERATOR_NEW_NAMED, ra);
@@ -1000,35 +1000,15 @@ mod tests {
     }
 
     fn install_fakes() {
-        hook(0x003e_6574, fake_mem_copy, prev_cell(fake_mem_copy));
-        hook(0x0036_7cd0, fake_lock_texture, prev_cell(fake_lock_texture));
-        hook(
-            0x0037_bd98,
-            fake_renderer_set_display_mode,
-            prev_cell(fake_renderer_set_display_mode),
-        );
-        hook(0x0041_6b18, fake_strncmp, prev_cell(fake_strncmp));
-        hook(
-            0x0036_96c8,
-            fake_get_texture_by_name,
-            prev_cell(fake_get_texture_by_name),
-        );
-        hook(
-            0x0036_98e0,
-            fake_alloc_blended,
-            prev_cell(fake_alloc_blended),
-        );
-        hook(
-            0x0036_9a78,
-            fake_match_blended,
-            prev_cell(fake_match_blended),
-        );
-        hook(
-            0x0037_0c60,
-            fake_dynamic_emitter_alloc,
-            prev_cell(fake_dynamic_emitter_alloc),
-        );
-        hook(0x0031_7e30, fake_operator_new, prev_cell(fake_operator_new));
+        hook(0x003e_6574, fake_mem_copy);
+        hook(0x0036_7cd0, fake_lock_texture);
+        hook(0x0037_bd98, fake_renderer_set_display_mode);
+        hook(0x0041_6b18, fake_strncmp);
+        hook(0x0036_96c8, fake_get_texture_by_name);
+        hook(0x0036_98e0, fake_alloc_blended);
+        hook(0x0036_9a78, fake_match_blended);
+        hook(0x0037_0c60, fake_dynamic_emitter_alloc);
+        hook(0x0031_7e30, fake_operator_new);
     }
 
     // --- PS2GraphicsMan_FindDisplayMode. ------------------------------------------------------

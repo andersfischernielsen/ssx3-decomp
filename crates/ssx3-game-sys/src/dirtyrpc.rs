@@ -708,7 +708,7 @@ mod tests {
 #[cfg(test)]
 mod send_tests {
     use super::*;
-    use crate::difftest::fakes::{self, FAKE, Map, fall_back, prev_cell};
+    use crate::difftest::fakes::{self, FAKE, Map, fall_back};
     use crate::difftest::{DATA, Rng, fill};
 
     /// This module's gate word and magic, and the fake controls after it: the SIF DMA calls so
@@ -747,7 +747,7 @@ mod send_tests {
         ($name:ident, $shard:ident, $gen:ident, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name));
+                    return fall_back($c);
                 }
                 $body
             }
@@ -784,8 +784,8 @@ mod send_tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            fakes::hook(0x0042_4160, fake_set_dma, prev_cell(fake_set_dma));
-            fakes::hook(0x0042_61b0, fake_send_cmd, prev_cell(fake_send_cmd));
+            fakes::hook(0x0042_4160, fake_set_dma);
+            fakes::hook(0x0042_61b0, fake_send_cmd);
         });
         c.bus.write32(GATE, MAGIC);
         c.bus.write32(DMA_CALLS, 0);

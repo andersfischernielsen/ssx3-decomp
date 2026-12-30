@@ -599,7 +599,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
 
@@ -667,7 +667,7 @@ mod tests {
 
     fn fake_file_load(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_file_load));
+            return fall_back(c);
         }
         let n = c.bus.read32(CFG_N_FILE).wrapping_add(1);
         c.bus.write32(CFG_N_FILE, n);
@@ -681,7 +681,7 @@ mod tests {
 
     fn fake_shape_locate(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_shape_locate));
+            return fall_back(c);
         }
         let n = c.bus.read32(CFG_N_SHAPE).wrapping_add(1);
         c.bus.write32(CFG_N_SHAPE, n);
@@ -695,7 +695,7 @@ mod tests {
 
     fn fake_mem_alloc_named(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mem_alloc_named));
+            return fall_back(c);
         }
         let n = c.bus.read32(CFG_N_ALLOC).wrapping_add(1);
         c.bus.write32(CFG_N_ALLOC, n);
@@ -714,7 +714,7 @@ mod tests {
 
     fn fake_anim_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_anim_ctor));
+            return fall_back(c);
         }
         let n = c.bus.read32(CFG_N_CTOR).wrapping_add(1);
         c.bus.write32(CFG_N_CTOR, n);
@@ -728,7 +728,7 @@ mod tests {
 
     fn fake_step_frame(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_step_frame));
+            return fall_back(c);
         }
         let n = c.bus.read32(CFG_N_STEP).wrapping_add(1);
         c.bus.write32(CFG_N_STEP, n);
@@ -742,7 +742,7 @@ mod tests {
 
     fn fake_load_textures(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_load_textures));
+            return fall_back(c);
         }
         let n = c.bus.read32(CFG_N_LOADTEX).wrapping_add(1);
         c.bus.write32(CFG_N_LOADTEX, n);
@@ -756,7 +756,7 @@ mod tests {
 
     fn fake_release_textures(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_release_textures));
+            return fall_back(c);
         }
         let n = c.bus.read32(CFG_N_RELTEX).wrapping_add(1);
         c.bus.write32(CFG_N_RELTEX, n);
@@ -770,7 +770,7 @@ mod tests {
 
     fn fake_builtin_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_builtin_delete));
+            return fall_back(c);
         }
         let n = c.bus.read32(CFG_N_DELETE).wrapping_add(1);
         c.bus.write32(CFG_N_DELETE, n);
@@ -784,7 +784,7 @@ mod tests {
 
     fn fake_mem_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mem_free));
+            return fall_back(c);
         }
         let n = c.bus.read32(CFG_N_UNLOAD).wrapping_add(1);
         c.bus.write32(CFG_N_UNLOAD, n);
@@ -799,31 +799,15 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x003e_18c8, fake_file_load, prev_cell(fake_file_load));
-            hook(0x003b_39b8, fake_shape_locate, prev_cell(fake_shape_locate));
-            hook(
-                0x0031_7d70,
-                fake_mem_alloc_named,
-                prev_cell(fake_mem_alloc_named),
-            );
-            hook(0x002d_b9c8, fake_anim_ctor, prev_cell(fake_anim_ctor));
-            hook(0x002d_ba08, fake_step_frame, prev_cell(fake_step_frame));
-            hook(
-                0x002d_b748,
-                fake_load_textures,
-                prev_cell(fake_load_textures),
-            );
-            hook(
-                0x002d_b890,
-                fake_release_textures,
-                prev_cell(fake_release_textures),
-            );
-            hook(
-                0x0031_7e50,
-                fake_builtin_delete,
-                prev_cell(fake_builtin_delete),
-            );
-            hook(0x0025_23a8, fake_mem_free, prev_cell(fake_mem_free));
+            hook(0x003e_18c8, fake_file_load);
+            hook(0x003b_39b8, fake_shape_locate);
+            hook(0x0031_7d70, fake_mem_alloc_named);
+            hook(0x002d_b9c8, fake_anim_ctor);
+            hook(0x002d_ba08, fake_step_frame);
+            hook(0x002d_b748, fake_load_textures);
+            hook(0x002d_b890, fake_release_textures);
+            hook(0x0031_7e50, fake_builtin_delete);
+            hook(0x0025_23a8, fake_mem_free);
         });
     }
 

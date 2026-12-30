@@ -352,7 +352,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, elf_image, fill};
     use ssx3_ee_rt::cpu::sx;
 
@@ -376,13 +376,13 @@ mod tests {
     /// generated body.
     fn fake_static_init(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_static_init));
+            return fall_back(c);
         }
         answer(c, 0);
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x0017_8f58, fake_static_init, prev_cell(fake_static_init));
+        hook(0x0017_8f58, fake_static_init);
         c.bus.write32(GATE, MAGIC);
     }
 

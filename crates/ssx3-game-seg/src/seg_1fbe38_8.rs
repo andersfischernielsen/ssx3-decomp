@@ -623,7 +623,7 @@ mod tests {
     const GAME_AI: u32 = 0x0c;
     const AI_RIDERS: u32 = 0x28;
 
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -783,49 +783,49 @@ mod tests {
 
     fn fake_arity2(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_arity2));
+            return fall_back(c);
         }
         gated(c, VT_ARITY2, 2);
     }
 
     fn fake_arity1(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_arity1));
+            return fall_back(c);
         }
         gated(c, VT_ARITY1, 1);
     }
 
     fn fake_rail(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_rail));
+            return fall_back(c);
         }
         gated(c, RAIL_ADD, 2);
     }
 
     fn fake_nis_hash(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_nis_hash));
+            return fall_back(c);
         }
         gated(c, NIS_ADD_BY_HASH, 7);
     }
 
     fn fake_nis_cat(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_nis_cat));
+            return fall_back(c);
         }
         gated(c, NIS_ADD_BY_CATEGORY, 8);
     }
 
     fn fake_nis_ready(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_nis_ready));
+            return fall_back(c);
         }
         gated(c, NIS_READY, 2);
     }
 
     fn fake_nis_play(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_nis_play));
+            return fall_back(c);
         }
         gated(c, NIS_PLAY, 4);
     }
@@ -833,13 +833,13 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0014_06c0, fake_arity2, prev_cell(fake_arity2));
-            hook(0x0014_06c8, fake_arity1, prev_cell(fake_arity1));
-            hook(0x0035_8b28, fake_rail, prev_cell(fake_rail));
-            hook(0x0027_8ed0, fake_nis_hash, prev_cell(fake_nis_hash));
-            hook(0x0027_8e50, fake_nis_cat, prev_cell(fake_nis_cat));
-            hook(0x0027_8f38, fake_nis_ready, prev_cell(fake_nis_ready));
-            hook(0x0027_8f68, fake_nis_play, prev_cell(fake_nis_play));
+            hook(0x0014_06c0, fake_arity2);
+            hook(0x0014_06c8, fake_arity1);
+            hook(0x0035_8b28, fake_rail);
+            hook(0x0027_8ed0, fake_nis_hash);
+            hook(0x0027_8e50, fake_nis_cat);
+            hook(0x0027_8f38, fake_nis_ready);
+            hook(0x0027_8f68, fake_nis_play);
         });
         put32(c, GATE, MAGIC);
     }

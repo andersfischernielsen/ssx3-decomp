@@ -985,7 +985,7 @@ mod tests {
     const RLI_FIXED_FLAG: u32 = 0x874;
     const RLI_FIXED_ON: u32 = 0x87c;
     const RLI_FIXED_INDEX: u32 = 0x870;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1094,7 +1094,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     if c.bus.read32(UNWIND_BASE + 4 * $idx) != 0 {
                         c.pc = 0xdead_0000;
@@ -1107,7 +1107,7 @@ mod tests {
                 }
             )*
             fn arm_whole_fakes() {
-                $( hook(ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)), $name, prev_cell($name)); )*
+                $( hook(ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)), $name); )*
             }
         };
     }
@@ -1117,7 +1117,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     if c.bus.read32(UNWIND_BASE + 4 * $idx) != 0 {
                         c.pc = 0xdead_0000;
@@ -1128,7 +1128,7 @@ mod tests {
                 }
             )*
             fn arm_void_fakes() {
-                $( hook(ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)), $name, prev_cell($name)); )*
+                $( hook(ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)), $name); )*
             }
         };
     }
@@ -1156,7 +1156,7 @@ mod tests {
 
     fn fake_stream_queue(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_stream_queue));
+            return fall_back(c);
         }
         if c.bus.read32(UNWIND_BASE + 4 * I_QUEUE) != 0 {
             c.pc = 0xdead_0000;
@@ -1171,7 +1171,7 @@ mod tests {
 
     fn fake_view_pos(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_view_pos));
+            return fall_back(c);
         }
         if c.bus.read32(UNWIND_BASE + 4 * U_VIEW_POS) != 0 {
             c.pc = 0xdead_0000;
@@ -1184,7 +1184,7 @@ mod tests {
 
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_memset));
+            return fall_back(c);
         }
         if c.bus.read32(UNWIND_BASE + 4 * U_MEMSET) != 0 {
             c.pc = 0xdead_0000;
@@ -1203,9 +1203,9 @@ mod tests {
     fn arm(c: &mut Cpu) {
         arm_whole_fakes();
         arm_void_fakes();
-        hook(0x002a_ad78, fake_stream_queue, prev_cell(fake_stream_queue));
-        hook(0x0028_8ac0, fake_view_pos, prev_cell(fake_view_pos));
-        hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
+        hook(0x002a_ad78, fake_stream_queue);
+        hook(0x0028_8ac0, fake_view_pos);
+        hook(0x0041_6210, fake_memset);
         c.bus.write32(GATE, MAGIC);
     }
 

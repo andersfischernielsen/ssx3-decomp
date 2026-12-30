@@ -95,7 +95,7 @@ mod tests {
 
     fn fake_on_read(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(fake_on_read));
+            return fakes::fall_back(c);
         }
         assert_eq!((c.pc, abi::r32(c, SP)), (ON_READ, STACK - FRAME));
         assert_eq!(c.bus.read32(LOG + 0x160), 0, "called twice");
@@ -132,7 +132,7 @@ mod tests {
             assert_eq!(c.bus.read32(LOG + 0x160) != 0, done);
             log(c, RESULT_LOG);
         }
-        fakes::hook(0x003e_0170, fake_on_read, fakes::prev_cell(fake_on_read));
+        fakes::hook(0x003e_0170, fake_on_read);
         fakes::boundary_mapped(
             |c| run(c, a_set_callback),
             64,

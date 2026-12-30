@@ -973,9 +973,7 @@ mod tests {
             fn wl_arm() {
                 $(fakes::hook(
                     ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
-                    $name,
-                    fakes::prev_cell($name),
-                );)*
+                    $name);)*
             }
         };
     }

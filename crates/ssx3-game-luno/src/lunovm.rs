@@ -2729,7 +2729,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, FAKE, fall_back, hook};
     use crate::difftest::{DATA, Rng, elf_image};
 
     const SEEDS: u32 = 200;
@@ -2791,7 +2791,7 @@ mod tests {
         ($name:ident, $gen:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let size = c.g[A0][0] as u32;
                 let p = c.bus.read32(NEXT);
@@ -2806,7 +2806,7 @@ mod tests {
         ($name:ident, $gen:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 c.g[V0][0] = 0;
                 c.pc = c.g[RA][0] as u32;
@@ -2828,22 +2828,22 @@ mod tests {
     /// `cLunoTable_Read`, answered 0 and logged while `GATE_READ` is on.
     fn fake_table_read(c: &mut Cpu) {
         if c.bus.read32(GATE_READ) != MAGIC {
-            return fall_back(c, prev_cell(fake_table_read));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
     }
 
     fn arm(c: &mut Cpu) {
-        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 5] = [
-            (0x0031_7d70, fake_alloc_named, prev_cell(fake_alloc_named)),
-            (0x0031_7e30, fake_new_named, prev_cell(fake_new_named)),
-            (0x0031_7e50, fake_delete, prev_cell(fake_delete)),
-            (0x0031_7e98, fake_mem_free, prev_cell(fake_mem_free)),
-            (0x0022_59a8, fake_table_read, prev_cell(fake_table_read)),
+        let slots: [(u32, fn(&mut Cpu)); 5] = [
+            (0x0031_7d70, fake_alloc_named),
+            (0x0031_7e30, fake_new_named),
+            (0x0031_7e50, fake_delete),
+            (0x0031_7e98, fake_mem_free),
+            (0x0022_59a8, fake_table_read),
         ];
-        for (slot, f, prev) in slots {
-            hook(slot, f, prev);
+        for (slot, f) in slots {
+            hook(slot, f);
         }
         c.bus.write32(GATE, MAGIC);
         c.bus.write32(NEXT, HEAP);
@@ -3775,7 +3775,7 @@ mod tests {
     /// `LunoVMRegister_Read`, answered 0 (the value is left cleared) while `GATE_REG_READ` is on.
     fn fake_reg_read(c: &mut Cpu) {
         if c.bus.read32(GATE_REG_READ) != MAGIC {
-            return fall_back(c, prev_cell(fake_reg_read));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -3810,7 +3810,7 @@ mod tests {
             // The real `LunoVMRegister_Read` of a second entry reads stale words of the
             // earlier callees' frames (return addresses, which differ between the two
             // sides): up to one entry runs the real reader, more entries a fake one.
-            hook(0x0022_5ca0, fake_reg_read, prev_cell(fake_reg_read));
+            hook(0x0022_5ca0, fake_reg_read);
             put32(c, GATE_REG_READ, if fill > 1 { MAGIC } else { 0 });
             stack(c, fill);
         });

@@ -3266,7 +3266,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name));
+                        return fakes::fall_back(c);
                     }
                     fake(c, $target);
                 }
@@ -3274,8 +3274,7 @@ mod tests {
 
             fn install_fakes() {
                 $(fakes::hook(
-                    ssx3_game_base::ports::named(stringify!(ee::$module::$slot)), $name, fakes::prev_cell($name),
-                );)*
+                    ssx3_game_base::ports::named(stringify!(ee::$module::$slot)), $name);)*
             }
         };
     }
@@ -3586,7 +3585,7 @@ mod tests {
         if target == STRCAT {
             // Text work the typed side still does through the call: the real body (the slot's
             // port, so the typed side runs no generated code in replay), compared.
-            fakes::fall_back(c, fakes::prev_cell(fake_004162d0));
+            fakes::fall_back_from(c, fake_004162d0);
             return;
         }
         if target == UI_TEXT_SET_STRING

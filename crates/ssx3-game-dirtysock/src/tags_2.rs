@@ -857,7 +857,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::sx;
 
@@ -913,7 +913,7 @@ mod tests {
 
     fn fake_tag_field_find(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_tag_field_find));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -929,7 +929,7 @@ mod tests {
 
     fn fake_tag_field_set_raw(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_tag_field_set_raw));
+            return fall_back(c);
         }
         let n = next_count(c, C_RAW_CNT);
         let slot = n % 16;
@@ -950,7 +950,7 @@ mod tests {
 
     fn fake_ds_timetosecs(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ds_timetosecs));
+            return fall_back(c);
         }
         let p = c.g[A0][0] as u32;
         let mut tm = [0u64; 9];
@@ -968,7 +968,7 @@ mod tests {
 
     fn fake_tag_field_set_date(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_tag_field_set_date));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -986,26 +986,10 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x003e_b6d8,
-                fake_tag_field_find,
-                prev_cell(fake_tag_field_find),
-            );
-            hook(
-                0x003e_b1e0,
-                fake_tag_field_set_raw,
-                prev_cell(fake_tag_field_set_raw),
-            );
-            hook(
-                0x003e_b090,
-                fake_ds_timetosecs,
-                prev_cell(fake_ds_timetosecs),
-            );
-            hook(
-                0x003e_c7e0,
-                fake_tag_field_set_date,
-                prev_cell(fake_tag_field_set_date),
-            );
+            hook(0x003e_b6d8, fake_tag_field_find);
+            hook(0x003e_b1e0, fake_tag_field_set_raw);
+            hook(0x003e_b090, fake_ds_timetosecs);
+            hook(0x003e_c7e0, fake_tag_field_set_date);
         });
         c.bus.write32(GATE, MAGIC);
     }
@@ -1381,28 +1365,28 @@ mod tests {
 
     fn writer_raw(c: &mut Cpu) {
         if c.bus.read32(GATE) != WRITER_MAGIC {
-            return fall_back(c, prev_cell(writer_raw));
+            return fall_back(c);
         }
         writer_call(c);
     }
 
     fn writer_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != WRITER_MAGIC {
-            return fall_back(c, prev_cell(writer_delete));
+            return fall_back(c);
         }
         writer_call(c);
     }
 
     fn writer_clock(c: &mut Cpu) {
         if c.bus.read32(GATE) != WRITER_MAGIC {
-            return fall_back(c, prev_cell(writer_clock));
+            return fall_back(c);
         }
         writer_call(c);
     }
 
     fn writer_sprintf(c: &mut Cpu) {
         if c.bus.read32(GATE) != WRITER_MAGIC {
-            return fall_back(c, prev_cell(writer_sprintf));
+            return fall_back(c);
         }
         let (dest, fmt, sp) = (arg(c, 0), arg(c, 1), c.g[SP][0] as u32);
         let slots = [A2, A3, T0, T1, T2, T3].map(|r| c.g[r][0]);
@@ -1429,10 +1413,10 @@ mod tests {
             c.vu0().write_ctrl(reg, rng.next_u32());
         }
         crate::difftest::elf_image(c);
-        hook(0x003e_b1e0, writer_raw, prev_cell(writer_raw));
-        hook(0x003e_b918, writer_delete, prev_cell(writer_delete));
-        hook(0x003e_f088, writer_clock, prev_cell(writer_clock));
-        hook(0x0041_7828, writer_sprintf, prev_cell(writer_sprintf));
+        hook(0x003e_b1e0, writer_raw);
+        hook(0x003e_b918, writer_delete);
+        hook(0x003e_f088, writer_clock);
+        hook(0x0041_7828, writer_sprintf);
         c.bus.write32(GATE, WRITER_MAGIC);
         c.bus.write32(MODE, seed % 4);
         c.hooks.event = writer_event;

@@ -1115,7 +1115,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, fall_back_from, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, hold_live};
     use crate::nash_culling::{
         self,
@@ -1235,7 +1235,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
@@ -1247,9 +1247,7 @@ mod tests {
                     $(
                         hook(
                             ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
-                            $name,
-                            prev_cell($name),
-                        );
+                            $name);
                     )*
                 });
                 c.bus.write32(GATE, MAGIC);
@@ -1362,7 +1360,7 @@ mod tests {
             // The installed port owns a library copy of the manager. Write its ring count
             // back and drop that copy before either caller resumes changing the timers.
             let man = c.g[A0][0] as u32;
-            fall_back(c, prev_cell(add_sprite));
+            fall_back_from(c, add_sprite);
             c.release_object(man);
         };
         fake_audio_reaction s08 OVERRIDE_002A77C8 f_002a77c8__generated |c| {
@@ -2484,14 +2482,14 @@ mod tests {
 
     fn fake_load_remove_all(c: &mut Cpu) {
         if c.bus.read32(IDS_CFG + 0x400) == 0 {
-            return fall_back(c, prev_cell(fake_load_remove_all));
+            return fall_back(c);
         }
         answer(c, 0);
     }
 
     fn fake_load_reset(c: &mut Cpu) {
         if c.bus.read32(IDS_CFG + 0x400) == 0 {
-            return fall_back(c, prev_cell(fake_load_reset));
+            return fall_back(c);
         }
         answer(c, 0);
     }
@@ -2499,12 +2497,8 @@ mod tests {
     fn arm_load_state() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x0022_9398,
-                fake_load_remove_all,
-                prev_cell(fake_load_remove_all),
-            );
-            hook(0x0022_92e0, fake_load_reset, prev_cell(fake_load_reset));
+            hook(0x0022_9398, fake_load_remove_all);
+            hook(0x0022_92e0, fake_load_reset);
         });
     }
 

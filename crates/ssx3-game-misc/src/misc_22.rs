@@ -712,7 +712,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng};
 
     /// This module's gate word and magic (`target/gate/native/n32/gates.tsv` row `misc_22`).
@@ -750,7 +750,7 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_delete));
+            return fall_back(c);
         }
         if c.bus.read32(CFG_DELETE) != 0 {
             c.g[V0][0] = sx(0x1111_2222);
@@ -762,14 +762,14 @@ mod tests {
 
     fn fake_eacore_sid(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_eacore_sid));
+            return fall_back(c);
         }
         answer(c, 0x6666_7777);
     }
 
     fn fake_getreent(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_getreent));
+            return fall_back(c);
         }
         if c.bus.read32(CFG_GETREENT) != 0 {
             c.g[V0][0] = sx(0x8888_9999);
@@ -781,14 +781,14 @@ mod tests {
 
     fn fake_cp_push(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_cp_push));
+            return fall_back(c);
         }
         answer(c, 0xaaaa_bbbb);
     }
 
     fn fake_throw(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_throw));
+            return fall_back(c);
         }
         let n = c.bus.read32(CNT_THROW);
         c.bus.write32(CNT_THROW, n + 1);
@@ -802,11 +802,11 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
-        hook(0x0032_0550, fake_eacore_sid, prev_cell(fake_eacore_sid));
-        hook(0x0041_5fb8, fake_getreent, prev_cell(fake_getreent));
-        hook(0x0041_2998, fake_cp_push, prev_cell(fake_cp_push));
-        hook(0x0041_0f48, fake_throw, prev_cell(fake_throw));
+        hook(0x0031_7e50, fake_delete);
+        hook(0x0032_0550, fake_eacore_sid);
+        hook(0x0041_5fb8, fake_getreent);
+        hook(0x0041_2998, fake_cp_push);
+        hook(0x0041_0f48, fake_throw);
         c.bus.write32(GATE, MAGIC);
     }
 

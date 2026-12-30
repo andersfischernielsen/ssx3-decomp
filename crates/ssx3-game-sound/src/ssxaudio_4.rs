@@ -466,7 +466,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::Cpu;
@@ -575,7 +575,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     let a = ANS + 16 * $idx;
                     c.g[V0][0] = c.bus.read64(a);
@@ -584,7 +584,7 @@ mod tests {
                 }
             )*
             fn arm_generic() {
-                $( hook(ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)), $name, prev_cell($name)); )*
+                $( hook(ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)), $name); )*
             }
         };
     }
@@ -618,7 +618,7 @@ mod tests {
         ($name:ident, $shard:ident :: $slot:ident / $gen:ident, $base:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let n = c.bus.read32($base);
                 c.bus.write32($base, n.wrapping_add(1));
@@ -648,7 +648,7 @@ mod tests {
 
     fn fake_play_music(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_play_music));
+            return fall_back(c);
         }
         c.bus.write64(JOURNAL_PLAY_MUSIC_T0, c.g[T0][0]);
         c.g[V0][0] = c.bus.read64(ANS + 16 * I_PLAY_MUSIC);
@@ -657,7 +657,7 @@ mod tests {
 
     fn fake_virtual(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_virtual));
+            return fall_back(c);
         }
         c.bus.write64(JOURNAL_VIRTUAL_T0, c.g[T0][0]);
         c.g[V0][0] = c.bus.read64(ANS + 16 * I_VIRTUAL);
@@ -666,14 +666,10 @@ mod tests {
 
     fn arm(c: &mut Cpu) {
         arm_generic();
-        hook(0x002c_0a58, fake_world_query, prev_cell(fake_world_query));
-        hook(
-            0x0014_5d38,
-            fake_new_player_flag,
-            prev_cell(fake_new_player_flag),
-        );
-        hook(0x0028_cf98, fake_play_music, prev_cell(fake_play_music));
-        hook(0x0028_9650, fake_virtual, prev_cell(fake_virtual));
+        hook(0x002c_0a58, fake_world_query);
+        hook(0x0014_5d38, fake_new_player_flag);
+        hook(0x0028_cf98, fake_play_music);
+        hook(0x0028_9650, fake_virtual);
         c.bus.write32(GATE, MAGIC);
     }
 

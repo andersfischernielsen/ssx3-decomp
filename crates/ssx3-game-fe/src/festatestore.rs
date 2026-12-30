@@ -863,7 +863,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3};
-    use std::sync::atomic::AtomicUsize;
 
     const GATE: u32 = DATA + 0x3f150;
     const MAGIC: u32 = 0x6e13_0006;
@@ -1157,16 +1156,15 @@ mod tests {
     macro_rules! fakes {
         ($(($name:ident, $previous:ident, $shard:ident, $slot:ident, $old:ident, $target:expr, $arity:expr)),* $(,)?) => {
             $(
-                static $previous: AtomicUsize = AtomicUsize::new(0);
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$previous);
+                        return fall_back(c);
                     }
                     fake(c, $target, $arity);
                 }
             )*
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, &$previous);)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -1679,34 +1677,30 @@ mod tests {
         ),
     );
 
-    static P_CAMERA: AtomicUsize = AtomicUsize::new(0);
     fn camera_old(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, &P_CAMERA);
+            return fall_back(c);
         }
         ssx3_game_base::difftest::fakes::deleted_body(c);
     }
 
-    static P_COLOR: AtomicUsize = AtomicUsize::new(0);
     fn color_old(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, &P_COLOR);
+            return fall_back(c);
         }
         ssx3_game_base::difftest::fakes::deleted_body(c);
     }
 
-    static P_SIN_COS: AtomicUsize = AtomicUsize::new(0);
     fn sin_cos_old(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, &P_SIN_COS);
+            return fall_back(c);
         }
         ssx3_game_base::difftest::fakes::deleted_body(c);
     }
 
-    static P_TRANSFORM: AtomicUsize = AtomicUsize::new(0);
     fn transform_old(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, &P_TRANSFORM);
+            return fall_back(c);
         }
         ssx3_game_base::difftest::fakes::deleted_body(c);
     }
@@ -1722,10 +1716,10 @@ mod tests {
         crate::difftest::elf_image(c);
         fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
         arm(c);
-        hook(0x0015_e050, camera_old, &P_CAMERA);
-        hook(0x003a_4af8, color_old, &P_COLOR);
-        hook(0x0031_be50, sin_cos_old, &P_SIN_COS);
-        hook(0x0019_f3e8, transform_old, &P_TRANSFORM);
+        hook(0x0015_e050, camera_old);
+        hook(0x003a_4af8, color_old);
+        hook(0x0031_be50, sin_cos_old);
+        hook(0x0019_f3e8, transform_old);
         c.pc = entry;
         c.g[GP][0] = GAME_GP as u64;
         c.g[A0][0] = 0x1234_5678_0000_0000 | OBJECT as u64;

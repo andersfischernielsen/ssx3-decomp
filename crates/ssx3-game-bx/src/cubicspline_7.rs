@@ -951,7 +951,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::DATA;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, V0};
 
     /// This module's gate word and magic (`target/gate/native/n29/gates.tsv` row `cubicspline_7`).
@@ -1010,7 +1010,7 @@ mod tests {
         ($name:ident, $target:expr, $gen:path, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name));
+                    return fall_back($c);
                 }
                 if $c.bus.read32(CFG + CFG_UNWIND) == $target {
                     $c.g[V0][0] = 0;
@@ -1160,18 +1160,18 @@ mod tests {
     fn install() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0031_eee8, fake_consolidate, prev_cell(fake_consolidate));
-            hook(0x0031_e818, fake_malloc, prev_cell(fake_malloc));
-            hook(0x0031_ed60, fake_free, prev_cell(fake_free));
-            hook(0x0041_5fb8, fake_getreent, prev_cell(fake_getreent));
-            hook(0x003e_6448, fake_memset, prev_cell(fake_memset));
-            hook(0x0031_f2c8, fake_memalign, prev_cell(fake_memalign));
-            hook(0x0031_e6d8, fake_systrim, prev_cell(fake_systrim));
-            hook(0x0031_f858, fake_ialloc, prev_cell(fake_ialloc));
-            hook(0x0031_d660, fake_alloc, prev_cell(fake_alloc));
-            hook(0x0031_d790, fake_spline_free, prev_cell(fake_spline_free));
-            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
-            hook(0x0031_dee0, fake_evaluate, prev_cell(fake_evaluate));
+            hook(0x0031_eee8, fake_consolidate);
+            hook(0x0031_e818, fake_malloc);
+            hook(0x0031_ed60, fake_free);
+            hook(0x0041_5fb8, fake_getreent);
+            hook(0x003e_6448, fake_memset);
+            hook(0x0031_f2c8, fake_memalign);
+            hook(0x0031_e6d8, fake_systrim);
+            hook(0x0031_f858, fake_ialloc);
+            hook(0x0031_d660, fake_alloc);
+            hook(0x0031_d790, fake_spline_free);
+            hook(0x0031_7e50, fake_delete);
+            hook(0x0031_dee0, fake_evaluate);
         });
     }
 

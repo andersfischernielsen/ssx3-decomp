@@ -4,7 +4,7 @@
 //! Both make the same driver calls with the same bytes, in the same order. So the power can go, or
 //! the card can fail, at any call: the card holds the same afterwards.
 
-use crate::difftest::fakes::{FAKE, fall_back, hook, prev_cell};
+use crate::difftest::fakes::{FAKE, fall_back, hook};
 use crate::difftest::{self, DATA, GAME_GP};
 use crate::{slogin, slogin_2, slogin_3, slogin_6, slogin_7, slogin_8};
 use ssx3_ee_rt::Cpu;
@@ -116,14 +116,14 @@ macro_rules! switched {
             if running() && TYPED.get() {
                 return typed(c, $target);
             }
-            fall_back(c, prev_cell($name));
+            fall_back(c);
         })*
         fn arm() {
             static ONCE: std::sync::Once = std::sync::Once::new();
             ONCE.call_once(|| {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
-                hook(0x0026_6728, alloc, prev_cell(alloc));
-                hook(0x0026_6760, free, prev_cell(free));
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
+                hook(0x0026_6728, alloc);
+                hook(0x0026_6760, free);
             });
         }
     };
@@ -147,7 +147,7 @@ switched! {
 
 fn alloc(c: &mut Cpu) {
     if !running() {
-        return fall_back(c, prev_cell(alloc));
+        return fall_back(c);
     }
     let size = (c.g[A1][0] as u32).next_multiple_of(16);
     let at = HEAP + HEAP_USED.get();
@@ -160,7 +160,7 @@ fn alloc(c: &mut Cpu) {
 /// Freed memory changes at once, so a transfer from a freed buffer shows.
 fn free(c: &mut Cpu) {
     if !running() {
-        return fall_back(c, prev_cell(free));
+        return fall_back(c);
     }
     let [at, size] = [A1, A2].map(|r| c.g[r][0] as u32);
     if at != 0 {

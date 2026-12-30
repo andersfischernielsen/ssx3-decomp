@@ -177,8 +177,7 @@ pub fn sce_sif_check_stat_rpc(c: &mut Cpu) {
 mod tests {
     use super::*;
     use crate::difftest::fakes::{
-        FAKE, LOG_START, boundary_mapped, fall_back, hook, kernel_map, logged_targets, machine,
-        mix, prev_cell,
+        FAKE, LOG_START, boundary_mapped, fall_back, hook, kernel_map, logged_targets, machine, mix,
     };
     use crate::difftest::{SP as STACK, fresh};
     use crate::game::seg::seg_325220::{
@@ -244,7 +243,7 @@ mod tests {
         ($name:ident, $addr:expr, $gen:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 fake_leaf(c, $addr);
             }
@@ -257,14 +256,14 @@ mod tests {
     fake!(fake_write_back, WRITE_BACK_DCACHE, f_00426358__generated);
 
     fn install_fakes() {
-        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 4] = [
-            (0x0042_65d0, fake_get_packet, prev_cell(fake_get_packet)),
-            (0x0042_6678, fake_free_packet, prev_cell(fake_free_packet)),
-            (0x0042_61b0, fake_send_cmd, prev_cell(fake_send_cmd)),
-            (0x0042_6358, fake_write_back, prev_cell(fake_write_back)),
+        let slots: [(u32, fn(&mut Cpu)); 4] = [
+            (0x0042_65d0, fake_get_packet),
+            (0x0042_6678, fake_free_packet),
+            (0x0042_61b0, fake_send_cmd),
+            (0x0042_6358, fake_write_back),
         ];
-        for (slot, f, prev) in slots {
-            hook(slot, f, prev);
+        for (slot, f) in slots {
+            hook(slot, f);
         }
     }
 

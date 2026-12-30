@@ -372,7 +372,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, prev_cell};
+    use crate::difftest::fakes::{self, fall_back};
     use crate::difftest::{DATA, GAME_GP, Rng};
 
     /// This module's gate word and magic (`target/gate/native/n28/gates.tsv` row `uitext_3`).
@@ -484,25 +484,21 @@ mod tests {
 
     fn fake_draw_quad_uv(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_draw_quad_uv));
+            return fall_back(c);
         }
         fake_draw(c, DRAW_QUAD_UV);
     }
 
     fn fake_draw_quad_uv_rot90(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_draw_quad_uv_rot90));
+            return fall_back(c);
         }
         fake_draw(c, DRAW_QUAD_UV_ROT90);
     }
 
     fn arm() {
-        fakes::hook(0x0038_e5e8, fake_draw_quad_uv, prev_cell(fake_draw_quad_uv));
-        fakes::hook(
-            0x0038_e738,
-            fake_draw_quad_uv_rot90,
-            prev_cell(fake_draw_quad_uv_rot90),
-        );
+        fakes::hook(0x0038_e5e8, fake_draw_quad_uv);
+        fakes::hook(0x0038_e738, fake_draw_quad_uv_rot90);
     }
 
     fn prepare(c: &mut Cpu, seed: u32, entry: u32) -> Rng {

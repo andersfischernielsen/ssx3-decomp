@@ -3770,7 +3770,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name));
+                        return fakes::fall_back(c);
                     }
                     fake(c, $target);
                 }
@@ -3778,8 +3778,7 @@ mod tests {
 
             fn install_fakes() {
                 $(fakes::hook(
-                    ssx3_game_base::ports::named(stringify!(ee::$module::$slot)), $name, fakes::prev_cell($name),
-                );)*
+                    ssx3_game_base::ports::named(stringify!(ee::$module::$slot)), $name);)*
             }
         };
     }
@@ -5165,14 +5164,14 @@ mod tests {
 
     fn fake_irradiance_clear(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(fake_irradiance_clear));
+            return fakes::fall_back(c);
         }
         fold_real(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     fn fake_irradiance_add_scaled(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(fake_irradiance_add_scaled));
+            return fakes::fall_back(c);
         }
         fold_real(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
@@ -5183,25 +5182,13 @@ mod tests {
             // guest call.
             ssx3_ee_rt::prof::trace::pop_last();
         }
-        fakes::fall_back(c, fakes::prev_cell(fake_irradiance_camera_light));
+        fakes::fall_back(c);
     }
 
     fn install_render_fakes() {
-        fakes::hook(
-            0x0038_9260,
-            fake_irradiance_clear,
-            fakes::prev_cell(fake_irradiance_clear),
-        );
-        fakes::hook(
-            0x0038_9590,
-            fake_irradiance_add_scaled,
-            fakes::prev_cell(fake_irradiance_add_scaled),
-        );
-        fakes::hook(
-            0x0038_9cb8,
-            fake_irradiance_camera_light,
-            fakes::prev_cell(fake_irradiance_camera_light),
-        );
+        fakes::hook(0x0038_9260, fake_irradiance_clear);
+        fakes::hook(0x0038_9590, fake_irradiance_add_scaled);
+        fakes::hook(0x0038_9cb8, fake_irradiance_camera_light);
     }
 
     /// Float-filled areas and the camera/constants the sun term reads: the view matrix, the bone

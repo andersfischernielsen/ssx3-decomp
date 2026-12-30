@@ -356,7 +356,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -462,7 +462,7 @@ mod tests {
 
     fn fake_net_conn_idle(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_net_conn_idle));
+            return fall_back(c);
         }
         fakes::fake_call(c, NET_CONN_IDLE);
         maybe_unwind(c, NET_CONN_IDLE);
@@ -470,7 +470,7 @@ mod tests {
 
     fn fake_net_conn_status(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_net_conn_status));
+            return fall_back(c);
         }
         let selector = c.g[A0][0] as u32;
         c.bus.write64(J_STATUS_A0, c.g[A0][0]);
@@ -496,7 +496,7 @@ mod tests {
 
     fn fake_net_conn_connect(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_net_conn_connect));
+            return fall_back(c);
         }
         c.bus.write64(J_CONNECT_A0, c.g[A0][0]);
         fakes::fake_call(c, NET_CONN_CONNECT);
@@ -505,7 +505,7 @@ mod tests {
 
     fn fake_set_error(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_set_error));
+            return fall_back(c);
         }
         c.bus.write64(J_SET_ERROR_A0, c.g[A0][0]);
         c.bus.write64(J_SET_ERROR_A1, c.g[A1][0]);
@@ -518,7 +518,7 @@ mod tests {
     /// that call) and stores the status when it has a bit above its low byte.
     fn fake_get_local_addr(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_local_addr));
+            return fall_back(c);
         }
         // The trace recorded this entry before the override ran; the typed side does not call it.
         let _ = ssx3_ee_rt::prof::trace::pop_last();
@@ -547,7 +547,7 @@ mod tests {
 
     fn fake_dnas_auth_init(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_dnas_auth_init));
+            return fall_back(c);
         }
         c.bus.write64(J_CTOR_A0, c.g[A0][0]);
         fakes::fake_call(c, DNAAUTH_INIT);
@@ -559,38 +559,18 @@ mod tests {
     fn arm_update() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x003f_42a0,
-                fake_net_conn_idle,
-                prev_cell(fake_net_conn_idle),
-            );
-            hook(
-                0x003f_3cc0,
-                fake_net_conn_status,
-                prev_cell(fake_net_conn_status),
-            );
-            hook(
-                0x003f_3c50,
-                fake_net_conn_connect,
-                prev_cell(fake_net_conn_connect),
-            );
-            hook(0x0025_5fe8, fake_set_error, prev_cell(fake_set_error));
-            hook(
-                0x0025_6038,
-                fake_get_local_addr,
-                prev_cell(fake_get_local_addr),
-            );
+            hook(0x003f_42a0, fake_net_conn_idle);
+            hook(0x003f_3cc0, fake_net_conn_status);
+            hook(0x003f_3c50, fake_net_conn_connect);
+            hook(0x0025_5fe8, fake_set_error);
+            hook(0x0025_6038, fake_get_local_addr);
         });
     }
 
     fn arm_ctor() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x0025_6228,
-                fake_dnas_auth_init,
-                prev_cell(fake_dnas_auth_init),
-            );
+            hook(0x0025_6228, fake_dnas_auth_init);
         });
     }
 

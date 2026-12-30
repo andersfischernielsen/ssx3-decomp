@@ -814,7 +814,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -902,17 +902,17 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     if direct_unwind(c) {
                         return;
                     }
-                    fall_back(c, prev_cell($name));
+                    fall_back(c);
                 }
             )*
 
             fn hook_fallback_fakes() {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
             }
         };
     }
@@ -931,7 +931,7 @@ mod tests {
 
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_memset));
+            return fall_back(c);
         }
         if direct_unwind(c) {
             return;
@@ -951,7 +951,7 @@ mod tests {
 
     fn fake_memcpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_memcpy));
+            return fall_back(c);
         }
         if direct_unwind(c) {
             return;
@@ -972,7 +972,7 @@ mod tests {
 
     fn fake_strlen(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_strlen));
+            return fall_back(c);
         }
         if direct_unwind(c) {
             return;
@@ -993,9 +993,9 @@ mod tests {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             hook_fallback_fakes();
-            hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
-            hook(0x0041_605c, fake_memcpy, prev_cell(fake_memcpy));
-            hook(0x0041_6810, fake_strlen, prev_cell(fake_strlen));
+            hook(0x0041_6210, fake_memset);
+            hook(0x0041_605c, fake_memcpy);
+            hook(0x0041_6810, fake_strlen);
         });
     }
 

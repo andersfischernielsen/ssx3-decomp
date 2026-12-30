@@ -761,7 +761,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, SP, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
@@ -856,7 +856,7 @@ mod tests {
 
     fn fake_sprintf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_sprintf));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         finish(c, ra, 0);
@@ -864,7 +864,7 @@ mod tests {
 
     fn fake_init_block_header(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_init_block_header));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         let a0 = c.g[A0][0] as u32;
@@ -883,7 +883,7 @@ mod tests {
 
     fn fake_mem_set(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mem_set));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         let dst = c.g[A0][0] as u32;
@@ -897,7 +897,7 @@ mod tests {
 
     fn fake_strcpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_strcpy));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         let dst = c.g[A0][0] as u32;
@@ -915,7 +915,7 @@ mod tests {
 
     fn fake_mutex_init(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mutex_init));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         finish(c, ra, 0);
@@ -923,7 +923,7 @@ mod tests {
 
     fn fake_mutex_destroy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mutex_destroy));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         finish(c, ra, 0);
@@ -931,7 +931,7 @@ mod tests {
 
     fn fake_mem_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mem_free));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         let n = c.bus.read32(CFG_FREE_IDX);
@@ -942,7 +942,7 @@ mod tests {
 
     fn fake_get_block_name(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_block_name));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         let a0 = c.g[A0][0] as u32;
@@ -952,7 +952,7 @@ mod tests {
 
     fn fake_get_block_tag(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_block_tag));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         let a0 = c.g[A0][0] as u32;
@@ -962,7 +962,7 @@ mod tests {
 
     fn fake_strcasecmp(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_strcasecmp));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         let p1 = c.g[A0][0] as u32;
@@ -984,7 +984,7 @@ mod tests {
 
     fn fake_crc16(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_crc16));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         let n = c.bus.read32(CFG_CRC_IDX);
@@ -995,7 +995,7 @@ mod tests {
 
     fn fake_is_valid_block_link(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_is_valid_block_link));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         let n = c.bus.read32(CFG_LINK_IDX);
@@ -1006,7 +1006,7 @@ mod tests {
 
     fn fake_validate_block(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_validate_block));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         let n = c.bus.read32(CFG_VAL_IDX);
@@ -1017,7 +1017,7 @@ mod tests {
 
     fn fake_dump_heap_info(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_dump_heap_info));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         let v = c.bus.read64(CFG_RET);
@@ -1026,7 +1026,7 @@ mod tests {
 
     fn fake_print_heap(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_print_heap));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         let v = c.bus.read64(CFG_RET);
@@ -1035,7 +1035,7 @@ mod tests {
 
     fn fake_callback(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_callback));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         let n = c.bus.read32(CFG_CB_COUNT);
@@ -1064,50 +1064,22 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0041_7828, fake_sprintf, prev_cell(fake_sprintf));
-            hook(
-                0x0025_16d0,
-                fake_init_block_header,
-                prev_cell(fake_init_block_header),
-            );
-            hook(0x003e_6448, fake_mem_set, prev_cell(fake_mem_set));
-            hook(0x0041_66f4, fake_strcpy, prev_cell(fake_strcpy));
-            hook(0x003e_5698, fake_mutex_init, prev_cell(fake_mutex_init));
-            hook(
-                0x003e_56e0,
-                fake_mutex_destroy,
-                prev_cell(fake_mutex_destroy),
-            );
-            hook(0x0025_23a8, fake_mem_free, prev_cell(fake_mem_free));
-            hook(
-                0x0025_2658,
-                fake_get_block_name,
-                prev_cell(fake_get_block_name),
-            );
-            hook(
-                0x0025_2660,
-                fake_get_block_tag,
-                prev_cell(fake_get_block_tag),
-            );
-            hook(0x0041_aa88, fake_strcasecmp, prev_cell(fake_strcasecmp));
-            hook(0x003e_62d0, fake_crc16, prev_cell(fake_crc16));
-            hook(
-                0x0025_2248,
-                fake_is_valid_block_link,
-                prev_cell(fake_is_valid_block_link),
-            );
-            hook(
-                0x0025_22b0,
-                fake_validate_block,
-                prev_cell(fake_validate_block),
-            );
-            hook(
-                0x0025_2010,
-                fake_dump_heap_info,
-                prev_cell(fake_dump_heap_info),
-            );
-            hook(0x0025_1fc8, fake_print_heap, prev_cell(fake_print_heap));
-            hook(0x0025_1f68, fake_callback, prev_cell(fake_callback));
+            hook(0x0041_7828, fake_sprintf);
+            hook(0x0025_16d0, fake_init_block_header);
+            hook(0x003e_6448, fake_mem_set);
+            hook(0x0041_66f4, fake_strcpy);
+            hook(0x003e_5698, fake_mutex_init);
+            hook(0x003e_56e0, fake_mutex_destroy);
+            hook(0x0025_23a8, fake_mem_free);
+            hook(0x0025_2658, fake_get_block_name);
+            hook(0x0025_2660, fake_get_block_tag);
+            hook(0x0041_aa88, fake_strcasecmp);
+            hook(0x003e_62d0, fake_crc16);
+            hook(0x0025_2248, fake_is_valid_block_link);
+            hook(0x0025_22b0, fake_validate_block);
+            hook(0x0025_2010, fake_dump_heap_info);
+            hook(0x0025_1fc8, fake_print_heap);
+            hook(0x0025_1f68, fake_callback);
         });
     }
 

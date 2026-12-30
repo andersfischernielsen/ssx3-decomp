@@ -343,7 +343,7 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = TYPED;
 mod tests {
     use super::*;
     use crate::difftest::{self, fakes};
-    use fakes::{Map, fall_back, hook, prev_cell};
+    use fakes::{Map, fall_back, hook};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T3};
 
     const DATA: u32 = 0x00f0_0000;
@@ -439,7 +439,7 @@ mod tests {
 
     fn fake_allocate(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_allocate));
+            return fall_back(c);
         }
         // The registered native owner consumes size, flags and extra, not name.
         record(c, ALLOCATE, &[0, 2, 3]);
@@ -470,14 +470,14 @@ mod tests {
             $(
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($fake));
+                        return fall_back(c);
                     }
                     fake_initializer(c, $target);
                 }
             )*
 
             fn arm_initializers() {
-                $(hook(ssx3_game_base::ports::named(stringify!(ee::s01::$slot)), $fake, prev_cell($fake));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ee::s01::$slot)), $fake);)*
             }
         };
     }
@@ -513,16 +513,16 @@ mod tests {
             $(
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($fake));
+                        return fall_back(c);
                     }
                     fake_getter(c, $target, &|c| {
-                        fall_back(c, prev_cell($fake))
+                        fall_back(c)
                     });
                 }
             )*
 
             fn arm_getters() {
-                $(hook(ssx3_game_base::ports::named(stringify!(ee::s01::$slot)), $fake, prev_cell($fake));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ee::s01::$slot)), $fake);)*
             }
         };
     }
@@ -549,7 +549,7 @@ mod tests {
             $(
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($fake));
+                        return fall_back(c);
                     }
                     if c.bus.read32(QUERY_NATIVE) == 0 {
                         ssx3_game_base::difftest::fakes::deleted_body(c);
@@ -560,7 +560,7 @@ mod tests {
             )*
 
             fn arm_queries() {
-                $(hook(ssx3_game_base::ports::named(stringify!(ee::s01::$slot)), $fake, prev_cell($fake));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ee::s01::$slot)), $fake);)*
             }
         };
     }
@@ -572,7 +572,7 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x0031_7d70, fake_allocate, prev_cell(fake_allocate));
+        hook(0x0031_7d70, fake_allocate);
         arm_initializers();
         arm_getters();
         arm_queries();

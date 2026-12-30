@@ -611,7 +611,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill, hold_live};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -703,7 +703,7 @@ mod tests {
 
     fn fake_rider_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_rider_dtor));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -712,7 +712,7 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_delete));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -721,7 +721,7 @@ mod tests {
 
     fn fake_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_free));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -730,7 +730,7 @@ mod tests {
 
     fn fake_brightness(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_brightness));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -739,7 +739,7 @@ mod tests {
 
     fn fake_transition_start(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_transition_start));
+            return fall_back(c);
         }
         c.bus.write64(CFG_JOURNAL, c.g[T0][0]);
         c.bus.write64(CFG_JOURNAL + 8, c.g[T1][0]);
@@ -751,7 +751,7 @@ mod tests {
 
     fn fake_flare_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_flare_ctor));
+            return fall_back(c);
         }
         if c.bus.read32(CFG_DYN_MUTATE) != 0 {
             let owner = c.bus.read32(CFG_DYN_THIS);
@@ -765,7 +765,7 @@ mod tests {
 
     fn fake_default_flares(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_default_flares));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -775,21 +775,13 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0011_b978, fake_rider_dtor, prev_cell(fake_rider_dtor));
-            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
-            hook(0x0031_7e98, fake_free, prev_cell(fake_free));
-            hook(0x0037_c720, fake_brightness, prev_cell(fake_brightness));
-            hook(
-                0x002e_4370,
-                fake_transition_start,
-                prev_cell(fake_transition_start),
-            );
-            hook(0x002e_2860, fake_flare_ctor, prev_cell(fake_flare_ctor));
-            hook(
-                0x002f_43e0,
-                fake_default_flares,
-                prev_cell(fake_default_flares),
-            );
+            hook(0x0011_b978, fake_rider_dtor);
+            hook(0x0031_7e50, fake_delete);
+            hook(0x0031_7e98, fake_free);
+            hook(0x0037_c720, fake_brightness);
+            hook(0x002e_4370, fake_transition_start);
+            hook(0x002e_2860, fake_flare_ctor);
+            hook(0x002f_43e0, fake_default_flares);
         });
         c.bus.write32(GATE, MAGIC);
     }

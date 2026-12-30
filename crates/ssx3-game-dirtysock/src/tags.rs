@@ -1470,7 +1470,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1555,7 +1555,7 @@ pub(crate) mod tests {
 
     fn fake_tag_find(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_tag_find));
+            return fall_back(c);
         }
         let v = c.bus.read64(CFG + CFG_FIND);
         answer(c, v);
@@ -1563,7 +1563,7 @@ pub(crate) mod tests {
 
     fn fake_strlen(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_strlen));
+            return fall_back(c);
         }
         let v = c.bus.read32(CFG + CFG_STRLEN);
         answer(c, sx(v));
@@ -1571,7 +1571,7 @@ pub(crate) mod tests {
 
     fn fake_memcmp(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_memcmp));
+            return fall_back(c);
         }
         let v = c.bus.read32(CFG + CFG_MEMCMP);
         answer(c, sx(v));
@@ -1579,7 +1579,7 @@ pub(crate) mod tests {
 
     fn fake_memcpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_memcpy));
+            return fall_back(c);
         }
         let dst = c.g[A0][0] as u32;
         let src = c.g[A1][0] as u32;
@@ -1593,7 +1593,7 @@ pub(crate) mod tests {
 
     fn fake_memmove(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_memmove));
+            return fall_back(c);
         }
         let dst = c.g[A0][0] as u32;
         let src = c.g[A1][0] as u32;
@@ -1613,11 +1613,11 @@ pub(crate) mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x003e_b6d8, fake_tag_find, prev_cell(fake_tag_find));
-        hook(0x0041_6810, fake_strlen, prev_cell(fake_strlen));
-        hook(0x0041_5fc8, fake_memcmp, prev_cell(fake_memcmp));
-        hook(0x0041_605c, fake_memcpy, prev_cell(fake_memcpy));
-        hook(0x0041_610c, fake_memmove, prev_cell(fake_memmove));
+        hook(0x003e_b6d8, fake_tag_find);
+        hook(0x0041_6810, fake_strlen);
+        hook(0x0041_5fc8, fake_memcmp);
+        hook(0x0041_605c, fake_memcpy);
+        hook(0x0041_610c, fake_memmove);
         c.bus.write32(GATE, MAGIC);
     }
 
@@ -2275,7 +2275,7 @@ mod writer_tests {
     use super::*;
     use crate::difftest::{
         DATA, GAME_GP, elf_image,
-        fakes::{self, fall_back, hook, prev_cell},
+        fakes::{self, fall_back, hook},
         fresh,
     };
 
@@ -2296,15 +2296,11 @@ mod writer_tests {
             ($name:ident,$slot:ident,$old:ident,$body:expr) => {{
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != BUILD {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     ($body)(c)
                 }
-                hook(
-                    ssx3_game_base::ports::named(stringify!(s14::$slot)),
-                    $name,
-                    prev_cell($name),
-                );
+                hook(ssx3_game_base::ports::named(stringify!(s14::$slot)), $name);
             }};
         }
         // The setters run their ports (each held to the original by its own boundary test), so
@@ -2406,21 +2402,21 @@ mod writer_tests {
 
     fn raw_call(c: &mut Cpu) {
         if c.bus.read32(GATE) != INSPECT {
-            return fall_back(c, prev_cell(raw_call));
+            return fall_back(c);
         }
         journal_call(c, false);
     }
     fn find_call(c: &mut Cpu) {
         if c.bus.read32(GATE) != INSPECT {
-            return fall_back(c, prev_cell(find_call));
+            return fall_back(c);
         }
         journal_call(c, true);
     }
     fn setup(c: &mut Cpu, entry: u32, seed: u32) {
         let mut rng = fakes::machine(c, seed, entry.into(), 0);
         elf_image(c);
-        hook(0x003e_b1e0, raw_call, prev_cell(raw_call));
-        hook(0x003e_b6d8, find_call, prev_cell(find_call));
+        hook(0x003e_b1e0, raw_call);
+        hook(0x003e_b6d8, find_call);
         c.bus.write32(GATE, INSPECT);
         c.bus.write32(MODE, seed % 4);
         c.pc = entry;
@@ -3119,13 +3115,13 @@ mod writer_tests {
     fn guest_method_sets_call_arguments_and_depth() {
         fn deleting(c: &mut Cpu) {
             if c.bus.read32(GATE) != INSPECT {
-                return fall_back(c, prev_cell(deleting));
+                return fall_back(c);
             }
             journal_call(c, true);
         }
         let mut c = fresh();
         setup(&mut c, 0x003e_c180, 2);
-        hook(0x003e_b918, deleting, prev_cell(deleting));
+        hook(0x003e_b918, deleting);
         let stack = c.g[SP][0];
         let mut r = TagRecord::guest(sx(RECORD + 1), 99);
         assert_eq!(r.set_string(&mut c, sx(NAME), 0).unwrap(), 0);

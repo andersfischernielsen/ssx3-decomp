@@ -831,7 +831,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, elf_image};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -928,7 +928,7 @@ mod tests {
         ($name:ident, $shard:ident, $ov:ident, $gen:ident, |$c:ident, $n:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name));
+                    return fall_back($c);
                 }
                 let $n = $c.bus.read32(CFG_CALLS);
                 $c.bus.write32(CFG_CALLS, $n.wrapping_add(1));
@@ -1428,160 +1428,44 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0014_dc80, fake_get_instance, prev_cell(fake_get_instance));
-            hook(
-                0x0014_dd58,
-                fake_get_interface,
-                prev_cell(fake_get_interface),
-            );
-            hook(0x0015_73f0, fake_set_bit, prev_cell(fake_set_bit));
-            hook(
-                0x0015_a478,
-                fake_get_rewards_file,
-                prev_cell(fake_get_rewards_file),
-            );
-            hook(0x0015_0b48, fake_spend_money, prev_cell(fake_spend_money));
-            hook(0x0015_0928, fake_get_money, prev_cell(fake_get_money));
-            hook(
-                0x0015_7620,
-                fake_count_unlocked_trading_cards,
-                prev_cell(fake_count_unlocked_trading_cards),
-            );
-            hook(
-                0x0015_7680,
-                fake_count_unlocked_concept_arts,
-                prev_cell(fake_count_unlocked_concept_arts),
-            );
-            hook(
-                0x0015_76e0,
-                fake_count_unlocked_toys,
-                prev_cell(fake_count_unlocked_toys),
-            );
-            hook(
-                0x0015_72d0,
-                fake_get_trading_card_count,
-                prev_cell(fake_get_trading_card_count),
-            );
-            hook(
-                0x0015_72f0,
-                fake_get_concept_art_count,
-                prev_cell(fake_get_concept_art_count),
-            );
-            hook(
-                0x0015_7310,
-                fake_get_toy_count,
-                prev_cell(fake_get_toy_count),
-            );
-            hook(
-                0x0015_8618,
-                fake_unlock_rider_item,
-                prev_cell(fake_unlock_rider_item),
-            );
-            hook(
-                0x0014_a0e0,
-                fake_get_rider_profile,
-                prev_cell(fake_get_rider_profile),
-            );
-            hook(
-                0x0014_a080,
-                fake_get_rider_character,
-                prev_cell(fake_get_rider_character),
-            );
-            hook(0x0015_9cd0, fake_grant_reward, prev_cell(fake_grant_reward));
-            hook(0x001e_2578, fake_post_once_38, prev_cell(fake_post_once_38));
-            hook(0x001e_2518, fake_post_once_3c, prev_cell(fake_post_once_3c));
-            hook(
-                0x001e_2428,
-                fake_post_peak_unlock,
-                prev_cell(fake_post_peak_unlock),
-            );
-            hook(
-                0x001e_38b8,
-                fake_check_peak_messages,
-                prev_cell(fake_check_peak_messages),
-            );
-            hook(
-                0x0015_7080,
-                fake_pick_locked_reward,
-                prev_cell(fake_pick_locked_reward),
-            );
-            hook(
-                0x0015_80f8,
-                fake_unlock_trading_card,
-                prev_cell(fake_unlock_trading_card),
-            );
-            hook(
-                0x0015_7fd0,
-                fake_unlock_poster,
-                prev_cell(fake_unlock_poster),
-            );
-            hook(0x0015_8348, fake_unlock_toy, prev_cell(fake_unlock_toy));
-            hook(
-                0x0015_8220,
-                fake_unlock_concept_art,
-                prev_cell(fake_unlock_concept_art),
-            );
-            hook(
-                0x0015_a628,
-                fake_add_new_reward,
-                prev_cell(fake_add_new_reward),
-            );
-            hook(
-                0x0015_8f60,
-                fake_grant_rival_rewards,
-                prev_cell(fake_grant_rival_rewards),
-            );
-            hook(
-                0x0015_6c70,
-                fake_pick_random_bolt,
-                prev_cell(fake_pick_random_bolt),
-            );
-            hook(
-                0x0015_6ee0,
-                fake_pick_random_bolt_flag800,
-                prev_cell(fake_pick_random_bolt_flag800),
-            );
-            hook(
-                0x0015_a358,
-                fake_set_granted_bit,
-                prev_cell(fake_set_granted_bit),
-            );
-            hook(0x0014_b560, fake_unlock_bolt, prev_cell(fake_unlock_bolt));
-            hook(
-                0x0015_77e0,
-                fake_is_peak_fully_completed,
-                prev_cell(fake_is_peak_fully_completed),
-            );
-            hook(
-                0x0015_78a0,
-                fake_are_all_peaks_complete,
-                prev_cell(fake_are_all_peaks_complete),
-            );
-            hook(
-                0x0015_7a78,
-                fake_is_peak_complete,
-                prev_cell(fake_is_peak_complete),
-            );
-            hook(
-                0x0015_a2e0,
-                fake_is_reward_granted,
-                prev_cell(fake_is_reward_granted),
-            );
-            hook(
-                0x0015_9080,
-                fake_get_medal_reward_id,
-                prev_cell(fake_get_medal_reward_id),
-            );
-            hook(
-                0x0015_7bf0,
-                fake_is_peak_goal_complete,
-                prev_cell(fake_is_peak_goal_complete),
-            );
-            hook(
-                0x0015_9170,
-                fake_grant_medal_reward,
-                prev_cell(fake_grant_medal_reward),
-            );
+            hook(0x0014_dc80, fake_get_instance);
+            hook(0x0014_dd58, fake_get_interface);
+            hook(0x0015_73f0, fake_set_bit);
+            hook(0x0015_a478, fake_get_rewards_file);
+            hook(0x0015_0b48, fake_spend_money);
+            hook(0x0015_0928, fake_get_money);
+            hook(0x0015_7620, fake_count_unlocked_trading_cards);
+            hook(0x0015_7680, fake_count_unlocked_concept_arts);
+            hook(0x0015_76e0, fake_count_unlocked_toys);
+            hook(0x0015_72d0, fake_get_trading_card_count);
+            hook(0x0015_72f0, fake_get_concept_art_count);
+            hook(0x0015_7310, fake_get_toy_count);
+            hook(0x0015_8618, fake_unlock_rider_item);
+            hook(0x0014_a0e0, fake_get_rider_profile);
+            hook(0x0014_a080, fake_get_rider_character);
+            hook(0x0015_9cd0, fake_grant_reward);
+            hook(0x001e_2578, fake_post_once_38);
+            hook(0x001e_2518, fake_post_once_3c);
+            hook(0x001e_2428, fake_post_peak_unlock);
+            hook(0x001e_38b8, fake_check_peak_messages);
+            hook(0x0015_7080, fake_pick_locked_reward);
+            hook(0x0015_80f8, fake_unlock_trading_card);
+            hook(0x0015_7fd0, fake_unlock_poster);
+            hook(0x0015_8348, fake_unlock_toy);
+            hook(0x0015_8220, fake_unlock_concept_art);
+            hook(0x0015_a628, fake_add_new_reward);
+            hook(0x0015_8f60, fake_grant_rival_rewards);
+            hook(0x0015_6c70, fake_pick_random_bolt);
+            hook(0x0015_6ee0, fake_pick_random_bolt_flag800);
+            hook(0x0015_a358, fake_set_granted_bit);
+            hook(0x0014_b560, fake_unlock_bolt);
+            hook(0x0015_77e0, fake_is_peak_fully_completed);
+            hook(0x0015_78a0, fake_are_all_peaks_complete);
+            hook(0x0015_7a78, fake_is_peak_complete);
+            hook(0x0015_a2e0, fake_is_reward_granted);
+            hook(0x0015_9080, fake_get_medal_reward_id);
+            hook(0x0015_7bf0, fake_is_peak_goal_complete);
+            hook(0x0015_9170, fake_grant_medal_reward);
         });
     }
 

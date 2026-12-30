@@ -744,7 +744,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -797,13 +797,13 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     // Inside a folded producer (`GATE + 8`) the leaves run real code: they
                     // neither count nor unwind, and keep their effects (the typed side does
                     // the producer's work in Rust).
                     if $c.bus.read32(GATE + 8) != 0 {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     let n = $c.bus.read32(CFG + CFG_CALLS);
                     $c.bus.write32(CFG + CFG_CALLS, n.wrapping_add(1));
@@ -820,9 +820,7 @@ mod tests {
                 $(
                     hook(
                         ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
-                        $name,
-                        prev_cell($name),
-                    );
+                        $name);
                 )*
                 c.bus.write32(GATE, MAGIC);
             }
@@ -952,7 +950,7 @@ mod tests {
     /// holds the magic.
     fn fold_str_hash(c: &mut Cpu) {
         if c.bus.read32(GATE + 4) != MAGIC {
-            return fall_back(c, prev_cell(fold_str_hash));
+            return fall_back(c);
         }
         put32(c, GATE + 8, 1);
         fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
@@ -961,7 +959,7 @@ mod tests {
 
     fn fold_to_ascii(c: &mut Cpu) {
         if c.bus.read32(GATE + 4) != MAGIC {
-            return fall_back(c, prev_cell(fold_to_ascii));
+            return fall_back(c);
         }
         put32(c, GATE + 8, 1);
         fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
@@ -970,7 +968,7 @@ mod tests {
 
     fn fold_sprintf(c: &mut Cpu) {
         if c.bus.read32(GATE + 4) != MAGIC {
-            return fall_back(c, prev_cell(fold_sprintf));
+            return fall_back(c);
         }
         put32(c, GATE + 8, 1);
         fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
@@ -980,9 +978,9 @@ mod tests {
     fn install_folds() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0031_7670, fold_str_hash, prev_cell(fold_str_hash));
-            hook(0x002c_2580, fold_to_ascii, prev_cell(fold_to_ascii));
-            hook(0x0041_7828, fold_sprintf, prev_cell(fold_sprintf));
+            hook(0x0031_7670, fold_str_hash);
+            hook(0x002c_2580, fold_to_ascii);
+            hook(0x0041_7828, fold_sprintf);
         });
     }
 

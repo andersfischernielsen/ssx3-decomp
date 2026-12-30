@@ -1041,7 +1041,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1146,7 +1146,7 @@ mod tests {
 
     fn fake_get_profile(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_profile));
+            return fall_back(c);
         }
         if check_unwind(c) {
             return;
@@ -1157,7 +1157,7 @@ mod tests {
 
     fn fake_get_character(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_character));
+            return fall_back(c);
         }
         if check_unwind(c) {
             return;
@@ -1168,7 +1168,7 @@ mod tests {
 
     fn fake_get_instance(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_instance));
+            return fall_back(c);
         }
         if check_unwind(c) {
             return;
@@ -1179,7 +1179,7 @@ mod tests {
 
     fn fake_get_interface(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_interface));
+            return fall_back(c);
         }
         if check_unwind(c) {
             return;
@@ -1195,7 +1195,7 @@ mod tests {
 
     fn fake_high_score_table(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_high_score_table));
+            return fall_back(c);
         }
         if check_unwind(c) {
             return;
@@ -1206,7 +1206,7 @@ mod tests {
 
     fn fake_update_best_stats(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_update_best_stats));
+            return fall_back(c);
         }
         if check_unwind(c) {
             return;
@@ -1217,7 +1217,7 @@ mod tests {
 
     fn fake_can_submit_score(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_can_submit_score));
+            return fall_back(c);
         }
         if check_unwind(c) {
             return;
@@ -1228,7 +1228,7 @@ mod tests {
 
     fn fake_update_records(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_update_records));
+            return fall_back(c);
         }
         if check_unwind(c) {
             return;
@@ -1239,7 +1239,7 @@ mod tests {
 
     fn fake_handicap(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_handicap));
+            return fall_back(c);
         }
         if check_unwind(c) {
             return;
@@ -1256,7 +1256,7 @@ mod tests {
 
     fn fake_get_event_record(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_event_record));
+            return fall_back(c);
         }
         if check_unwind(c) {
             return;
@@ -1267,7 +1267,7 @@ mod tests {
 
     fn fake_get_name(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_name));
+            return fall_back(c);
         }
         if check_unwind(c) {
             return;
@@ -1278,7 +1278,7 @@ mod tests {
 
     fn fake_strcpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_strcpy));
+            return fall_back(c);
         }
         if check_unwind(c) {
             return;
@@ -1298,7 +1298,7 @@ mod tests {
 
     fn fake_record_char_profile(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_record_char_profile));
+            return fall_back(c);
         }
         if check_unwind(c) {
             return;
@@ -1309,7 +1309,7 @@ mod tests {
 
     fn fake_event_target(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_event_target));
+            return fall_back(c);
         }
         if check_unwind(c) {
             return;
@@ -1320,7 +1320,7 @@ mod tests {
 
     fn fake_event_callback_a(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_event_callback_a));
+            return fall_back(c);
         }
         if check_unwind(c) {
             return;
@@ -1331,7 +1331,7 @@ mod tests {
 
     fn fake_event_callback_b(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_event_callback_b));
+            return fall_back(c);
         }
         if check_unwind(c) {
             return;
@@ -1346,7 +1346,7 @@ mod tests {
 
     fn fake_event_callback_c(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_event_callback_c));
+            return fall_back(c);
         }
         if check_unwind(c) {
             return;
@@ -1357,7 +1357,7 @@ mod tests {
 
     fn fake_on_event_result(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_on_event_result));
+            return fall_back(c);
         }
         let a = [
             c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0], c.g[T0][0], c.g[T1][0],
@@ -1374,7 +1374,7 @@ mod tests {
 
     fn fake_mem_fill(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mem_fill));
+            return fall_back(c);
         }
         if check_unwind(c) {
             return;
@@ -1391,7 +1391,7 @@ mod tests {
 
     fn fake_score_v02(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_score_v02));
+            return fall_back(c);
         }
         let self_lo = c.g[A0][0] as u32;
         let seen = c.bus.read32(self_lo.wrapping_add(SCORE_VTABLE_OFFSET));
@@ -1406,74 +1406,26 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0015_49e8, fake_score_v02, prev_cell(fake_score_v02));
-            hook(0x003e_6448, fake_mem_fill, prev_cell(fake_mem_fill));
-            hook(0x0014_a0e0, fake_get_profile, prev_cell(fake_get_profile));
-            hook(
-                0x0014_a080,
-                fake_get_character,
-                prev_cell(fake_get_character),
-            );
-            hook(0x0014_dc80, fake_get_instance, prev_cell(fake_get_instance));
-            hook(
-                0x0014_dd58,
-                fake_get_interface,
-                prev_cell(fake_get_interface),
-            );
-            hook(
-                0x0014_ab20,
-                fake_high_score_table,
-                prev_cell(fake_high_score_table),
-            );
-            hook(
-                0x0015_4a58,
-                fake_update_best_stats,
-                prev_cell(fake_update_best_stats),
-            );
-            hook(
-                0x0015_57e0,
-                fake_can_submit_score,
-                prev_cell(fake_can_submit_score),
-            );
-            hook(
-                0x0015_5420,
-                fake_update_records,
-                prev_cell(fake_update_records),
-            );
-            hook(0x0014_f810, fake_handicap, prev_cell(fake_handicap));
-            hook(
-                0x0015_2398,
-                fake_get_event_record,
-                prev_cell(fake_get_event_record),
-            );
-            hook(0x0014_7170, fake_get_name, prev_cell(fake_get_name));
-            hook(0x0041_66f4, fake_strcpy, prev_cell(fake_strcpy));
-            hook(
-                0x0015_2460,
-                fake_record_char_profile,
-                prev_cell(fake_record_char_profile),
-            );
-            hook(0x0014_56a0, fake_event_target, prev_cell(fake_event_target));
-            hook(
-                0x001e_25d8,
-                fake_event_callback_a,
-                prev_cell(fake_event_callback_a),
-            );
-            hook(
-                0x001e_1eb8,
-                fake_event_callback_b,
-                prev_cell(fake_event_callback_b),
-            );
-            hook(
-                0x001e_1550,
-                fake_event_callback_c,
-                prev_cell(fake_event_callback_c),
-            );
-            hook(
-                0x0015_91e8,
-                fake_on_event_result,
-                prev_cell(fake_on_event_result),
-            );
+            hook(0x0015_49e8, fake_score_v02);
+            hook(0x003e_6448, fake_mem_fill);
+            hook(0x0014_a0e0, fake_get_profile);
+            hook(0x0014_a080, fake_get_character);
+            hook(0x0014_dc80, fake_get_instance);
+            hook(0x0014_dd58, fake_get_interface);
+            hook(0x0014_ab20, fake_high_score_table);
+            hook(0x0015_4a58, fake_update_best_stats);
+            hook(0x0015_57e0, fake_can_submit_score);
+            hook(0x0015_5420, fake_update_records);
+            hook(0x0014_f810, fake_handicap);
+            hook(0x0015_2398, fake_get_event_record);
+            hook(0x0014_7170, fake_get_name);
+            hook(0x0041_66f4, fake_strcpy);
+            hook(0x0015_2460, fake_record_char_profile);
+            hook(0x0014_56a0, fake_event_target);
+            hook(0x001e_25d8, fake_event_callback_a);
+            hook(0x001e_1eb8, fake_event_callback_b);
+            hook(0x001e_1550, fake_event_callback_c);
+            hook(0x0015_91e8, fake_on_event_result);
         });
     }
 

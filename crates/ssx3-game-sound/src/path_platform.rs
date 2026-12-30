@@ -174,9 +174,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fresh, vectors};
-    use std::sync::atomic::AtomicUsize;
 
     const SEEDS: u32 = 96;
 
@@ -197,9 +196,9 @@ mod tests {
     /// A function with an override slot standing in for the registered sync callback.
     const CALLBACK: u32 = 0x0011_de60;
 
-    fn fake_common(c: &mut Cpu, prev: &'static AtomicUsize, lanes: u32) {
+    fn fake_common(c: &mut Cpu, lanes: u32) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev);
+            return fall_back(c);
         }
         let n = c.bus.read32(FAKE_N);
         c.bus.write32(FAKE_N, n + 1);
@@ -236,13 +235,13 @@ mod tests {
         ($(($fake:ident, $shard:ident, $generated:ident, $slot:ident, $lanes:expr)),* $(,)?) => {
             $(
                 fn $fake(c: &mut Cpu) {
-                    fake_common(c, prev_cell($fake), $lanes);
+                    fake_common(c, $lanes);
                 }
             )*
             fn arm(c: &mut Cpu) {
                 static ONCE: std::sync::Once = std::sync::Once::new();
                 ONCE.call_once(|| {
-                    $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $fake, prev_cell($fake));)*
+                    $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $fake);)*
                 });
                 c.bus.write32(GATE, MAGIC);
             }

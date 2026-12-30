@@ -574,7 +574,7 @@ mod tests {
     const GAME_SECTION_MAN: u32 = 0x78;
     const AI_RIDERS: u32 = 0x28;
 
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
 
@@ -697,7 +697,7 @@ mod tests {
 
     fn fake_mem_copy(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_mem_copy));
+            return fall_back(c);
         }
         let dst = c.g[A0][0] as u32;
         let src = c.g[A1][0] as u32;
@@ -711,7 +711,7 @@ mod tests {
 
     fn fake_be_get(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_be_get));
+            return fall_back(c);
         }
         let v = c.bus.read64(CTRL_BE);
         done(c, v);
@@ -719,7 +719,7 @@ mod tests {
 
     fn fake_be_get_interface(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_be_get_interface));
+            return fall_back(c);
         }
         if c.bus.read32(CTRL_MUTATE_APP) != 0 {
             c.bus.write32(GAME_GP.wrapping_sub(GP_SSXAPP), APP2);
@@ -730,7 +730,7 @@ mod tests {
 
     fn fake_location_id(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_location_id));
+            return fall_back(c);
         }
         let h = fakes::mix(c.g[A0][0] ^ c.g[A1][0].rotate_left(17) ^ 0x0014_4ce0);
         done(c, h);
@@ -738,28 +738,28 @@ mod tests {
 
     fn fake_section_load(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_section_load));
+            return fall_back(c);
         }
         done(c, 0);
     }
 
     fn fake_section_activate(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_section_activate));
+            return fall_back(c);
         }
         done(c, 0);
     }
 
     fn fake_game_set_state(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_game_set_state));
+            return fall_back(c);
         }
         done(c, 0);
     }
 
     fn fake_audio_get_instance(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_audio_get_instance));
+            return fall_back(c);
         }
         let v = c.bus.read64(CTRL_AUDIO);
         done(c, v);
@@ -767,14 +767,14 @@ mod tests {
 
     fn fake_audio_begin_dj(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_audio_begin_dj));
+            return fall_back(c);
         }
         done(c, 0);
     }
 
     fn fake_create_slot(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_create_slot));
+            return fall_back(c);
         }
         let buf = c.g[A2][0] as u32;
         for i in 0..MULTIPARTICLE_RECORD_WORDS {
@@ -787,36 +787,16 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x003e_6574, fake_mem_copy, prev_cell(fake_mem_copy));
-            hook(0x0014_dc80, fake_be_get, prev_cell(fake_be_get));
-            hook(
-                0x0014_dd58,
-                fake_be_get_interface,
-                prev_cell(fake_be_get_interface),
-            );
-            hook(0x0014_4ce0, fake_location_id, prev_cell(fake_location_id));
-            hook(0x0022_cea8, fake_section_load, prev_cell(fake_section_load));
-            hook(
-                0x0022_d088,
-                fake_section_activate,
-                prev_cell(fake_section_activate),
-            );
-            hook(
-                0x0023_1250,
-                fake_game_set_state,
-                prev_cell(fake_game_set_state),
-            );
-            hook(
-                0x0028_b180,
-                fake_audio_get_instance,
-                prev_cell(fake_audio_get_instance),
-            );
-            hook(
-                0x002a_49e8,
-                fake_audio_begin_dj,
-                prev_cell(fake_audio_begin_dj),
-            );
-            hook(0x0035_7a78, fake_create_slot, prev_cell(fake_create_slot));
+            hook(0x003e_6574, fake_mem_copy);
+            hook(0x0014_dc80, fake_be_get);
+            hook(0x0014_dd58, fake_be_get_interface);
+            hook(0x0014_4ce0, fake_location_id);
+            hook(0x0022_cea8, fake_section_load);
+            hook(0x0022_d088, fake_section_activate);
+            hook(0x0023_1250, fake_game_set_state);
+            hook(0x0028_b180, fake_audio_get_instance);
+            hook(0x002a_49e8, fake_audio_begin_dj);
+            hook(0x0035_7a78, fake_create_slot);
         });
         c.bus.write32(GATE, MAGIC);
     }

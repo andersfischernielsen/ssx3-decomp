@@ -3516,7 +3516,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name));
+                        return fakes::fall_back(c);
                     }
                     fake(c, $target);
                 }
@@ -3524,8 +3524,7 @@ mod tests {
 
             fn install_fakes() {
                 $(fakes::hook(
-                    ssx3_game_base::ports::named(stringify!(ee::$module::$slot)), $name, fakes::prev_cell($name),
-                );)*
+                    ssx3_game_base::ports::named(stringify!(ee::$module::$slot)), $name);)*
             }
         };
     }
@@ -4431,7 +4430,7 @@ mod tests {
             difftest::put_c_str(c, la(0x0046_0000, 0x7a10), "TextOption%d");
         }
         install_fakes();
-        fakes::hook(0x002c_26d0, fake_002c26d0, fakes::prev_cell(fake_002c26d0));
+        fakes::hook(0x002c_26d0, fake_002c26d0);
         c.hooks.miss = fake_miss;
         c.bus.write32(GATE, MAGIC);
         c.bus.write32(PDA_REAL, 0);
@@ -4991,7 +4990,7 @@ mod tests {
     /// aside while it runs, so every callee inside is real code.
     fn fake_002c26d0(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(fake_002c26d0));
+            return fakes::fall_back(c);
         }
         c.bus.write32(GATE, 0);
         fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);

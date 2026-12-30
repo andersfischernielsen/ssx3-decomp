@@ -242,7 +242,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::sx;
 
@@ -263,29 +263,29 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_alloc));
+            return fall_back(c);
         }
         answer(c, NEWMEM);
     }
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_delete));
+            return fall_back(c);
         }
         answer(c, 0);
     }
 
     fn fake_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ctor));
+            return fall_back(c);
         }
         answer(c, 0);
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
-        hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
-        hook(0x0031_15e0, fake_ctor, prev_cell(fake_ctor));
+        hook(0x0031_7d70, fake_alloc);
+        hook(0x0031_7e50, fake_delete);
+        hook(0x0031_15e0, fake_ctor);
         c.bus.write32(GATE, MAGIC);
     }
 

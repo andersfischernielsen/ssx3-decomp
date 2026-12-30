@@ -1257,10 +1257,7 @@ mod tests {
     /// answer a handle. Any other machine gets what the slot held before.
     fn fake_async_load_into(c: &mut Cpu) {
         if c.bus.read32(LOADER_GATE) != LOADER_MAGIC {
-            return crate::difftest::fakes::fall_back(
-                c,
-                crate::difftest::fakes::prev_cell(fake_async_load_into),
-            );
+            return crate::difftest::fakes::fall_back(c);
         }
         let entry = c.g[A0][0] as u32;
         let name = c.bus.read_bytes(entry, 32);
@@ -1272,23 +1269,16 @@ mod tests {
     /// The request buffer allocation, hooked in its slot.
     fn fake_new_buffer(c: &mut Cpu) {
         if c.bus.read32(LOADER_GATE) != LOADER_MAGIC {
-            return crate::difftest::fakes::fall_back(
-                c,
-                crate::difftest::fakes::prev_cell(fake_new_buffer),
-            );
+            return crate::difftest::fakes::fall_back(c);
         }
         c.g[V0][0] = 0x0180_0000;
         c.pc = c.g[RA][0] as u32;
     }
 
     fn hook_loader() {
-        use crate::difftest::fakes::{hook, prev_cell};
-        hook(
-            0x003d_f748,
-            fake_async_load_into,
-            prev_cell(fake_async_load_into),
-        );
-        hook(0x0031_7e30, fake_new_buffer, prev_cell(fake_new_buffer));
+        use crate::difftest::fakes::hook;
+        hook(0x003d_f748, fake_async_load_into);
+        hook(0x0031_7e30, fake_new_buffer);
     }
 
     #[test]

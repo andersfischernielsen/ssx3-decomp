@@ -907,7 +907,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
 
@@ -982,14 +982,14 @@ mod tests {
 
     fn fake_save_body(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_save_body));
+            return fall_back(c);
         }
         c.pc = c.g[RA][0] as u32;
     }
 
     fn fake_bxrand(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_bxrand));
+            return fall_back(c);
         }
         let v = c.bus.read32(CFG + CFG_RAND);
         c.g[V0][0] = sx(v);
@@ -998,14 +998,14 @@ mod tests {
 
     fn fake_init(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_init));
+            return fall_back(c);
         }
         c.pc = c.g[RA][0] as u32;
     }
 
     fn fake_translate(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_translate));
+            return fall_back(c);
         }
         if c.bus.read32(CFG + CFG_MODE) == MODE_UPDATE {
             let v = c.g[A1][0] as u32;
@@ -1019,7 +1019,7 @@ mod tests {
 
     fn fake_get_pose(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_pose));
+            return fall_back(c);
         }
         match c.bus.read32(CFG + CFG_MODE) {
             MODE_UPDATE => {
@@ -1041,7 +1041,7 @@ mod tests {
 
     fn fake_integrate(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_integrate));
+            return fall_back(c);
         }
         if c.bus.read32(CFG + CFG_MODE) == MODE_UPDATE {
             let a1 = c.g[A1][0] as u32;
@@ -1059,59 +1059,43 @@ mod tests {
 
     fn fake_update_inertia(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_update_inertia));
+            return fall_back(c);
         }
         c.pc = c.g[RA][0] as u32;
     }
 
     fn fake_update_momentum(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_update_momentum));
+            return fall_back(c);
         }
         c.pc = c.g[RA][0] as u32;
     }
 
     fn fake_collide_world(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_collide_world));
+            return fall_back(c);
         }
         c.pc = c.g[RA][0] as u32;
     }
 
     fn fake_sphere_set_transform(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_sphere_set_transform));
+            return fall_back(c);
         }
         c.pc = c.g[RA][0] as u32;
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x0035_da00, fake_save_body, prev_cell(fake_save_body));
-        hook(0x0031_77f0, fake_bxrand, prev_cell(fake_bxrand));
-        hook(0x0035_f218, fake_init, prev_cell(fake_init));
-        hook(0x0035_ed90, fake_translate, prev_cell(fake_translate));
-        hook(0x0035_e770, fake_get_pose, prev_cell(fake_get_pose));
-        hook(0x0035_d340, fake_integrate, prev_cell(fake_integrate));
-        hook(
-            0x0035_e248,
-            fake_update_inertia,
-            prev_cell(fake_update_inertia),
-        );
-        hook(
-            0x0035_d288,
-            fake_update_momentum,
-            prev_cell(fake_update_momentum),
-        );
-        hook(
-            0x0035_edc8,
-            fake_collide_world,
-            prev_cell(fake_collide_world),
-        );
-        hook(
-            0x0032_c648,
-            fake_sphere_set_transform,
-            prev_cell(fake_sphere_set_transform),
-        );
+        hook(0x0035_da00, fake_save_body);
+        hook(0x0031_77f0, fake_bxrand);
+        hook(0x0035_f218, fake_init);
+        hook(0x0035_ed90, fake_translate);
+        hook(0x0035_e770, fake_get_pose);
+        hook(0x0035_d340, fake_integrate);
+        hook(0x0035_e248, fake_update_inertia);
+        hook(0x0035_d288, fake_update_momentum);
+        hook(0x0035_edc8, fake_collide_world);
+        hook(0x0032_c648, fake_sphere_set_transform);
         c.bus.write32(GATE, MAGIC);
     }
 

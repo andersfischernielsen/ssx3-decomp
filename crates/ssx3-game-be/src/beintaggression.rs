@@ -579,7 +579,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng};
 
     /// Gate word and magic for this module (`target/gate/native/n23/gates.tsv` row
@@ -649,7 +649,7 @@ mod tests {
 
     fn fake_get_profile(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_profile));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         let idx = (a0 as u32) & 7;
@@ -661,7 +661,7 @@ mod tests {
 
     fn fake_get_character(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_character));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         let idx = (a0 as u32) & 7;
@@ -673,7 +673,7 @@ mod tests {
 
     fn fake_new_race_get_instance(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_new_race_get_instance));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG_NR_INSTANCE);
         c.pc = c.g[RA][0] as u32;
@@ -681,7 +681,7 @@ mod tests {
 
     fn fake_get_peak_rival_character(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_peak_rival_character));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         c.bus.write64(JOURNAL_PEAK, a0);
@@ -691,7 +691,7 @@ mod tests {
 
     fn fake_message_center(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_message_center));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -704,7 +704,7 @@ mod tests {
 
     fn fake_operator_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_operator_delete));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         c.bus.write64(JOURNAL_DELETE, a0);
@@ -715,32 +715,12 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0014_a0e0, fake_get_profile, prev_cell(fake_get_profile));
-            hook(
-                0x0014_a080,
-                fake_get_character,
-                prev_cell(fake_get_character),
-            );
-            hook(
-                0x0014_48d8,
-                fake_new_race_get_instance,
-                prev_cell(fake_new_race_get_instance),
-            );
-            hook(
-                0x0014_5750,
-                fake_get_peak_rival_character,
-                prev_cell(fake_get_peak_rival_character),
-            );
-            hook(
-                0x001e_2a08,
-                fake_message_center,
-                prev_cell(fake_message_center),
-            );
-            hook(
-                0x0031_7e50,
-                fake_operator_delete,
-                prev_cell(fake_operator_delete),
-            );
+            hook(0x0014_a0e0, fake_get_profile);
+            hook(0x0014_a080, fake_get_character);
+            hook(0x0014_48d8, fake_new_race_get_instance);
+            hook(0x0014_5750, fake_get_peak_rival_character);
+            hook(0x001e_2a08, fake_message_center);
+            hook(0x0031_7e50, fake_operator_delete);
         });
     }
 

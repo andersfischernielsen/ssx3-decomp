@@ -682,7 +682,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_words};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -725,7 +725,7 @@ mod tests {
         ($fake:ident, $shard:ident, $generated:ident) => {
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($fake));
+                    return fall_back(c);
                 }
                 c.g[V0][0] = 0;
                 c.pc = c.g[RA][0] as u32;
@@ -738,7 +738,7 @@ mod tests {
 
     fn fake_intersect_info_clear(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_intersect_info_clear));
+            return fall_back(c);
         }
         let obj = c.g[A0][0] as u32;
         let vt = c.bus.read32(obj.wrapping_add(ANIM_VTABLE_FIELD));
@@ -749,7 +749,7 @@ mod tests {
 
     fn fake_intersect_reset_matrix(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_intersect_reset_matrix));
+            return fall_back(c);
         }
         let obj = c.g[A0][0] as u32;
         let vt = c.bus.read32(obj.wrapping_add(ANIM_VTABLE_FIELD));
@@ -760,7 +760,7 @@ mod tests {
 
     fn fake_world_obj_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_world_obj_dtor));
+            return fall_back(c);
         }
         let obj = c.g[A0][0] as u32;
         let vt = c.bus.read32(obj.wrapping_add(VTABLE_FIELD));
@@ -771,7 +771,7 @@ mod tests {
 
     fn fake_roller_init_body(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_roller_init_body));
+            return fall_back(c);
         }
         let obj = c.g[A0][0] as u32;
         let word = c.bus.read32(obj.wrapping_add(ROLLER_COLLIDE_WORD));
@@ -784,7 +784,7 @@ mod tests {
         ($name:ident, $generated:ident, $target:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $target, ra);
@@ -798,7 +798,7 @@ mod tests {
         ($name:ident, $generated:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
             }
@@ -818,47 +818,19 @@ mod tests {
     folded_fake!(fold_finish, f_003627a8__generated);
 
     fn arm(c: &mut Cpu) {
-        hook(
-            0x0035_13d0,
-            fake_intersect_info_clear,
-            prev_cell(fake_intersect_info_clear),
-        );
-        hook(
-            0x0036_12c0,
-            fake_intersect_reset_matrix,
-            prev_cell(fake_intersect_reset_matrix),
-        );
-        hook(
-            0x0034_fbf0,
-            fake_world_obj_dtor,
-            prev_cell(fake_world_obj_dtor),
-        );
-        hook(
-            0x0035_dde8,
-            fake_roller_init_body,
-            prev_cell(fake_roller_init_body),
-        );
-        hook(
-            0x0035_fe10,
-            fake_world_objects_static_init,
-            prev_cell(fake_world_objects_static_init),
-        );
-        hook(
-            0x0036_1e80,
-            fake_intc_remove_vif_vu_handlers,
-            prev_cell(fake_intc_remove_vif_vu_handlers),
-        );
-        hook(
-            0x0036_4cd0,
-            fake_material_setup,
-            prev_cell(fake_material_setup),
-        );
-        hook(0x0036_23d8, fake_add_scissor, prev_cell(fake_add_scissor));
-        hook(0x0036_2660, fake_add_zbuf, prev_cell(fake_add_zbuf));
-        hook(0x0036_26d8, fake_add_test, prev_cell(fake_add_test));
-        hook(0x0036_25c0, fake_add_clamp, prev_cell(fake_add_clamp));
-        hook(0x0036_2478, fold_add_alpha, prev_cell(fold_add_alpha));
-        hook(0x0036_27a8, fold_finish, prev_cell(fold_finish));
+        hook(0x0035_13d0, fake_intersect_info_clear);
+        hook(0x0036_12c0, fake_intersect_reset_matrix);
+        hook(0x0034_fbf0, fake_world_obj_dtor);
+        hook(0x0035_dde8, fake_roller_init_body);
+        hook(0x0035_fe10, fake_world_objects_static_init);
+        hook(0x0036_1e80, fake_intc_remove_vif_vu_handlers);
+        hook(0x0036_4cd0, fake_material_setup);
+        hook(0x0036_23d8, fake_add_scissor);
+        hook(0x0036_2660, fake_add_zbuf);
+        hook(0x0036_26d8, fake_add_test);
+        hook(0x0036_25c0, fake_add_clamp);
+        hook(0x0036_2478, fold_add_alpha);
+        hook(0x0036_27a8, fold_finish);
         c.bus.write32(GATE, MAGIC);
     }
 

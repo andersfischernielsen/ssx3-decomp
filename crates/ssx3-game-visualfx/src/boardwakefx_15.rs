@@ -728,7 +728,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -770,7 +770,7 @@ mod tests {
         ($name:ident, $addr:expr, $slot:path, $gen:path;) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $addr, ra);
@@ -837,7 +837,7 @@ mod tests {
     /// texture id into `ref + 4` (`self + 0x6c` passed as `a1`), then logs the call.
     fn fake_screen_grab(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_screen_grab));
+            return fall_back(c);
         }
         let reference = c.g[A1][0] as u32;
         c.bus.write32(reference.wrapping_add(4), 0x1234_5678);
@@ -848,48 +848,16 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0011_b698, fake_rider_ctor, prev_cell(fake_rider_ctor));
-            hook(
-                0x002e_3930,
-                fake_player_pulse_reset,
-                prev_cell(fake_player_pulse_reset),
-            );
-            hook(
-                0x002e_4578,
-                fake_transition_stop,
-                prev_cell(fake_transition_stop),
-            );
-            hook(
-                0x002e_4d88,
-                fake_snow_box_ctor,
-                prev_cell(fake_snow_box_ctor),
-            );
-            hook(
-                0x002e_6640,
-                fake_speed_boost_reset,
-                prev_cell(fake_speed_boost_reset),
-            );
-            hook(0x002e_2860, fake_screen_grab, prev_cell(fake_screen_grab));
-            hook(
-                0x0031_7d70,
-                fake_mem_alloc_named,
-                prev_cell(fake_mem_alloc_named),
-            );
-            hook(
-                0x0031_7e30,
-                fake_operator_new_named,
-                prev_cell(fake_operator_new_named),
-            );
-            hook(
-                0x0031_9cc8,
-                fake_mem_report_stats,
-                prev_cell(fake_mem_report_stats),
-            );
-            hook(
-                0x0035_4648,
-                fake_game_process_ctor,
-                prev_cell(fake_game_process_ctor),
-            );
+            hook(0x0011_b698, fake_rider_ctor);
+            hook(0x002e_3930, fake_player_pulse_reset);
+            hook(0x002e_4578, fake_transition_stop);
+            hook(0x002e_4d88, fake_snow_box_ctor);
+            hook(0x002e_6640, fake_speed_boost_reset);
+            hook(0x002e_2860, fake_screen_grab);
+            hook(0x0031_7d70, fake_mem_alloc_named);
+            hook(0x0031_7e30, fake_operator_new_named);
+            hook(0x0031_9cc8, fake_mem_report_stats);
+            hook(0x0035_4648, fake_game_process_ctor);
         });
         c.bus.write32(GATE, MAGIC);
     }

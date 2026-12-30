@@ -684,7 +684,7 @@ mod tests {
         ($name:ident, $target:expr, $shard:ident, $slot:ident, $gen:ident, $after:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back(c, fakes::prev_cell($name));
+                    return fakes::fall_back(c);
                 }
                 let ra = c.g[RA][0] as u32;
                 $after(c, ra);
@@ -976,39 +976,23 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            fakes::hook(0x0031_7d70, fake_alloc, fakes::prev_cell(fake_alloc));
-            fakes::hook(0x002d_25a0, fake_t3vec, fakes::prev_cell(fake_t3vec));
-            fakes::hook(0x002d_2510, fake_float, fakes::prev_cell(fake_float));
-            fakes::hook(
-                0x0041_aa88,
-                fake_strcasecmp,
-                fakes::prev_cell(fake_strcasecmp),
-            );
-            fakes::hook(0x0031_82d8, fake_bx_copy, fakes::prev_cell(fake_bx_copy));
-            fakes::hook(
-                0x0031_86d0,
-                fake_bx_prefix,
-                fakes::prev_cell(fake_bx_prefix),
-            );
-            fakes::hook(0x0031_8260, fake_bx_dtor, fakes::prev_cell(fake_bx_dtor));
-            fakes::hook(
-                0x0031_8630,
-                fake_bx_add_big,
-                fakes::prev_cell(fake_bx_add_big),
-            );
-            fakes::hook(0x0031_68b0, fake_big_ctor, fakes::prev_cell(fake_big_ctor));
-            fakes::hook(0x0031_68e8, fake_big_dtor, fakes::prev_cell(fake_big_dtor));
-            fakes::hook(
-                0x003a_6948,
-                fake_valid_map,
-                fakes::prev_cell(fake_valid_map),
-            );
-            fakes::hook(0x0040_da10, fake_logf, fakes::prev_cell(fake_logf));
-            fakes::hook(0x0031_c228, fake_atan, fakes::prev_cell(fake_atan));
-            fakes::hook(0x0031_be50, fake_sincos, fakes::prev_cell(fake_sincos));
-            fakes::hook(0x0014_dc80, fake_getbe, fakes::prev_cell(fake_getbe));
-            fakes::hook(0x0014_dd58, fake_getiface, fakes::prev_cell(fake_getiface));
-            fakes::hook(0x0014_4cc0, fake_station, fakes::prev_cell(fake_station));
+            fakes::hook(0x0031_7d70, fake_alloc);
+            fakes::hook(0x002d_25a0, fake_t3vec);
+            fakes::hook(0x002d_2510, fake_float);
+            fakes::hook(0x0041_aa88, fake_strcasecmp);
+            fakes::hook(0x0031_82d8, fake_bx_copy);
+            fakes::hook(0x0031_86d0, fake_bx_prefix);
+            fakes::hook(0x0031_8260, fake_bx_dtor);
+            fakes::hook(0x0031_8630, fake_bx_add_big);
+            fakes::hook(0x0031_68b0, fake_big_ctor);
+            fakes::hook(0x0031_68e8, fake_big_dtor);
+            fakes::hook(0x003a_6948, fake_valid_map);
+            fakes::hook(0x0040_da10, fake_logf);
+            fakes::hook(0x0031_c228, fake_atan);
+            fakes::hook(0x0031_be50, fake_sincos);
+            fakes::hook(0x0014_dc80, fake_getbe);
+            fakes::hook(0x0014_dd58, fake_getiface);
+            fakes::hook(0x0014_4cc0, fake_station);
         });
         c.bus.write32(GATE, MAGIC);
     }

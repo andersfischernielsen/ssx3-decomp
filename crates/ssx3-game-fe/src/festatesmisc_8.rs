@@ -3297,7 +3297,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name));
+                        return fakes::fall_back(c);
                     }
                     fake(c, $target);
                 }
@@ -3305,8 +3305,7 @@ mod tests {
 
             fn install_fakes() {
                 $(fakes::hook(
-                    ssx3_game_base::ports::named(stringify!(ee::$module::$slot)), $name, fakes::prev_cell($name),
-                );)*
+                    ssx3_game_base::ports::named(stringify!(ee::$module::$slot)), $name);)*
             }
         };
     }
@@ -3847,7 +3846,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name));
+                        return fakes::fall_back(c);
                     }
                     fake(c, $target);
                 }
@@ -3855,8 +3854,7 @@ mod tests {
 
             fn install_extra_fakes() {
                 $(fakes::hook(
-                    ssx3_game_base::ports::named(stringify!(ee::$module::$slot)), $name, fakes::prev_cell($name),
-                );)*
+                    ssx3_game_base::ports::named(stringify!(ee::$module::$slot)), $name);)*
             }
         };
     }
@@ -4058,7 +4056,7 @@ mod tests {
     /// typed calls leave: zero).
     fn fake_003921f0(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(fake_003921f0));
+            return fakes::fall_back(c);
         }
         fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
         c.g[A2][0] = 0;
@@ -4070,7 +4068,7 @@ mod tests {
     /// its buffer, and leaves its own entry out of the comparison.
     fn fake_00241710(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(fake_00241710));
+            return fakes::fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         if let Some(entry) = ssx3_ee_rt::prof::trace::pop_last() {
@@ -4096,8 +4094,8 @@ mod tests {
     }
 
     fn install_hand_fakes() {
-        fakes::hook(0x0039_21f0, fake_003921f0, fakes::prev_cell(fake_003921f0));
-        fakes::hook(0x0024_1710, fake_00241710, fakes::prev_cell(fake_00241710));
+        fakes::hook(0x0039_21f0, fake_003921f0);
+        fakes::hook(0x0024_1710, fake_00241710);
     }
 
     /// The floats the fake float getters answer with (PS2-valid: no NaN or infinity).

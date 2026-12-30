@@ -164,7 +164,7 @@ fn a_render(c: &mut Cpu) {
 mod tests {
     use super::*;
     use crate::difftest::GAME_GP;
-    use crate::difftest::fakes::{FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{FAKE, fall_back, hook};
     use ssx3_game_base::object_calls::testing::*;
     use ssx3_game_base::{journaled, scripted_callees};
 
@@ -251,13 +251,13 @@ mod tests {
                 }
             }
         }
-        fall_back(c, prev_cell(keeps_lanes));
+        fall_back(c);
     }
 
     fn arm_with_lanes() {
         arm();
         let slot = 0x0039_ebe0;
-        hook(slot, keeps_lanes, prev_cell(keeps_lanes));
+        hook(slot, keeps_lanes);
     }
 
     fn engine_fixture(c: &mut Cpu, seed: u32, calls: u32) -> crate::difftest::Rng {

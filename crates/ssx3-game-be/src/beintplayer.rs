@@ -842,7 +842,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fresh};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -937,7 +937,7 @@ mod tests {
 
     fn fake_get_rider_profile(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_rider_profile));
+            return fall_back(c);
         }
         let __v = c.bus.read64(CFG_PROFILE);
         answer(c, __v);
@@ -945,7 +945,7 @@ mod tests {
 
     fn fake_get_rider_character(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_rider_character));
+            return fall_back(c);
         }
         let __v = c.bus.read64(CFG_CHAR);
         answer(c, __v);
@@ -953,7 +953,7 @@ mod tests {
 
     fn fake_get_player_slot(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_player_slot));
+            return fall_back(c);
         }
         let n = c.bus.read32(CFG_SLOT_CALLS);
         c.bus.write32(CFG_SLOT_CALLS, n.wrapping_add(1));
@@ -963,7 +963,7 @@ mod tests {
 
     fn fake_get_char_state_flag(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_char_state_flag));
+            return fall_back(c);
         }
         let __v = c.bus.read64(CFG_STATE);
         answer(c, __v);
@@ -971,7 +971,7 @@ mod tests {
 
     fn fake_get_char_profile_event_record(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_char_profile_event_record));
+            return fall_back(c);
         }
         let __v = c.bus.read64(CFG_EVENT_PTR);
         answer(c, __v);
@@ -979,7 +979,7 @@ mod tests {
 
     fn fake_set_char_profile_flag(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_set_char_profile_flag));
+            return fall_back(c);
         }
         let __v = c.bus.read64(CFG_RET);
         answer(c, __v);
@@ -987,7 +987,7 @@ mod tests {
 
     fn fake_strncpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_strncpy));
+            return fall_back(c);
         }
         let __v = c.bus.read64(CFG_RET);
         answer(c, __v);
@@ -996,37 +996,13 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x0014_a0e0,
-                fake_get_rider_profile,
-                prev_cell(fake_get_rider_profile),
-            );
-            hook(
-                0x0014_a080,
-                fake_get_rider_character,
-                prev_cell(fake_get_rider_character),
-            );
-            hook(
-                0x0014_7798,
-                fake_get_player_slot,
-                prev_cell(fake_get_player_slot),
-            );
-            hook(
-                0x0014_5f90,
-                fake_get_char_state_flag,
-                prev_cell(fake_get_char_state_flag),
-            );
-            hook(
-                0x0015_2398,
-                fake_get_char_profile_event_record,
-                prev_cell(fake_get_char_profile_event_record),
-            );
-            hook(
-                0x0015_2430,
-                fake_set_char_profile_flag,
-                prev_cell(fake_set_char_profile_flag),
-            );
-            hook(0x0041_6ce0, fake_strncpy, prev_cell(fake_strncpy));
+            hook(0x0014_a0e0, fake_get_rider_profile);
+            hook(0x0014_a080, fake_get_rider_character);
+            hook(0x0014_7798, fake_get_player_slot);
+            hook(0x0014_5f90, fake_get_char_state_flag);
+            hook(0x0015_2398, fake_get_char_profile_event_record);
+            hook(0x0015_2430, fake_set_char_profile_flag);
+            hook(0x0041_6ce0, fake_strncpy);
         });
     }
 

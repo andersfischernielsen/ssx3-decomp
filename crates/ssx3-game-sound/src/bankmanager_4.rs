@@ -1011,7 +1011,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2, T3};
     use ssx3_ee_rt::cpu::sx;
@@ -1122,7 +1122,7 @@ mod tests {
         ($name:ident, $shard:ident, $slot:ident, $gen:ident, |$c:ident| $expr:expr) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name));
+                    return fall_back($c);
                 }
                 let v: u32 = { $expr };
                 ret_v($c, v);
@@ -1376,7 +1376,7 @@ mod tests {
 
     fn fake_v_play_song(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_v_play_song));
+            return fall_back(c);
         }
         c.bus.write32(J_PLAY_T0, c.g[T0][0] as u32);
         ret_v(c, 0);
@@ -1384,7 +1384,7 @@ mod tests {
 
     fn fake_play_song_entry(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_play_song_entry));
+            return fall_back(c);
         }
         c.bus.write32(J_SONG_A1, c.g[A1][0] as u32);
         c.bus.write32(J_SONG_A2, c.g[A2][0] as u32);
@@ -1395,7 +1395,7 @@ mod tests {
 
     fn fake_snd_rand(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_snd_rand));
+            return fall_back(c);
         }
         let n = c.bus.read32(RAND_COUNTER);
         c.bus.write32(RAND_COUNTER, n.wrapping_add(1));
@@ -1405,7 +1405,7 @@ mod tests {
 
     fn fake_next_active(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_next_active));
+            return fall_back(c);
         }
         let n = c.bus.read32(NEXT_COUNTER);
         c.bus.write32(NEXT_COUNTER, n.wrapping_add(1));
@@ -1419,7 +1419,7 @@ mod tests {
 
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_memset));
+            return fall_back(c);
         }
         let dst = c.g[A0][0] as u32;
         let val = c.g[A1][0] as u32;
@@ -1433,69 +1433,45 @@ mod tests {
     /// Hook the fakes into the override slots (once per process) and open the gate for this
     /// machine.
     fn arm(c: &mut Cpu) {
-        hook(0x0028_8ae0, fake_is_replay, prev_cell(fake_is_replay));
-        hook(0x0028_b1e8, fake_get_be, prev_cell(fake_get_be));
-        hook(0x0014_dc80, fake_be_instance, prev_cell(fake_be_instance));
-        hook(0x0014_dd58, fake_be_interface, prev_cell(fake_be_interface));
-        hook(0x0014_4bc0, fake_track, prev_cell(fake_track));
-        hook(0x002a_1e20, fake_peak_bit, prev_cell(fake_peak_bit));
-        hook(0x0028_7968, fake_gain_ptr, prev_cell(fake_gain_ptr));
-        hook(0x002b_49c0, fake_set_tag, prev_cell(fake_set_tag));
-        hook(
-            0x002b_46d0,
-            fake_request_overlay,
-            prev_cell(fake_request_overlay),
-        );
-        hook(
-            0x002b_3cc0,
-            fake_set_volume_enabled,
-            prev_cell(fake_set_volume_enabled),
-        );
-        hook(0x002b_3c28, fake_set_volume, prev_cell(fake_set_volume));
-        hook(0x002b_4908, fake_get_sed, prev_cell(fake_get_sed));
-        hook(
-            0x002a_42c8,
-            fake_peak_challenge,
-            prev_cell(fake_peak_challenge),
-        );
-        hook(0x0028_5d98, fake_find_rider, prev_cell(fake_find_rider));
-        hook(0x0028_f108, fake_reset_fade, prev_cell(fake_reset_fade));
-        hook(0x002a_4318, fake_pred_time, prev_cell(fake_pred_time));
-        hook(0x002a_4368, fake_pred_points, prev_cell(fake_pred_points));
-        hook(0x002a_40e0, fake_pred_race, prev_cell(fake_pred_race));
-        hook(0x002a_4158, fake_pred_slope, prev_cell(fake_pred_slope));
-        hook(0x002a_41c8, fake_pred_big, prev_cell(fake_pred_big));
-        hook(0x002a_4238, fake_pred_half, prev_cell(fake_pred_half));
-        hook(
-            0x0028_9c18,
-            fake_character_level,
-            prev_cell(fake_character_level),
-        );
-        hook(0x0028_b1b0, fake_is_in_game, prev_cell(fake_is_in_game));
-        hook(0x0029_ce28, fake_pause_sfx, prev_cell(fake_pause_sfx));
-        hook(0x0029_4f78, fake_menu_sound, prev_cell(fake_menu_sound));
-        hook(0x002b_3d48, fake_fade_out, prev_cell(fake_fade_out));
-        hook(
-            0x0028_f768,
-            fake_play_loading_loop,
-            prev_cell(fake_play_loading_loop),
-        );
-        hook(0x0028_bc58, fake_load_bank, prev_cell(fake_load_bank));
-        hook(0x0029_06b8, fake_sfx_end, prev_cell(fake_sfx_end));
-        hook(0x0028_7930, fake_get_curr_vol, prev_cell(fake_get_curr_vol));
-        hook(0x0031_7670, fake_hash, prev_cell(fake_hash));
-        hook(0x0039_f9d8, fake_find_state, prev_cell(fake_find_state));
-        hook(0x0011_d640, fake_v_state, prev_cell(fake_v_state));
-        hook(0x0028_d8a0, fake_group_music, prev_cell(fake_group_music));
-        hook(0x0011_d660, fake_v_play_song, prev_cell(fake_v_play_song));
-        hook(
-            0x002b_35a0,
-            fake_play_song_entry,
-            prev_cell(fake_play_song_entry),
-        );
-        hook(0x002a_df60, fake_snd_rand, prev_cell(fake_snd_rand));
-        hook(0x002b_42b8, fake_next_active, prev_cell(fake_next_active));
-        hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
+        hook(0x0028_8ae0, fake_is_replay);
+        hook(0x0028_b1e8, fake_get_be);
+        hook(0x0014_dc80, fake_be_instance);
+        hook(0x0014_dd58, fake_be_interface);
+        hook(0x0014_4bc0, fake_track);
+        hook(0x002a_1e20, fake_peak_bit);
+        hook(0x0028_7968, fake_gain_ptr);
+        hook(0x002b_49c0, fake_set_tag);
+        hook(0x002b_46d0, fake_request_overlay);
+        hook(0x002b_3cc0, fake_set_volume_enabled);
+        hook(0x002b_3c28, fake_set_volume);
+        hook(0x002b_4908, fake_get_sed);
+        hook(0x002a_42c8, fake_peak_challenge);
+        hook(0x0028_5d98, fake_find_rider);
+        hook(0x0028_f108, fake_reset_fade);
+        hook(0x002a_4318, fake_pred_time);
+        hook(0x002a_4368, fake_pred_points);
+        hook(0x002a_40e0, fake_pred_race);
+        hook(0x002a_4158, fake_pred_slope);
+        hook(0x002a_41c8, fake_pred_big);
+        hook(0x002a_4238, fake_pred_half);
+        hook(0x0028_9c18, fake_character_level);
+        hook(0x0028_b1b0, fake_is_in_game);
+        hook(0x0029_ce28, fake_pause_sfx);
+        hook(0x0029_4f78, fake_menu_sound);
+        hook(0x002b_3d48, fake_fade_out);
+        hook(0x0028_f768, fake_play_loading_loop);
+        hook(0x0028_bc58, fake_load_bank);
+        hook(0x0029_06b8, fake_sfx_end);
+        hook(0x0028_7930, fake_get_curr_vol);
+        hook(0x0031_7670, fake_hash);
+        hook(0x0039_f9d8, fake_find_state);
+        hook(0x0011_d640, fake_v_state);
+        hook(0x0028_d8a0, fake_group_music);
+        hook(0x0011_d660, fake_v_play_song);
+        hook(0x002b_35a0, fake_play_song_entry);
+        hook(0x002a_df60, fake_snd_rand);
+        hook(0x002b_42b8, fake_next_active);
+        hook(0x0041_6210, fake_memset);
         c.bus.write32(GATE, MAGIC);
     }
 

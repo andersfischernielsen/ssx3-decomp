@@ -804,7 +804,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     const TRAIL_FIELDS: [u32; 6] = [0x10, 0x14, 0x18, 0x1c, 0x20, 0x24];
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, hold_live};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -857,7 +857,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     let ra = c.g[RA][0] as u32;
                     fakes::fake(c, $addr, ra);
@@ -867,17 +867,13 @@ mod tests {
             fn arm(c: &mut Cpu) {
                 static ONCE: std::sync::Once = std::sync::Once::new();
                 ONCE.call_once(|| {
-                    $( hook(ssx3_game_base::ports::named(stringify!($slot)), $name, prev_cell($name)); )*
+                    $( hook(ssx3_game_base::ports::named(stringify!($slot)), $name); )*
                     hook(
                         0x0031_7d70,
-                        fake_00317d70,
-                        prev_cell(fake_00317d70),
-                    );
+                        fake_00317d70);
                     hook(
                         0x002f_5d30,
-                        fake_002f5d30,
-                        prev_cell(fake_002f5d30),
-                    );
+                        fake_002f5d30);
                 });
                 c.bus.write32(GATE, MAGIC);
             }
@@ -894,7 +890,7 @@ mod tests {
     /// `operator new` fake: returns distinct buffers in the fixture arena, one per call.
     fn fake_00317d70(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_00317d70));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, OPERATOR_NEW, ra);
@@ -906,7 +902,7 @@ mod tests {
     /// `WorldLightMan_LightContribution` fake: answers the fixture's score table.
     fn fake_002f5d30(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_002f5d30));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, LIGHT_CONTRIBUTION, ra);

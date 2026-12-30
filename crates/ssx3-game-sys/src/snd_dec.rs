@@ -3564,7 +3564,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, elf_image};
     use ssx3_ee_rt::cpu::sx;
 
@@ -3606,7 +3606,7 @@ mod tests {
         ($name:ident, $addr:expr, $generated:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 fakes::fake_call(c, $addr);
             }
@@ -3651,7 +3651,7 @@ mod tests {
     /// `SND_UtkDecode`: answers the scripted counts in turn.
     fn fake_utk_decode(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_utk_decode));
+            return fall_back(c);
         }
         fakes::fake_call(c, 0x003c_de68);
         let n = c.bus.read32(CALLS_DECODE);
@@ -3663,7 +3663,7 @@ mod tests {
     /// `SND_EaxaDecode`: answers the scripted counts in turn.
     fn fake_eaxa_decode(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_eaxa_decode));
+            return fall_back(c);
         }
         fakes::fake_call(c, 0x003c_cf90);
         let n = c.bus.read32(CALLS_DECODE);
@@ -3676,7 +3676,7 @@ mod tests {
     /// sample count where the caller asked for it.
     fn fake_pop_block(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_pop_block));
+            return fall_back(c);
         }
         let samples_at = c.g[A2][0] as u32;
         fakes::fake_call(c, 0x003c_6de0);
@@ -3691,7 +3691,7 @@ mod tests {
     /// `SND_UtkDecodeFrame`: leaves the bit reader at the scripted header.
     fn fake_utk_decode_frame(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_utk_decode_frame));
+            return fall_back(c);
         }
         let u = c.g[A0][0] as u32;
         fakes::fake_call(c, 0x003c_d878);
@@ -3705,7 +3705,6 @@ mod tests {
                 hook(
                     ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                     $fake,
-                    prev_cell($fake),
                 );
             };
         }
@@ -4334,7 +4333,7 @@ mod tests {
     /// also answers the scripted "last block" word.
     fn fake_utk_decode_s(c: &mut Cpu) {
         if c.bus.read32(GATE2) != MAGIC2 {
-            return fall_back(c, prev_cell(fake_utk_decode_s));
+            return fall_back(c);
         }
         fakes::fake_call(c, 0x003c_de68);
         let n = c.bus.read32(CALLS_DECODE);
@@ -4345,14 +4344,14 @@ mod tests {
 
     fn fake_release_s(c: &mut Cpu) {
         if c.bus.read32(GATE2) != MAGIC2 {
-            return fall_back(c, prev_cell(fake_release_s));
+            return fall_back(c);
         }
         fakes::fake_call(c, 0x003c_7010);
     }
 
     fn fake_pop_block_s(c: &mut Cpu) {
         if c.bus.read32(GATE2) != MAGIC2 {
-            return fall_back(c, prev_cell(fake_pop_block_s));
+            return fall_back(c);
         }
         let samples_at = c.g[A2][0] as u32;
         let last_at = c.g[A3][0] as u32;
@@ -4369,9 +4368,9 @@ mod tests {
 
     fn install_stream() {
         install();
-        hook(0x003c_7010, fake_release_s, prev_cell(fake_release_s));
-        hook(0x003c_6de0, fake_pop_block_s, prev_cell(fake_pop_block_s));
-        hook(0x003c_de68, fake_utk_decode_s, prev_cell(fake_utk_decode_s));
+        hook(0x003c_7010, fake_release_s);
+        hook(0x003c_6de0, fake_pop_block_s);
+        hook(0x003c_de68, fake_utk_decode_s);
     }
 
     /// The decoder state of a fresh object: random words over the fields the functions touch.
@@ -4707,7 +4706,7 @@ mod tests {
     /// of it), never below zero.
     fn fake_eaxa_decode_capped(c: &mut Cpu) {
         if c.bus.read32(GATE3) != MAGIC3 {
-            return fall_back(c, prev_cell(fake_eaxa_decode_capped));
+            return fall_back(c);
         }
         let want = c.g[A2][0] as u32 as i32;
         fakes::fake_call(c, 0x003c_cf90);
@@ -4905,11 +4904,7 @@ mod tests {
     #[test]
     fn dec_eaxa_decode_loop_boundary() {
         install();
-        hook(
-            0x003c_cf90,
-            fake_eaxa_decode_capped,
-            prev_cell(fake_eaxa_decode_capped),
-        );
+        hook(0x003c_cf90, fake_eaxa_decode_capped);
         run(
             new_dec_eaxa_decode_loop,
             0x003c_a0b8,

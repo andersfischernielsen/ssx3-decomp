@@ -568,7 +568,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
 
@@ -600,7 +600,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_alloc));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read32(ALLOC_RET) as u64;
         c.pc = c.g[RA][0] as u32;
@@ -608,7 +608,7 @@ mod tests {
 
     fn fake_memset(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_memset));
+            return fall_back(c);
         }
         let dst = c.g[A0][0] as u32;
         let val = c.g[A1][0] as u8;
@@ -623,8 +623,8 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
-            hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
+            hook(0x0031_7d70, fake_alloc);
+            hook(0x0041_6210, fake_memset);
         });
     }
 

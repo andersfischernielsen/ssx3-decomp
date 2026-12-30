@@ -572,7 +572,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1};
     use ssx3_ee_rt::cpu::sx;
@@ -638,7 +638,7 @@ mod tests {
 
     fn fake_line_close(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_line_close));
+            return fall_back(c);
         }
         let ctx = c.g[A0][0] as u32;
         let ra = c.g[RA][0] as u32;
@@ -655,7 +655,7 @@ mod tests {
 
     fn fake_line_add_vertex(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_line_add_vertex));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, LINE_STRIP_ADD_VERTEX, ra);
@@ -667,7 +667,7 @@ mod tests {
 
     fn fake_mem_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mem_free));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         let n = c.bus.read32(BZ_COUNT);
@@ -680,7 +680,7 @@ mod tests {
 
     fn fake_update_view_matrices(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_update_view_matrices));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, UPDATE_VIEW_MATRICES, ra);
@@ -692,18 +692,10 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0038_4dc0, fake_line_close, prev_cell(fake_line_close));
-            hook(
-                0x0038_4fd0,
-                fake_line_add_vertex,
-                prev_cell(fake_line_add_vertex),
-            );
-            hook(0x0031_7e98, fake_mem_free, prev_cell(fake_mem_free));
-            hook(
-                0x0037_d968,
-                fake_update_view_matrices,
-                prev_cell(fake_update_view_matrices),
-            );
+            hook(0x0038_4dc0, fake_line_close);
+            hook(0x0038_4fd0, fake_line_add_vertex);
+            hook(0x0031_7e98, fake_mem_free);
+            hook(0x0037_d968, fake_update_view_matrices);
         });
     }
 

@@ -890,7 +890,7 @@ mod tests {
     const RIDER_GROUND_FORWARD: u32 = 0x3a0;
     const RIDER_PRESS_STATE: u32 = 0x328;
     const RIDER_ANIM_CTL: u32 = 0x784;
-    use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, FAKE, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale, put_vec};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -961,7 +961,7 @@ mod tests {
     /// (the typed side runs the owned cores instead), their behaviour-engine calls stay compared.
     fn fake_flip_progress(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_flip_progress));
+            return fall_back(c);
         }
         // Only the getter's own record is dropped; the behaviour-engine calls it makes stay
         // in the trace, like the typed core's.
@@ -971,7 +971,7 @@ mod tests {
 
     fn fake_spin_progress(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_spin_progress));
+            return fall_back(c);
         }
         // Only the getter's own record is dropped; the behaviour-engine calls it makes stay
         // in the trace, like the typed core's.
@@ -983,7 +983,7 @@ mod tests {
     // the calls on both; the answers do not log through `fake`).
     fn fake_be_instance(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_be_instance));
+            return fall_back(c);
         }
         c.g[V0][0] = 0x1234_5000;
         c.pc = c.g[RA][0] as u32;
@@ -991,7 +991,7 @@ mod tests {
 
     fn fake_be_interface(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_be_interface));
+            return fall_back(c);
         }
         c.g[V0][0] = sx((c.g[A0][0] as u32) ^ (c.g[A1][0] as u32).wrapping_mul(0x40));
         c.pc = c.g[RA][0] as u32;
@@ -1001,7 +1001,7 @@ mod tests {
     /// state's angles), else a normal float from the player and character ids and the word.
     fn fake_be_attrib(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_be_attrib));
+            return fall_back(c);
         }
         let cfg = c.bus.read32(ATTRIB_CFG);
         c.f[0] = if cfg == 0 {
@@ -1019,7 +1019,7 @@ mod tests {
     /// `Path_QueryEvents`, real and folded.
     fn fake_path_query_events(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_path_query_events));
+            return fall_back(c);
         }
         if c.bus.read32(IN_FOLD) != 0 {
             // Reached from inside the folded reversed query: plain real code.
@@ -1032,7 +1032,7 @@ mod tests {
     /// inside, see [`fake_path_query_events`]).
     fn fake_path_query_events_reversed(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_path_query_events_reversed));
+            return fall_back(c);
         }
         c.bus.write32(IN_FOLD, 1);
         fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
@@ -1041,7 +1041,7 @@ mod tests {
 
     fn fake_get_main_state(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_get_main_state));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(MAIN_STATE_CFG);
         c.pc = c.g[RA][0] as u32;
@@ -1049,7 +1049,7 @@ mod tests {
 
     fn fake_set_sub_state(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_set_sub_state));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1057,7 +1057,7 @@ mod tests {
 
     fn fake_rider_build_world_matrix(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_rider_build_world_matrix));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1065,7 +1065,7 @@ mod tests {
 
     fn fake_rider_toggle_stance(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_rider_toggle_stance));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1073,7 +1073,7 @@ mod tests {
 
     fn fake_anim_play(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_anim_play));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1081,7 +1081,7 @@ mod tests {
 
     fn fake_apply_painter(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_apply_painter));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1089,7 +1089,7 @@ mod tests {
 
     fn fake_update_fade(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_update_fade));
+            return fall_back(c);
         }
         let i = c.g[A0][0] as u32;
         if c.bus.read32(FADE_MUT.wrapping_add(4 * i)) != 0 {
@@ -1102,7 +1102,7 @@ mod tests {
 
     fn fake_process_event(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_process_event));
+            return fall_back(c);
         }
         let i = c.g[A0][0] as u32;
         if c.bus.read32(PRO_MUT.wrapping_add(4 * i)) != 0 {
@@ -1116,61 +1116,21 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x0013_5cb0,
-                fake_flip_progress,
-                prev_cell(fake_flip_progress),
-            );
-            hook(
-                0x0013_5db0,
-                fake_spin_progress,
-                prev_cell(fake_spin_progress),
-            );
-            hook(0x0014_dc80, fake_be_instance, prev_cell(fake_be_instance));
-            hook(0x0014_dd58, fake_be_interface, prev_cell(fake_be_interface));
-            hook(0x0014_95a8, fake_be_attrib, prev_cell(fake_be_attrib));
-            hook(
-                0x0026_aa80,
-                fake_path_query_events,
-                prev_cell(fake_path_query_events),
-            );
-            hook(
-                0x0026_a090,
-                fake_path_query_events_reversed,
-                prev_cell(fake_path_query_events_reversed),
-            );
-            hook(
-                0x0011_fe98,
-                fake_get_main_state,
-                prev_cell(fake_get_main_state),
-            );
-            hook(
-                0x0011_fec8,
-                fake_set_sub_state,
-                prev_cell(fake_set_sub_state),
-            );
-            hook(
-                0x0011_e098,
-                fake_rider_build_world_matrix,
-                prev_cell(fake_rider_build_world_matrix),
-            );
-            hook(
-                0x0011_5168,
-                fake_rider_toggle_stance,
-                prev_cell(fake_rider_toggle_stance),
-            );
-            hook(0x0031_28e8, fake_anim_play, prev_cell(fake_anim_play));
-            hook(
-                0x002f_00a0,
-                fake_apply_painter,
-                prev_cell(fake_apply_painter),
-            );
-            hook(0x003b_8de8, fake_update_fade, prev_cell(fake_update_fade));
-            hook(
-                0x003b_94b0,
-                fake_process_event,
-                prev_cell(fake_process_event),
-            );
+            hook(0x0013_5cb0, fake_flip_progress);
+            hook(0x0013_5db0, fake_spin_progress);
+            hook(0x0014_dc80, fake_be_instance);
+            hook(0x0014_dd58, fake_be_interface);
+            hook(0x0014_95a8, fake_be_attrib);
+            hook(0x0026_aa80, fake_path_query_events);
+            hook(0x0026_a090, fake_path_query_events_reversed);
+            hook(0x0011_fe98, fake_get_main_state);
+            hook(0x0011_fec8, fake_set_sub_state);
+            hook(0x0011_e098, fake_rider_build_world_matrix);
+            hook(0x0011_5168, fake_rider_toggle_stance);
+            hook(0x0031_28e8, fake_anim_play);
+            hook(0x002f_00a0, fake_apply_painter);
+            hook(0x003b_8de8, fake_update_fade);
+            hook(0x003b_94b0, fake_process_event);
         });
         c.bus.write32(GATE, MAGIC);
     }

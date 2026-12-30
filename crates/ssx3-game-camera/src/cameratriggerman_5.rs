@@ -379,7 +379,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
     use ssx3_ee_rt::cpu::sx;
 
@@ -405,14 +405,14 @@ mod tests {
     const LOAD_TRIGGERS: u32 = 8;
 
     fn arm(c: &mut Cpu) {
-        hook(0x0031_be50, fake_sincos, prev_cell(fake_sincos));
-        hook(0x0016_c170, fake_load_file, prev_cell(fake_load_file));
+        hook(0x0031_be50, fake_sincos);
+        hook(0x0016_c170, fake_load_file);
         c.bus.write32(GATE, MAGIC);
     }
 
     fn fake_sincos(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_sincos));
+            return fall_back(c);
         }
         let x = FpuF32(c.f[12]);
         let sp = c.g[A0][0] as u32;
@@ -425,7 +425,7 @@ mod tests {
 
     fn fake_load_file(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_load_file));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(LOAD_ERR);
         c.pc = c.g[RA][0] as u32;

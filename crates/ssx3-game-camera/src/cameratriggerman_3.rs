@@ -351,7 +351,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, put_vec};
     use ssx3_ee_rt::cpu::reg::{A0, A1};
     use ssx3_ee_rt::cpu::sx;
@@ -390,7 +390,7 @@ mod tests {
     /// angle in `f12`, and otherwise falls back to the real body.
     fn fake_math_sin_cos(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_math_sin_cos));
+            return fall_back(c);
         }
         let x = FpuF32(c.f[12]);
         let sin = x * FpuF32(0x3f00_0000);
@@ -403,7 +403,7 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x0031_be50, fake_math_sin_cos, prev_cell(fake_math_sin_cos));
+        hook(0x0031_be50, fake_math_sin_cos);
         c.bus.write32(GATE, MAGIC);
     }
 

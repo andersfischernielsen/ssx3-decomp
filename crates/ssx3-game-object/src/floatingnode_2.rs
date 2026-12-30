@@ -193,7 +193,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0034_ef40, a_floating_v50, "Floa
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -293,7 +293,7 @@ mod tests {
 
     fn fake_mod_obj_v50(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mod_obj_v50));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_MODV50_RET);
         for r in [A0, A1, A2, A3] {
@@ -304,7 +304,7 @@ mod tests {
 
     fn fake_world_get_nash(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_world_get_nash));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_NASH_RET);
         for r in [A0, A1, A2, A3] {
@@ -315,7 +315,7 @@ mod tests {
 
     fn fake_spatial_hash_update(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_spatial_hash_update));
+            return fall_back(c);
         }
         let nash = c.g[A0][0];
         let id = c.g[A2][0];
@@ -340,7 +340,7 @@ mod tests {
     /// v-table, info or instance pointer so the caller must re-read them at the original points.
     fn fake_get_root_transform(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_root_transform));
+            return fall_back(c);
         }
         let n = c.bus.read32(CFG + CFG_CALLS);
         put32(c, CFG + CFG_CALLS, n.wrapping_add(1));
@@ -376,22 +376,10 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x0035_68b0, fake_mod_obj_v50, prev_cell(fake_mod_obj_v50));
-        hook(
-            0x002d_1be0,
-            fake_world_get_nash,
-            prev_cell(fake_world_get_nash),
-        );
-        hook(
-            0x0032_91e0,
-            fake_spatial_hash_update,
-            prev_cell(fake_spatial_hash_update),
-        );
-        hook(
-            0x0035_6078,
-            fake_get_root_transform,
-            prev_cell(fake_get_root_transform),
-        );
+        hook(0x0035_68b0, fake_mod_obj_v50);
+        hook(0x002d_1be0, fake_world_get_nash);
+        hook(0x0032_91e0, fake_spatial_hash_update);
+        hook(0x0035_6078, fake_get_root_transform);
         put32(c, GATE, MAGIC);
     }
 

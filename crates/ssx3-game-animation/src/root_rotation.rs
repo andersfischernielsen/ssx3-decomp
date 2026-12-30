@@ -116,7 +116,7 @@ fn a_rotate_roots(c: &mut Cpu) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{Map, fall_back, hook};
     use ssx3_game_base::object_calls::testing::*;
     use ssx3_game_base::{journaled, scripted_callees};
     use ssx3_game_util::math_sincos::{HALF_PI, SIN_POLY, TWO_OVER_PI};
@@ -132,7 +132,7 @@ mod tests {
     /// Keep a copy of the transform, which is on the stack and so out of the comparison.
     fn transform_roots(c: &mut Cpu) {
         if !gated(c, GATE) {
-            return fall_back(c, prev_cell(transform_roots));
+            return fall_back(c);
         }
         let from = c.g[A1][0] as u32;
         for i in 0..8 {
@@ -146,7 +146,7 @@ mod tests {
     fn arm_transform() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0031_1bf0, transform_roots, prev_cell(transform_roots));
+            hook(0x0031_1bf0, transform_roots);
         });
     }
 

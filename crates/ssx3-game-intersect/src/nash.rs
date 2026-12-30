@@ -75,7 +75,7 @@ pub fn remove(
 mod tests {
     use super::*;
     use crate::aifwddiff::{Key, get_key};
-    use crate::difftest::fakes::{fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, fresh};
     use ssx3_ee_rt::cpu::reg::*;
 
@@ -123,14 +123,14 @@ mod tests {
 
     fn fake_insert(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_insert));
+            return fall_back(c);
         }
         checked(c, ROOT)
     }
 
     fn fake_remove(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_remove));
+            return fall_back(c);
         }
         // The removal is counted before the call, and the root goes along in `t0`.
         assert_eq!(c.bus.read32(HASH + REMOVALS), 8);
@@ -143,7 +143,7 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_delete));
+            return fall_back(c);
         }
         let table = c.g[A0][0] as u32;
         c.bus.write32(DELETED, table);
@@ -155,11 +155,11 @@ mod tests {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             let insert = 0x0032_8c20;
-            hook(insert, fake_insert, prev_cell(fake_insert));
+            hook(insert, fake_insert);
             let remove = 0x0032_84b8;
-            hook(remove, fake_remove, prev_cell(fake_remove));
+            hook(remove, fake_remove);
             let delete = 0x0031_7e50;
-            hook(delete, fake_delete, prev_cell(fake_delete));
+            hook(delete, fake_delete);
         });
         let mut c = fresh();
         c.g[SP][0] += 8;

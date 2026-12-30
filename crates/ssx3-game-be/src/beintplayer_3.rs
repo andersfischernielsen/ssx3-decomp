@@ -531,7 +531,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -604,7 +604,7 @@ mod tests {
 
     fn fake_get_rider_profile(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_rider_profile));
+            return fall_back(c);
         }
         let rider = c.g[A0][0] as u32;
         c.g[V0][0] = profile_for(rider) as u64;
@@ -613,7 +613,7 @@ mod tests {
 
     fn fake_get_slot(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_slot));
+            return fall_back(c);
         }
         let rider = c.g[A0][0] as u32;
         c.g[V0][0] = slot_for(rider) as u64;
@@ -622,7 +622,7 @@ mod tests {
 
     fn fake_test_char_profile_flag(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_test_char_profile_flag));
+            return fall_back(c);
         }
         let record = c.g[A0][0] as u32;
         let flag = c.g[A1][0] as u32;
@@ -633,17 +633,9 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x0014_a0e0,
-                fake_get_rider_profile,
-                prev_cell(fake_get_rider_profile),
-            );
-            hook(0x0014_7798, fake_get_slot, prev_cell(fake_get_slot));
-            hook(
-                0x0015_23e8,
-                fake_test_char_profile_flag,
-                prev_cell(fake_test_char_profile_flag),
-            );
+            hook(0x0014_a0e0, fake_get_rider_profile);
+            hook(0x0014_7798, fake_get_slot);
+            hook(0x0015_23e8, fake_test_char_profile_flag);
         });
         c.bus.write32(GATE, MAGIC);
     }

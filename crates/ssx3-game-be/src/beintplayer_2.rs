@@ -900,7 +900,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1005,7 +1005,7 @@ mod tests {
 
     fn fake_profile(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_profile));
+            return fall_back(c);
         }
         if check_unwind(c) {
             return;
@@ -1016,7 +1016,7 @@ mod tests {
 
     fn fake_character(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_character));
+            return fall_back(c);
         }
         if check_unwind(c) {
             return;
@@ -1027,7 +1027,7 @@ mod tests {
 
     fn fake_slot(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_slot));
+            return fall_back(c);
         }
         if check_unwind(c) {
             return;
@@ -1038,7 +1038,7 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_delete));
+            return fall_back(c);
         }
         if check_unwind(c) {
             return;
@@ -1055,7 +1055,7 @@ mod tests {
         ($name:ident, $value:expr, $gen:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 if check_unwind(c) {
                     return;
@@ -1106,7 +1106,7 @@ mod tests {
         ($name:ident, $slot:expr, $gen:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 if check_unwind(c) {
                     return;
@@ -1155,24 +1155,24 @@ mod tests {
     );
 
     fn arm() {
-        hook(0x0014_a0e0, fake_profile, prev_cell(fake_profile));
-        hook(0x0014_a080, fake_character, prev_cell(fake_character));
-        hook(0x0014_7798, fake_slot, prev_cell(fake_slot));
-        hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
-        hook(0x0014_83a0, fake_set_attrib0, prev_cell(fake_set_attrib0));
-        hook(0x0014_8470, fake_set_attrib1, prev_cell(fake_set_attrib1));
-        hook(0x0014_8540, fake_set_attrib2, prev_cell(fake_set_attrib2));
-        hook(0x0014_8610, fake_set_attrib3, prev_cell(fake_set_attrib3));
-        hook(0x0014_86e0, fake_set_attrib4, prev_cell(fake_set_attrib4));
-        hook(0x0014_87b0, fake_set_attrib5, prev_cell(fake_set_attrib5));
-        hook(0x0014_8880, fake_set_attrib6, prev_cell(fake_set_attrib6));
-        hook(0x0014_84e0, fake_get_attrib1, prev_cell(fake_get_attrib1));
-        hook(0x0014_8680, fake_get_attrib3, prev_cell(fake_get_attrib3));
-        hook(0x0014_8410, fake_get_attrib0, prev_cell(fake_get_attrib0));
-        hook(0x0014_8750, fake_get_attrib4, prev_cell(fake_get_attrib4));
-        hook(0x0014_8820, fake_get_attrib5, prev_cell(fake_get_attrib5));
-        hook(0x0014_88f0, fake_get_attrib6, prev_cell(fake_get_attrib6));
-        hook(0x0014_85b0, fake_get_attrib2, prev_cell(fake_get_attrib2));
+        hook(0x0014_a0e0, fake_profile);
+        hook(0x0014_a080, fake_character);
+        hook(0x0014_7798, fake_slot);
+        hook(0x0031_7e50, fake_delete);
+        hook(0x0014_83a0, fake_set_attrib0);
+        hook(0x0014_8470, fake_set_attrib1);
+        hook(0x0014_8540, fake_set_attrib2);
+        hook(0x0014_8610, fake_set_attrib3);
+        hook(0x0014_86e0, fake_set_attrib4);
+        hook(0x0014_87b0, fake_set_attrib5);
+        hook(0x0014_8880, fake_set_attrib6);
+        hook(0x0014_84e0, fake_get_attrib1);
+        hook(0x0014_8680, fake_get_attrib3);
+        hook(0x0014_8410, fake_get_attrib0);
+        hook(0x0014_8750, fake_get_attrib4);
+        hook(0x0014_8820, fake_get_attrib5);
+        hook(0x0014_88f0, fake_get_attrib6);
+        hook(0x0014_85b0, fake_get_attrib2);
     }
 
     macro_rules! pair_v0 {

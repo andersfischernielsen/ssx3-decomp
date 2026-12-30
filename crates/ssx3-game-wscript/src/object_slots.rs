@@ -177,7 +177,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill, hold_live, maybe_stale};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::world::World;
@@ -277,7 +277,7 @@ mod tests {
     /// the script, returns or unwinds. With its gate off the real body runs.
     fn fake_table_entry(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_table_entry));
+            return fall_back(c);
         }
         let n = c.bus.read32(COUNTER);
         c.bus.write32(COUNTER, n + 1);
@@ -296,7 +296,7 @@ mod tests {
 
     /// Hook the fake into the override slot (once per process) and gate it on for this machine.
     fn arm(c: &mut Cpu) {
-        hook(0x003a_dc50, fake_table_entry, prev_cell(fake_table_entry));
+        hook(0x003a_dc50, fake_table_entry);
         c.bus.write32(GATE, MAGIC);
     }
 

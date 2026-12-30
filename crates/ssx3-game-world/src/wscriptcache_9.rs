@@ -1047,7 +1047,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1166,7 +1166,7 @@ mod tests {
 
     fn fake_snd_initialized(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_snd_initialized));
+            return fall_back(c);
         }
         c.g[V0][0] = sx(c.bus.read32(CFG + CFG_SND));
         c.pc = c.g[RA][0] as u32;
@@ -1174,7 +1174,7 @@ mod tests {
 
     fn fake_mem_set(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mem_set));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0], c.g[A1][0], c.g[A2][0]]);
         let dst = c.g[A0][0] as u32;
@@ -1191,7 +1191,7 @@ mod tests {
 
     fn fake_assert_not_busy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_assert_not_busy));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1199,7 +1199,7 @@ mod tests {
 
     fn fake_stream_create(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_stream_create));
+            return fall_back(c);
         }
         journal(
             c,
@@ -1212,7 +1212,7 @@ mod tests {
 
     fn fake_priority(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_priority));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0], c.g[A1][0], c.g[A2][0]]);
         c.g[V0][0] = 0;
@@ -1221,7 +1221,7 @@ mod tests {
 
     fn fake_filter(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_filter));
+            return fall_back(c);
         }
         journal(
             c,
@@ -1233,7 +1233,7 @@ mod tests {
 
     fn fake_get_channel(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_channel));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0], c.g[A1][0]]);
         let p = next_value(c, 1, BASE + 0x2_1000, 0x10);
@@ -1243,7 +1243,7 @@ mod tests {
 
     fn fake_queue_range(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_queue_range));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0]]);
         let p = next_value(c, 2, BASE + 0x2_2000, 4);
@@ -1253,7 +1253,7 @@ mod tests {
 
     fn fake_queue_file(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_queue_file));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0]]);
         let p = next_value(c, 3, BASE + 0x2_3000, 4);
@@ -1263,7 +1263,7 @@ mod tests {
 
     fn fake_async_load(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_async_load));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0], c.g[A1][0]]);
         let p = next_value(c, 4, BASE + 0x2_4000, 4);
@@ -1273,7 +1273,7 @@ mod tests {
 
     fn fake_async_get_result(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_async_get_result));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0]]);
         let out_ptr = c.g[A1][0] as u32;
@@ -1288,7 +1288,7 @@ mod tests {
 
     fn fake_audio_init(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_audio_init));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0], c.g[A1][0], c.g[A2][0]]);
         let audio = c.g[A0][0];
@@ -1300,7 +1300,7 @@ mod tests {
 
     fn fake_audio_start(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_audio_start));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0]]);
         c.g[V0][0] = 0;
@@ -1309,7 +1309,7 @@ mod tests {
 
     fn fake_set_rate(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_set_rate));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0], c.g[A1][0]]);
         c.g[V0][0] = 0;
@@ -1318,7 +1318,7 @@ mod tests {
 
     fn fake_get_ticks(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_ticks));
+            return fall_back(c);
         }
         c.g[V0][0] = sx(c.bus.read32(CFG + CFG_TICKS));
         c.pc = c.g[RA][0] as u32;
@@ -1326,7 +1326,7 @@ mod tests {
 
     fn fake_get_tick_rate(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_tick_rate));
+            return fall_back(c);
         }
         c.g[V0][0] = sx(c.bus.read32(CFG + CFG_TICK_RATE));
         c.pc = c.g[RA][0] as u32;
@@ -1334,7 +1334,7 @@ mod tests {
 
     fn fake_ms_timer_update(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ms_timer_update));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0]]);
         let timer = c.g[A0][0] as u32;
@@ -1346,7 +1346,7 @@ mod tests {
 
     fn fake_make_callbacks(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_make_callbacks));
+            return fall_back(c);
         }
         let key = c.g[A0][0] as u32;
         put32(c, key, c.g[A1][0] as u32);
@@ -1359,7 +1359,7 @@ mod tests {
 
     fn fake_decoder_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_decoder_ctor));
+            return fall_back(c);
         }
         // The key words (what `RCMP_MakeCallbacks` stored), not the key buffer's address.
         let key = c.g[A1][0] as u32;
@@ -1377,7 +1377,7 @@ mod tests {
 
     fn fake_decode_frame(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_decode_frame));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0], c.g[A1][0]]);
         c.g[V0][0] = sx(c.bus.read32(CFG + CFG_FRAME_NUM));
@@ -1386,7 +1386,7 @@ mod tests {
 
     fn fake_allocator(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_allocator));
+            return fall_back(c);
         }
         journal(
             c,
@@ -1399,7 +1399,7 @@ mod tests {
 
     fn fake_chunk_init(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_chunk_init));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0]]);
         let chunk = c.g[A0][0] as u32;
@@ -1412,7 +1412,7 @@ mod tests {
 
     fn fake_is_mpeg_tag(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_is_mpeg_tag));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0]]);
         let tag = c.g[A0][0] as u32;
@@ -1423,7 +1423,7 @@ mod tests {
 
     fn fake_codec_create(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_codec_create));
+            return fall_back(c);
         }
         let p = next_value(c, 6, BASE + 0x2_5000, 0x10);
         c.g[V0][0] = sx(p);
@@ -1432,7 +1432,7 @@ mod tests {
 
     fn fake_set_codec(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_set_codec));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0], c.g[A1][0], c.g[A2][0]]);
         c.g[V0][0] = sx(c.bus.read32(CFG + CFG_SET_CODEC));
@@ -1441,7 +1441,7 @@ mod tests {
 
     fn fake_release_codec(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_release_codec));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0]]);
         c.g[V0][0] = sx(c.bus.read32(CFG + CFG_RELEASE_CODEC));
@@ -1450,7 +1450,7 @@ mod tests {
 
     fn fake_stream_get_chunk(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_stream_get_chunk));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0]]);
         let v = script_next(c, GETCHUNK_POS, GETCHUNK_SCRIPT);
@@ -1460,7 +1460,7 @@ mod tests {
 
     fn fake_service_callbacks(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_service_callbacks));
+            return fall_back(c);
         }
         c.g[V0][0] = sx(c.bus.read32(CFG + CFG_SERVICE_RET));
         c.pc = c.g[RA][0] as u32;
@@ -1468,7 +1468,7 @@ mod tests {
 
     fn fake_release_chunk(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_release_chunk));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0], c.g[A1][0]]);
         c.g[V0][0] = sx(c.bus.read32(CFG + CFG_RELEASE_CHUNK));
@@ -1477,7 +1477,7 @@ mod tests {
 
     fn fake_stream_is_idle(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_stream_is_idle));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0]]);
         let v = script_next(c, IDLE_POS, IDLE_SCRIPT);
@@ -1487,7 +1487,7 @@ mod tests {
 
     fn fake_get_time_ms(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_time_ms));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0]]);
         c.g[V0][0] = sx(c.bus.read32(CFG + CFG_TIME_MS));
@@ -1496,7 +1496,7 @@ mod tests {
 
     fn fake_get_frame_rate(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_frame_rate));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0]]);
         c.f[0] = c.bus.read32(CFG + CFG_RATE);
@@ -1506,7 +1506,7 @@ mod tests {
 
     fn fake_snd_lock(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_snd_lock));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1514,7 +1514,7 @@ mod tests {
 
     fn fake_snd_unlock(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_snd_unlock));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1522,7 +1522,7 @@ mod tests {
 
     fn fake_get_status(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_status));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0]]);
         let out = c.g[A1][0] as u32;
@@ -1536,7 +1536,7 @@ mod tests {
 
     fn fake_get_request_status(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_request_status));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0]]);
         let out = c.g[A1][0] as u32;
@@ -1550,7 +1550,7 @@ mod tests {
 
     fn fake_get_latency(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_latency));
+            return fall_back(c);
         }
         c.g[V0][0] = sx(c.bus.read32(CFG + CFG_LATENCY));
         c.pc = c.g[RA][0] as u32;
@@ -1558,7 +1558,7 @@ mod tests {
 
     fn fake_on_chunk(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_on_chunk));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0]]);
         c.g[V0][0] = c.bus.read64(CFG + CFG_ONCHUNK_RET);
@@ -1568,105 +1568,45 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x003b_5440,
-                fake_snd_initialized,
-                prev_cell(fake_snd_initialized),
-            );
-            hook(0x003e_6448, fake_mem_set, prev_cell(fake_mem_set));
-            hook(
-                0x003e_62b0,
-                fake_assert_not_busy,
-                prev_cell(fake_assert_not_busy),
-            );
-            hook(
-                0x003e_06d8,
-                fake_stream_create,
-                prev_cell(fake_stream_create),
-            );
-            hook(0x003e_0ad8, fake_priority, prev_cell(fake_priority));
-            hook(0x003e_0948, fake_filter, prev_cell(fake_filter));
-            hook(0x003e_0bf8, fake_get_channel, prev_cell(fake_get_channel));
-            hook(0x003e_0c88, fake_queue_range, prev_cell(fake_queue_range));
-            hook(0x003e_0d80, fake_queue_file, prev_cell(fake_queue_file));
-            hook(0x003d_f690, fake_async_load, prev_cell(fake_async_load));
-            hook(
-                0x003d_f9d8,
-                fake_async_get_result,
-                prev_cell(fake_async_get_result),
-            );
-            hook(0x003a_ed40, fake_audio_init, prev_cell(fake_audio_init));
-            hook(0x003a_eef8, fake_audio_start, prev_cell(fake_audio_start));
-            hook(0x003a_e888, fake_set_rate, prev_cell(fake_set_rate));
-            hook(0x003e_4e98, fake_get_ticks, prev_cell(fake_get_ticks));
-            hook(
-                0x003e_5008,
-                fake_get_tick_rate,
-                prev_cell(fake_get_tick_rate),
-            );
-            hook(
-                0x0042_e508,
-                fake_ms_timer_update,
-                prev_cell(fake_ms_timer_update),
-            );
-            hook(
-                0x003b_0758,
-                fake_make_callbacks,
-                prev_cell(fake_make_callbacks),
-            );
-            hook(0x003b_0430, fake_decoder_ctor, prev_cell(fake_decoder_ctor));
-            hook(0x003b_0600, fake_decode_frame, prev_cell(fake_decode_frame));
-            hook(0x003a_ed20, fake_allocator, prev_cell(fake_allocator));
-            hook(0x003a_e9a0, fake_get_time_ms, prev_cell(fake_get_time_ms));
-            hook(
-                0x003b_05c0,
-                fake_get_frame_rate,
-                prev_cell(fake_get_frame_rate),
-            );
-            hook(0x003b_58a0, fake_snd_lock, prev_cell(fake_snd_lock));
-            hook(0x003b_58d8, fake_snd_unlock, prev_cell(fake_snd_unlock));
-            hook(0x003b_7b48, fake_get_status, prev_cell(fake_get_status));
-            hook(
-                0x003b_7c40,
-                fake_get_request_status,
-                prev_cell(fake_get_request_status),
-            );
-            hook(0x003b_5f60, fake_get_latency, prev_cell(fake_get_latency));
-            hook(0x003b_11f0, fake_is_mpeg_tag, prev_cell(fake_is_mpeg_tag));
-            hook(0x003b_11a0, fake_codec_create, prev_cell(fake_codec_create));
-            hook(0x003b_04f8, fake_set_codec, prev_cell(fake_set_codec));
-            hook(
-                0x003b_0538,
-                fake_release_codec,
-                prev_cell(fake_release_codec),
-            );
-            hook(0x003b_0720, fake_chunk_init, prev_cell(fake_chunk_init));
-            hook(
-                0x003a_ecb8,
-                fake_chunk_callback,
-                prev_cell(fake_chunk_callback),
-            );
-            hook(0x003a_ead0, fake_on_chunk, prev_cell(fake_on_chunk));
-            hook(
-                0x003e_12e0,
-                fake_stream_get_chunk,
-                prev_cell(fake_stream_get_chunk),
-            );
-            hook(
-                0x003e_5928,
-                fake_service_callbacks,
-                prev_cell(fake_service_callbacks),
-            );
-            hook(
-                0x003e_13e8,
-                fake_release_chunk,
-                prev_cell(fake_release_chunk),
-            );
-            hook(
-                0x003e_1530,
-                fake_stream_is_idle,
-                prev_cell(fake_stream_is_idle),
-            );
+            hook(0x003b_5440, fake_snd_initialized);
+            hook(0x003e_6448, fake_mem_set);
+            hook(0x003e_62b0, fake_assert_not_busy);
+            hook(0x003e_06d8, fake_stream_create);
+            hook(0x003e_0ad8, fake_priority);
+            hook(0x003e_0948, fake_filter);
+            hook(0x003e_0bf8, fake_get_channel);
+            hook(0x003e_0c88, fake_queue_range);
+            hook(0x003e_0d80, fake_queue_file);
+            hook(0x003d_f690, fake_async_load);
+            hook(0x003d_f9d8, fake_async_get_result);
+            hook(0x003a_ed40, fake_audio_init);
+            hook(0x003a_eef8, fake_audio_start);
+            hook(0x003a_e888, fake_set_rate);
+            hook(0x003e_4e98, fake_get_ticks);
+            hook(0x003e_5008, fake_get_tick_rate);
+            hook(0x0042_e508, fake_ms_timer_update);
+            hook(0x003b_0758, fake_make_callbacks);
+            hook(0x003b_0430, fake_decoder_ctor);
+            hook(0x003b_0600, fake_decode_frame);
+            hook(0x003a_ed20, fake_allocator);
+            hook(0x003a_e9a0, fake_get_time_ms);
+            hook(0x003b_05c0, fake_get_frame_rate);
+            hook(0x003b_58a0, fake_snd_lock);
+            hook(0x003b_58d8, fake_snd_unlock);
+            hook(0x003b_7b48, fake_get_status);
+            hook(0x003b_7c40, fake_get_request_status);
+            hook(0x003b_5f60, fake_get_latency);
+            hook(0x003b_11f0, fake_is_mpeg_tag);
+            hook(0x003b_11a0, fake_codec_create);
+            hook(0x003b_04f8, fake_set_codec);
+            hook(0x003b_0538, fake_release_codec);
+            hook(0x003b_0720, fake_chunk_init);
+            hook(0x003a_ecb8, fake_chunk_callback);
+            hook(0x003a_ead0, fake_on_chunk);
+            hook(0x003e_12e0, fake_stream_get_chunk);
+            hook(0x003e_5928, fake_service_callbacks);
+            hook(0x003e_13e8, fake_release_chunk);
+            hook(0x003e_1530, fake_stream_is_idle);
         });
         c.bus.write32(GATE, MAGIC);
     }
@@ -1753,7 +1693,7 @@ mod tests {
     /// side calls directly and stores the chunk word through `a2`, so only the wrapper differs.
     fn fake_chunk_callback(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_chunk_callback));
+            return fall_back(c);
         }
         let ra = c.g[RA][0];
         let out = c.g[A2][0] as u32;

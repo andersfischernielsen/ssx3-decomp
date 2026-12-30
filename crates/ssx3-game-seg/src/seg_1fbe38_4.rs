@@ -660,7 +660,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
@@ -847,7 +847,7 @@ mod tests {
          $shard:ident, $gen:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 gated(c, $target, $cfg, $journal, $argc, $floats);
             }
@@ -988,23 +988,19 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0014_06f0, fake_move_mag, prev_cell(fake_move_mag));
-            hook(0x0014_06f8, fake_root_mag, prev_cell(fake_root_mag));
-            hook(0x0035_59f8, fake_add_magnet, prev_cell(fake_add_magnet));
-            hook(0x0035_7ae8, fake_mp_add, prev_cell(fake_mp_add));
-            hook(0x0035_7b10, fake_mp_rem, prev_cell(fake_mp_rem));
-            hook(0x0014_0700, fake_is_type, prev_cell(fake_is_type));
-            hook(
-                0x0014_0708,
-                fake_is_move_child,
-                prev_cell(fake_is_move_child),
-            );
-            hook(0x0035_5978, fake_add_parent, prev_cell(fake_add_parent));
-            hook(0x0028_b180, fake_audio_inst, prev_cell(fake_audio_inst));
-            hook(0x0029_7eb8, fake_audio_stop, prev_cell(fake_audio_stop));
-            hook(0x0031_7830, fake_rand_float, prev_cell(fake_rand_float));
-            hook(0x0022_6618, fake_luno_float, prev_cell(fake_luno_float));
-            hook(0x0010_f1c0, fake_rider_event, prev_cell(fake_rider_event));
+            hook(0x0014_06f0, fake_move_mag);
+            hook(0x0014_06f8, fake_root_mag);
+            hook(0x0035_59f8, fake_add_magnet);
+            hook(0x0035_7ae8, fake_mp_add);
+            hook(0x0035_7b10, fake_mp_rem);
+            hook(0x0014_0700, fake_is_type);
+            hook(0x0014_0708, fake_is_move_child);
+            hook(0x0035_5978, fake_add_parent);
+            hook(0x0028_b180, fake_audio_inst);
+            hook(0x0029_7eb8, fake_audio_stop);
+            hook(0x0031_7830, fake_rand_float);
+            hook(0x0022_6618, fake_luno_float);
+            hook(0x0010_f1c0, fake_rider_event);
         });
         put32(c, GATE, MAGIC);
     }

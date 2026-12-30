@@ -685,7 +685,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
     use crate::view_colours::wp_fixture::getter_boundary;
     use ssx3_ee_rt::cpu::reg::{A0, RA, V0};
@@ -1077,7 +1077,7 @@ mod tests {
 
     fn fake_rider_main_state(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_rider_main_state));
+            return fall_back(c);
         }
         let v = c.bus.read32(CFG_STATE);
         c.g[V0][0] = sx(v);
@@ -1086,7 +1086,7 @@ mod tests {
 
     fn fake_ai_frame_counter(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ai_frame_counter));
+            return fall_back(c);
         }
         let v = c.bus.read32(CFG_FRAME);
         c.g[V0][0] = sx(v);
@@ -1094,16 +1094,8 @@ mod tests {
     }
 
     fn arm() {
-        hook(
-            0x0011_fe98,
-            fake_rider_main_state,
-            prev_cell(fake_rider_main_state),
-        );
-        hook(
-            0x0012_98c8,
-            fake_ai_frame_counter,
-            prev_cell(fake_ai_frame_counter),
-        );
+        hook(0x0011_fe98, fake_rider_main_state);
+        hook(0x0012_98c8, fake_ai_frame_counter);
     }
 
     pair_u64!(new_update, a_c_air_streamer_fx_update);

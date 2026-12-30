@@ -1505,7 +1505,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1578,7 +1578,7 @@ mod tests {
         ($name:ident, $shard:ident, $gen:ident, $slot:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let v = c.bus.read64(CFG + $slot);
                 c.g[V0][0] = v;
@@ -1657,7 +1657,7 @@ mod tests {
     /// argument (`noAudio`) in REC, so the boundary catches dropped `t0`..`t3`/stack lanes.
     fn fake_av_player_init(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_av_player_init));
+            return fall_back(c);
         }
         let sp = c.g[SP][0] as u32;
         let vals = [
@@ -1682,7 +1682,7 @@ mod tests {
     /// reload it after the lock; a typed body that hoists the field read would see the old value).
     fn fake_snd_lock(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_snd_lock));
+            return fall_back(c);
         }
         let field = c.bus.read32(CFG + CFG_LOCK_FIELD);
         let new = c.bus.read32(CFG + CFG_LOCK_NEW);
@@ -1697,89 +1697,33 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x003b_06b0, fake_get_chunk, prev_cell(fake_get_chunk));
-            hook(0x003e_6574, fake_mem_copy, prev_cell(fake_mem_copy));
-            hook(
-                0x003b_06f8,
-                fake_release_chunk,
-                prev_cell(fake_release_chunk),
-            );
-            hook(
-                0x0040_29d0,
-                fake_sce_mpeg_add_bs,
-                prev_cell(fake_sce_mpeg_add_bs),
-            );
-            hook(0x003a_ca70, fake_wscript_dtor, prev_cell(fake_wscript_dtor));
-            hook(0x0031_7e98, fake_ea_mem_free, prev_cell(fake_ea_mem_free));
-            hook(0x0031_7e30, fake_operator_new, prev_cell(fake_operator_new));
-            hook(0x003a_ca50, fake_wscript_ctor, prev_cell(fake_wscript_ctor));
-            hook(
-                0x003a_cc50,
-                fake_wscript_set_data,
-                prev_cell(fake_wscript_set_data),
-            );
-            hook(0x003a_ccd8, fake_relocate, prev_cell(fake_relocate));
-            hook(
-                0x0031_7e50,
-                fake_builtin_delete,
-                prev_cell(fake_builtin_delete),
-            );
-            hook(
-                0x003b_0738,
-                fake_init_callbacks,
-                prev_cell(fake_init_callbacks),
-            );
-            hook(
-                0x003a_dec8,
-                fake_av_player_init,
-                prev_cell(fake_av_player_init),
-            );
-            hook(0x0041_39f8, fake_fix, prev_cell(fake_fix));
-            hook(0x003b_0600, fake_decode, prev_cell(fake_decode));
-            hook(0x003b_0580, fake_frame_num, prev_cell(fake_frame_num));
-            hook(
-                0x003a_f258,
-                fake_find_subtitle,
-                prev_cell(fake_find_subtitle),
-            );
-            hook(
-                0x003a_ef48,
-                fake_audio_set_volume,
-                prev_cell(fake_audio_set_volume),
-            );
-            hook(
-                0x003a_ece0,
-                fake_release_player_chunk,
-                prev_cell(fake_release_player_chunk),
-            );
-            hook(0x003b_7838, fake_stream_close, prev_cell(fake_stream_close));
-            hook(0x003b_58a0, fake_snd_lock, prev_cell(fake_snd_lock));
-            hook(0x003b_58d8, fake_snd_unlock, prev_cell(fake_snd_unlock));
-            hook(
-                0x003b_7d80,
-                fake_snd_set_prebuffer,
-                prev_cell(fake_snd_set_prebuffer),
-            );
-            hook(
-                0x003b_7e70,
-                fake_snd_set_volume,
-                prev_cell(fake_snd_set_volume),
-            );
-            hook(
-                0x003e_13e8,
-                fake_stream_release_chunk,
-                prev_cell(fake_stream_release_chunk),
-            );
-            hook(
-                0x002f_5998,
-                fake_world_light_reset,
-                prev_cell(fake_world_light_reset),
-            );
-            hook(
-                0x0012_2658,
-                fake_rider_clear_lights,
-                prev_cell(fake_rider_clear_lights),
-            );
+            hook(0x003b_06b0, fake_get_chunk);
+            hook(0x003e_6574, fake_mem_copy);
+            hook(0x003b_06f8, fake_release_chunk);
+            hook(0x0040_29d0, fake_sce_mpeg_add_bs);
+            hook(0x003a_ca70, fake_wscript_dtor);
+            hook(0x0031_7e98, fake_ea_mem_free);
+            hook(0x0031_7e30, fake_operator_new);
+            hook(0x003a_ca50, fake_wscript_ctor);
+            hook(0x003a_cc50, fake_wscript_set_data);
+            hook(0x003a_ccd8, fake_relocate);
+            hook(0x0031_7e50, fake_builtin_delete);
+            hook(0x003b_0738, fake_init_callbacks);
+            hook(0x003a_dec8, fake_av_player_init);
+            hook(0x0041_39f8, fake_fix);
+            hook(0x003b_0600, fake_decode);
+            hook(0x003b_0580, fake_frame_num);
+            hook(0x003a_f258, fake_find_subtitle);
+            hook(0x003a_ef48, fake_audio_set_volume);
+            hook(0x003a_ece0, fake_release_player_chunk);
+            hook(0x003b_7838, fake_stream_close);
+            hook(0x003b_58a0, fake_snd_lock);
+            hook(0x003b_58d8, fake_snd_unlock);
+            hook(0x003b_7d80, fake_snd_set_prebuffer);
+            hook(0x003b_7e70, fake_snd_set_volume);
+            hook(0x003e_13e8, fake_stream_release_chunk);
+            hook(0x002f_5998, fake_world_light_reset);
+            hook(0x0012_2658, fake_rider_clear_lights);
         });
         c.bus.write32(GATE, MAGIC);
     }

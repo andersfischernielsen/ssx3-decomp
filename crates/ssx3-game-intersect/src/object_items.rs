@@ -103,7 +103,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, fill};
     use ssx3_ee_rt::cpu::reg::SP;
     use ssx3_ee_rt::cpu::sx;
@@ -161,7 +161,7 @@ mod tests {
     // picked.
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_delete));
+            return fall_back(c);
         }
         let n = c.bus.read32(COUNTER);
         c.bus.write32(COUNTER, n + 1);
@@ -186,7 +186,7 @@ mod tests {
     // Hook the fake into the override slot (once per process) and open the gate for this
     // machine.
     fn arm(c: &mut Cpu) {
-        hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
+        hook(0x0031_7e50, fake_delete);
         c.bus.write32(GATE, MAGIC);
     }
 

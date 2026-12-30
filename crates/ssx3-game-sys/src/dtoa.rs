@@ -2917,7 +2917,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng};
 
     const SEEDS: u32 = 200;
@@ -2949,7 +2949,7 @@ mod tests {
 
     fn fake_calloc_r(c: &mut Cpu) {
         if c.bus.read32(CALLOC) != CALLOC_MAGIC {
-            return fall_back(c, prev_cell(fake_calloc_r));
+            return fall_back(c);
         }
         let size = (c.g[A1][0] as u32).wrapping_mul(c.g[A2][0] as u32);
         let left = c.bus.read32(CALLOC + 8);
@@ -2971,7 +2971,7 @@ mod tests {
 
     /// Arms the fake `_calloc_r` on this machine for `successes` blocks.
     fn arm_calloc(c: &mut Cpu, successes: u32) {
-        hook(0x0042_24a0, fake_calloc_r, prev_cell(fake_calloc_r));
+        hook(0x0042_24a0, fake_calloc_r);
         c.bus.write32(CALLOC, CALLOC_MAGIC);
         c.bus.write32(CALLOC + 4, ARENA);
         c.bus.write32(CALLOC + 8, successes);
@@ -2981,7 +2981,7 @@ mod tests {
         ($name:ident, $gen:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != GATE_MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 c.g[V0][0] = c.bus.read64(ANSWER);
                 c.pc = c.g[RA][0] as u32;
@@ -2996,14 +2996,14 @@ mod tests {
 
     /// Gates the fakes of the wrapper tests' callees on, answering `answer`.
     fn arm_fakes(c: &mut Cpu, answer: u64) {
-        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 4] = [
-            (0x0041_a7e8, fake_strtod, prev_cell(fake_strtod)),
-            (0x0042_18d8, fake_fcvtbuf, prev_cell(fake_fcvtbuf)),
-            (0x0041_8d48, fake_fcvt, prev_cell(fake_fcvt)),
-            (0x0041_3af8, fake_extendsfdf2, prev_cell(fake_extendsfdf2)),
+        let slots: [(u32, fn(&mut Cpu)); 4] = [
+            (0x0041_a7e8, fake_strtod),
+            (0x0042_18d8, fake_fcvtbuf),
+            (0x0041_8d48, fake_fcvt),
+            (0x0041_3af8, fake_extendsfdf2),
         ];
-        for (slot, f, prev) in slots {
-            hook(slot, f, prev);
+        for (slot, f) in slots {
+            hook(slot, f);
         }
         c.bus.write32(GATE, GATE_MAGIC);
         c.bus.write64(ANSWER, answer);
@@ -3606,7 +3606,7 @@ mod tests {
         ($name:ident, $gen:ident, $cell:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE2) != GATE2_MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 c.g[V0][0] = c.bus.read64($cell);
                 c.pc = c.g[RA][0] as u32;
@@ -3624,21 +3624,17 @@ mod tests {
 
     /// Gates the second set of fakes on: the callees answer `answer`, `__cmpdf2` answers `cmp`.
     fn arm_fakes2(c: &mut Cpu, answer: u64, cmp: u64) {
-        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 7] = [
-            (
-                0x0041_8e68,
-                fake_gcvt_dispatch,
-                prev_cell(fake_gcvt_dispatch),
-            ),
-            (0x0042_1a50, fake_ecvtbuf, prev_cell(fake_ecvtbuf)),
-            (0x0041_8df8, fake_ecvt, prev_cell(fake_ecvt)),
-            (0x0042_1b98, fake_gcvt_r, prev_cell(fake_gcvt_r)),
-            (0x0041_2500, fake_cmpdf2, prev_cell(fake_cmpdf2)),
-            (0x0041_27a8, fake_truncdfsf2, prev_cell(fake_truncdfsf2)),
-            (0x0041_98d8, fake_strtod_r, prev_cell(fake_strtod_r)),
+        let slots: [(u32, fn(&mut Cpu)); 7] = [
+            (0x0041_8e68, fake_gcvt_dispatch),
+            (0x0042_1a50, fake_ecvtbuf),
+            (0x0041_8df8, fake_ecvt),
+            (0x0042_1b98, fake_gcvt_r),
+            (0x0041_2500, fake_cmpdf2),
+            (0x0041_27a8, fake_truncdfsf2),
+            (0x0041_98d8, fake_strtod_r),
         ];
-        for (slot, f, prev) in slots {
-            hook(slot, f, prev);
+        for (slot, f) in slots {
+            hook(slot, f);
         }
         c.bus.write32(GATE2, GATE2_MAGIC);
         c.bus.write64(ANSWER2, answer);
@@ -3841,7 +3837,7 @@ mod tests {
 
     fn fake_dtoa_r(c: &mut Cpu) {
         if c.bus.read32(DT_GATE) != DT_MAGIC {
-            return fall_back(c, prev_cell(fake_dtoa_r));
+            return fall_back(c);
         }
         let text = DT_TEXT;
         let mut end = text;
@@ -3859,7 +3855,7 @@ mod tests {
 
     fn fake_realloc_r(c: &mut Cpu) {
         if c.bus.read32(RE_GATE) != RE_MAGIC {
-            return fall_back(c, prev_cell(fake_realloc_r));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read32(RE_ANS) as u64;
         c.pc = c.g[RA][0] as u32;
@@ -3868,12 +3864,10 @@ mod tests {
     /// Arms the fake `_dtoa_r` (point position `decpt`, sign word, the digits `text` and a NUL)
     /// and `_realloc_r` (answering `realloc`), junk in the output buffer and the pointer cells.
     fn dtoa_world(c: &mut Cpu, decpt: i32, text: &[u8], realloc: u32) {
-        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 2] = [
-            (0x0042_2780, fake_dtoa_r, prev_cell(fake_dtoa_r)),
-            (0x0042_1f20, fake_realloc_r, prev_cell(fake_realloc_r)),
-        ];
-        for (slot, f, prev) in slots {
-            hook(slot, f, prev);
+        let slots: [(u32, fn(&mut Cpu)); 2] =
+            [(0x0042_2780, fake_dtoa_r), (0x0042_1f20, fake_realloc_r)];
+        for (slot, f) in slots {
+            hook(slot, f);
         }
         c.bus.write32(DT_GATE, DT_MAGIC);
         c.bus.write32(DT_DECPT, decpt as u32);
@@ -4092,7 +4086,7 @@ mod tests {
 
     fn fake_cmpdf2_denormal(c: &mut Cpu) {
         if c.bus.read32(DEN_GATE) != DEN_MAGIC {
-            return fall_back(c, prev_cell(fake_cmpdf2_denormal));
+            return fall_back(c);
         }
         let (a, b) = (f64::from_bits(c.g[A0][0]), f64::from_bits(c.g[A1][0]));
         let order: i32 = if a < b {
@@ -4115,11 +4109,7 @@ mod tests {
     /// callees read) and, for denormal inputs, the denormal-aware `__cmpdf2`.
     fn real_dtoa_world(c: &mut Cpu, value: u64) {
         crate::difftest::elf_image(c);
-        hook(
-            0x0041_2500,
-            fake_cmpdf2_denormal,
-            prev_cell(fake_cmpdf2_denormal),
-        );
+        hook(0x0041_2500, fake_cmpdf2_denormal);
         if is_denormal(value) {
             c.bus.write32(DEN_GATE, DEN_MAGIC);
         }

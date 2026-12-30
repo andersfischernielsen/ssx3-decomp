@@ -514,7 +514,7 @@ mod tests {
     use super::*;
     use crate::difftest::{
         self, DATA, GAME_GP,
-        fakes::{self, fall_back, hook, prev_cell},
+        fakes::{self, fall_back, hook},
     };
     use ssx3_ee_rt::vu0::{Src, Vu0, W, X, Y, Z};
 
@@ -605,11 +605,11 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     // Inverse reaches Det2 indirectly via the 4x4 helpers.
                     if $target == DET2 && c.bus.read32(ENTRY) != 0x31b098 {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     let n = before_call(c, $target);
                     let seed = c.bus.read32(SEED);
@@ -624,7 +624,7 @@ mod tests {
                         return;
                     }
                     // The callee's port (the slot `arm` found), so that a replay runs it too.
-                    fall_back(c, prev_cell($name));
+                    fall_back(c);
                     if keep {
                         c.g[V0] = saved;
                     } else if $target == DETERMINANT || ($target == DET2 && n == 2) {
@@ -644,7 +644,7 @@ mod tests {
             fn arm() {
                 static ONCE: std::sync::Once = std::sync::Once::new();
                 ONCE.call_once(|| {
-                    $(hook(ssx3_game_base::ports::named(stringify!(s10::$slot)), $name, prev_cell($name));)+
+                    $(hook(ssx3_game_base::ports::named(stringify!(s10::$slot)), $name);)+
                 });
             }
         }

@@ -407,7 +407,7 @@ mod tests {
 
     fn frame_counter(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(frame_counter));
+            return fakes::fall_back(c);
         }
         assert_eq!(c.pc, 0x0012_98c8);
         let call = c.bus.read32(COUNT) + 1;
@@ -452,7 +452,7 @@ mod tests {
     }
 
     fn install() {
-        fakes::hook(0x0012_98c8, frame_counter, fakes::prev_cell(frame_counter));
+        fakes::hook(0x0012_98c8, frame_counter);
     }
 
     fn air_setup(c: &mut Cpu, seed: u32) {
@@ -465,10 +465,10 @@ mod tests {
             if c.bus.read32(GATE) == MAGIC {
                 body(c)
             } else {
-                fakes::fall_back(c, fakes::prev_cell(normal))
+                fakes::fall_back(c)
             }
         }
-        fakes::hook(0x0015_f668, normal, fakes::prev_cell(normal));
+        fakes::hook(0x0015_f668, normal);
         c.bus.write16(TABLE + 0x48, 0);
         c.bus.write32(TABLE + 0x4c, 0x0015_f668);
         c.bus.write32(CAMERA + 0x30, OBJECT);

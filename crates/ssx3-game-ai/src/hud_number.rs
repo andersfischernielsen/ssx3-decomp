@@ -58,7 +58,7 @@ mod tests {
 
     /// The metrix's array of messages, null for a rider without a HUD.
     const MESSAGES: u32 = 0x1b0;
-    use crate::difftest::fakes::{fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{fall_back, hook};
     use ssx3_game_base::object_calls::testing::*;
     use ssx3_game_base::{journaled, scripted_callees};
 
@@ -83,24 +83,20 @@ mod tests {
 
     fn find_slot_with_lanes(c: &mut Cpu) {
         log_lanes(c);
-        fall_back(c, prev_cell(find_slot_with_lanes));
+        fall_back(c);
     }
 
     fn show_number_with_lanes(c: &mut Cpu) {
         log_lanes(c);
-        fall_back(c, prev_cell(show_number_with_lanes));
+        fall_back(c);
     }
 
     fn arm_with_lanes() {
         arm();
         let slot = 0x0011_7a58;
-        hook(slot, find_slot_with_lanes, prev_cell(find_slot_with_lanes));
+        hook(slot, find_slot_with_lanes);
         let slot = 0x0011_70a8;
-        hook(
-            slot,
-            show_number_with_lanes,
-            prev_cell(show_number_with_lanes),
-        );
+        hook(slot, show_number_with_lanes);
     }
 
     const METRIX: u32 = BASE + 0x1000;

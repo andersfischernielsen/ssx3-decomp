@@ -1954,7 +1954,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng};
     use crate::sound_state::{WorldTriggerManager, adopt_stale};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2, T3, V0};
@@ -2029,7 +2029,7 @@ mod tests {
         ($name:ident, $module:ident, $gen:ident, |$c:ident| $body:expr) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name));
+                    return fall_back($c);
                 }
                 let v: u32 = $body;
                 $c.g[V0][0] = sx(v);
@@ -2042,7 +2042,7 @@ mod tests {
         ($name:ident, $module:ident, $gen:ident, |$c:ident| $body:expr) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name));
+                    return fall_back($c);
                 }
                 let v: u64 = $body;
                 $c.g[V0][0] = v;
@@ -2076,7 +2076,7 @@ mod tests {
 
     fn fake_matches(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_matches));
+            return fall_back(c);
         }
         let target = c.bus.read64(CFG_MATCH_TARGET);
         let v = if c.g[A0][0] == target { 1u32 } else { 0u32 };
@@ -2086,7 +2086,7 @@ mod tests {
 
     fn fake_find_instance(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_find_instance));
+            return fall_back(c);
         }
         if c.bus.read32(CFG_MUTATE_FIND) != 0 {
             let pos = c.bus.read32(CFG_POS_ADDR);
@@ -2109,7 +2109,7 @@ mod tests {
 
     fn fake_find_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_find_free));
+            return fall_back(c);
         }
         if c.bus.read32(CFG_MUTATE_FREE) != 0 {
             let pos = c.bus.read32(CFG_POS_ADDR);
@@ -2129,7 +2129,7 @@ mod tests {
 
     fn fake_get_trigger_info(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_trigger_info));
+            return fall_back(c);
         }
         for i in 0..4u32 {
             c.bus.write64(J_GETINFO_T0 + 8 * i, c.g[T0 + i as usize][0]);
@@ -2141,7 +2141,7 @@ mod tests {
 
     fn fake_get_trigger_name(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_trigger_name));
+            return fall_back(c);
         }
         for i in 0..4u32 {
             c.bus.write64(J_GETNAME_T0 + 8 * i, c.g[T0 + i as usize][0]);
@@ -2153,7 +2153,7 @@ mod tests {
 
     fn fake_special(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_special));
+            return fall_back(c);
         }
         c.bus.write64(J_SPECIAL_T0, c.g[T0][0]);
         c.bus.write64(J_SPECIAL_T1, c.g[T1][0]);
@@ -2171,7 +2171,7 @@ mod tests {
 
     fn fake_strcmp(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_strcmp));
+            return fall_back(c);
         }
         if c.bus.read32(CFG_STRCMP_MUTATE) != 0 {
             let mgr = c.bus.read32(CFG_MGR_ADDR);
@@ -2193,7 +2193,6 @@ mod tests {
             hook(
                 ssx3_game_base::ports::named(stringify!(ssx3_ee::$module::$slot)),
                 $fake,
-                prev_cell($fake),
             );
         };
     }
@@ -3526,7 +3525,7 @@ mod tests {
         ($name:ident, $module:ident, $gen:ident, |$c:ident| $body:expr) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(CGATE) != CMAGIC {
-                    return fall_back($c, prev_cell($name));
+                    return fall_back($c);
                 }
                 let v: u64 = $body;
                 $c.g[V0][0] = v;

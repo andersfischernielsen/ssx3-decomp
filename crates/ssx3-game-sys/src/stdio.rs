@@ -3797,7 +3797,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::{DATA, Rng, elf_image, put_char_table};
 
     const SEEDS: u32 = 200;
@@ -3845,7 +3845,7 @@ mod tests {
             fn $name(c: &mut Cpu) {
                 std::hint::black_box(concat!(module_path!(), "::", stringify!($name)));
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 ($body)(c);
                 c.pc = c.g[RA][0] as u32;
@@ -3958,11 +3958,11 @@ mod tests {
     }
     fake!(fake_thousands, f_0041c788__generated, thousands);
 
-    /// `hook` and `prev_cell` know a fake by its address: two fakes folded into one function
+    /// `hook` knows a fake by its address: two fakes folded into one function
     /// would leave the second slot unhooked. Fail loudly instead.
-    fn assert_distinct(slots: &[(u32, fn(&mut Cpu), &std::sync::atomic::AtomicUsize)]) {
-        for (i, (_, f, _)) in slots.iter().enumerate() {
-            for (_, g, _) in &slots[..i] {
+    fn assert_distinct(slots: &[(u32, fn(&mut Cpu))]) {
+        for (i, (_, f)) in slots.iter().enumerate() {
+            for (_, g) in &slots[..i] {
                 assert_ne!(
                     *f as usize, *g as usize,
                     "two stdio fakes were folded into one"
@@ -3972,33 +3972,29 @@ mod tests {
     }
 
     fn install_fakes() {
-        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 18] = [
-            (0x0041_fd10, fake_read_r, prev_cell(fake_read_r)),
-            (0x0041_fc50, fake_lseek_r, prev_cell(fake_lseek_r)),
-            (0x0041_fdd0, fake_write_r, prev_cell(fake_write_r)),
-            (0x0041_fb98, fake_close_r, prev_cell(fake_close_r)),
-            (0x0041_fcb0, fake_open_r, prev_cell(fake_open_r)),
-            (0x0042_0010, fake_sfp, prev_cell(fake_sfp)),
-            (0x0041_7008, fake_fseek, prev_cell(fake_fseek)),
-            (0x0042_c6e8, fake_exit, prev_cell(fake_exit)),
-            (0x0042_4488, fake_stub_close, prev_cell(fake_stub_close)),
-            (0x0042_4460, fake_stub_open, prev_cell(fake_stub_open)),
-            (0x0042_43e8, fake_stub_read, prev_cell(fake_stub_read)),
-            (0x0042_4368, fake_stub_write, prev_cell(fake_stub_write)),
-            (0x0042_4498, fake_stub_lseek, prev_cell(fake_stub_lseek)),
-            (0x0042_4558, fake_stub_fstat, prev_cell(fake_stub_fstat)),
-            (0x0041_b728, fake_vfprintf_r, prev_cell(fake_vfprintf_r)),
-            (0x0041_ca70, fake_vfiprintf_r, prev_cell(fake_vfiprintf_r)),
-            (
-                0x0041_c938,
-                fake_buffered_write,
-                prev_cell(fake_buffered_write),
-            ),
-            (0x0041_c788, fake_thousands, prev_cell(fake_thousands)),
+        let slots: [(u32, fn(&mut Cpu)); 18] = [
+            (0x0041_fd10, fake_read_r),
+            (0x0041_fc50, fake_lseek_r),
+            (0x0041_fdd0, fake_write_r),
+            (0x0041_fb98, fake_close_r),
+            (0x0041_fcb0, fake_open_r),
+            (0x0042_0010, fake_sfp),
+            (0x0041_7008, fake_fseek),
+            (0x0042_c6e8, fake_exit),
+            (0x0042_4488, fake_stub_close),
+            (0x0042_4460, fake_stub_open),
+            (0x0042_43e8, fake_stub_read),
+            (0x0042_4368, fake_stub_write),
+            (0x0042_4498, fake_stub_lseek),
+            (0x0042_4558, fake_stub_fstat),
+            (0x0041_b728, fake_vfprintf_r),
+            (0x0041_ca70, fake_vfiprintf_r),
+            (0x0041_c938, fake_buffered_write),
+            (0x0041_c788, fake_thousands),
         ];
         assert_distinct(&slots);
-        for (slot, f, prev) in slots {
-            hook(slot, f, prev);
+        for (slot, f) in slots {
+            hook(slot, f);
         }
     }
 
@@ -4651,20 +4647,20 @@ mod tests {
 
     fn x_install() {
         install_fakes();
-        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 9] = [
-            (0x0041_b658, fake_x_disp, prev_cell(fake_x_disp)),
-            (0x0041_7ab8, fake_x_svfscanf, prev_cell(fake_x_svfscanf)),
-            (0x0041_b550, fake_x_bw, prev_cell(fake_x_bw)),
-            (0x0042_00f0, fake_x_sinit, prev_cell(fake_x_sinit)),
-            (0x0041_fe30, fake_x_fflush, prev_cell(fake_x_fflush)),
-            (0x0041_74b0, fake_x_smakebuf, prev_cell(fake_x_smakebuf)),
-            (0x0041_7648, fake_x_srefill, prev_cell(fake_x_srefill)),
-            (0x0041_fbf0, fake_x_fstat_r, prev_cell(fake_x_fstat_r)),
-            (0x0041_7418, fake_x_fwalk, prev_cell(fake_x_fwalk)),
+        let slots: [(u32, fn(&mut Cpu)); 9] = [
+            (0x0041_b658, fake_x_disp),
+            (0x0041_7ab8, fake_x_svfscanf),
+            (0x0041_b550, fake_x_bw),
+            (0x0042_00f0, fake_x_sinit),
+            (0x0041_fe30, fake_x_fflush),
+            (0x0041_74b0, fake_x_smakebuf),
+            (0x0041_7648, fake_x_srefill),
+            (0x0041_fbf0, fake_x_fstat_r),
+            (0x0041_7418, fake_x_fwalk),
         ];
         assert_distinct(&slots);
-        for (slot, f, prev) in slots {
-            hook(slot, f, prev);
+        for (slot, f) in slots {
+            hook(slot, f);
         }
     }
 
@@ -5245,26 +5241,18 @@ mod tests {
 
     fn n3_install() {
         x_install();
-        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 7] = [
-            (0x0042_5260, fake_n3_tty_init, prev_cell(fake_n3_tty_init)),
-            (0x0042_5040, fake_n3_tty_write, prev_cell(fake_n3_tty_write)),
-            (0x0042_5190, fake_n3_tty_read, prev_cell(fake_n3_tty_read)),
-            (0x0041_5fb8, fake_n3_getreent, prev_cell(fake_n3_getreent)),
-            (
-                0x0041_ff98,
-                fake_n3_sfmoreglue,
-                prev_cell(fake_n3_sfmoreglue),
-            ),
-            (0x0041_dbf8, fake_n3_malloc_r, prev_cell(fake_n3_malloc_r)),
-            (
-                0x0041_af88,
-                fake_n3_float_to_str,
-                prev_cell(fake_n3_float_to_str),
-            ),
+        let slots: [(u32, fn(&mut Cpu)); 7] = [
+            (0x0042_5260, fake_n3_tty_init),
+            (0x0042_5040, fake_n3_tty_write),
+            (0x0042_5190, fake_n3_tty_read),
+            (0x0041_5fb8, fake_n3_getreent),
+            (0x0041_ff98, fake_n3_sfmoreglue),
+            (0x0041_dbf8, fake_n3_malloc_r),
+            (0x0041_af88, fake_n3_float_to_str),
         ];
         assert_distinct(&slots);
-        for (slot, f, prev) in slots {
-            hook(slot, f, prev);
+        for (slot, f) in slots {
+            hook(slot, f);
         }
     }
 

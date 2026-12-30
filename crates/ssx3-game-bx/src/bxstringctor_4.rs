@@ -350,7 +350,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -404,7 +404,7 @@ mod tests {
     /// gp manager slot on the first allocation so a wrong read order shows in RAM.
     fn fake_mem_alloc(c: &mut Cpu) {
         if !fake_gate(c) {
-            return fall_back(c, prev_cell(fake_mem_alloc));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, 0x0031_7d70, ra);
@@ -433,7 +433,7 @@ mod tests {
     /// call.
     fn fake_send_character_msg(c: &mut Cpu) {
         if !fake_gate(c) {
-            return fall_back(c, prev_cell(fake_send_character_msg));
+            return fall_back(c);
         }
         let obj = c.g[A0][0] as u32;
         let state = c.lw(obj) as u32;
@@ -447,7 +447,7 @@ mod tests {
     /// forwarded lanes.
     fn fake_find_near_ai_paths(c: &mut Cpu) {
         if !fake_gate(c) {
-            return fall_back(c, prev_cell(fake_find_near_ai_paths));
+            return fall_back(c);
         }
         let t0 = c.g[T0][0];
         c.bus.write32(JOURNAL, t0 as u32);
@@ -467,17 +467,9 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0031_7d70, fake_mem_alloc, prev_cell(fake_mem_alloc));
-            hook(
-                0x0026_4e50,
-                fake_send_character_msg,
-                prev_cell(fake_send_character_msg),
-            );
-            hook(
-                0x0026_afb8,
-                fake_find_near_ai_paths,
-                prev_cell(fake_find_near_ai_paths),
-            );
+            hook(0x0031_7d70, fake_mem_alloc);
+            hook(0x0026_4e50, fake_send_character_msg);
+            hook(0x0026_afb8, fake_find_near_ai_paths);
         });
         c.bus.write32(GATE, MAGIC);
     }

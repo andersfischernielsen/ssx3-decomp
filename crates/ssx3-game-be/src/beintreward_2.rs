@@ -1390,7 +1390,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1480,7 +1480,7 @@ mod tests {
         ($name:ident, $c:ident, $shard:ident, $ov:ident, $gen:ident, $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name));
+                    return fall_back($c);
                 }
                 if check_unwind($c) {
                     return;
@@ -1837,120 +1837,32 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0015_7430, fake_test_bit, prev_cell(fake_test_bit));
-            hook(0x0015_2398, fake_event_record, prev_cell(fake_event_record));
-            hook(
-                0x0014_dc80,
-                fake_library_instance,
-                prev_cell(fake_library_instance),
-            );
-            hook(
-                0x0014_dd58,
-                fake_library_interface,
-                prev_cell(fake_library_interface),
-            );
-            hook(
-                0x0015_3708,
-                fake_count_collected_bits,
-                prev_cell(fake_count_collected_bits),
-            );
-            hook(
-                0x0015_44d0,
-                fake_count_completed_for,
-                prev_cell(fake_count_completed_for),
-            );
-            hook(
-                0x0015_09c0,
-                fake_econ_total_earned,
-                prev_cell(fake_econ_total_earned),
-            );
-            hook(
-                0x0015_8af0,
-                fake_has_points_tier,
-                prev_cell(fake_has_points_tier),
-            );
-            hook(
-                0x0015_6a60,
-                fake_is_better_place,
-                prev_cell(fake_is_better_place),
-            );
-            hook(
-                0x0015_a6f0,
-                fake_count_new_rewards,
-                prev_cell(fake_count_new_rewards),
-            );
-            hook(
-                0x0015_a628,
-                fake_add_new_reward,
-                prev_cell(fake_add_new_reward),
-            );
-            hook(
-                0x0015_9080,
-                fake_get_medal_reward_id,
-                prev_cell(fake_get_medal_reward_id),
-            );
-            hook(
-                0x0015_a2e0,
-                fake_is_reward_granted,
-                prev_cell(fake_is_reward_granted),
-            );
-            hook(0x0015_9cd0, fake_grant_reward, prev_cell(fake_grant_reward));
-            hook(
-                0x0015_35c0,
-                fake_count_collected_on_peak,
-                prev_cell(fake_count_collected_on_peak),
-            );
-            hook(
-                0x0014_a0e0,
-                fake_get_rider_profile,
-                prev_cell(fake_get_rider_profile),
-            );
-            hook(
-                0x0014_a080,
-                fake_get_rider_character,
-                prev_cell(fake_get_rider_character),
-            );
-            hook(
-                0x0015_7bf0,
-                fake_is_peak_goal_complete,
-                prev_cell(fake_is_peak_goal_complete),
-            );
-            hook(
-                0x0015_8c80,
-                fake_get_next_collectible_threshold,
-                prev_cell(fake_get_next_collectible_threshold),
-            );
-            hook(
-                0x0015_9170,
-                fake_grant_medal_reward,
-                prev_cell(fake_grant_medal_reward),
-            );
-            hook(
-                0x0015_77e0,
-                fake_is_peak_fully_completed,
-                prev_cell(fake_is_peak_fully_completed),
-            );
-            hook(
-                0x0015_43e0,
-                fake_count_completed_on_peak,
-                prev_cell(fake_count_completed_on_peak),
-            );
-            hook(
-                0x0015_8d58,
-                fake_get_next_mission_threshold,
-                prev_cell(fake_get_next_mission_threshold),
-            );
-            hook(
-                0x0015_a320,
-                fake_test_granted_bit,
-                prev_cell(fake_test_granted_bit),
-            );
-            hook(
-                0x0015_a510,
-                fake_clear_new_rewards,
-                prev_cell(fake_clear_new_rewards),
-            );
-            hook(0x003e_6448, fake_mem_set, prev_cell(fake_mem_set));
+            hook(0x0015_7430, fake_test_bit);
+            hook(0x0015_2398, fake_event_record);
+            hook(0x0014_dc80, fake_library_instance);
+            hook(0x0014_dd58, fake_library_interface);
+            hook(0x0015_3708, fake_count_collected_bits);
+            hook(0x0015_44d0, fake_count_completed_for);
+            hook(0x0015_09c0, fake_econ_total_earned);
+            hook(0x0015_8af0, fake_has_points_tier);
+            hook(0x0015_6a60, fake_is_better_place);
+            hook(0x0015_a6f0, fake_count_new_rewards);
+            hook(0x0015_a628, fake_add_new_reward);
+            hook(0x0015_9080, fake_get_medal_reward_id);
+            hook(0x0015_a2e0, fake_is_reward_granted);
+            hook(0x0015_9cd0, fake_grant_reward);
+            hook(0x0015_35c0, fake_count_collected_on_peak);
+            hook(0x0014_a0e0, fake_get_rider_profile);
+            hook(0x0014_a080, fake_get_rider_character);
+            hook(0x0015_7bf0, fake_is_peak_goal_complete);
+            hook(0x0015_8c80, fake_get_next_collectible_threshold);
+            hook(0x0015_9170, fake_grant_medal_reward);
+            hook(0x0015_77e0, fake_is_peak_fully_completed);
+            hook(0x0015_43e0, fake_count_completed_on_peak);
+            hook(0x0015_8d58, fake_get_next_mission_threshold);
+            hook(0x0015_a320, fake_test_granted_bit);
+            hook(0x0015_a510, fake_clear_new_rewards);
+            hook(0x003e_6448, fake_mem_set);
         });
     }
 

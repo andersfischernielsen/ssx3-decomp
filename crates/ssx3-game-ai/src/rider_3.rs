@@ -692,7 +692,7 @@ mod tests {
     use ssx3_ee_rt::cpu::sx;
     /// The old body's frame of `Rider_HandleWallCollision` (its impact record at `+0x80`).
     const WALL_FRAME: u32 = 0x4a0;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, SP as TEST_SP, elf_image};
 
     // The rider's fields the fixtures fill.
@@ -813,7 +813,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     let v: u32 = $body;
                     $c.g[V0][0] = sx(v);
@@ -824,7 +824,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate
             /// for this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

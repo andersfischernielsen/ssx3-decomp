@@ -1483,7 +1483,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
 
@@ -1550,7 +1550,7 @@ mod tests {
 
     fn fake_memman_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_memman_alloc));
+            return fall_back(c);
         }
         let __v = c.bus.read64(CFG_ALLOC);
         answer(c, __v);
@@ -1558,7 +1558,7 @@ mod tests {
 
     fn fake_profile(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_profile));
+            return fall_back(c);
         }
         let __v = c.bus.read64(CFG_PROFILE);
         answer(c, __v);
@@ -1566,7 +1566,7 @@ mod tests {
 
     fn fake_character(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_character));
+            return fall_back(c);
         }
         let v = c.bus.read64(CFG_CHAR);
         if c.bus.read32(CFG_MUTATE) != 0 {
@@ -1578,7 +1578,7 @@ mod tests {
 
     fn fake_find_mission(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_find_mission));
+            return fall_back(c);
         }
         let __v = c.bus.read64(CFG_FIND);
         answer(c, __v);
@@ -1586,7 +1586,7 @@ mod tests {
 
     fn fake_is_mission_complete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_is_mission_complete));
+            return fall_back(c);
         }
         let n = c.bus.read32(CFG_COUNT);
         c.bus.write32(CFG_COUNT, n.wrapping_add(1));
@@ -1596,27 +1596,19 @@ mod tests {
 
     fn fake_count_missions_on_track(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_count_missions_on_track));
+            return fall_back(c);
         }
         let __v = c.bus.read64(CFG_ANSWER);
         answer(c, __v);
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x0031_7d70, fake_memman_alloc, prev_cell(fake_memman_alloc));
-        hook(0x0014_a0e0, fake_profile, prev_cell(fake_profile));
-        hook(0x0014_a080, fake_character, prev_cell(fake_character));
-        hook(0x0015_4240, fake_find_mission, prev_cell(fake_find_mission));
-        hook(
-            0x0015_3d78,
-            fake_is_mission_complete,
-            prev_cell(fake_is_mission_complete),
-        );
-        hook(
-            0x0015_42a0,
-            fake_count_missions_on_track,
-            prev_cell(fake_count_missions_on_track),
-        );
+        hook(0x0031_7d70, fake_memman_alloc);
+        hook(0x0014_a0e0, fake_profile);
+        hook(0x0014_a080, fake_character);
+        hook(0x0015_4240, fake_find_mission);
+        hook(0x0015_3d78, fake_is_mission_complete);
+        hook(0x0015_42a0, fake_count_missions_on_track);
         c.bus.write32(GATE, MAGIC);
     }
 

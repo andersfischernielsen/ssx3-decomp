@@ -715,7 +715,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -804,7 +804,7 @@ mod tests {
 
     fn fake_ui_object_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ui_object_ctor));
+            return fall_back(c);
         }
         c.g[V0][0] = c.g[A0][0];
         c.pc = c.g[RA][0] as u32;
@@ -812,7 +812,7 @@ mod tests {
 
     fn fake_ui_object_load(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ui_object_load));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -820,7 +820,7 @@ mod tests {
 
     fn fake_ui_text_set_id(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ui_text_set_id));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -828,7 +828,7 @@ mod tests {
 
     fn fake_ui_anim_apply(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ui_anim_apply));
+            return fall_back(c);
         }
         let this = c.g[A1][0] as u32;
         let anim2 = c.bus.read32(CFG + CFG_ANIM2);
@@ -841,38 +841,18 @@ mod tests {
 
     fn fake_ui_anim_advance(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ui_anim_advance));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
     }
 
     fn arm(c: &mut Cpu) {
-        hook(
-            0x0039_fb30,
-            fake_ui_object_ctor,
-            prev_cell(fake_ui_object_ctor),
-        );
-        hook(
-            0x0039_fe00,
-            fake_ui_object_load,
-            prev_cell(fake_ui_object_load),
-        );
-        hook(
-            0x003a_1000,
-            fake_ui_text_set_id,
-            prev_cell(fake_ui_text_set_id),
-        );
-        hook(
-            0x0039_75e0,
-            fake_ui_anim_apply,
-            prev_cell(fake_ui_anim_apply),
-        );
-        hook(
-            0x0039_74b0,
-            fake_ui_anim_advance,
-            prev_cell(fake_ui_anim_advance),
-        );
+        hook(0x0039_fb30, fake_ui_object_ctor);
+        hook(0x0039_fe00, fake_ui_object_load);
+        hook(0x003a_1000, fake_ui_text_set_id);
+        hook(0x0039_75e0, fake_ui_anim_apply);
+        hook(0x0039_74b0, fake_ui_anim_advance);
         c.bus.write32(GATE, MAGIC);
     }
 

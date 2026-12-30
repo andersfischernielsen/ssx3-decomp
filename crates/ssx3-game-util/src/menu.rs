@@ -5238,7 +5238,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, FAKE, fall_back, hook};
     use crate::difftest::{DATA, Rng, SP as TEST_SP};
 
     const SEEDS: u32 = 300;
@@ -5351,7 +5351,7 @@ mod tests {
     /// `operator delete`: answers a constant.
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_delete));
+            return fall_back(c);
         }
         answer(c, 0x1234);
     }
@@ -5359,7 +5359,7 @@ mod tests {
     /// The items' measure method: writes the next rectangle of the script at `a0`.
     fn fake_measure(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_measure));
+            return fall_back(c);
         }
         let n = c.bus.read32(MSR_N);
         c.bus.write32(MSR_N, n + 1);
@@ -5374,12 +5374,10 @@ mod tests {
     /// Hook the fakes into the override slots (once per process) and gate them on for this
     /// machine.
     fn arm(c: &mut Cpu) {
-        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 2] = [
-            (0x0031_7e50, fake_delete, prev_cell(fake_delete)),
-            (0x002c_a988, fake_measure, prev_cell(fake_measure)),
-        ];
-        for (slot, f, prev) in slots {
-            hook(slot, f, prev);
+        let slots: [(u32, fn(&mut Cpu)); 2] =
+            [(0x0031_7e50, fake_delete), (0x002c_a988, fake_measure)];
+        for (slot, f) in slots {
+            hook(slot, f);
         }
         c.bus.write32(GATE, MAGIC);
     }
@@ -5742,7 +5740,7 @@ mod tests {
     /// `InputBinding_EvalFloat`: answers the float in `EVAL_RES` in `f0`.
     fn fake_eval(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_eval));
+            return fall_back(c);
         }
         c.f[0] = c.bus.read32(EVAL_RES);
         answer(c, 0x77);
@@ -5751,7 +5749,7 @@ mod tests {
     /// `cUsbKeyboard_GetKey`: writes the scripted key and character through `a2` / `a3`.
     fn fake_key(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_key));
+            return fall_back(c);
         }
         let (key, chr) = (c.g[A2][0] as u32, c.g[A3][0] as u32);
         let (k, h) = (c.bus.read32(KB_KEY), c.bus.read32(KB_CHR));
@@ -5764,7 +5762,7 @@ mod tests {
     /// The page's input slot (a real function of this unit's neighbourhood): the scripted answer.
     fn fake_page_input(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_page_input));
+            return fall_back(c);
         }
         let v = c.bus.read32(IN_RES);
         answer(c, v);
@@ -5773,7 +5771,7 @@ mod tests {
     /// `MenuSysItem_MeasureRow`: answers its first argument.
     fn fake_measure_row(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_measure_row));
+            return fall_back(c);
         }
         let out = c.g[A0][0] as u32;
         answer(c, out);
@@ -5782,14 +5780,14 @@ mod tests {
     /// [`arm`] and the fakes of this list.
     fn arm2(c: &mut Cpu) {
         arm(c);
-        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 4] = [
-            (0x0032_0bf0, fake_eval, prev_cell(fake_eval)),
-            (0x0026_6ba8, fake_key, prev_cell(fake_key)),
-            (0x002c_ad50, fake_page_input, prev_cell(fake_page_input)),
-            (0x002c_a4c8, fake_measure_row, prev_cell(fake_measure_row)),
+        let slots: [(u32, fn(&mut Cpu)); 4] = [
+            (0x0032_0bf0, fake_eval),
+            (0x0026_6ba8, fake_key),
+            (0x002c_ad50, fake_page_input),
+            (0x002c_a4c8, fake_measure_row),
         ];
-        for (slot, f, prev) in slots {
-            hook(slot, f, prev);
+        for (slot, f) in slots {
+            hook(slot, f);
         }
     }
 
@@ -6248,7 +6246,7 @@ mod tests {
     /// `MenuSysItem_DrawRow`: records its five arguments, answers a number of its call index.
     fn fake_row3(c: &mut Cpu) {
         if c.bus.read32(GATE3) != MAGIC {
-            return fall_back(c, prev_cell(fake_row3));
+            return fall_back(c);
         }
         let r = regs5(c);
         let n = log3(c, 1, r);
@@ -6258,7 +6256,7 @@ mod tests {
     /// `MenuSysItem_MeasureRow`: records its five arguments, answers a number of its call index.
     fn fake_mrow3(c: &mut Cpu) {
         if c.bus.read32(GATE3) != MAGIC {
-            return fall_back(c, prev_cell(fake_mrow3));
+            return fall_back(c);
         }
         let r = regs5(c);
         let n = log3(c, 2, r);
@@ -6269,7 +6267,7 @@ mod tests {
     /// value into the buffer.
     fn fake_spf3(c: &mut Cpu) {
         if c.bus.read32(GATE3) != MAGIC {
-            return fall_back(c, prev_cell(fake_spf3));
+            return fall_back(c);
         }
         let (buf, f, v) = (c.g[A0][0] as u32, c.g[A1][0] as u32, c.g[A2][0] as u32);
         // `a3` is a stale register in the old body (`sprintf` takes two arguments here).
@@ -6281,13 +6279,13 @@ mod tests {
     /// [`arm2`] and the recorders of this list (hooked after it, so they run first).
     fn arm3(c: &mut Cpu) {
         arm2(c);
-        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 3] = [
-            (0x002c_a988, fake_row3, prev_cell(fake_row3)),
-            (0x002c_a4c8, fake_mrow3, prev_cell(fake_mrow3)),
-            (0x0041_7828, fake_spf3, prev_cell(fake_spf3)),
+        let slots: [(u32, fn(&mut Cpu)); 3] = [
+            (0x002c_a988, fake_row3),
+            (0x002c_a4c8, fake_mrow3),
+            (0x0041_7828, fake_spf3),
         ];
-        for (slot, f, prev) in slots {
-            hook(slot, f, prev);
+        for (slot, f) in slots {
+            hook(slot, f);
         }
         c.bus.write32(GATE3, MAGIC);
         c.bus.write32(ROW_N, 0);
@@ -6651,7 +6649,7 @@ mod tests {
         ($name:ident, $gen:path, $c:ident => $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE4) != MAGIC {
-                    return fall_back($c, prev_cell($name));
+                    return fall_back($c);
                 }
                 $body
             }
@@ -6762,21 +6760,21 @@ mod tests {
     /// [`arm3`] and the fakes of this list (hooked after it, so they run first).
     fn arm4(c: &mut Cpu) {
         arm3(c);
-        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 11] = [
-            (0x002c_dfd8, fake_fmt4, prev_cell(fake_fmt4)),
-            (0x002c_a988, fake_row4, prev_cell(fake_row4)),
-            (0x002c_a4c8, fake_mrow4, prev_cell(fake_mrow4)),
-            (0x0041_7828, fake_spf4, prev_cell(fake_spf4)),
-            (0x0041_3af8, fake_ext4, prev_cell(fake_ext4)),
-            (0x0031_8260, fake_dtor4, prev_cell(fake_dtor4)),
-            (0x0039_1fb0, fake_font4, prev_cell(fake_font4)),
-            (0x0030_a060, fake_w060, prev_cell(fake_w060)),
-            (0x0030_a2e8, fake_w2e8, prev_cell(fake_w2e8)),
-            (0x0030_a548, fake_w548, prev_cell(fake_w548)),
-            (0x0030_a688, fake_w688, prev_cell(fake_w688)),
+        let slots: [(u32, fn(&mut Cpu)); 11] = [
+            (0x002c_dfd8, fake_fmt4),
+            (0x002c_a988, fake_row4),
+            (0x002c_a4c8, fake_mrow4),
+            (0x0041_7828, fake_spf4),
+            (0x0041_3af8, fake_ext4),
+            (0x0031_8260, fake_dtor4),
+            (0x0039_1fb0, fake_font4),
+            (0x0030_a060, fake_w060),
+            (0x0030_a2e8, fake_w2e8),
+            (0x0030_a548, fake_w548),
+            (0x0030_a688, fake_w688),
         ];
-        for (slot, f, prev) in slots {
-            hook(slot, f, prev);
+        for (slot, f) in slots {
+            hook(slot, f);
         }
         c.bus.write32(GATE4, MAGIC);
         c.bus.write32(LOG4_N, 0);
@@ -7149,7 +7147,7 @@ mod tests {
         ($name:ident, $gen:path, $c:ident => $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE5) != MAGIC {
-                    return fall_back($c, prev_cell($name));
+                    return fall_back($c);
                 }
                 $body
             }
@@ -7257,26 +7255,26 @@ mod tests {
     /// [`arm4`] and the fakes of this list (hooked after it, so they run first).
     fn arm5(c: &mut Cpu) {
         arm4(c);
-        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 16] = [
-            (0x0014_dc80, fake_inst5, prev_cell(fake_inst5)),
-            (0x0014_dd58, fake_iface5, prev_cell(fake_iface5)),
-            (0x0014_4c98, fake_peak5, prev_cell(fake_peak5)),
-            (0x0030_a598, fake_has_kill5, prev_cell(fake_has_kill5)),
-            (0x0030_a5c0, fake_run_kill5, prev_cell(fake_run_kill5)),
-            (0x0030_a610, fake_init5, prev_cell(fake_init5)),
-            (0x0010_32c0, fake_focus5, prev_cell(fake_focus5)),
-            (0x002c_c260, fake_left5, prev_cell(fake_left5)),
-            (0x002c_c280, fake_right5, prev_cell(fake_right5)),
-            (0x002c_c2a0, fake_up5, prev_cell(fake_up5)),
-            (0x002c_c2c0, fake_down5, prev_cell(fake_down5)),
-            (0x002c_c2e0, fake_slow5, prev_cell(fake_slow5)),
-            (0x002c_c318, fake_fine5, prev_cell(fake_fine5)),
-            (0x0039_1cb0, fake_text5, prev_cell(fake_text5)),
-            (0x002c_a768, fake_drt5, prev_cell(fake_drt5)),
-            (0x002c_bf30, fake_sel5, prev_cell(fake_sel5)),
+        let slots: [(u32, fn(&mut Cpu)); 16] = [
+            (0x0014_dc80, fake_inst5),
+            (0x0014_dd58, fake_iface5),
+            (0x0014_4c98, fake_peak5),
+            (0x0030_a598, fake_has_kill5),
+            (0x0030_a5c0, fake_run_kill5),
+            (0x0030_a610, fake_init5),
+            (0x0010_32c0, fake_focus5),
+            (0x002c_c260, fake_left5),
+            (0x002c_c280, fake_right5),
+            (0x002c_c2a0, fake_up5),
+            (0x002c_c2c0, fake_down5),
+            (0x002c_c2e0, fake_slow5),
+            (0x002c_c318, fake_fine5),
+            (0x0039_1cb0, fake_text5),
+            (0x002c_a768, fake_drt5),
+            (0x002c_bf30, fake_sel5),
         ];
-        for (slot, f, prev) in slots {
-            hook(slot, f, prev);
+        for (slot, f) in slots {
+            hook(slot, f);
         }
         c.bus.write32(GATE5, MAGIC);
     }
@@ -7572,7 +7570,7 @@ mod tests {
         ($name:ident, $gen:path, $c:ident => $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE6) != MAGIC {
-                    return fall_back($c, prev_cell($name));
+                    return fall_back($c);
                 }
                 $body
             }
@@ -7679,16 +7677,16 @@ mod tests {
 
     /// The fakes of this list, hooked in (once per process) and gated on for this machine.
     fn arm6(c: &mut Cpu) {
-        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 6] = [
-            (0x002c_a370, fake_item_draw6, prev_cell(fake_item_draw6)),
-            (0x002c_b8c8, fake_above6, prev_cell(fake_above6)),
-            (0x002c_bac8, fake_below6, prev_cell(fake_below6)),
-            (0x002c_b350, fake_quad6, prev_cell(fake_quad6)),
-            (0x002c_a368, fake_strip6, prev_cell(fake_strip6)),
-            (0x0041_8ef8, fake_qsort6, prev_cell(fake_qsort6)),
+        let slots: [(u32, fn(&mut Cpu)); 6] = [
+            (0x002c_a370, fake_item_draw6),
+            (0x002c_b8c8, fake_above6),
+            (0x002c_bac8, fake_below6),
+            (0x002c_b350, fake_quad6),
+            (0x002c_a368, fake_strip6),
+            (0x0041_8ef8, fake_qsort6),
         ];
-        for (slot, f, prev) in slots {
-            hook(slot, f, prev);
+        for (slot, f) in slots {
+            hook(slot, f);
         }
         c.bus.write32(GATE6, MAGIC);
         c.bus.write32(LOG4_N, 0);

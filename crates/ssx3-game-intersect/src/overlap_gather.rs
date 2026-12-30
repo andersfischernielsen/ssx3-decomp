@@ -268,7 +268,7 @@ mod tests {
     use crate::aifwddiff::classify_box;
     use crate::difftest::cells::{INSTANCES, OTHERS, PATCHES, ROOT_CELL, ROOT_SIZE, pick};
     use crate::difftest::cells::{pick_box, put_margins, put_root};
-    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::{DATA, Rng, elf_image, fill, hold_live, seed_count};
     use ssx3_ee_rt::cpu::reg::{A0, A1, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -306,7 +306,7 @@ mod tests {
 
     fn fake_has_box(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_has_box));
+            return fall_back(c);
         }
         let object = c.g[A0][0] as u32;
         let asked = c.bus.read32(ASKED);
@@ -444,7 +444,7 @@ mod tests {
         elf_image(c);
         put_margins(c);
         let slot = 0x0036_0a10;
-        hook(slot, fake_has_box, prev_cell(fake_has_box));
+        hook(slot, fake_has_box);
         c.bus.write32(GATE, MAGIC);
         let levels = 1 + (seed % 2) as i32;
         let (min, max) = pick_box(&mut r, seed, levels);

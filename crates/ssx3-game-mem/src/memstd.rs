@@ -3323,7 +3323,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng};
 
     const SEEDS: u32 = 200;
@@ -3442,7 +3442,7 @@ mod tests {
         ($name:ident, $idx:expr, $gen:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 c.g[V0][0] = sx(c.bus.read32(ANSWER + 4 * $idx));
                 c.pc = c.g[RA][0] as u32;
@@ -3565,7 +3565,7 @@ mod tests {
     /// answer (the poll of the flush wait, and the audio check of the update).
     fn fake_audio_done(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_audio_done));
+            return fall_back(c);
         }
         let n = c.bus.read32(POLL_N);
         c.bus.write32(POLL_N, n + 1);
@@ -3583,10 +3583,10 @@ mod tests {
     fn arm(c: &mut Cpu, r: &mut Rng) {
         macro_rules! slots {
             ($(($sh:ident, $name:ident, $fake:ident)),* $(,)?) => {
-                [$((ssx3_game_base::ports::named(stringify!(ssx3_ee::$sh::$name)), $fake as fn(&mut Cpu), prev_cell($fake))),*]
+                [$((ssx3_game_base::ports::named(stringify!(ssx3_ee::$sh::$name)), $fake as fn(&mut Cpu))),*]
             };
         }
-        let table: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 23] = slots![
+        let table: [(u32, fn(&mut Cpu)); 23] = slots![
             (s15, OVERRIDE_004186C8, fake_vsprintf),
             (s14, OVERRIDE_003E5D30, fake_print),
             (s14, OVERRIDE_003E6240, fake_valid),
@@ -3611,8 +3611,8 @@ mod tests {
             (s06, OVERRIDE_002535F8, fake_close),
             (s06, OVERRIDE_002536C8, fake_start_playback),
         ];
-        for (slot, f, prev) in table {
-            hook(slot, f, prev);
+        for (slot, f) in table {
+            hook(slot, f);
         }
         c.bus.write32(GATE, MAGIC);
         c.bus.write32(POLL_N, 0);
@@ -4012,7 +4012,7 @@ mod tests {
         ($name:ident, $idx:expr, $gen:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE2) != MAGIC2 {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 c.g[V0][0] = sx(c.bus.read32(ANSWER2 + 4 * $idx));
                 c.pc = c.g[RA][0] as u32;
@@ -4060,10 +4060,10 @@ mod tests {
     fn arm2(c: &mut Cpu, r: &mut Rng) {
         macro_rules! slots {
             ($(($sh:ident, $name:ident, $fake:ident)),* $(,)?) => {
-                [$((ssx3_game_base::ports::named(stringify!(ssx3_ee::$sh::$name)), $fake as fn(&mut Cpu), prev_cell($fake))),*]
+                [$((ssx3_game_base::ports::named(stringify!(ssx3_ee::$sh::$name)), $fake as fn(&mut Cpu))),*]
             };
         }
-        let table: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 7] = slots![
+        let table: [(u32, fn(&mut Cpu)); 7] = slots![
             (s13, OVERRIDE_003ADE08, fake_av_file),
             (s13, OVERRIDE_003ADDC0, fake_av_mem),
             (s12, OVERRIDE_0037D090, fake_filter),
@@ -4072,8 +4072,8 @@ mod tests {
             (s06, OVERRIDE_00253B58, fake_static),
             (s06, OVERRIDE_002523A8, fake_memman_free),
         ];
-        for (slot, f, prev) in table {
-            hook(slot, f, prev);
+        for (slot, f) in table {
+            hook(slot, f);
         }
         c.bus.write32(GATE2, MAGIC2);
         for i in 0..ANSWERS2 {
@@ -4384,7 +4384,7 @@ mod tests {
         ($name:ident, $target:expr, $argc:expr, $gen:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(OPEN_GATE) != OPEN_MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 open_params_call(c, $target, $argc);
             }
@@ -4417,29 +4417,13 @@ mod tests {
     );
 
     fn open_params_fixture(c: &mut Cpu, r: &mut Rng, seed: u32, p: u32) {
-        for (slot, f, prev) in [
-            (
-                0x0025_35f8,
-                fake_open_params_close as fn(&mut Cpu),
-                prev_cell(fake_open_params_close),
-            ),
-            (
-                0x0025_3ad0,
-                fake_open_params_alloc as fn(&mut Cpu),
-                prev_cell(fake_open_params_alloc),
-            ),
-            (
-                0x003a_de08,
-                fake_open_params_file as fn(&mut Cpu),
-                prev_cell(fake_open_params_file),
-            ),
-            (
-                0x003a_ddc0,
-                fake_open_params_mem as fn(&mut Cpu),
-                prev_cell(fake_open_params_mem),
-            ),
+        for (slot, f) in [
+            (0x0025_35f8, fake_open_params_close as fn(&mut Cpu)),
+            (0x0025_3ad0, fake_open_params_alloc as fn(&mut Cpu)),
+            (0x003a_de08, fake_open_params_file as fn(&mut Cpu)),
+            (0x003a_ddc0, fake_open_params_mem as fn(&mut Cpu)),
         ] {
-            hook(slot, f, prev);
+            hook(slot, f);
         }
         put32(c, OPEN_GATE, OPEN_MAGIC);
         put32(c, OPEN_UNWIND, (seed % 4).wrapping_sub(1));
@@ -4830,7 +4814,7 @@ mod tests {
         ($name:ident, $idx:expr, $gen:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE3) != MAGIC3 {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 c.g[V0][0] = sx(c.bus.read32(ANSWER3 + 4 * $idx));
                 c.pc = c.g[RA][0] as u32;
@@ -4907,7 +4891,7 @@ mod tests {
 
     fn fake_link_recv(c: &mut Cpu) {
         if c.bus.read32(GATE3) != MAGIC3 {
-            return fall_back(c, prev_cell(fake_link_recv));
+            return fall_back(c);
         }
         let n = c.bus.read32(PKT_N);
         c.bus.write32(PKT_N, n + 1);
@@ -4934,10 +4918,10 @@ mod tests {
     fn arm3(c: &mut Cpu, r: &mut Rng) {
         macro_rules! slots {
             ($(($sh:ident, $name:ident, $fake:ident)),* $(,)?) => {
-                [$((ssx3_game_base::ports::named(stringify!(ssx3_ee::$sh::$name)), $fake as fn(&mut Cpu), prev_cell($fake))),*]
+                [$((ssx3_game_base::ports::named(stringify!(ssx3_ee::$sh::$name)), $fake as fn(&mut Cpu))),*]
             };
         }
-        let table: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 13] = slots![
+        let table: [(u32, fn(&mut Cpu)); 13] = slots![
             (s14, OVERRIDE_003E6B10, fake_link_recv),
             (s14, OVERRIDE_003E6C80, fake_link_send),
             (s14, OVERRIDE_003E6E08, fake_util_create),
@@ -4952,8 +4936,8 @@ mod tests {
             (s14, OVERRIDE_003E5398, fake_yield),
             (s14, OVERRIDE_003E5928, fake_service),
         ];
-        for (slot, f, prev) in table {
-            hook(slot, f, prev);
+        for (slot, f) in table {
+            hook(slot, f);
         }
         c.bus.write32(GATE3, MAGIC3);
         for i in 0..ANSWERS3 {
@@ -5403,7 +5387,7 @@ mod tests {
     /// `MEM_AllocNamedAlignedHook`: records the eight argument registers (whole) and answers.
     fn fake_alloc_hook(c: &mut Cpu) {
         if c.bus.read32(GATE4) != MAGIC4 {
-            return fall_back(c, prev_cell(fake_alloc_hook));
+            return fall_back(c);
         }
         for (i, r) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().enumerate() {
             c.bus.write64(LOG4 + 8 * i as u32, c.g[r][0]);
@@ -5413,7 +5397,7 @@ mod tests {
     }
 
     fn arm4(c: &mut Cpu, r: &mut Rng) {
-        hook(0x0025_2f60, fake_alloc_hook, prev_cell(fake_alloc_hook));
+        hook(0x0025_2f60, fake_alloc_hook);
         c.bus.write32(GATE4, MAGIC4);
         let v = r.next_u32();
         c.bus.write32(ANSWER4, v);

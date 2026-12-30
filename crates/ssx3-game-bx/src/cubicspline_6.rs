@@ -718,7 +718,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, S1, T0, T1, T2, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -801,7 +801,7 @@ mod tests {
 
     fn fake_lock(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_lock));
+            return fall_back(c);
         }
         if c.bus.read32(CFG + CFG_UNWIND) == EA_MUTEX_LOCK {
             c.g[V0][0] = 0;
@@ -814,7 +814,7 @@ mod tests {
 
     fn fake_unlock(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_unlock));
+            return fall_back(c);
         }
         if c.bus.read32(CFG + CFG_UNWIND) == EA_MUTEX_UNLOCK {
             c.g[V0][0] = 0;
@@ -827,7 +827,7 @@ mod tests {
 
     fn fake_overhead(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_overhead));
+            return fall_back(c);
         }
         if c.bus.read32(CFG + CFG_UNWIND) == MEM_GET_HEAP_BLOCK_OVERHEAD {
             c.g[V0][0] = 0;
@@ -840,7 +840,7 @@ mod tests {
 
     fn fake_init_block(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_init_block));
+            return fall_back(c);
         }
         if c.bus.read32(CFG + CFG_UNWIND) == MEM_INIT_BLOCK_HEADER {
             c.g[V0][0] = 0;
@@ -860,7 +860,7 @@ mod tests {
 
     fn fake_oom(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_oom));
+            return fall_back(c);
         }
         if c.bus.read32(CFG + CFG_UNWIND) == 0x0031_f018 {
             c.g[V0][0] = 0;
@@ -882,7 +882,7 @@ mod tests {
 
     fn fake_div(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_div));
+            return fall_back(c);
         }
         if c.bus.read32(CFG + CFG_UNWIND) == FUNC_DIVDI3 {
             c.g[V0][0] = 0;
@@ -895,7 +895,7 @@ mod tests {
 
     fn fake_mul(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mul));
+            return fall_back(c);
         }
         if c.bus.read32(CFG + CFG_UNWIND) == FUNC_MULDI3 {
             c.g[V0][0] = 0;
@@ -908,7 +908,7 @@ mod tests {
 
     fn fake_more_core(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_more_core));
+            return fall_back(c);
         }
         if c.bus.read32(CFG + CFG_UNWIND) == DLHEAP_MORE_CORE {
             c.g[V0][0] = 0;
@@ -923,7 +923,7 @@ mod tests {
 
     fn fake_malloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_malloc));
+            return fall_back(c);
         }
         if c.bus.read32(CFG + CFG_UNWIND) == DLHEAP_MALLOC {
             c.g[V0][0] = 0;
@@ -936,7 +936,7 @@ mod tests {
 
     fn fake_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_free));
+            return fall_back(c);
         }
         if c.bus.read32(CFG + CFG_UNWIND) == DLHEAP_FREE {
             c.g[V0][0] = 0;
@@ -949,7 +949,7 @@ mod tests {
 
     fn fake_memcpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_memcpy));
+            return fall_back(c);
         }
         if c.bus.read32(CFG + CFG_UNWIND) == DLHEAP_MEMCPY {
             c.g[V0][0] = 0;
@@ -969,7 +969,7 @@ mod tests {
 
     fn fake_getreent(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_getreent));
+            return fall_back(c);
         }
         if c.bus.read32(CFG + CFG_UNWIND) == DLHEAP_GETREENT {
             c.g[V0][0] = 0;
@@ -983,18 +983,18 @@ mod tests {
     fn install() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x003e_5700, fake_lock, prev_cell(fake_lock));
-            hook(0x003e_5760, fake_unlock, prev_cell(fake_unlock));
-            hook(0x0025_2960, fake_overhead, prev_cell(fake_overhead));
-            hook(0x0025_16d0, fake_init_block, prev_cell(fake_init_block));
-            hook(0x0031_f018, fake_oom, prev_cell(fake_oom));
-            hook(0x0040_fcb0, fake_div, prev_cell(fake_div));
-            hook(0x0041_14d0, fake_mul, prev_cell(fake_mul));
-            hook(0x0031_ffd8, fake_more_core, prev_cell(fake_more_core));
-            hook(0x0031_e818, fake_malloc, prev_cell(fake_malloc));
-            hook(0x0031_ed60, fake_free, prev_cell(fake_free));
-            hook(0x003e_6574, fake_memcpy, prev_cell(fake_memcpy));
-            hook(0x0041_5fb8, fake_getreent, prev_cell(fake_getreent));
+            hook(0x003e_5700, fake_lock);
+            hook(0x003e_5760, fake_unlock);
+            hook(0x0025_2960, fake_overhead);
+            hook(0x0025_16d0, fake_init_block);
+            hook(0x0031_f018, fake_oom);
+            hook(0x0040_fcb0, fake_div);
+            hook(0x0041_14d0, fake_mul);
+            hook(0x0031_ffd8, fake_more_core);
+            hook(0x0031_e818, fake_malloc);
+            hook(0x0031_ed60, fake_free);
+            hook(0x003e_6574, fake_memcpy);
+            hook(0x0041_5fb8, fake_getreent);
         });
     }
 

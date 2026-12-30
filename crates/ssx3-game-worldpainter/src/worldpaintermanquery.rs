@@ -1272,7 +1272,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1302,7 +1302,7 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_delete));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1310,7 +1310,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_alloc));
+            return fall_back(c);
         }
         let h = fakes::mix(c.g[A0][0] ^ c.g[A1][0].rotate_left(17) ^ 0x51);
         c.g[V0][0] = 0xdead_beef_0000_0000u64 | (0x0010_0000 + (h & 0x0000_3fff0));
@@ -1323,7 +1323,7 @@ mod tests {
 
     fn fake_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ctor));
+            return fall_back(c);
         }
         let h = fakes::mix(c.g[A0][0] ^ c.g[A1][0].rotate_left(23) ^ 0x7b);
         c.g[V0][0] = 0xface_b00c_0000_0000u64 | (0x0008_0000 + (h & 0x0000_3fff0));
@@ -1336,7 +1336,7 @@ mod tests {
 
     fn fake_static_init(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_static_init));
+            return fall_back(c);
         }
         let h = fakes::mix(c.g[A0][0] ^ c.g[A1][0].rotate_left(19) ^ 0x33);
         c.g[V0][0] = h;
@@ -1348,10 +1348,10 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
-        hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
-        hook(0x002c_0408, fake_ctor, prev_cell(fake_ctor));
-        hook(0x002c_0b70, fake_static_init, prev_cell(fake_static_init));
+        hook(0x0031_7e50, fake_delete);
+        hook(0x0031_7d70, fake_alloc);
+        hook(0x002c_0408, fake_ctor);
+        hook(0x002c_0b70, fake_static_init);
         c.bus.write32(GATE, MAGIC);
     }
 

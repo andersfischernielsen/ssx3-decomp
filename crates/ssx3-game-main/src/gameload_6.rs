@@ -575,7 +575,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -724,7 +724,7 @@ mod tests {
         ($name:ident, $gen:path, $slot:expr, [$($reg:ident),* $(,)?]) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let lanes: &[u64] = &[$(c.g[$reg][0]),*];
                 journal(c, $slot, lanes);
@@ -738,7 +738,7 @@ mod tests {
         ($name:ident, $gen:path, $slot:expr, [$($reg:ident),* $(,)?], $off:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let lanes: &[u64] = &[$(c.g[$reg][0]),*];
                 journal(c, $slot, lanes);
@@ -910,7 +910,7 @@ mod tests {
 
     fn fake_pre_game_load_screen_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_pre_game_load_screen_ctor));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         journal(c, 25, &[a0]);
@@ -924,7 +924,7 @@ mod tests {
 
     fn fake_pre_fe_load_screen_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_pre_fe_load_screen_ctor));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         journal(c, 26, &[a0]);
@@ -1177,11 +1177,7 @@ mod tests {
 
     macro_rules! hook_fake {
         ($fake:ident, $ov:path) => {
-            hook(
-                ssx3_game_base::ports::named(stringify!($ov)),
-                $fake,
-                prev_cell($fake),
-            );
+            hook(ssx3_game_base::ports::named(stringify!($ov)), $fake);
         };
     }
 

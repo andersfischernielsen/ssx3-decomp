@@ -538,7 +538,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, AT, GP, RA, SP, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -584,7 +584,7 @@ mod tests {
 
     fn fake_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ctor));
+            return fall_back(c);
         }
         let this = c.g[A0][0] as u32;
         c.sw(this, BASE_VTABLE as u64);
@@ -605,7 +605,7 @@ mod tests {
 
     fn fake_rider_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_rider_dtor));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         if c.bus.read32(CFG_UNWIND) & UNWIND_RIDER_DTOR != 0 {
@@ -617,7 +617,7 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_delete));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         if c.bus.read32(CFG_UNWIND) & UNWIND_DELETE != 0 {
@@ -630,10 +630,10 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x002e_4d70, fake_ctor, prev_cell(fake_ctor));
-            hook(0x0011_b978, fake_rider_dtor, prev_cell(fake_rider_dtor));
-            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
-            hook(0x002e_b938, fake_draw_rect, prev_cell(fake_draw_rect));
+            hook(0x002e_4d70, fake_ctor);
+            hook(0x0011_b978, fake_rider_dtor);
+            hook(0x0031_7e50, fake_delete);
+            hook(0x002e_b938, fake_draw_rect);
         });
     }
 
@@ -960,7 +960,7 @@ mod tests {
 
     fn fake_draw_rect(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_draw_rect));
+            return fall_back(c);
         }
         // Record both rectangles' words (the typed side must lend the same values).
         let n = c.bus.read32(LOG_R_N);

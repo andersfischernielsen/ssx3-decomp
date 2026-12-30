@@ -71,7 +71,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_game_base::replay::adopt_replay_frame;
-    use std::sync::atomic::AtomicUsize;
 
     // The stream's words in its `ReplayFrame`: `write_data` (the cursor) and `size` (the count).
     const WRITE_CURSOR: u32 = 0x8;
@@ -174,15 +173,13 @@ mod tests {
 
     // --- The fake `EA_MemCopy`. -----------------------------------------------------------------
 
-    static PREV_COPY: AtomicUsize = AtomicUsize::new(0);
-
     // Journal the whole registers the callee reads (`a0`, `a1`, `a2`), copy for real when the
     // destination, the source and a short count are inside the fixture window (so the copy can
     // overwrite the stream's cursor and count), apply the mutation word's changes to the
     // stream, and return, or unwind when it is the call the fixture picked.
     fn fake_mem_copy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, &PREV_COPY);
+            return fall_back(c);
         }
         let n = c.bus.read32(COUNTER);
         put32(c, COUNTER, n + 1);
@@ -216,7 +213,7 @@ mod tests {
 
     // Hook the fake into the override slot (once per process) and open the gate for this machine.
     fn arm(c: &mut Cpu) {
-        hook(0x003e_6574, fake_mem_copy, &PREV_COPY);
+        hook(0x003e_6574, fake_mem_copy);
         c.bus.write32(GATE, MAGIC);
     }
 

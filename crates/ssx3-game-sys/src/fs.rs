@@ -1430,7 +1430,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{
-        Map, boundary_mapped, fake, fall_back, hook, kernel_map, machine, prev_cell,
+        Map, boundary_mapped, fake, fall_back, hook, kernel_map, machine,
     };
     use crate::difftest::{DATA, Rng, SP};
     use std::ops::Range;
@@ -1472,7 +1472,7 @@ mod tests {
         ($name:ident, $old:path, $target:expr, $post:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let ra = c.g[RA][0] as u32;
                 fake(c, $target, ra);
@@ -1529,27 +1529,27 @@ mod tests {
     gated!(f_flush, g::f_00426358__generated, 0x0042_6358, nothing);
 
     fn install() {
-        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 17] = [
-            (0x0042_6d18, f_rpc, prev_cell(f_rpc)),
-            (0x0042_7498, f_alloc, prev_cell(f_alloc)),
-            (0x0042_7520, f_get, prev_cell(f_get)),
-            (0x0042_7c98, f_rebind, prev_cell(f_rebind)),
-            (0x0042_7a90, f_fsinit, prev_cell(f_fsinit)),
-            (0x0042_c078, f_dintr, prev_cell(f_dintr)),
-            (0x0042_c0c0, f_eintr, prev_cell(f_eintr)),
-            (0x0042_6b48, f_bind, prev_cell(f_bind)),
-            (0x0042_6408, f_initrpc, prev_cell(f_initrpc)),
-            (0x0042_6020, f_addcmd, prev_cell(f_addcmd)),
-            (0x0041_605c, f_memcpy, prev_cell(f_memcpy)),
-            (0x0042_8e18, f_path, prev_cell(f_path)),
-            (0x0042_7988, f_lock, prev_cell(f_lock)),
-            (0x0042_79b8, f_unlock, prev_cell(f_unlock)),
-            (0x0042_7938, f_semainit, prev_cell(f_semainit)),
-            (0x0042_7438, f_fdsema, prev_cell(f_fdsema)),
-            (0x0042_6358, f_flush, prev_cell(f_flush)),
+        let slots: [(u32, fn(&mut Cpu)); 17] = [
+            (0x0042_6d18, f_rpc),
+            (0x0042_7498, f_alloc),
+            (0x0042_7520, f_get),
+            (0x0042_7c98, f_rebind),
+            (0x0042_7a90, f_fsinit),
+            (0x0042_c078, f_dintr),
+            (0x0042_c0c0, f_eintr),
+            (0x0042_6b48, f_bind),
+            (0x0042_6408, f_initrpc),
+            (0x0042_6020, f_addcmd),
+            (0x0041_605c, f_memcpy),
+            (0x0042_8e18, f_path),
+            (0x0042_7988, f_lock),
+            (0x0042_79b8, f_unlock),
+            (0x0042_7938, f_semainit),
+            (0x0042_7438, f_fdsema),
+            (0x0042_6358, f_flush),
         ];
-        for (slot, f, prev) in slots {
-            hook(slot, f, prev);
+        for (slot, f) in slots {
+            hook(slot, f);
         }
     }
 

@@ -175,7 +175,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
 
@@ -272,21 +272,21 @@ mod tests {
 
     fn fake_has(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_has));
+            return fall_back(c);
         }
         finish(c, ANS_HAS, 0);
     }
 
     fn fake_run(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_run));
+            return fall_back(c);
         }
         finish(c, ANS_RUN, 1);
     }
 
     fn fake_v20(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_v20));
+            return fall_back(c);
         }
         if c.bus.read32(V20_MUTATE) != 0 {
             let new_ctl = c.bus.read32(NEW_CTL);
@@ -297,14 +297,14 @@ mod tests {
 
     fn fake_v22(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_v22));
+            return fall_back(c);
         }
         finish(c, ANS_V22, 3);
     }
 
     fn fake_v35(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_v35));
+            return fall_back(c);
         }
         finish(c, ANS_V35, 4);
     }
@@ -312,11 +312,11 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0030_a2e8, fake_has, prev_cell(fake_has));
-            hook(0x0030_a548, fake_run, prev_cell(fake_run));
-            hook(0x0022_4df0, fake_v20, prev_cell(fake_v20));
-            hook(0x003a_6b78, fake_v22, prev_cell(fake_v22));
-            hook(0x0022_5b90, fake_v35, prev_cell(fake_v35));
+            hook(0x0030_a2e8, fake_has);
+            hook(0x0030_a548, fake_run);
+            hook(0x0022_4df0, fake_v20);
+            hook(0x003a_6b78, fake_v22);
+            hook(0x0022_5b90, fake_v35);
         });
         c.bus.write32(GATE, MAGIC);
     }

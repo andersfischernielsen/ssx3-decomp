@@ -4202,7 +4202,7 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
 #[cfg(test)]
 pub mod harness {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, fall_back_from, hook};
     use crate::difftest::{self, GAME_GP};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, RA, T1, T2, T3};
 
@@ -4406,7 +4406,7 @@ pub mod harness {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     // `UStr_Sprintf`, which the typed side does natively.
                     if $target == 0x002c_26d0 {
@@ -4424,7 +4424,7 @@ pub mod harness {
             /// tests that let a callee run for real underneath the gated fakes.
             pub fn run_port(c: &mut Cpu, target: u32) {
                 match target {
-                    $($target => fall_back(c, prev_cell($name)),)*
+                    $($target => fall_back_from(c, $name),)*
                     _ => panic!("no gated fake at {target:#x}"),
                 }
             }
@@ -4433,9 +4433,7 @@ pub mod harness {
             fn arm(c: &mut Cpu) {
                 $(hook(
                     ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
-                    $name,
-                    prev_cell($name),
-                );)*
+                    $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -5468,7 +5466,7 @@ mod t1 {
         if c.bus.read32(HANDLE_GATE) == MAGIC {
             ssx3_game_base::difftest::fakes::deleted_body(c)
         } else {
-            fakes::fall_back(c, fakes::prev_cell(real_show_net_error_popup))
+            fakes::fall_back(c)
         }
     }
 
@@ -5506,11 +5504,7 @@ mod t1 {
                 0
             },
         );
-        fakes::hook(
-            0x001a_9cc0,
-            real_show_net_error_popup,
-            fakes::prev_cell(real_show_net_error_popup),
-        );
+        fakes::hook(0x001a_9cc0, real_show_net_error_popup);
         c.bus.write32(HANDLE_GATE, MAGIC);
         read_mask(c, NET_FE_STATE_SHOW_DISCONNECTED_POPUP, 0x01);
         read_mask(c, NET_FE_STATE_ON_NET_TIMEOUT, 0x01);
@@ -6555,7 +6549,7 @@ mod t2 {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(REAL_GATE) != REAL_MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name));
+                        return fakes::fall_back(c);
                     }
                     run_port(c, $target);
                 }
@@ -6564,14 +6558,10 @@ mod t2 {
             fn arm_real(c: &mut Cpu) {
                 fakes::hook(
                     0x0041_7828,
-                    real_sprintf,
-                    fakes::prev_cell(real_sprintf),
-                );
+                    real_sprintf);
                 $(fakes::hook(
                     ssx3_game_base::ports::named(stringify!(ssx3_ee::$module::$slot)),
-                    $name,
-                    fakes::prev_cell($name),
-                );)*
+                    $name);)*
                 c.bus.write32(REAL_GATE, REAL_MAGIC);
             }
         };
@@ -6579,7 +6569,7 @@ mod t2 {
 
     fn real_sprintf(c: &mut Cpu) {
         if c.bus.read32(REAL_GATE) != REAL_MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(real_sprintf));
+            return fakes::fall_back(c);
         }
         fakes::fold(c, |c| run_port(c, 0x0041_7828))
     }
@@ -6949,16 +6939,14 @@ mod t3 {
                     if c.bus.read32(REAL_GATE) == MAGIC {
                         run_port(c, $target)
                     } else {
-                        fakes::fall_back(c, fakes::prev_cell($name))
+                        fakes::fall_back(c)
                     }
                 }
             )*
             fn arm_real_strings() {
                 $(fakes::hook(
                     ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
-                    $name,
-                    fakes::prev_cell($name),
-                );)*
+                    $name);)*
             }
         };
     }
@@ -7882,8 +7870,6 @@ mod t5 {
     use crate::difftest::fakes;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3};
 
-    use std::sync::atomic::AtomicUsize;
-
     // Fixture layout (FIXTURE .. FIXTURE + 0xc000): the agreement state, its engine, widgets, the
     // UI objects the lookups answer, vtables and text tables.
     const OBJ: u32 = FIXTURE;
@@ -8017,36 +8003,32 @@ mod t5 {
         0x0041_8958,
         0x0031_7618,
     ];
-    static PREV_TERMS_HASH: AtomicUsize = AtomicUsize::new(0);
-    static PREV_TERMS_SPRINTF: AtomicUsize = AtomicUsize::new(0);
-    static PREV_TERMS_STRLEN: AtomicUsize = AtomicUsize::new(0);
-    static PREV_TERMS_COPY: AtomicUsize = AtomicUsize::new(0);
 
     /// The libc leaves the real `sprintf` chain calls (the unit's fakes would log them).
     fn terms_strlen(c: &mut Cpu) {
         if c.bus.read32(TERMS_GATE) != TERMS_MAGIC {
-            return fakes::fall_back(c, &PREV_TERMS_STRLEN);
+            return fakes::fall_back(c);
         }
         ssx3_game_base::difftest::fakes::deleted_body(c)
     }
 
     fn terms_copy(c: &mut Cpu) {
         if c.bus.read32(TERMS_GATE) != TERMS_MAGIC {
-            return fakes::fall_back(c, &PREV_TERMS_COPY);
+            return fakes::fall_back(c);
         }
         ssx3_game_base::difftest::fakes::deleted_body(c)
     }
 
     fn terms_hash(c: &mut Cpu) {
         if c.bus.read32(TERMS_GATE) != TERMS_MAGIC {
-            return fakes::fall_back(c, &PREV_TERMS_HASH);
+            return fakes::fall_back(c);
         }
         fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
     }
 
     fn terms_sprintf(c: &mut Cpu) {
         if c.bus.read32(TERMS_GATE) != TERMS_MAGIC {
-            return fakes::fall_back(c, &PREV_TERMS_SPRINTF);
+            return fakes::fall_back(c);
         }
         fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
     }
@@ -8060,10 +8042,10 @@ mod t5 {
     }
 
     fn arm_terms(c: &mut Cpu) {
-        fakes::hook(0x0031_7670, terms_hash, &PREV_TERMS_HASH);
-        fakes::hook(0x0041_7828, terms_sprintf, &PREV_TERMS_SPRINTF);
-        fakes::hook(0x0041_6810, terms_strlen, &PREV_TERMS_STRLEN);
-        fakes::hook(0x0041_66f4, terms_copy, &PREV_TERMS_COPY);
+        fakes::hook(0x0031_7670, terms_hash);
+        fakes::hook(0x0041_7828, terms_sprintf);
+        fakes::hook(0x0041_6810, terms_strlen);
+        fakes::hook(0x0041_66f4, terms_copy);
         c.bus.write32(TERMS_GATE, TERMS_MAGIC);
     }
 
@@ -8485,7 +8467,7 @@ mod t6 {
         if c.bus.read32(REAL_GATE) == MAGIC {
             ssx3_game_base::difftest::fakes::deleted_body(c)
         } else {
-            fakes::fall_back(c, fakes::prev_cell(real_get_free))
+            fakes::fall_back(c)
         }
     }
 
@@ -8505,7 +8487,7 @@ mod t6 {
 
     fn init_fixture(c: &mut Cpu, seed: u32) {
         machine(c, seed, 0x002a_8cb0);
-        fakes::hook(0x003b_5b68, real_get_free, fakes::prev_cell(real_get_free));
+        fakes::hook(0x003b_5b68, real_get_free);
         c.bus.write32(REAL_GATE, MAGIC);
         // The sound driver's lock and unlock hooks, which `SND_Lock`/`SND_Unlock` call on both
         // sides: the driver's defaults, as the executable initialises them.

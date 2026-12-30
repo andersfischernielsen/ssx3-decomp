@@ -955,7 +955,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1056,7 +1056,7 @@ mod tests {
         ($name:ident, $c:ident, $shard:ident, $gen:ident, $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name));
+                    return fall_back($c);
                 }
                 if check_unwind($c) {
                     return;
@@ -1215,107 +1215,31 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0014_bdb8, fake_bolts_get_db, prev_cell(fake_bolts_get_db));
-            hook(
-                0x0014_d988,
-                fake_bolts_get_char_bolt_count,
-                prev_cell(fake_bolts_get_char_bolt_count),
-            );
-            hook(
-                0x0014_d998,
-                fake_bolts_get_char_bolts,
-                prev_cell(fake_bolts_get_char_bolts),
-            );
-            hook(0x0031_77f0, fake_bx_rand, prev_cell(fake_bx_rand));
-            hook(
-                0x0014_a0e0,
-                fake_get_rider_profile,
-                prev_cell(fake_get_rider_profile),
-            );
-            hook(
-                0x0014_a080,
-                fake_get_rider_character,
-                prev_cell(fake_get_rider_character),
-            );
-            hook(
-                0x0014_dc80,
-                fake_library_get_instance,
-                prev_cell(fake_library_get_instance),
-            );
-            hook(
-                0x0014_dd58,
-                fake_library_get_interface,
-                prev_cell(fake_library_get_interface),
-            );
-            hook(
-                0x0015_73f0,
-                fake_reward_set_bit,
-                prev_cell(fake_reward_set_bit),
-            );
-            hook(
-                0x0015_a478,
-                fake_get_rewards_file,
-                prev_cell(fake_get_rewards_file),
-            );
-            hook(0x0015_0b48, fake_spend_money, prev_cell(fake_spend_money));
-            hook(0x0015_0928, fake_get_money, prev_cell(fake_get_money));
-            hook(
-                0x0015_09c0,
-                fake_get_total_earned,
-                prev_cell(fake_get_total_earned),
-            );
-            hook(0x0015_0a90, fake_add_money, prev_cell(fake_add_money));
-            hook(
-                0x0015_8be0,
-                fake_get_next_points_threshold,
-                prev_cell(fake_get_next_points_threshold),
-            );
-            hook(
-                0x0015_7bf0,
-                fake_is_peak_goal_complete,
-                prev_cell(fake_is_peak_goal_complete),
-            );
-            hook(
-                0x0015_9170,
-                fake_grant_medal_reward,
-                prev_cell(fake_grant_medal_reward),
-            );
-            hook(
-                0x0015_89b0,
-                fake_get_collectible_tier,
-                prev_cell(fake_get_collectible_tier),
-            );
-            hook(
-                0x0015_8a50,
-                fake_get_mission_tier,
-                prev_cell(fake_get_mission_tier),
-            );
-            hook(
-                0x0015_8910,
-                fake_get_event_best_place,
-                prev_cell(fake_get_event_best_place),
-            );
-            hook(
-                0x0015_6a60,
-                fake_is_better_place,
-                prev_cell(fake_is_better_place),
-            );
-            hook(
-                0x0015_ad58,
-                fake_rewards_file_load,
-                prev_cell(fake_rewards_file_load),
-            );
-            hook(
-                0x0015_7210,
-                fake_get_reward_type_count,
-                prev_cell(fake_get_reward_type_count),
-            );
-            hook(
-                0x0015_7518,
-                fake_count_unlocked,
-                prev_cell(fake_count_unlocked),
-            );
-            hook(0x0015_9818, fake_add_points, prev_cell(fake_add_points));
+            hook(0x0014_bdb8, fake_bolts_get_db);
+            hook(0x0014_d988, fake_bolts_get_char_bolt_count);
+            hook(0x0014_d998, fake_bolts_get_char_bolts);
+            hook(0x0031_77f0, fake_bx_rand);
+            hook(0x0014_a0e0, fake_get_rider_profile);
+            hook(0x0014_a080, fake_get_rider_character);
+            hook(0x0014_dc80, fake_library_get_instance);
+            hook(0x0014_dd58, fake_library_get_interface);
+            hook(0x0015_73f0, fake_reward_set_bit);
+            hook(0x0015_a478, fake_get_rewards_file);
+            hook(0x0015_0b48, fake_spend_money);
+            hook(0x0015_0928, fake_get_money);
+            hook(0x0015_09c0, fake_get_total_earned);
+            hook(0x0015_0a90, fake_add_money);
+            hook(0x0015_8be0, fake_get_next_points_threshold);
+            hook(0x0015_7bf0, fake_is_peak_goal_complete);
+            hook(0x0015_9170, fake_grant_medal_reward);
+            hook(0x0015_89b0, fake_get_collectible_tier);
+            hook(0x0015_8a50, fake_get_mission_tier);
+            hook(0x0015_8910, fake_get_event_best_place);
+            hook(0x0015_6a60, fake_is_better_place);
+            hook(0x0015_ad58, fake_rewards_file_load);
+            hook(0x0015_7210, fake_get_reward_type_count);
+            hook(0x0015_7518, fake_count_unlocked);
+            hook(0x0015_9818, fake_add_points);
         });
     }
 

@@ -1252,7 +1252,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1336,7 +1336,7 @@ mod tests {
         ($name:ident, $gen:path, $idx:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 c.g[V0][0] = sx(c.bus.read32(ANS + 4 * $idx));
                 c.pc = c.g[RA][0] as u32;
@@ -1378,7 +1378,7 @@ mod tests {
     /// `SND_Sinf` / `SND_Cosf`: the result in `f0` is a function of the argument `f12`.
     fn f_sinf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(f_sinf));
+            return fall_back(c);
         }
         c.f[0] = c.f[12] ^ 0x1234_5678;
         c.pc = c.g[RA][0] as u32;
@@ -1386,7 +1386,7 @@ mod tests {
 
     fn f_cosf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(f_cosf));
+            return fall_back(c);
         }
         c.f[0] = c.f[12].wrapping_add(0x0f0f_0f0f);
         c.pc = c.g[RA][0] as u32;
@@ -1440,7 +1440,7 @@ mod tests {
     /// the script into `*cursor` and answer 1, then 0 (the cursor is left as it was).
     fn f_next(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(f_next));
+            return fall_back(c);
         }
         let n = c.bus.read32(NEXT_N);
         c.bus.write32(NEXT_N, n + 1);
@@ -1459,7 +1459,7 @@ mod tests {
     /// of the script at `record + 4` and answer 1, then 0.
     fn f_parse_tag(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(f_parse_tag));
+            return fall_back(c);
         }
         let n = c.bus.read32(TAG_N);
         c.bus.write32(TAG_N, n + 1);
@@ -1479,7 +1479,7 @@ mod tests {
     /// `SND_GetConfig(cfg)`: the word at `+0x28` and the halfword at `+0x46` get answers.
     fn f_get_config(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(f_get_config));
+            return fall_back(c);
         }
         let cfg = c.g[A0][0] as u32;
         let a = c.bus.read32(ANS + 0x40);
@@ -1493,7 +1493,7 @@ mod tests {
     /// `SND_SetConfig(cfg)`: records the halfword at `+0x28` and the byte at `+0x46`.
     fn f_set_config(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(f_set_config));
+            return fall_back(c);
         }
         let cfg = c.g[A0][0] as u32;
         let a = c.bus.read16(cfg + 0x28) as u32;
@@ -1508,7 +1508,7 @@ mod tests {
     /// limit `ANS[6]`.
     fn f_clamp(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(f_clamp));
+            return fall_back(c);
         }
         let size = c.g[A1][0] as u32;
         let s = c.bus.read32(size) as i32;
@@ -1526,11 +1526,10 @@ mod tests {
                 (
                     ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$name)),
                     $fake,
-                    prev_cell($fake),
                 )
             };
         }
-        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 36] = [
+        let slots: [(u32, fn(&mut Cpu)); 36] = [
             slot!(s13, OVERRIDE_003BA6E8, f_htc),
             slot!(s13, OVERRIDE_003BAA00, f_next),
             slot!(s13, OVERRIDE_003C3010, f_time_stretch),
@@ -1568,8 +1567,8 @@ mod tests {
             slot!(s13, OVERRIDE_003B4FC0, f_set_config),
             slot!(s13, OVERRIDE_003C4AF8, f_clamp),
         ];
-        for (slot, f, prev) in slots {
-            hook(slot, f, prev);
+        for (slot, f) in slots {
+            hook(slot, f);
         }
         c.bus.write32(GATE, MAGIC);
         c.bus.write32(ANS + 4 * 6, 0x7fff_ffff);

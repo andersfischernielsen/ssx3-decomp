@@ -1,7 +1,7 @@
 //! The callees of the login functions and their card store, for [`crate::row_fakes`].
 
 use crate::difftest::GAME_GP;
-use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+use crate::difftest::fakes::{self, fall_back, hook};
 use crate::row_fakes::{self, Look, active, answer, callees, heap, on_stack, stand_in};
 use Look::*;
 use ssx3_ee_rt::Cpu;
@@ -114,7 +114,7 @@ fn hash_directory(c: &mut Cpu) {
     if active("login") && !on_stack(c.g[A0][0]) {
         return answer(c, HASH_DIRECTORY, 1, &[]);
     }
-    fall_back(c, prev_cell(hash_directory));
+    fall_back(c);
 }
 
 // The installed key and hash producers are frameless. Use the original
@@ -124,7 +124,7 @@ fn key_char_frame(c: &mut Cpu) {
     if active("login") && row_fakes::row().entry == 0x003f_6838 {
         body(c)
     } else {
-        fall_back(c, prev_cell(key_char_frame))
+        fall_back(c)
     }
 }
 
@@ -138,7 +138,7 @@ fn hash_frame(c: &mut Cpu) {
     {
         body(c)
     } else {
-        fall_back(c, prev_cell(hash_frame))
+        fall_back(c)
     }
 }
 
@@ -146,10 +146,10 @@ fn arm_all() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     arm();
     ONCE.call_once(|| {
-        hook(0x003f_bb50, hash_frame, prev_cell(hash_frame));
-        hook(0x003f_65f8, key_char_frame, prev_cell(key_char_frame));
+        hook(0x003f_bb50, hash_frame);
+        hook(0x003f_65f8, key_char_frame);
         let slot = 0x003f_bbe0;
-        hook(slot, hash_directory, prev_cell(hash_directory));
+        hook(slot, hash_directory);
     });
 }
 

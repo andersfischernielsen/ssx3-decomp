@@ -4093,7 +4093,7 @@ mod tests {
             MEMCPY => ssx3_game_base::difftest::fakes::deleted_body(c),
             // `strlen`'s port (the slot's body before the hook): the text fittings' typed side
             // calls it, and the typed side runs no generated code (replay has none).
-            STRLEN => fakes::fall_back(c, fakes::prev_cell(fake_00416810)),
+            STRLEN => fakes::fall_back_from(c, fake_00416810),
             _ => return false,
         }
         true
@@ -4111,7 +4111,7 @@ mod tests {
             }
             if target == BX_STRING_CTOR_CSTR && r32(c, ENTRY_WORD) == 0x0026_0e50 {
                 // Both sides call the same public constructor for the two named errors.
-                return fakes::fall_back(c, fakes::prev_cell(fake_003182d8));
+                return fakes::fall_back_from(c, fake_003182d8);
             }
             if let Some(body) = real_string_body(target) {
                 return body(c);
@@ -4255,14 +4255,14 @@ mod tests {
             $(
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($fake));
+                        return fakes::fall_back(c);
                     }
                     fake(c, $address);
                 }
             )*
 
             fn install_fakes() {
-                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, fakes::prev_cell($fake));)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $fake);)*
             }
         };
     }

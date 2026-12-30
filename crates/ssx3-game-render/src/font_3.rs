@@ -426,7 +426,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, SP as STACK_TOP, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -460,7 +460,7 @@ mod tests {
     /// `memset(dest, value, len)` gated by this module.
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_memset));
+            return fall_back(c);
         }
         let idx = next_index(c);
         let dest = c.g[A0][0] as u32;
@@ -475,7 +475,7 @@ mod tests {
     /// `Rand_GetDefaultState(state)` gated by this module.
     fn fake_rand(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_rand));
+            return fall_back(c);
         }
         let idx = next_index(c);
         let ptr = c.g[A0][0] as u32;
@@ -493,7 +493,7 @@ mod tests {
     /// `SprStream_SetMode(stream, mode)` gated by this module.
     fn fake_spr_stream_set_mode(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_spr_stream_set_mode));
+            return fall_back(c);
         }
         let idx = next_index(c);
         let stream = c.g[A0][0] as u32;
@@ -505,7 +505,7 @@ mod tests {
     /// `Renderer_BuildSineTable(table)` gated by this module.
     fn fake_build_sine_table(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_build_sine_table));
+            return fall_back(c);
         }
         let idx = next_index(c);
         let table = c.g[A0][0] as u32;
@@ -518,18 +518,10 @@ mod tests {
     }
 
     fn install_fakes() {
-        hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
-        hook(0x0031_7930, fake_rand, prev_cell(fake_rand));
-        hook(
-            0x0038_f300,
-            fake_spr_stream_set_mode,
-            prev_cell(fake_spr_stream_set_mode),
-        );
-        hook(
-            0x0039_2df0,
-            fake_build_sine_table,
-            prev_cell(fake_build_sine_table),
-        );
+        hook(0x0041_6210, fake_memset);
+        hook(0x0031_7930, fake_rand);
+        hook(0x0038_f300, fake_spr_stream_set_mode);
+        hook(0x0039_2df0, fake_build_sine_table);
     }
 
     fn put32(c: &mut Cpu, a: u32, v: u32) {

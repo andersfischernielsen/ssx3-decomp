@@ -910,7 +910,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, SP, fill};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::lighting::Irradiance;
@@ -995,7 +995,7 @@ mod tests {
     /// sin/cos words through its two output pointers, derived from the angle bits.
     fn fake_sin_cos(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_sin_cos));
+            return fall_back(c);
         }
         let out_sin = c.g[A0][0] as u32;
         let out_cos = c.g[A1][0] as u32;
@@ -1028,7 +1028,7 @@ mod tests {
     /// `tanf(float angle)` (0x40d588): answers a deterministic float in `f0`.
     fn fake_tanf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_tanf));
+            return fall_back(c);
         }
         const TANS: [u32; 6] = [
             0x3f80_0000,
@@ -1047,7 +1047,7 @@ mod tests {
     /// `PS2GraphicsMan_SetScissorClamped(self, x, y, w, h)` (0x376938): no outputs used.
     fn fake_set_scissor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_set_scissor));
+            return fall_back(c);
         }
         c.pc = c.g[RA][0] as u32;
     }
@@ -1055,7 +1055,7 @@ mod tests {
     /// `PS2GraphicsMan_UpdateViewMatrices(self)` (0x37d968): no outputs read back here.
     fn fake_update_view(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_update_view));
+            return fall_back(c);
         }
         c.pc = c.g[RA][0] as u32;
     }
@@ -1069,7 +1069,7 @@ mod tests {
     /// `cPS2GraphicsMan_GetScreenWidth(self)` (0x395330): real vtable slot 10 implementation.
     fn fake_screen_width(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_screen_width));
+            return fall_back(c);
         }
         let v = next_ret(c, P_W_N, P_W_RETS);
         c.g[V0][0] = sx(v);
@@ -1079,7 +1079,7 @@ mod tests {
     /// `cPS2GraphicsMan_GetScreenHeight(self)` (0x395350): real vtable slot 11 implementation.
     fn fake_screen_height(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_screen_height));
+            return fall_back(c);
         }
         let v = next_ret(c, P_H_N, P_H_RETS);
         c.g[V0][0] = sx(v);
@@ -1089,16 +1089,12 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0031_be50, fake_sin_cos, prev_cell(fake_sin_cos));
-            hook(0x0040_d588, fake_tanf, prev_cell(fake_tanf));
-            hook(0x0037_6938, fake_set_scissor, prev_cell(fake_set_scissor));
-            hook(0x0037_d968, fake_update_view, prev_cell(fake_update_view));
-            hook(0x0039_5330, fake_screen_width, prev_cell(fake_screen_width));
-            hook(
-                0x0039_5350,
-                fake_screen_height,
-                prev_cell(fake_screen_height),
-            );
+            hook(0x0031_be50, fake_sin_cos);
+            hook(0x0040_d588, fake_tanf);
+            hook(0x0037_6938, fake_set_scissor);
+            hook(0x0037_d968, fake_update_view);
+            hook(0x0039_5330, fake_screen_width);
+            hook(0x0039_5350, fake_screen_height);
         });
     }
 

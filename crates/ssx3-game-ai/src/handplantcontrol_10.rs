@@ -501,7 +501,7 @@ const POST: &[(Dst, Src)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng};
     use ssx3_ee_rt::cpu::sx;
 
@@ -522,7 +522,7 @@ mod tests {
 
     fn fake_init_table(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_init_table));
+            return fall_back(c);
         }
         for i in 0..4 {
             let a = c.g[A0 + i][0] as u32;
@@ -536,7 +536,7 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_delete));
+            return fall_back(c);
         }
         let (a0, a1) = (c.g[A0][0] as u32, c.g[A1][0] as u32);
         c.bus.write32(LOG_DELETE, a0);
@@ -545,8 +545,8 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x0011_b2c0, fake_init_table, prev_cell(fake_init_table));
-        hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
+        hook(0x0011_b2c0, fake_init_table);
+        hook(0x0031_7e50, fake_delete);
         c.bus.write32(GATE, MAGIC);
     }
 

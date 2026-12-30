@@ -136,7 +136,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{DATA, fakes};
-    use fakes::{Map, fall_back, hook, prev_cell};
+    use fakes::{Map, fall_back, hook};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
     use ssx3_game_base::input::Input;
 
@@ -228,7 +228,7 @@ mod tests {
         ($name:ident, $generated:path, $body:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 ($body)(c);
             }
@@ -281,14 +281,10 @@ mod tests {
         for i in 0..4 {
             c.f[12 + i] = 0x3e80_0000 ^ seed.rotate_left(9) ^ i as u32;
         }
-        hook(0x0032_1108, map_bool, prev_cell(map_bool));
-        hook(0x0032_0fa8, map_float, prev_cell(map_float));
-        hook(0x0032_0c48, old_bool_producer, prev_cell(old_bool_producer));
-        hook(
-            0x0032_0bf0,
-            old_float_producer,
-            prev_cell(old_float_producer),
-        );
+        hook(0x0032_1108, map_bool);
+        hook(0x0032_0fa8, map_float);
+        hook(0x0032_0c48, old_bool_producer);
+        hook(0x0032_0bf0, old_float_producer);
     }
 
     fn call_map(_c: &mut Cpu, record: &[u64; 7]) -> Map {

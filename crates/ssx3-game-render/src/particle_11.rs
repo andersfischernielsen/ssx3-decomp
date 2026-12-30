@@ -1000,7 +1000,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, SP as TEST_SP, elf_image, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP as SP_REG, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1066,7 +1066,7 @@ mod tests {
 
     fn fake_upload(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_upload));
+            return fall_back(c);
         }
         let n = c.bus.read32(CFG_UPLOAD_COUNT).wrapping_add(1);
         c.bus.write32(CFG_UPLOAD_COUNT, n);
@@ -1091,7 +1091,7 @@ mod tests {
 
     fn fake_new_named(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_new_named));
+            return fall_back(c);
         }
         let n = c.bus.read32(CFG_NEW_COUNT).wrapping_add(1);
         c.bus.write32(CFG_NEW_COUNT, n);
@@ -1111,7 +1111,7 @@ mod tests {
 
     fn fake_mem_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mem_free));
+            return fall_back(c);
         }
         let n = c.bus.read32(CFG_FREE_COUNT).wrapping_add(1);
         c.bus.write32(CFG_FREE_COUNT, n);
@@ -1125,7 +1125,7 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_delete));
+            return fall_back(c);
         }
         let n = c.bus.read32(CFG_DELETE_COUNT).wrapping_add(1);
         c.bus.write32(CFG_DELETE_COUNT, n);
@@ -1139,7 +1139,7 @@ mod tests {
 
     fn fake_stream_write(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_stream_write));
+            return fall_back(c);
         }
         let n = c.bus.read32(CFG_SAVE_COUNT).wrapping_add(1);
         c.bus.write32(CFG_SAVE_COUNT, n);
@@ -1158,7 +1158,7 @@ mod tests {
 
     fn fake_reset_method(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_reset_method));
+            return fall_back(c);
         }
         let n = c.bus.read32(CFG_RESET_COUNT).wrapping_add(1);
         c.bus.write32(CFG_RESET_COUNT, n);
@@ -1174,7 +1174,7 @@ mod tests {
         ($name:ident, $shard:ident, $slot:ident, $gen:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let n = c.bus.read32(CFG_TESS_COUNT).wrapping_add(1);
                 c.bus.write32(CFG_TESS_COUNT, n);
@@ -1201,20 +1201,16 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0037_c8a0, fake_upload, prev_cell(fake_upload));
-            hook(0x0037_cb90, fake_reset_method, prev_cell(fake_reset_method));
-            hook(0x0031_7e30, fake_new_named, prev_cell(fake_new_named));
-            hook(0x0031_7e98, fake_mem_free, prev_cell(fake_mem_free));
-            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
-            hook(0x0026_e9d0, fake_stream_write, prev_cell(fake_stream_write));
-            hook(
-                0x0037_4180,
-                fake_tess_positions,
-                prev_cell(fake_tess_positions),
-            );
-            hook(0x0037_4298, fake_tess_uvs, prev_cell(fake_tess_uvs));
-            hook(0x0037_4440, fake_tess_uv2, prev_cell(fake_tess_uv2));
-            hook(0x0037_4518, fake_tess_alt, prev_cell(fake_tess_alt));
+            hook(0x0037_c8a0, fake_upload);
+            hook(0x0037_cb90, fake_reset_method);
+            hook(0x0031_7e30, fake_new_named);
+            hook(0x0031_7e98, fake_mem_free);
+            hook(0x0031_7e50, fake_delete);
+            hook(0x0026_e9d0, fake_stream_write);
+            hook(0x0037_4180, fake_tess_positions);
+            hook(0x0037_4298, fake_tess_uvs);
+            hook(0x0037_4440, fake_tess_uv2);
+            hook(0x0037_4518, fake_tess_alt);
         });
         c.bus.write32(GATE, MAGIC);
     }

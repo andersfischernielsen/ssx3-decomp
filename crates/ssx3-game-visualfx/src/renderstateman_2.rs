@@ -916,7 +916,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::view_colours::wp_fixture::getter_boundary;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
@@ -987,7 +987,7 @@ mod tests {
         ($name:ident, $addr:literal, $gen:ident $(,)?) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let n = c.bus.read32(CFG_COUNTER);
                 c.bus.write32(CFG_COUNTER, n.wrapping_add(1));
@@ -1024,7 +1024,7 @@ mod tests {
 
     fn fake_is_handle_null(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_is_handle_null));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG_ISNULL);
         c.pc = c.g[RA][0] as u32;
@@ -1032,7 +1032,7 @@ mod tests {
 
     fn fake_alloc_named(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_alloc_named));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG_ALLOC);
         c.pc = c.g[RA][0] as u32;
@@ -1040,7 +1040,7 @@ mod tests {
 
     fn fake_ai_base_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ai_base_ctor));
+            return fall_back(c);
         }
         c.g[V0][0] = c.g[A0][0];
         c.pc = c.g[RA][0] as u32;
@@ -1048,7 +1048,7 @@ mod tests {
 
     fn fake_ai_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ai_ctor));
+            return fall_back(c);
         }
         c.g[V0][0] = c.g[A0][0] ^ 0xa5a5_5a5a_0000_0000;
         c.pc = c.g[RA][0] as u32;
@@ -1056,7 +1056,7 @@ mod tests {
 
     fn fake_vfx_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_vfx_ctor));
+            return fall_back(c);
         }
         c.g[V0][0] = c.g[A0][0] ^ 0x5a5a_a5a5_0000_0000;
         c.pc = c.g[RA][0] as u32;
@@ -1064,7 +1064,7 @@ mod tests {
 
     fn fake_avalanche_init(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_avalanche_init));
+            return fall_back(c);
         }
         c.g[V0][0] = c.g[A0][0];
         c.pc = c.g[RA][0] as u32;
@@ -1072,7 +1072,7 @@ mod tests {
 
     fn fake_builtin_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_builtin_delete));
+            return fall_back(c);
         }
         c.g[V0][0] = c.g[A0][0] ^ 0x1111_0000_0000_0000;
         c.pc = c.g[RA][0] as u32;
@@ -1083,7 +1083,6 @@ mod tests {
             hook(
                 ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                 $fake,
-                prev_cell($fake),
             );
         };
     }

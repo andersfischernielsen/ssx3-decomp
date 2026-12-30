@@ -1048,7 +1048,7 @@ mod tests {
     const ALGORITHM_TARGET: u32 = 0x30;
     const SPOKE_FOCUS: u32 = 0x20;
     const SPOKE_EYE: u32 = 0x40;
-    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale};
     use ssx3_game_base::camera_target::RiderCameraTarget;
 
@@ -1206,21 +1206,21 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_delete));
+            return fall_back(c);
         }
         answer(c, 0);
     }
 
     fn fake_chase_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_chase_ctor));
+            return fall_back(c);
         }
         answer(c, 0);
     }
 
     fn fake_reset_for_rider(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_reset_for_rider));
+            return fall_back(c);
         }
         c.bus.write64(RESET_LOG, c.g[A1][0]);
         answer(c, 0);
@@ -1228,14 +1228,14 @@ mod tests {
 
     fn fake_init_from_rider(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_init_from_rider));
+            return fall_back(c);
         }
         answer(c, 0);
     }
 
     fn fake_find(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_find));
+            return fall_back(c);
         }
         let trigger = c.g[A1][0] as u32;
         let ans = c.bus.read32(trigger.wrapping_add(0x10));
@@ -1244,7 +1244,7 @@ mod tests {
 
     fn fake_add(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_add));
+            return fall_back(c);
         }
         let trigger = c.g[A1][0] as u32;
         if c.bus.read32(trigger.wrapping_add(0x14)) != 0 {
@@ -1257,7 +1257,7 @@ mod tests {
     /// body is covered by its own test.
     fn fake_gather(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_gather));
+            return fall_back(c);
         }
         let info = c.g[A1][0] as u32;
         let q = c.bus.read128(S_INFO_VEL);
@@ -1268,29 +1268,21 @@ mod tests {
     /// `Rider_getMotionState`: the fixture's 64-bit answer.
     fn fake_motion_state(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_motion_state));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(S_MODE);
         c.pc = c.g[RA][0] as u32;
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x0016_2568, fake_gather, prev_cell(fake_gather));
-        hook(0x0011_fe98, fake_motion_state, prev_cell(fake_motion_state));
-        hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
-        hook(0x0016_2318, fake_chase_ctor, prev_cell(fake_chase_ctor));
-        hook(
-            0x0016_6c60,
-            fake_reset_for_rider,
-            prev_cell(fake_reset_for_rider),
-        );
-        hook(
-            0x0016_6550,
-            fake_init_from_rider,
-            prev_cell(fake_init_from_rider),
-        );
-        hook(0x0016_c6b0, fake_find, prev_cell(fake_find));
-        hook(0x0016_c718, fake_add, prev_cell(fake_add));
+        hook(0x0016_2568, fake_gather);
+        hook(0x0011_fe98, fake_motion_state);
+        hook(0x0031_7e50, fake_delete);
+        hook(0x0016_2318, fake_chase_ctor);
+        hook(0x0016_6c60, fake_reset_for_rider);
+        hook(0x0016_6550, fake_init_from_rider);
+        hook(0x0016_c6b0, fake_find);
+        hook(0x0016_c718, fake_add);
         c.bus.write32(GATE, MAGIC);
     }
 

@@ -521,7 +521,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::vectors::{self, Digest};
     use crate::difftest::{DATA, Rng, SP as STACK_TOP, fresh, scramble, seed_count};
     use ssx3_ee_rt::cpu::sx;
@@ -845,7 +845,7 @@ mod tests {
             put(c, CALLS, n + 1);
         }
         if gate != FAKED {
-            return fall_back(c, prev_cell(fake_evict_range));
+            return fall_back(c);
         }
         let mut regs = [A0, A1, A2, A3, T0, V0, SP].map(|r| c.g[r][0]);
         regs[6] = stack_token(regs[6]);
@@ -883,7 +883,7 @@ mod tests {
     }
 
     fn hook_evict_range() {
-        hook(0x0036_69f0, fake_evict_range, prev_cell(fake_evict_range));
+        hook(0x0036_69f0, fake_evict_range);
     }
 
     // --- One boundary test per function. -------------------------------------------------------

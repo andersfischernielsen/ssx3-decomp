@@ -727,11 +727,10 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng};
     use std::cell::RefCell;
     use std::collections::BTreeSet;
-    use std::sync::atomic::AtomicUsize;
 
     const SEEDS: u32 = 480;
 
@@ -826,15 +825,9 @@ mod tests {
     /// registers whole, stores the fixture's mutation at the chosen call, has its effect, and
     /// returns, or unwinds at the chosen call (keeping a snapshot of the fixture range). With
     /// the gate off it runs what the slot held.
-    fn fake_common(
-        c: &mut Cpu,
-        prev: &'static AtomicUsize,
-        target: u32,
-        lanes: usize,
-        effect: Effect,
-    ) {
+    fn fake_common(c: &mut Cpu, target: u32, lanes: usize, effect: Effect) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev);
+            return fall_back(c);
         }
         let n = c.bus.read32(FAKE_N);
         c.bus.write32(FAKE_N, n + 1);
@@ -944,7 +937,6 @@ mod tests {
                 fn $fake(c: &mut Cpu) {
                     fake_common(
                         c,
-                        prev_cell($fake),
                         $target,
                         $lanes,
                         Effect::$effect,
@@ -954,7 +946,7 @@ mod tests {
             fn arm(c: &mut Cpu) {
                 static ONCE: std::sync::Once = std::sync::Once::new();
                 ONCE.call_once(|| {
-                    $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $fake, prev_cell($fake));)*
+                    $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $fake);)*
                 });
                 put32(c, GATE, MAGIC);
             }

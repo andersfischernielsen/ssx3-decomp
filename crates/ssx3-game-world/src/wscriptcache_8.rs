@@ -707,7 +707,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -801,7 +801,7 @@ mod tests {
 
     fn fake_calc_total(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(c, prev_cell(fake_calc_total));
+            return fall_back(c);
         }
         put64(c, REC + REC_CALC_ARG, c.g[A0][0]);
         c.g[V0][0] = c.bus.read64(CFG + CFG_CALC_RET);
@@ -810,7 +810,7 @@ mod tests {
 
     fn fake_find_long(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(c, prev_cell(fake_find_long));
+            return fall_back(c);
         }
         put64(c, REC + REC_FIND_ARG, c.g[A0][0]);
         c.g[V0][0] = c.bus.read64(CFG + CFG_FIND_RET);
@@ -819,7 +819,7 @@ mod tests {
 
     fn fake_relocate(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(c, prev_cell(fake_relocate));
+            return fall_back(c);
         }
         put64(c, REC + REC_RELOC_ARGS, c.g[A0][0]);
         put64(c, REC + REC_RELOC_ARGS + 8, c.g[A1][0]);
@@ -829,7 +829,7 @@ mod tests {
 
     fn fake_get_bpp(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(c, prev_cell(fake_get_bpp));
+            return fall_back(c);
         }
         put64(c, REC + REC_BPP_ARG, c.g[A0][0]);
         c.g[V0][0] = c.bus.read64(CFG + CFG_GETBPP);
@@ -838,7 +838,7 @@ mod tests {
 
     fn fake_swizzle(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(c, prev_cell(fake_swizzle));
+            return fall_back(c);
         }
         let vals = [c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0], c.g[T0][0]];
         for (i, v) in vals.iter().enumerate() {
@@ -852,7 +852,7 @@ mod tests {
     /// global (so a body that hoists it shows), and answer `base + call_index * 0x40`.
     fn fake_alloc(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(c, prev_cell(fake_alloc));
+            return fall_back(c);
         }
         let idx = c.bus.read32(REC + REC_ALLOC_COUNT);
         let base = REC + REC_ALLOC_ARGS + idx * 0x40;
@@ -871,7 +871,7 @@ mod tests {
     /// Free hook (`0x003b0720` slot): journal the whole pointer and answer the configured word.
     fn fake_free(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(c, prev_cell(fake_free));
+            return fall_back(c);
         }
         let idx = c.bus.read32(REC + REC_FREE_COUNT);
         put64(c, REC + REC_FREE_ARGS + 8 * idx, c.g[A0][0]);
@@ -882,7 +882,7 @@ mod tests {
 
     fn fake_free_frame(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(c, prev_cell(fake_free_frame));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -890,7 +890,7 @@ mod tests {
 
     fn fake_init_buffer(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(c, prev_cell(fake_init_buffer));
+            return fall_back(c);
         }
         let vals = [c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0]];
         for (i, v) in vals.iter().enumerate() {
@@ -902,7 +902,7 @@ mod tests {
 
     fn fake_get_hdr(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(c, prev_cell(fake_get_hdr));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -910,7 +910,7 @@ mod tests {
 
     fn fake_init_frame(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(c, prev_cell(fake_init_frame));
+            return fall_back(c);
         }
         let idx = c.bus.read32(REC + REC_INIT_COUNT);
         let base = REC + REC_INIT_ARGS + idx * 0x20;
@@ -929,7 +929,7 @@ mod tests {
 
     fn fake_sce_init(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(c, prev_cell(fake_sce_init));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -937,7 +937,7 @@ mod tests {
 
     fn fake_sce_create(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(c, prev_cell(fake_sce_create));
+            return fall_back(c);
         }
         let vals = [c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0]];
         for (i, v) in vals.iter().enumerate() {
@@ -949,7 +949,7 @@ mod tests {
 
     fn fake_sce_callback(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(c, prev_cell(fake_sce_callback));
+            return fall_back(c);
         }
         let vals = [c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0]];
         for (i, v) in vals.iter().enumerate() {
@@ -963,7 +963,7 @@ mod tests {
     /// argument (read at the caller's current `sp+0`).
     fn fake_av_player_init(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(c, prev_cell(fake_av_player_init));
+            return fall_back(c);
         }
         let sp = c.g[SP][0] as u32;
         let vals = [
@@ -987,25 +987,21 @@ mod tests {
     fn install_fakes() {
         static ONCE: Once = Once::new();
         ONCE.call_once(|| {
-            hook(0x003b_4478, fake_calc_total, prev_cell(fake_calc_total));
-            hook(0x003b_3a10, fake_find_long, prev_cell(fake_find_long));
-            hook(0x003b_4540, fake_relocate, prev_cell(fake_relocate));
-            hook(0x003b_39d8, fake_get_bpp, prev_cell(fake_get_bpp));
-            hook(0x003b_4218, fake_swizzle, prev_cell(fake_swizzle));
-            hook(0x0041_7828, fake_alloc, prev_cell(fake_alloc));
-            hook(0x003b_0720, fake_free, prev_cell(fake_free));
-            hook(0x003b_08e0, fake_free_frame, prev_cell(fake_free_frame));
-            hook(0x003b_1228, fake_init_buffer, prev_cell(fake_init_buffer));
-            hook(0x003b_13d8, fake_get_hdr, prev_cell(fake_get_hdr));
-            hook(0x003b_07f8, fake_init_frame, prev_cell(fake_init_frame));
-            hook(0x0040_2708, fake_sce_init, prev_cell(fake_sce_init));
-            hook(0x0040_27b8, fake_sce_create, prev_cell(fake_sce_create));
-            hook(0x0040_2c08, fake_sce_callback, prev_cell(fake_sce_callback));
-            hook(
-                0x003a_dec8,
-                fake_av_player_init,
-                prev_cell(fake_av_player_init),
-            );
+            hook(0x003b_4478, fake_calc_total);
+            hook(0x003b_3a10, fake_find_long);
+            hook(0x003b_4540, fake_relocate);
+            hook(0x003b_39d8, fake_get_bpp);
+            hook(0x003b_4218, fake_swizzle);
+            hook(0x0041_7828, fake_alloc);
+            hook(0x003b_0720, fake_free);
+            hook(0x003b_08e0, fake_free_frame);
+            hook(0x003b_1228, fake_init_buffer);
+            hook(0x003b_13d8, fake_get_hdr);
+            hook(0x003b_07f8, fake_init_frame);
+            hook(0x0040_2708, fake_sce_init);
+            hook(0x0040_27b8, fake_sce_create);
+            hook(0x0040_2c08, fake_sce_callback);
+            hook(0x003a_dec8, fake_av_player_init);
         });
     }
 

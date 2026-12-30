@@ -179,7 +179,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::DATA;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
 
     /// This module's gate word and magic (`target/gate/native/n32/gates.tsv` row `crt0`).
     const GATE: u32 = DATA + 0x4b00;
@@ -213,28 +213,28 @@ mod tests {
 
     fn fake_init_sys(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_init_sys));
+            return fall_back(c);
         }
         answer(c, INIT_SYS);
     }
 
     fn fake_flush_cache(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_flush_cache));
+            return fall_back(c);
         }
         answer(c, FLUSH_CACHE);
     }
 
     fn fake_main(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_main));
+            return fall_back(c);
         }
         answer(c, SSX_MAIN);
     }
 
     fn fake_exit(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_exit));
+            return fall_back(c);
         }
         answer(c, EXIT);
     }
@@ -242,10 +242,10 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0042_c300, fake_init_sys, prev_cell(fake_init_sys));
-            hook(0x0042_4020, fake_flush_cache, prev_cell(fake_flush_cache));
-            hook(0x0031_af80, fake_main, prev_cell(fake_main));
-            hook(0x0042_c6e8, fake_exit, prev_cell(fake_exit));
+            hook(0x0042_c300, fake_init_sys);
+            hook(0x0042_4020, fake_flush_cache);
+            hook(0x0031_af80, fake_main);
+            hook(0x0042_c6e8, fake_exit);
         });
     }
 

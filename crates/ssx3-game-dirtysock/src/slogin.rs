@@ -1045,7 +1045,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
 
     const GATE: u32 = DATA + 0x2880;
@@ -1137,7 +1137,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_alloc));
+            return fall_back(c);
         }
         let idx = begin_call(c, S_ALLOC);
         for lane in 0..4u32 {
@@ -1150,7 +1150,7 @@ mod tests {
 
     fn fake_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_free));
+            return fall_back(c);
         }
         let idx = begin_call(c, S_FREE);
         for lane in 0..4u32 {
@@ -1163,7 +1163,7 @@ mod tests {
 
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_memset));
+            return fall_back(c);
         }
         let idx = begin_call(c, S_MEMSET);
         let a0 = c.g[A0][0];
@@ -1179,7 +1179,7 @@ mod tests {
 
     fn fake_cipher(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_cipher));
+            return fall_back(c);
         }
         let idx = begin_call(c, S_CIPHER);
         for lane in 0..4u32 {
@@ -1196,7 +1196,7 @@ mod tests {
 
     fn fake_store_init(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_store_init));
+            return fall_back(c);
         }
         let idx = begin_call(c, S_STORE_INIT);
         let cfg = c.g[A0][0] as u32;
@@ -1229,7 +1229,7 @@ mod tests {
 
     fn fake_map_error(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_map_error));
+            return fall_back(c);
         }
         let idx = begin_call(c, S_MAP_ERR);
         let a0 = c.g[A0][0];
@@ -1244,7 +1244,7 @@ mod tests {
 
     fn fake_shutdown(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_shutdown));
+            return fall_back(c);
         }
         let idx = begin_call(c, S_SHUTDOWN);
         for lane in 0..4u32 {
@@ -1257,7 +1257,7 @@ mod tests {
 
     fn fake_reset_op(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_reset_op));
+            return fall_back(c);
         }
         let idx = begin_call(c, S_RESET_OP);
         for lane in 0..2u32 {
@@ -1270,7 +1270,7 @@ mod tests {
 
     fn fake_set_step(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_set_step));
+            return fall_back(c);
         }
         let idx = begin_call(c, S_SET_STEP);
         for lane in 0..4u32 {
@@ -1283,7 +1283,7 @@ mod tests {
 
     fn fake_end_seq(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_end_seq));
+            return fall_back(c);
         }
         let idx = begin_call(c, S_END_SEQ);
         for lane in 0..4u32 {
@@ -1296,7 +1296,7 @@ mod tests {
 
     fn fake_store_create(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_store_create));
+            return fall_back(c);
         }
         let idx = begin_call(c, S_CREATE);
         for lane in 0..4u32 {
@@ -1309,7 +1309,7 @@ mod tests {
 
     fn fake_store_open(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_store_open));
+            return fall_back(c);
         }
         let idx = begin_call(c, S_OPEN);
         for lane in 0..4u32 {
@@ -1322,7 +1322,7 @@ mod tests {
 
     fn fake_store_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_store_delete));
+            return fall_back(c);
         }
         let idx = begin_call(c, S_DELETE);
         for lane in 0..4u32 {
@@ -1335,7 +1335,7 @@ mod tests {
 
     fn fake_alloc_block(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_alloc_block));
+            return fall_back(c);
         }
         let idx = begin_call(c, S_ALLOC_BLOCK);
         for lane in 0..4u32 {
@@ -1348,7 +1348,7 @@ mod tests {
 
     fn fake_store_write(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_store_write));
+            return fall_back(c);
         }
         let idx = begin_call(c, S_WRITE);
         for lane in 0..4u32 {
@@ -1363,7 +1363,7 @@ mod tests {
 
     fn fake_store_read(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_store_read));
+            return fall_back(c);
         }
         let idx = begin_call(c, S_READ);
         for lane in 0..4u32 {
@@ -1378,7 +1378,7 @@ mod tests {
 
     fn fake_store_close(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_store_close));
+            return fall_back(c);
         }
         let idx = begin_call(c, S_CLOSE);
         for lane in 0..4u32 {
@@ -1391,7 +1391,7 @@ mod tests {
 
     fn fake_get_info(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_info));
+            return fall_back(c);
         }
         let idx = begin_call(c, S_GET_INFO);
         for lane in 0..4u32 {
@@ -1404,7 +1404,7 @@ mod tests {
 
     fn fake_fetch_info(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_fetch_info));
+            return fall_back(c);
         }
         let idx = begin_call(c, S_FETCH_INFO);
         for lane in 0..4u32 {
@@ -1423,7 +1423,6 @@ mod tests {
                     hook(
                         ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                         $fake,
-                        prev_cell($fake),
                     );
                 };
             }

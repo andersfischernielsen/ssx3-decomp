@@ -1780,7 +1780,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::driver_fakes::{self, OBJECT, OTHER, Row, Script};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, V0};
@@ -1835,7 +1835,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        fall_back($c, prev_cell($name));
+                        fall_back($c);
                         return;
                     }
                     let v = { $body };
@@ -1847,9 +1847,7 @@ mod tests {
                 $(
                     hook(
                         ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
-                        $name,
-                        prev_cell($name),
-                    );
+                        $name);
                 )*
                 c.bus.write32(GATE, MAGIC);
             }

@@ -1156,7 +1156,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng};
 
     /// This module's gate word and magic (`target/gate/native/n24/gates.tsv`).
@@ -1273,7 +1273,7 @@ mod tests {
         ($fake:ident, $target:expr, $shard:ident, $generated:ident) => {
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($fake));
+                    return fall_back(c);
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $target, ra);
@@ -1285,7 +1285,7 @@ mod tests {
         ($fake:ident, $target:expr, $shard:ident, $generated:ident, $cell:expr) => {
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($fake));
+                    return fall_back(c);
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $target, ra);
@@ -1386,48 +1386,32 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x0023_1f80,
-                fake_loader_advance,
-                prev_cell(fake_loader_advance),
-            );
-            hook(
-                0x0023_1fc0,
-                fake_loader_render,
-                prev_cell(fake_loader_render),
-            );
-            hook(0x0023_1cd0, fake_app_ctor, prev_cell(fake_app_ctor));
-            hook(0x0023_1cb0, fake_app_update, prev_cell(fake_app_update));
-            hook(0x0023_1cf0, fake_app_try_exit, prev_cell(fake_app_try_exit));
-            hook(0x0023_1d60, fake_render_fade, prev_cell(fake_render_fade));
-            hook(0x0023_2ae0, fake_start_ctor, prev_cell(fake_start_ctor));
-            hook(0x0018_6a08, fake_00186a08, prev_cell(fake_00186a08));
-            hook(
-                0x0022_81d8,
-                fake_start_game_load,
-                prev_cell(fake_start_game_load),
-            );
-            hook(0x0028_b180, fake_audio_get, prev_cell(fake_audio_get));
-            hook(0x0028_f768, fake_audio_28f768, prev_cell(fake_audio_28f768));
-            hook(0x0028_fa98, fake_audio_28fa98, prev_cell(fake_audio_28fa98));
-            hook(0x0031_7d70, fake_mem_alloc, prev_cell(fake_mem_alloc));
-            hook(0x0031_6ef8, fake_set_next, prev_cell(fake_set_next));
-            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
-            hook(0x0032_6ca0, fake_326ca0, prev_cell(fake_326ca0));
-            hook(0x0032_6cc8, fake_326cc8, prev_cell(fake_326cc8));
-            hook(0x0036_9ff8, fake_369ff8, prev_cell(fake_369ff8));
-            hook(0x0036_a020, fake_36a020, prev_cell(fake_36a020));
-            hook(0x0039_7b08, fake_ui_ctor, prev_cell(fake_ui_ctor));
-            hook(0x0039_7b70, fake_ui_release, prev_cell(fake_ui_release));
-            hook(0x0039_7c40, fake_ui_load_file, prev_cell(fake_ui_load_file));
-            hook(0x0039_7df8, fake_ui_hide, prev_cell(fake_ui_hide));
-            hook(0x0039_8038, fake_ui_update, prev_cell(fake_ui_update));
-            hook(
-                0x0039_e2a0,
-                fake_ui_state_ctor,
-                prev_cell(fake_ui_state_ctor),
-            );
-            hook(0x0039_f400, fake_ui_push, prev_cell(fake_ui_push));
+            hook(0x0023_1f80, fake_loader_advance);
+            hook(0x0023_1fc0, fake_loader_render);
+            hook(0x0023_1cd0, fake_app_ctor);
+            hook(0x0023_1cb0, fake_app_update);
+            hook(0x0023_1cf0, fake_app_try_exit);
+            hook(0x0023_1d60, fake_render_fade);
+            hook(0x0023_2ae0, fake_start_ctor);
+            hook(0x0018_6a08, fake_00186a08);
+            hook(0x0022_81d8, fake_start_game_load);
+            hook(0x0028_b180, fake_audio_get);
+            hook(0x0028_f768, fake_audio_28f768);
+            hook(0x0028_fa98, fake_audio_28fa98);
+            hook(0x0031_7d70, fake_mem_alloc);
+            hook(0x0031_6ef8, fake_set_next);
+            hook(0x0031_7e50, fake_delete);
+            hook(0x0032_6ca0, fake_326ca0);
+            hook(0x0032_6cc8, fake_326cc8);
+            hook(0x0036_9ff8, fake_369ff8);
+            hook(0x0036_a020, fake_36a020);
+            hook(0x0039_7b08, fake_ui_ctor);
+            hook(0x0039_7b70, fake_ui_release);
+            hook(0x0039_7c40, fake_ui_load_file);
+            hook(0x0039_7df8, fake_ui_hide);
+            hook(0x0039_8038, fake_ui_update);
+            hook(0x0039_e2a0, fake_ui_state_ctor);
+            hook(0x0039_f400, fake_ui_push);
         });
     }
 

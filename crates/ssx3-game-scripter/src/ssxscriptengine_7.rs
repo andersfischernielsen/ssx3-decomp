@@ -1516,7 +1516,6 @@ mod tests {
         BlockEntry, NODE_PLAYER, ScriptMainNode, ScriptPlayerEntity,
     };
     use ssx3_game_base::script_engine::{ScriptBankInfo, ScriptObjEvent};
-    use std::sync::atomic::AtomicUsize;
 
     /// The layouts the fixtures write raw (the old bodies read them): the engine's choice tables,
     /// NIS lists and bank slots; the camera manager's transition object, attached cameras,
@@ -1747,10 +1746,9 @@ mod tests {
     macro_rules! gate_fakes {
         ($(($fake:ident, $prev:ident, $addr:expr, $slot:path, $generated:path)),* $(,)?) => {
             $(
-                static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$prev);
+                        return fall_back(c);
                     }
                     fake_answer(c, $addr);
                 }
@@ -1758,7 +1756,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and gate them on for
             /// this machine, every answer unscripted, the stack below `sp` zeroed.
             fn arm(c: &mut Cpu) {
-                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, &$prev); )*
+                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $fake); )*
                 c.bus.write32(GATE, MAGIC);
                 c.bus.write32(COUNTER, 0);
                 for i in 0..FAKED.len() as u32 {

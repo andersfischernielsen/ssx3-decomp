@@ -268,7 +268,7 @@ mod tests {
     const CAM_ACTIVE: u32 = 0x874;
     const CAM_ACTIVE_FLAG: u32 = 0x87c;
     use crate::difftest::cells::{self, Reached, Script, Trees};
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -352,14 +352,14 @@ mod tests {
 
     fn fake_clear_flags(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_clear_flags));
+            return fall_back(c);
         }
         c.pc = c.g[RA][0] as u32;
     }
 
     fn fake_find(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_find));
+            return fall_back(c);
         }
         let n = next_call(c, N_FIND);
         let v = table_word(c, T_FIND, n, 64);
@@ -369,7 +369,7 @@ mod tests {
 
     fn fake_find_by_id(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_find_by_id));
+            return fall_back(c);
         }
         let n = next_call(c, N_FINDID);
         let v = table_word(c, T_FINDID, n, 16);
@@ -378,14 +378,14 @@ mod tests {
 
     fn fake_add(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_add));
+            return fall_back(c);
         }
         SCRIPT.end_call(c);
     }
 
     fn fake_remove(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_remove));
+            return fall_back(c);
         }
         let n = next_call(c, N_REMOVE);
         let v = table_word(c, T_REMOVE, n, 16);
@@ -394,7 +394,7 @@ mod tests {
 
     fn fake_pop(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_pop));
+            return fall_back(c);
         }
         let n = next_call(c, N_POP);
         let base = T_POP.wrapping_add((n % 16) * 12);
@@ -412,21 +412,21 @@ mod tests {
 
     fn fake_push(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_push));
+            return fall_back(c);
         }
         c.pc = c.g[RA][0] as u32;
     }
 
     fn fake_apply_action(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_apply_action));
+            return fall_back(c);
         }
         c.pc = c.g[RA][0] as u32;
     }
 
     fn fake_position(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_position));
+            return fall_back(c);
         }
         let n = next_call(c, N_POSITION);
         if c.bus.read32(TYPED) != 0 {
@@ -438,7 +438,7 @@ mod tests {
 
     fn fake_contains(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_contains));
+            return fall_back(c);
         }
         let n = next_call(c, N_CONTAINS);
         let v = table_word(c, T_CONTAINS, n, 64);
@@ -447,16 +447,16 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x0016_c678, fake_clear_flags, prev_cell(fake_clear_flags));
-        hook(0x0016_c6b0, fake_find, prev_cell(fake_find));
-        hook(0x0016_c6e0, fake_find_by_id, prev_cell(fake_find_by_id));
-        hook(0x0016_c718, fake_add, prev_cell(fake_add));
-        hook(0x0016_c778, fake_remove, prev_cell(fake_remove));
-        hook(0x0016_d260, fake_pop, prev_cell(fake_pop));
-        hook(0x0016_d238, fake_push, prev_cell(fake_push));
-        hook(0x0016_e1d8, fake_apply_action, prev_cell(fake_apply_action));
-        hook(0x0017_6808, fake_position, prev_cell(fake_position));
-        hook(0x0016_c628, fake_contains, prev_cell(fake_contains));
+        hook(0x0016_c678, fake_clear_flags);
+        hook(0x0016_c6b0, fake_find);
+        hook(0x0016_c6e0, fake_find_by_id);
+        hook(0x0016_c718, fake_add);
+        hook(0x0016_c778, fake_remove);
+        hook(0x0016_d260, fake_pop);
+        hook(0x0016_d238, fake_push);
+        hook(0x0016_e1d8, fake_apply_action);
+        hook(0x0017_6808, fake_position);
+        hook(0x0016_c628, fake_contains);
         c.bus.write32(GATE, MAGIC);
         for at in [
             N_POSITION, N_CONTAINS, N_FIND, N_FINDID, N_POP, N_REMOVE, TYPED,

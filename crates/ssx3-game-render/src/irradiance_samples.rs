@@ -391,7 +391,7 @@ mod tests {
 
     fn fake_directional(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(fake_directional));
+            return fakes::fall_back(c);
         }
         let call = record(c, 0x0038_9308);
         let sample = abi::arg(c, 0);
@@ -408,11 +408,7 @@ mod tests {
     // The only call both returns and unwinds with and without a v0 result.
     #[test]
     fn irradiance_add_directional_boundary() {
-        fakes::hook(
-            0x0038_9308,
-            fake_directional,
-            fakes::prev_cell(fake_directional),
-        );
+        fakes::hook(0x0038_9308, fake_directional);
         fakes::boundary(|c| run(c, a_add_directional), 24, &|c, seed| {
             let mut r = setup(c, 0x0038_9520, seed);
             c.bus.write32(GATE, MAGIC);
@@ -596,7 +592,7 @@ mod tests {
 
     fn fake_compare(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(fake_compare));
+            return fakes::fall_back(c);
         }
         let call = record(c, 0x0041_65a8);
         if call == 1 {
@@ -619,7 +615,7 @@ mod tests {
     // and replace the name array. Stop on the first or third comparison.
     #[test]
     fn irradiance_find_index_boundary() {
-        fakes::hook(0x0041_65a8, fake_compare, fakes::prev_cell(fake_compare));
+        fakes::hook(0x0041_65a8, fake_compare);
         fakes::boundary(|c| run(c, a_find_index), 40, &|c, seed| {
             let mut r = setup(c, 0x0038_ac50, seed);
             let (count, updated, hit, stop) = match seed % 10 {

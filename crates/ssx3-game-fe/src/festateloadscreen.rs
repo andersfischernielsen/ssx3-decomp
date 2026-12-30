@@ -1247,9 +1247,7 @@ mod tests {
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
                         return fakes::fall_back(
-                            c,
-                            fakes::prev_cell($name),
-                        );
+                            c);
                     }
                     fake(c, $address);
                 }
@@ -1259,9 +1257,7 @@ mod tests {
                 $(
                     fakes::hook(
                         ssx3_game_base::ports::named(stringify!(ssx3_ee::$segment::$slot)),
-                        $name,
-                        fakes::prev_cell($name),
-                    );
+                        $name);
                 )*
             }
         };
@@ -1795,7 +1791,7 @@ mod tests {
 
         fn clear_color_producer(c: &mut Cpu) {
             if c.bus.read32(GATE) != MAGIC || c.bus.read32(ENTRY) != 0x0023_38c8 {
-                return fakes::fall_back(c, fakes::prev_cell(clear_color_producer));
+                return fakes::fall_back(c);
             }
             let graphics = abi::arg(c, 0);
             let color = abi::arg(c, 1);
@@ -1819,11 +1815,7 @@ mod tests {
         }
 
         PRODUCED.with(|count| count.set(0));
-        fakes::hook(
-            0x0038_9098,
-            clear_color_producer,
-            fakes::prev_cell(clear_color_producer),
-        );
+        fakes::hook(0x0038_9098, clear_color_producer);
         fakes::boundary_mapped(
             c_fe_load_screen_enter_adapter,
             64,

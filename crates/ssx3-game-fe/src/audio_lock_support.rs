@@ -131,7 +131,6 @@ mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2, T3, V0, V1};
-    use std::sync::atomic::AtomicUsize;
 
     const GATE: u32 = DATA + 0x3f0b8;
     const MAGIC: u32 = 0x6e12_001b;
@@ -194,19 +193,16 @@ mod tests {
         }
     }
 
-    static PREV_LOCK: AtomicUsize = AtomicUsize::new(0);
-    static PREV_UNLOCK: AtomicUsize = AtomicUsize::new(0);
-
     fn fake_lock(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_LOCK);
+            return fakes::fall_back(c);
         }
         callback(c, DEFAULT_LOCK);
     }
 
     fn fake_unlock(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_UNLOCK);
+            return fakes::fall_back(c);
         }
         callback(c, DEFAULT_UNLOCK);
     }
@@ -246,8 +242,8 @@ mod tests {
                 0xfedc_ba98_7654_3210 ^ u64::from(seed) ^ i as u64,
             ];
         }
-        fakes::hook(0x003b_5860, fake_lock, &PREV_LOCK);
-        fakes::hook(0x003b_5880, fake_unlock, &PREV_UNLOCK);
+        fakes::hook(0x003b_5860, fake_lock);
+        fakes::hook(0x003b_5880, fake_unlock);
     }
 
     fn run(c: &mut Cpu, body: GuestFn, locking: bool) {

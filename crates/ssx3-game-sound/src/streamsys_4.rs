@@ -782,7 +782,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use crate::driver_fakes::{self, LOCK, REQUEST_SHAPES, Row, Script, UNLOCK};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
@@ -923,7 +923,7 @@ mod tests {
         ($name:ident, $module:ident, $gen:ident, $ans:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let v = $ans(c);
                 c.g[V0][0] = sx(v);
@@ -960,7 +960,7 @@ mod tests {
     /// A float-returning callee: the answer bits are the next script word in `f0`.
     fn fake_002aa260_float(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_002aa260_float));
+            return fall_back(c);
         }
         c.f[0] = next_script(c);
         c.g[V0][0] = 0;
@@ -970,35 +970,31 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x002a_9df0, fake_002a9df0, prev_cell(fake_002a9df0));
-            hook(0x002a_9f30, fake_002a9f30, prev_cell(fake_002a9f30));
-            hook(0x002a_a150, fake_002aa150, prev_cell(fake_002aa150));
-            hook(0x002a_a188, fake_002aa188, prev_cell(fake_002aa188));
-            hook(0x002a_a1e8, fake_002aa1e8, prev_cell(fake_002aa1e8));
-            hook(0x002a_a240, fake_002aa240, prev_cell(fake_002aa240));
-            hook(
-                0x002a_a260,
-                fake_002aa260_float,
-                prev_cell(fake_002aa260_float),
-            );
-            hook(0x002a_a2b0, fake_002aa2b0, prev_cell(fake_002aa2b0));
-            hook(0x002a_a2e8, fake_002aa2e8, prev_cell(fake_002aa2e8));
-            hook(0x002a_a398, fake_002aa398, prev_cell(fake_002aa398));
-            hook(0x002a_a448, fake_002aa448, prev_cell(fake_002aa448));
-            hook(0x002a_a648, fake_002aa648, prev_cell(fake_002aa648));
-            hook(0x002a_6b50, fake_002a6b50, prev_cell(fake_002a6b50));
-            hook(0x002a_bb80, fake_002abb80, prev_cell(fake_002abb80));
-            hook(0x002a_be78, fake_002abe78, prev_cell(fake_002abe78));
-            hook(0x002a_bf60, fake_002abf60, prev_cell(fake_002abf60));
-            hook(0x002a_dee8, fake_002adee8, prev_cell(fake_002adee8));
-            hook(0x002b_0ae8, fake_002b0ae8, prev_cell(fake_002b0ae8));
-            hook(0x002b_3398, fake_002b3398, prev_cell(fake_002b3398));
-            hook(0x0028_bb10, fake_0028bb10, prev_cell(fake_0028bb10));
-            hook(0x0031_7e50, fake_00317e50, prev_cell(fake_00317e50));
-            hook(0x0031_7e98, fake_00317e98, prev_cell(fake_00317e98));
-            hook(0x003b_58a0, fake_003b58a0, prev_cell(fake_003b58a0));
-            hook(0x003b_58d8, fake_003b58d8, prev_cell(fake_003b58d8));
-            hook(0x003b_9d00, fake_003b9d00, prev_cell(fake_003b9d00));
+            hook(0x002a_9df0, fake_002a9df0);
+            hook(0x002a_9f30, fake_002a9f30);
+            hook(0x002a_a150, fake_002aa150);
+            hook(0x002a_a188, fake_002aa188);
+            hook(0x002a_a1e8, fake_002aa1e8);
+            hook(0x002a_a240, fake_002aa240);
+            hook(0x002a_a260, fake_002aa260_float);
+            hook(0x002a_a2b0, fake_002aa2b0);
+            hook(0x002a_a2e8, fake_002aa2e8);
+            hook(0x002a_a398, fake_002aa398);
+            hook(0x002a_a448, fake_002aa448);
+            hook(0x002a_a648, fake_002aa648);
+            hook(0x002a_6b50, fake_002a6b50);
+            hook(0x002a_bb80, fake_002abb80);
+            hook(0x002a_be78, fake_002abe78);
+            hook(0x002a_bf60, fake_002abf60);
+            hook(0x002a_dee8, fake_002adee8);
+            hook(0x002b_0ae8, fake_002b0ae8);
+            hook(0x002b_3398, fake_002b3398);
+            hook(0x0028_bb10, fake_0028bb10);
+            hook(0x0031_7e50, fake_00317e50);
+            hook(0x0031_7e98, fake_00317e98);
+            hook(0x003b_58a0, fake_003b58a0);
+            hook(0x003b_58d8, fake_003b58d8);
+            hook(0x003b_9d00, fake_003b9d00);
         });
         c.bus.write32(GATE, MAGIC);
     }

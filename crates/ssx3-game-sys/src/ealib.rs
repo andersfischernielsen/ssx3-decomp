@@ -4174,7 +4174,7 @@ mod tests {
 
     fn gated<const A: u32>(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(gated::<A>));
+            return fakes::fall_back(c);
         }
         fake_call(c, A)
     }
@@ -4184,9 +4184,7 @@ mod tests {
             fn hook_all() {
                 $( fakes::hook(
                     ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
-                    gated::<$addr>,
-                    fakes::prev_cell(gated::<$addr>),
-                ); )*
+                    gated::<$addr>); )*
             }
         };
     }
@@ -5244,7 +5242,7 @@ mod tests {
     /// the guarded `DisableIntc` reports a change (1), `RemoveIntcHandler` no handler left (0).
     fn timer_kernel_fake<const A: u32>(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC || c.bus.read32(TIMER_KERNEL_OFF) == 0 {
-            return fakes::fall_back(c, fakes::prev_cell(timer_kernel_fake::<A>));
+            return fakes::fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         c.g[V0][0] = u64::from(A == 0x0042_4880);
@@ -5252,16 +5250,8 @@ mod tests {
     }
 
     fn hook_timer_kernel() {
-        fakes::hook(
-            0x0042_4880,
-            timer_kernel_fake::<0x0042_4880>,
-            fakes::prev_cell(timer_kernel_fake::<0x0042_4880>),
-        );
-        fakes::hook(
-            0x0042_3aa0,
-            timer_kernel_fake::<0x0042_3aa0>,
-            fakes::prev_cell(timer_kernel_fake::<0x0042_3aa0>),
-        );
+        fakes::hook(0x0042_4880, timer_kernel_fake::<0x0042_4880>);
+        fakes::hook(0x0042_3aa0, timer_kernel_fake::<0x0042_3aa0>);
         assert_ne!(
             timer_kernel_fake::<0x0042_4880> as fn(&mut Cpu) as usize,
             timer_kernel_fake::<0x0042_3aa0> as fn(&mut Cpu) as usize,

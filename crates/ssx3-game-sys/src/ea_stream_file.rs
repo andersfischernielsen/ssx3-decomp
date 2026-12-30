@@ -731,9 +731,8 @@ fn a_get_ticks(c: &mut Cpu) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fresh};
-    use std::sync::atomic::AtomicUsize;
 
     /// This module's gate word and magic, and its private fixture range (`DATA + 0x62_8000` ..
     /// `+ 0x63_0000`).
@@ -804,9 +803,9 @@ mod tests {
     /// `depth` to the mutex's depth word behind `a0`, as the real lock does; stores the fixture's
     /// change at the chosen call; clobbers the caller-saved registers; answers `ANSWERS[n]`; and
     /// returns, or unwinds at the chosen call. With the gate off it runs what the slot held.
-    fn fake_common(c: &mut Cpu, prev: &'static AtomicUsize, lanes: &[(usize, bool)], depth: u32) {
+    fn fake_common(c: &mut Cpu, lanes: &[(usize, bool)], depth: u32) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev);
+            return fall_back(c);
         }
         let n = c.bus.read32(FAKE_N);
         put32(c, FAKE_N, n + 1);
@@ -846,13 +845,13 @@ mod tests {
         ($(($fake:ident, $generated:ident, $slot:ident, $lanes:expr, $depth:expr)),* $(,)?) => {
             $(
                 fn $fake(c: &mut Cpu) {
-                    fake_common(c, prev_cell($fake), $lanes, $depth);
+                    fake_common(c, $lanes, $depth);
                 }
             )*
             fn arm(c: &mut Cpu) {
                 static ONCE: std::sync::Once = std::sync::Once::new();
                 ONCE.call_once(|| {
-                    $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::s14::$slot)), $fake, prev_cell($fake));)*
+                    $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::s14::$slot)), $fake);)*
                 });
                 put32(c, GATE, MAGIC);
             }

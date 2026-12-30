@@ -1422,7 +1422,7 @@ mod tests {
     const RIDER_TRACK_OBJ: u32 = 0x790;
     const RIDER_EVENT_FLAG: u32 = 0x480;
     const ARCADE_FALL_FIELD: u32 = 0x470;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
 
@@ -1545,7 +1545,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
@@ -1554,7 +1554,7 @@ mod tests {
             fn arm(c: &mut Cpu) {
                 static ARMED: std::sync::Once = std::sync::Once::new();
                 ARMED.call_once(|| {
-                    $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                    $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 });
                 c.bus.write32(GATE, MAGIC);
             }

@@ -28,7 +28,7 @@ mod tests {
 
     fn first_screen(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            fakes::fall_back(c, fakes::prev_cell(first_screen));
+            fakes::fall_back(c);
             return;
         }
         c.g[V0][0] = 0;
@@ -41,7 +41,7 @@ mod tests {
 
     #[test]
     fn render_preserves_return_address_but_not_unwind_state() {
-        fakes::hook(0x0039_7840, first_screen, fakes::prev_cell(first_screen));
+        fakes::hook(0x0039_7840, first_screen);
         for unwind in [false, true] {
             let mut c = difftest::fresh();
             let return_address = 0x1234_5678;

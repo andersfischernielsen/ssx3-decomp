@@ -340,7 +340,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::DATA;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use ssx3_ee_rt::cpu::reg::{A0, A1, V0};
 
     /// This module's gate word and magic (`target/gate/native/n24/gates.tsv` row `debugmenu`).
@@ -353,7 +353,7 @@ mod tests {
     /// still records each call at the generated wrapper entry.
     fn fake_item_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_item_dtor));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -361,15 +361,15 @@ mod tests {
 
     fn fake_page_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_page_dtor));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x002c_a280, fake_item_dtor, prev_cell(fake_item_dtor));
-        hook(0x002c_aa80, fake_page_dtor, prev_cell(fake_page_dtor));
+        hook(0x002c_a280, fake_item_dtor);
+        hook(0x002c_aa80, fake_page_dtor);
         c.bus.write32(GATE, MAGIC);
     }
 

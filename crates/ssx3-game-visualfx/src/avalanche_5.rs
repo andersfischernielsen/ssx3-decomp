@@ -781,7 +781,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -834,7 +834,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     let ra = c.g[RA][0] as u32;
                     fakes::fake(c, $addr, ra);
@@ -862,7 +862,7 @@ mod tests {
     /// `cBENewRaceInterface_getLocationFile`: the fixture's location file name.
     fn fake_00144c48(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_00144c48));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, LOCATION_GET_FILE, ra);
@@ -872,7 +872,7 @@ mod tests {
     /// `Avalanche_WriteData`: answers `stride * rows`, the byte count it covers.
     fn fake_002d82a0(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_002d82a0));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         let size = (c.g[T0][0] as u32).wrapping_mul(c.g[T1][0] as u32);
@@ -883,7 +883,7 @@ mod tests {
     /// `FILESYS_getstatus`: 1 (the open succeeded) when the fixture says so.
     fn fake_003dce90(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_003dce90));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, GET_REQUEST_STATUS, ra);
@@ -894,7 +894,7 @@ mod tests {
     /// buffer (`a2`), at most `a3` bytes (and 0x100).
     fn fake_003deb50(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_003deb50));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         let (buffer, bytes) = (c.g[A2][0] as u32, (c.g[A3][0] as u32).min(0x100));
@@ -908,7 +908,7 @@ mod tests {
     /// `operator_new_tag`: the next 0x400-byte block of the fixture heap.
     fn fake_00317e30(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_00317e30));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, OPERATOR_NEW_TAG, ra);
@@ -920,7 +920,7 @@ mod tests {
     /// `sprintf`: the real producer, folded (the typed side formats the path in Rust).
     fn fake_00417828(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_00417828));
+            return fall_back(c);
         }
         fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
     }
@@ -936,7 +936,7 @@ mod tests {
 
     fn fake_0028b180(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_0028b180));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, AUDIO_GET_INSTANCE, ra);
@@ -946,26 +946,26 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0031_7e98, fake_00317e98, prev_cell(fake_00317e98));
-            hook(0x002d_7dd8, fake_002d7dd8, prev_cell(fake_002d7dd8));
-            hook(0x0029_def0, fake_0029def0, prev_cell(fake_0029def0));
-            hook(0x002d_83b8, fake_002d83b8, prev_cell(fake_002d83b8));
-            hook(0x0028_b180, fake_0028b180, prev_cell(fake_0028b180));
-            hook(0x0014_dc80, fake_0014dc80, prev_cell(fake_0014dc80));
-            hook(0x0014_dd58, fake_0014dd58, prev_cell(fake_0014dd58));
-            hook(0x0014_4be0, fake_00144be0, prev_cell(fake_00144be0));
-            hook(0x0014_4c48, fake_00144c48, prev_cell(fake_00144c48));
-            hook(0x002d_82a0, fake_002d82a0, prev_cell(fake_002d82a0));
-            hook(0x002d_9a80, fake_002d9a80, prev_cell(fake_002d9a80));
-            hook(0x002d_a028, fake_002da028, prev_cell(fake_002da028));
-            hook(0x0031_7e30, fake_00317e30, prev_cell(fake_00317e30));
-            hook(0x0041_7828, fake_00417828, prev_cell(fake_00417828));
-            hook(0x003d_d4e8, fake_003dd4e8, prev_cell(fake_003dd4e8));
-            hook(0x003d_d5a0, fake_003dd5a0, prev_cell(fake_003dd5a0));
-            hook(0x003d_d1d8, fake_003dd1d8, prev_cell(fake_003dd1d8));
-            hook(0x003d_d310, fake_003dd310, prev_cell(fake_003dd310));
-            hook(0x003d_ce90, fake_003dce90, prev_cell(fake_003dce90));
-            hook(0x003d_eb50, fake_003deb50, prev_cell(fake_003deb50));
+            hook(0x0031_7e98, fake_00317e98);
+            hook(0x002d_7dd8, fake_002d7dd8);
+            hook(0x0029_def0, fake_0029def0);
+            hook(0x002d_83b8, fake_002d83b8);
+            hook(0x0028_b180, fake_0028b180);
+            hook(0x0014_dc80, fake_0014dc80);
+            hook(0x0014_dd58, fake_0014dd58);
+            hook(0x0014_4be0, fake_00144be0);
+            hook(0x0014_4c48, fake_00144c48);
+            hook(0x002d_82a0, fake_002d82a0);
+            hook(0x002d_9a80, fake_002d9a80);
+            hook(0x002d_a028, fake_002da028);
+            hook(0x0031_7e30, fake_00317e30);
+            hook(0x0041_7828, fake_00417828);
+            hook(0x003d_d4e8, fake_003dd4e8);
+            hook(0x003d_d5a0, fake_003dd5a0);
+            hook(0x003d_d1d8, fake_003dd1d8);
+            hook(0x003d_d310, fake_003dd310);
+            hook(0x003d_ce90, fake_003dce90);
+            hook(0x003d_eb50, fake_003deb50);
         });
         c.bus.write32(GATE, MAGIC);
     }

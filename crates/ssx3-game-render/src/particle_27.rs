@@ -1201,7 +1201,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row `particle_27`).
@@ -1295,7 +1295,7 @@ mod tests {
         ($name:ident, $addr:expr, $slot:path, $gen:path;) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let serial = bump(c, CTRL_SERIAL);
                 fakes::fake_call(c, $addr);
@@ -1316,14 +1316,14 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0037_d968, fake_update, prev_cell(fake_update));
-            hook(0x0037_de88, fake_clip, prev_cell(fake_clip));
-            hook(0x0036_a2c0, fake_set_world, prev_cell(fake_set_world));
-            hook(0x0039_5c68, fake_get_camera, prev_cell(fake_get_camera));
-            hook(0x002f_5148, fake_light, prev_cell(fake_light));
-            hook(0x0039_5000, fake_find, prev_cell(fake_find));
-            hook(0x0036_4240, fake_sort, prev_cell(fake_sort));
-            hook(0x0036_2978, fake_append, prev_cell(fake_append));
+            hook(0x0037_d968, fake_update);
+            hook(0x0037_de88, fake_clip);
+            hook(0x0036_a2c0, fake_set_world);
+            hook(0x0039_5c68, fake_get_camera);
+            hook(0x002f_5148, fake_light);
+            hook(0x0039_5000, fake_find);
+            hook(0x0036_4240, fake_sort);
+            hook(0x0036_2978, fake_append);
         });
     }
 

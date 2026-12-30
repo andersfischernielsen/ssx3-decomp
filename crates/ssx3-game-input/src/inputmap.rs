@@ -1185,7 +1185,7 @@ mod rate_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, elf_image, store32};
     use crate::vmdata::set_op_word;
     use ssx3_ee_rt::cpu::sx;
@@ -1292,7 +1292,7 @@ mod tests {
         ($name:ident, $gen:path, |$c:ident| $body:expr) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name));
+                    return fall_back($c);
                 }
                 let v: u32 = $body;
                 answer($c, v);
@@ -1324,7 +1324,7 @@ mod tests {
     /// typed object), for a count the fixtures can hold; nothing for a wild one.
     fn fake_copy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_copy));
+            return fall_back(c);
         }
         let (dst, src, n) = (c.g[A0][0] as u32, c.g[A1][0] as u32, c.g[A2][0] as u32);
         if n <= 0x2000 {
@@ -1336,7 +1336,7 @@ mod tests {
     /// `EA_MemSet(dst, byte, n)`: sets the bytes (the typed pad clears its new buttons itself).
     fn fake_ea_set(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ea_set));
+            return fall_back(c);
         }
         let (dst, byte, n) = (c.g[A0][0] as u32, c.g[A1][0] as u8, c.g[A2][0] as u32);
         for i in 0..n.min(0x1000) {
@@ -1348,7 +1348,7 @@ mod tests {
     /// old body's call is dropped from its log).
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_memset));
+            return fall_back(c);
         }
         let (dst, byte, n) = (c.g[A0][0] as u32, c.g[A1][0] as u8, c.g[A2][0] as u32);
         for i in 0..n.min(0x1000) {
@@ -1370,7 +1370,7 @@ mod tests {
     /// (neither it nor its `tolower` calls are in the log).
     fn fake_strcmp(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_strcmp));
+            return fall_back(c);
         }
         fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
@@ -1384,7 +1384,7 @@ mod tests {
     /// `this`, as the real constructor does.
     fn fake_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ctor));
+            return fall_back(c);
         }
         let (p, file, length) = (c.g[A0][0] as u32, c.g[A1][0] as u32, c.g[A2][0] as u32);
         store32(c, p, file);
@@ -1407,7 +1407,7 @@ mod tests {
     /// `readToken`: the current token becomes the next of the script.
     fn fake_next_token(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_next_token));
+            return fall_back(c);
         }
         let parser = c.g[A0][0] as u32;
         let k = c.bus.read32(TOK_IDX);
@@ -1421,7 +1421,7 @@ mod tests {
     /// `EAFile_LoadFileGetSizeEx`: stores the size, answers the buffer.
     fn fake_file_size(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_file_size));
+            return fall_back(c);
         }
         let out = c.g[A1][0] as u32;
         let size = c.bus.read32(ANS_FILE_SIZE);
@@ -1436,7 +1436,7 @@ mod tests {
     /// would push the freed children with raw writes under the live object.
     fn fake_free_node(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_free_node));
+            return fall_back(c);
         }
         a_free_node(c);
     }
@@ -1449,11 +1449,10 @@ mod tests {
                 (
                     ssx3_game_base::ports::named(stringify!($p)),
                     $f as fn(&mut Cpu),
-                    prev_cell($f),
                 )
             };
         }
-        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 17] = [
+        let slots: [(u32, fn(&mut Cpu)); 17] = [
             slot!(ssx3_ee::s10::OVERRIDE_00317E30, fake_new),
             slot!(ssx3_ee::s10::OVERRIDE_00317E50, fake_delete),
             slot!(ssx3_ee::s10::OVERRIDE_00317E98, fake_free),
@@ -1472,8 +1471,8 @@ mod tests {
             slot!(ssx3_ee::s14::OVERRIDE_003E1A10, fake_file_size),
             slot!(ssx3_ee::s10::OVERRIDE_00321638, fake_free_node),
         ];
-        for (slot, f, prev) in slots {
-            hook(slot, f, prev);
+        for (slot, f) in slots {
+            hook(slot, f);
         }
         c.bus.write32(GATE, MAGIC);
     }

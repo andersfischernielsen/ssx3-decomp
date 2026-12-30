@@ -2627,7 +2627,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -2751,7 +2751,7 @@ mod tests {
 
     fn fake_free_block(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_free_block));
+            return fall_back(c);
         }
         let n = c.bus.read32(CFG + CFG_FREE_CALLS);
         c.bus.write32(CFG + CFG_FREE_CALLS, n + 1);
@@ -2771,7 +2771,7 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0036_63d8, fake_free_block, prev_cell(fake_free_block));
+            hook(0x0036_63d8, fake_free_block);
         });
         c.bus.write32(GATE, MAGIC);
     }

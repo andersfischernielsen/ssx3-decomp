@@ -2418,7 +2418,7 @@ pub(crate) mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name));
+                        return fakes::fall_back(c);
                     }
                     callee(c, $addr);
                 }
@@ -2427,15 +2427,11 @@ pub(crate) mod tests {
                 $(
                     fakes::hook(
                         ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
-                        $name,
-                        fakes::prev_cell($name),
-                    );
+                        $name);
                 )*
                 fakes::hook(
                     0x0042_3de0,
-                    fake_wait,
-                    fakes::prev_cell(fake_wait),
-                );
+                    fake_wait);
             }
         };
     }
@@ -2446,7 +2442,7 @@ pub(crate) mod tests {
     /// `WaitSema`: the old thread's wait for the next tick ends the old body (the pass is over).
     fn fake_wait(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(fake_wait));
+            return fakes::fall_back(c);
         }
         callee(c, 0x0042_3de0);
         c.pc = END_OF_PASS;
@@ -3116,7 +3112,7 @@ pub(crate) mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name));
+                        return fakes::fall_back(c);
                     }
                     keep_words(c, $words);
                     callee(c, $addr);
@@ -3126,9 +3122,7 @@ pub(crate) mod tests {
                 $(
                     fakes::hook(
                         ssx3_game_base::ports::named(stringify!(ssx3_ee::s14::$slot)),
-                        $name,
-                        fakes::prev_cell($name),
-                    );
+                        $name);
                 )*
             }
         };

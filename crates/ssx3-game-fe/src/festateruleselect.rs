@@ -875,7 +875,7 @@ pub const QUALIFICATION_FRONTIERS: &[(u32, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, fakes};
-    use fakes::{Map, fall_back, hook, prev_cell};
+    use fakes::{Map, fall_back, hook};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3};
 
     const DATA: u32 = 0x0110_0000;
@@ -1000,7 +1000,7 @@ mod tests {
         ($name:ident, $old:path, $target:expr, $arity:expr, |$c:ident, $args:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name));
+                    return fall_back($c);
                 }
                 let $args = record($c, $target, $arity);
                 $body
@@ -1299,7 +1299,7 @@ mod tests {
     /// runs the real producer, folded out of the comparison.
     fn find_value(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(find_value));
+            return fall_back(c);
         }
         fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
@@ -1448,7 +1448,6 @@ mod tests {
                 hook(
                     ssx3_game_base::ports::named(stringify!(ee::$module::$slot)),
                     $fake,
-                    prev_cell($fake),
                 );
             };
         }

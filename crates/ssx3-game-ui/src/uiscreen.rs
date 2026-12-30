@@ -1351,7 +1351,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1432,7 +1432,7 @@ mod tests {
         ($name:ident, $gen:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 c.g[V0][0] = 0;
                 c.pc = c.g[RA][0] as u32;
@@ -1444,7 +1444,7 @@ mod tests {
         ($name:ident, $word:expr, $gen:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let v = c.bus.read32($word);
                 c.g[V0][0] = sx(v);
@@ -1595,163 +1595,39 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0031_7e98, fake_ea_mem_free, prev_cell(fake_ea_mem_free));
-            hook(
-                0x0031_7e50,
-                fake_builtin_delete,
-                prev_cell(fake_builtin_delete),
-            );
-            hook(
-                0x0031_7e30,
-                fake_operator_new_named,
-                prev_cell(fake_operator_new_named),
-            );
-            hook(
-                0x0039_7948,
-                fake_ui_list_delete_all,
-                prev_cell(fake_ui_list_delete_all),
-            );
-            hook(
-                0x003a_4868,
-                fake_ui_list_node_dtor_body,
-                prev_cell(fake_ui_list_node_dtor_body),
-            );
-            hook(
-                0x0039_7910,
-                fake_ui_list_push_back,
-                prev_cell(fake_ui_list_push_back),
-            );
-            hook(
-                0x0039_fc48,
-                fake_ui_object_dtor,
-                prev_cell(fake_ui_object_dtor),
-            );
-            hook(
-                0x003b_4818,
-                fake_eac_get_unpacked_size,
-                prev_cell(fake_eac_get_unpacked_size),
-            );
-            hook(0x003b_47f8, fake_eac_unpack, prev_cell(fake_eac_unpack));
-            hook(
-                0x0039_c870,
-                fake_ui_screen_start_thread,
-                prev_cell(fake_ui_screen_start_thread),
-            );
-            hook(
-                0x0039_d860,
-                fake_ui_screen_find_object,
-                prev_cell(fake_ui_screen_find_object),
-            );
-            hook(
-                0x0039_7140,
-                fake_ui_anim_set_create_anim,
-                prev_cell(fake_ui_anim_set_create_anim),
-            );
-            hook(
-                0x0039_7468,
-                fake_ui_anim_set_play_mode,
-                prev_cell(fake_ui_anim_set_play_mode),
-            );
-            hook(
-                0x0039_fcc8,
-                fake_ui_object_set_anim,
-                prev_cell(fake_ui_object_set_anim),
-            );
-            hook(
-                0x0039_fd38,
-                fake_ui_object_clear_anim,
-                prev_cell(fake_ui_object_clear_anim),
-            );
-            hook(
-                0x0039_8638,
-                fake_c_ui_group_set_focus,
-                prev_cell(fake_c_ui_group_set_focus),
-            );
-            hook(
-                0x0039_8910,
-                fake_c_ui_group_update_anim,
-                prev_cell(fake_c_ui_group_update_anim),
-            );
-            hook(
-                0x0039_fe00,
-                fake_ui_object_load,
-                prev_cell(fake_ui_object_load),
-            );
-            hook(
-                0x0039_c728,
-                fake_ui_screen_find_keyframe,
-                prev_cell(fake_ui_screen_find_keyframe),
-            );
-            hook(
-                0x0039_c7c0,
-                fake_ui_screen_get_primary_thread,
-                prev_cell(fake_ui_screen_get_primary_thread),
-            );
-            hook(
-                0x0039_c978,
-                fake_ui_screen_run_thread_frame,
-                prev_cell(fake_ui_screen_run_thread_frame),
-            );
-            hook(
-                0x0039_cbc8,
-                fake_cmd_stop_thread,
-                prev_cell(fake_cmd_stop_thread),
-            );
-            hook(
-                0x0039_cbe0,
-                fake_cmd_goto_label,
-                prev_cell(fake_cmd_goto_label),
-            );
-            hook(
-                0x0039_cc38,
-                fake_cmd_start_thread,
-                prev_cell(fake_cmd_start_thread),
-            );
-            hook(
-                0x0039_cca8,
-                fake_cmd_play_anim,
-                prev_cell(fake_cmd_play_anim),
-            );
-            hook(
-                0x0039_cd30,
-                fake_cmd_set_object_param,
-                prev_cell(fake_cmd_set_object_param),
-            );
-            hook(
-                0x0039_cd90,
-                fake_cmd_thread_nop_a,
-                prev_cell(fake_cmd_thread_nop_a),
-            );
-            hook(
-                0x0039_cda0,
-                fake_cmd_send_event,
-                prev_cell(fake_cmd_send_event),
-            );
-            hook(
-                0x0039_cd98,
-                fake_cmd_thread_nop_b,
-                prev_cell(fake_cmd_thread_nop_b),
-            );
-            hook(
-                0x0039_ce90,
-                fake_cmd_thread_nop_c,
-                prev_cell(fake_cmd_thread_nop_c),
-            );
-            hook(
-                0x0039_ce98,
-                fake_cmd_end_transition_out,
-                prev_cell(fake_cmd_end_transition_out),
-            );
-            hook(
-                0x0039_ce20,
-                fake_cmd_end_transition_in,
-                prev_cell(fake_cmd_end_transition_in),
-            );
-            hook(
-                0x0039_ce48,
-                fake_cmd_begin_transition_out,
-                prev_cell(fake_cmd_begin_transition_out),
-            );
+            hook(0x0031_7e98, fake_ea_mem_free);
+            hook(0x0031_7e50, fake_builtin_delete);
+            hook(0x0031_7e30, fake_operator_new_named);
+            hook(0x0039_7948, fake_ui_list_delete_all);
+            hook(0x003a_4868, fake_ui_list_node_dtor_body);
+            hook(0x0039_7910, fake_ui_list_push_back);
+            hook(0x0039_fc48, fake_ui_object_dtor);
+            hook(0x003b_4818, fake_eac_get_unpacked_size);
+            hook(0x003b_47f8, fake_eac_unpack);
+            hook(0x0039_c870, fake_ui_screen_start_thread);
+            hook(0x0039_d860, fake_ui_screen_find_object);
+            hook(0x0039_7140, fake_ui_anim_set_create_anim);
+            hook(0x0039_7468, fake_ui_anim_set_play_mode);
+            hook(0x0039_fcc8, fake_ui_object_set_anim);
+            hook(0x0039_fd38, fake_ui_object_clear_anim);
+            hook(0x0039_8638, fake_c_ui_group_set_focus);
+            hook(0x0039_8910, fake_c_ui_group_update_anim);
+            hook(0x0039_fe00, fake_ui_object_load);
+            hook(0x0039_c728, fake_ui_screen_find_keyframe);
+            hook(0x0039_c7c0, fake_ui_screen_get_primary_thread);
+            hook(0x0039_c978, fake_ui_screen_run_thread_frame);
+            hook(0x0039_cbc8, fake_cmd_stop_thread);
+            hook(0x0039_cbe0, fake_cmd_goto_label);
+            hook(0x0039_cc38, fake_cmd_start_thread);
+            hook(0x0039_cca8, fake_cmd_play_anim);
+            hook(0x0039_cd30, fake_cmd_set_object_param);
+            hook(0x0039_cd90, fake_cmd_thread_nop_a);
+            hook(0x0039_cda0, fake_cmd_send_event);
+            hook(0x0039_cd98, fake_cmd_thread_nop_b);
+            hook(0x0039_ce90, fake_cmd_thread_nop_c);
+            hook(0x0039_ce98, fake_cmd_end_transition_out);
+            hook(0x0039_ce20, fake_cmd_end_transition_in);
+            hook(0x0039_ce48, fake_cmd_begin_transition_out);
         });
         c.bus.write32(GATE, MAGIC);
     }

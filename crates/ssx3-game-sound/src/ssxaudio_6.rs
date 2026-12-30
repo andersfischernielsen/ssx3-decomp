@@ -400,7 +400,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
@@ -455,7 +455,7 @@ mod tests {
         ($name:ident, $shard:ident, $slot:ident, $gen:ident, $body:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 $body(c);
             }
@@ -579,30 +579,18 @@ mod tests {
     );
 
     fn arm(c: &mut Cpu) {
-        hook(0x0028_7700, fake_set_channel, prev_cell(fake_set_channel));
-        hook(0x0028_75d0, fake_set_arcade, prev_cell(fake_set_arcade));
-        hook(0x0028_f730, fake_unload, prev_cell(fake_unload));
-        hook(
-            0x003b_5a60,
-            fake_remove_userdata,
-            prev_cell(fake_remove_userdata),
-        );
-        hook(
-            0x002b_0da0,
-            fake_speech_shutdown,
-            prev_cell(fake_speech_shutdown),
-        );
-        hook(0x003d_edc0, fake_delbigsync, prev_cell(fake_delbigsync));
-        hook(0x0031_7e98, fake_mem_free, prev_cell(fake_mem_free));
-        hook(
-            0x002a_b478,
-            fake_controller_dtor,
-            prev_cell(fake_controller_dtor),
-        );
-        hook(0x002a_a648, fake_stream_dtor, prev_cell(fake_stream_dtor));
-        hook(0x0028_bb10, fake_bankman_dtor, prev_cell(fake_bankman_dtor));
-        hook(0x002a_dee8, fake_monitor_dtor, prev_cell(fake_monitor_dtor));
-        hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
+        hook(0x0028_7700, fake_set_channel);
+        hook(0x0028_75d0, fake_set_arcade);
+        hook(0x0028_f730, fake_unload);
+        hook(0x003b_5a60, fake_remove_userdata);
+        hook(0x002b_0da0, fake_speech_shutdown);
+        hook(0x003d_edc0, fake_delbigsync);
+        hook(0x0031_7e98, fake_mem_free);
+        hook(0x002a_b478, fake_controller_dtor);
+        hook(0x002a_a648, fake_stream_dtor);
+        hook(0x0028_bb10, fake_bankman_dtor);
+        hook(0x002a_dee8, fake_monitor_dtor);
+        hook(0x0031_7e50, fake_delete);
         c.bus.write32(GATE, MAGIC);
     }
 

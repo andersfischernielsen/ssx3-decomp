@@ -1158,7 +1158,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1233,35 +1233,35 @@ mod tests {
 
     fn fake_fixture(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_fixture));
+            return fall_back(c);
         }
         fake_ret(c);
     }
 
     fn fake_intern(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_intern));
+            return fall_back(c);
         }
         fake_ret(c);
     }
 
     fn fake_tex_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_tex_free));
+            return fall_back(c);
         }
         fake_ret(c);
     }
 
     fn fake_tex_unlock(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_tex_unlock));
+            return fall_back(c);
         }
         fake_ret(c);
     }
 
     fn fake_tex_load(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_tex_load));
+            return fall_back(c);
         }
         for (i, reg) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().enumerate() {
             c.bus.write64(JOURNAL + 8 * i as u32, c.g[reg][0]);
@@ -1282,11 +1282,11 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0038_2688, fake_fixture, prev_cell(fake_fixture));
-            hook(0x0036_45b8, fake_intern, prev_cell(fake_intern));
-            hook(0x0036_7bc0, fake_tex_free, prev_cell(fake_tex_free));
-            hook(0x0036_7b60, fake_tex_unlock, prev_cell(fake_tex_unlock));
-            hook(0x0036_7440, fake_tex_load, prev_cell(fake_tex_load));
+            hook(0x0038_2688, fake_fixture);
+            hook(0x0036_45b8, fake_intern);
+            hook(0x0036_7bc0, fake_tex_free);
+            hook(0x0036_7b60, fake_tex_unlock);
+            hook(0x0036_7440, fake_tex_load);
         });
     }
 

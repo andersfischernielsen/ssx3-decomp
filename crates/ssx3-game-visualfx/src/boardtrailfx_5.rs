@@ -868,7 +868,7 @@ mod tests {
     const RIDER_GROUNDED: u32 = 0xac4;
     const RIDER_GRINDING: u32 = 0xad0;
     const RIDER_RAIL: u32 = 0xafc;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -964,7 +964,7 @@ mod tests {
 
     fn fake_base_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_base_ctor));
+            return fall_back(c);
         }
         let ret = c.bus.read64(CFG_RET0);
         finish(c, ret, UNWIND_BASE_CTOR);
@@ -972,7 +972,7 @@ mod tests {
 
     fn fake_rider_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_rider_dtor));
+            return fall_back(c);
         }
         journal_stack(c);
         let ret = c.bus.read64(CFG_RET0);
@@ -981,7 +981,7 @@ mod tests {
 
     fn fake_operator_new(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_operator_new));
+            return fall_back(c);
         }
         let ret = c.bus.read64(CFG_ALLOC);
         finish(c, ret, UNWIND_OP_NEW);
@@ -989,7 +989,7 @@ mod tests {
 
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_memset));
+            return fall_back(c);
         }
         let ret = c.bus.read64(CFG_RET1);
         finish(c, ret, UNWIND_MEMSET);
@@ -997,7 +997,7 @@ mod tests {
 
     fn fake_board_reset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_board_reset));
+            return fall_back(c);
         }
         journal_stack(c);
         let ret = c.bus.read64(CFG_RET0);
@@ -1006,7 +1006,7 @@ mod tests {
 
     fn fake_rider_reset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_rider_reset));
+            return fall_back(c);
         }
         journal_stack(c);
         let ret = c.bus.read64(CFG_RET0);
@@ -1015,7 +1015,7 @@ mod tests {
 
     fn fake_mem_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mem_free));
+            return fall_back(c);
         }
         journal_stack(c);
         let ret = c.bus.read64(CFG_RET0);
@@ -1024,7 +1024,7 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_delete));
+            return fall_back(c);
         }
         journal_stack(c);
         let ret = c.bus.read64(CFG_RET0);
@@ -1033,7 +1033,7 @@ mod tests {
 
     fn fake_getter(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_getter));
+            return fall_back(c);
         }
         let ret = c.bus.read64(CFG_RET0);
         finish(c, ret, UNWIND_GETTER);
@@ -1041,7 +1041,7 @@ mod tests {
 
     fn fake_fade(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_fade));
+            return fall_back(c);
         }
         journal_bytes(c, c.g[A1][0] as u32, 20);
         let ret = c.bus.read64(CFG_RET1);
@@ -1050,7 +1050,7 @@ mod tests {
 
     fn fake_draw_rect(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_draw_rect));
+            return fall_back(c);
         }
         journal_bytes(c, c.g[A2][0] as u32, RECT_VERTS);
         let ret = c.bus.read64(CFG_RET0);
@@ -1059,7 +1059,7 @@ mod tests {
 
     fn fake_render_draw(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_render_draw));
+            return fall_back(c);
         }
         // Per strip: the six vertex-buffer pointers its points word leads to (the trail's own
         // `BufVerts` on the old side, the batch's copy on the typed side), then its start,
@@ -1086,18 +1086,18 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0011_b698, fake_base_ctor, prev_cell(fake_base_ctor));
-            hook(0x0011_b978, fake_rider_dtor, prev_cell(fake_rider_dtor));
-            hook(0x0031_7e30, fake_operator_new, prev_cell(fake_operator_new));
-            hook(0x003e_6448, fake_memset, prev_cell(fake_memset));
-            hook(0x002e_8560, fake_board_reset, prev_cell(fake_board_reset));
-            hook(0x002e_adc0, fake_rider_reset, prev_cell(fake_rider_reset));
-            hook(0x0031_7e98, fake_mem_free, prev_cell(fake_mem_free));
-            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
-            hook(0x002e_4d70, fake_getter, prev_cell(fake_getter));
-            hook(0x002e_4d88, fake_fade, prev_cell(fake_fade));
-            hook(0x002e_4d30, fake_draw_rect, prev_cell(fake_draw_rect));
-            hook(0x002e_4f10, fake_render_draw, prev_cell(fake_render_draw));
+            hook(0x0011_b698, fake_base_ctor);
+            hook(0x0011_b978, fake_rider_dtor);
+            hook(0x0031_7e30, fake_operator_new);
+            hook(0x003e_6448, fake_memset);
+            hook(0x002e_8560, fake_board_reset);
+            hook(0x002e_adc0, fake_rider_reset);
+            hook(0x0031_7e98, fake_mem_free);
+            hook(0x0031_7e50, fake_delete);
+            hook(0x002e_4d70, fake_getter);
+            hook(0x002e_4d88, fake_fade);
+            hook(0x002e_4d30, fake_draw_rect);
+            hook(0x002e_4f10, fake_render_draw);
         });
     }
 

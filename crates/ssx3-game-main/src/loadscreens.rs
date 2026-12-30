@@ -852,7 +852,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, put_words};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
@@ -949,7 +949,7 @@ mod tests {
         ($name:ident, $shard:ident, $slot:ident, $gen:ident, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name));
+                    return fall_back($c);
                 }
                 $body
                 $c.pc = $c.g[RA][0] as u32;
@@ -1345,118 +1345,42 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0032_0c48, fake_eval_bool, prev_cell(fake_eval_bool));
-            hook(
-                0x0017_d0a8,
-                fake_start_multiplayer,
-                prev_cell(fake_start_multiplayer),
-            );
-            hook(0x0031_7d70, fake_mem_alloc, prev_cell(fake_mem_alloc));
-            hook(0x0023_2738, fake_prefe_ctor, prev_cell(fake_prefe_ctor));
-            hook(0x0023_2720, fake_pregame_ctor, prev_cell(fake_pregame_ctor));
-            hook(
-                0x0031_6ef8,
-                fake_set_next_state,
-                prev_cell(fake_set_next_state),
-            );
-            hook(0x0032_0bf0, fake_eval_float, prev_cell(fake_eval_float));
-            hook(
-                0x0014_dd58,
-                fake_get_interface,
-                prev_cell(fake_get_interface),
-            );
-            hook(0x0014_dc80, fake_get_instance, prev_cell(fake_get_instance));
-            hook(
-                0x0014_4df0,
-                fake_set_game_mode,
-                prev_cell(fake_set_game_mode),
-            );
-            hook(0x0014_4d98, fake_set_num_ai, prev_cell(fake_set_num_ai));
-            hook(0x0014_51e8, fake_set_event, prev_cell(fake_set_event));
-            hook(
-                0x0014_4b20,
-                fake_set_track_strings,
-                prev_cell(fake_set_track_strings),
-            );
-            hook(
-                0x0014_5c38,
-                fake_get_first_time_wc,
-                prev_cell(fake_get_first_time_wc),
-            );
-            hook(
-                0x0014_5cb0,
-                fake_set_first_time_wc,
-                prev_cell(fake_set_first_time_wc),
-            );
-            hook(
-                0x0014_5dd0,
-                fake_set_char_profile_flag,
-                prev_cell(fake_set_char_profile_flag),
-            );
-            hook(
-                0x0014_7448,
-                fake_set_character_by_slot,
-                prev_cell(fake_set_character_by_slot),
-            );
-            hook(
-                0x0014_7488,
-                fake_get_character,
-                prev_cell(fake_get_character),
-            );
-            hook(
-                0x0014_7658,
-                fake_set_control_map,
-                prev_cell(fake_set_control_map),
-            );
-            hook(0x0017_a028, fake_next_enabled, prev_cell(fake_next_enabled));
-            hook(0x0017_a0b8, fake_prev_enabled, prev_cell(fake_prev_enabled));
-            hook(
-                0x0017_a158,
-                fake_dispatch_item_op,
-                prev_cell(fake_dispatch_item_op),
-            );
-            hook(0x0017_a220, fake_find_next, prev_cell(fake_find_next));
-            hook(0x0017_a2c8, fake_find_prev, prev_cell(fake_find_prev));
-            hook(
-                0x0017_ac98,
-                fake_select_background,
-                prev_cell(fake_select_background),
-            );
-            hook(
-                0x0017_d008,
-                fake_debug_set_game_mode,
-                prev_cell(fake_debug_set_game_mode),
-            );
-            hook(
-                0x0017_d1b8,
-                fake_dispatch_action,
-                prev_cell(fake_dispatch_action),
-            );
-            hook(
-                0x0028_9520,
-                fake_load_playlist,
-                prev_cell(fake_load_playlist),
-            );
-            hook(
-                0x0028_b180,
-                fake_audio_get_instance,
-                prev_cell(fake_audio_get_instance),
-            );
-            hook(0x0025_6088, fake_load_net_gui, prev_cell(fake_load_net_gui));
-            hook(0x0025_60b0, fake_dnasauth_run, prev_cell(fake_dnasauth_run));
-            hook(0x0025_5f50, fake_comm_connect, prev_cell(fake_comm_connect));
-            hook(0x0025_5a20, fake_comm_update, prev_cell(fake_comm_update));
-            hook(
-                0x0025_5fa0,
-                fake_comm_disconnect,
-                prev_cell(fake_comm_disconnect),
-            );
-            hook(
-                0x003e_5928,
-                fake_timer_service,
-                prev_cell(fake_timer_service),
-            );
-            hook(0x003e_52b0, fake_yield_ticks, prev_cell(fake_yield_ticks));
+            hook(0x0032_0c48, fake_eval_bool);
+            hook(0x0017_d0a8, fake_start_multiplayer);
+            hook(0x0031_7d70, fake_mem_alloc);
+            hook(0x0023_2738, fake_prefe_ctor);
+            hook(0x0023_2720, fake_pregame_ctor);
+            hook(0x0031_6ef8, fake_set_next_state);
+            hook(0x0032_0bf0, fake_eval_float);
+            hook(0x0014_dd58, fake_get_interface);
+            hook(0x0014_dc80, fake_get_instance);
+            hook(0x0014_4df0, fake_set_game_mode);
+            hook(0x0014_4d98, fake_set_num_ai);
+            hook(0x0014_51e8, fake_set_event);
+            hook(0x0014_4b20, fake_set_track_strings);
+            hook(0x0014_5c38, fake_get_first_time_wc);
+            hook(0x0014_5cb0, fake_set_first_time_wc);
+            hook(0x0014_5dd0, fake_set_char_profile_flag);
+            hook(0x0014_7448, fake_set_character_by_slot);
+            hook(0x0014_7488, fake_get_character);
+            hook(0x0014_7658, fake_set_control_map);
+            hook(0x0017_a028, fake_next_enabled);
+            hook(0x0017_a0b8, fake_prev_enabled);
+            hook(0x0017_a158, fake_dispatch_item_op);
+            hook(0x0017_a220, fake_find_next);
+            hook(0x0017_a2c8, fake_find_prev);
+            hook(0x0017_ac98, fake_select_background);
+            hook(0x0017_d008, fake_debug_set_game_mode);
+            hook(0x0017_d1b8, fake_dispatch_action);
+            hook(0x0028_9520, fake_load_playlist);
+            hook(0x0028_b180, fake_audio_get_instance);
+            hook(0x0025_6088, fake_load_net_gui);
+            hook(0x0025_60b0, fake_dnasauth_run);
+            hook(0x0025_5f50, fake_comm_connect);
+            hook(0x0025_5a20, fake_comm_update);
+            hook(0x0025_5fa0, fake_comm_disconnect);
+            hook(0x003e_5928, fake_timer_service);
+            hook(0x003e_52b0, fake_yield_ticks);
         });
         c.bus.write32(GATE, MAGIC);
     }

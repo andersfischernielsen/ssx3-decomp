@@ -974,7 +974,7 @@ mod tests {
     const RACE_F14: u32 = 0x14;
     const RACE_NUM_PLAYERS: u32 = 0x7c;
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill, store32};
     use ssx3_ee_rt::cpu::reg::{A0, A1, GP, RA, V0};
     use ssx3_game_base::script_engine::ScriptEngine;
@@ -1038,7 +1038,7 @@ mod tests {
         ($fake:ident, $target:expr, $shard:ident, $generated:ident) => {
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($fake));
+                    return fall_back(c);
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $target, ra);
@@ -1050,7 +1050,7 @@ mod tests {
     /// deterministic pattern derived from the sync pointer so both sides have the same bytes.
     fn fake_unpack_sample(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_unpack_sample));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, UNPACK_SAMPLE, ra);
@@ -1068,7 +1068,7 @@ mod tests {
     /// it), then 0, so the old while loop terminates on every fixture.
     fn fake_pop_packet(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_pop_packet));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, POP_PACKET, ra);
@@ -1086,7 +1086,7 @@ mod tests {
     /// `cGameComm_GetInputDelay`: the delay is returned in `f0`.
     fn fake_get_input_delay(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_input_delay));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, GET_INPUT_DELAY, ra);
@@ -1097,7 +1097,7 @@ mod tests {
 
     fn fake_alloc_many(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_alloc_many));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, OPERATOR_NEW_SAMPLES, ra);
@@ -1108,7 +1108,7 @@ mod tests {
 
     fn fake_alloc_one(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_alloc_one));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, OPERATOR_NEW, ra);
@@ -1125,7 +1125,7 @@ mod tests {
 
     fn fake_be_get(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_be_get));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, BE_GET, ra);
@@ -1136,7 +1136,7 @@ mod tests {
 
     fn fake_be_interface(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_be_interface));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, BE_IFACE, ra);
@@ -1153,7 +1153,7 @@ mod tests {
 
     fn fake_reset_flag_query(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_reset_flag_query));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, RESET_FLAG_QUERY, ra);
@@ -1164,7 +1164,7 @@ mod tests {
 
     fn fake_race_state(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_race_state));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, RACE_STATE, ra);
@@ -1175,7 +1175,7 @@ mod tests {
 
     fn fake_race_check(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_race_check));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, RACE_CHECK, ra);
@@ -1188,7 +1188,7 @@ mod tests {
     /// reloaded `isMode2` check sees the new value.
     fn fake_script_flag(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_script_flag));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, SCRIPT_FLAG, ra);
@@ -1205,7 +1205,7 @@ mod tests {
     /// re-read sees it.
     fn fake_race_player_a(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_race_player_a));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, RACE_PLAYER_A, ra);
@@ -1335,11 +1335,7 @@ mod tests {
         ONCE.call_once(|| {
             macro_rules! hook_fake {
                 ($slot:path, $fake:ident) => {
-                    hook(
-                        ssx3_game_base::ports::named(stringify!($slot)),
-                        $fake,
-                        prev_cell($fake),
-                    );
+                    hook(ssx3_game_base::ports::named(stringify!($slot)), $fake);
                 };
             }
             hook_fake!(ssx3_ee::s06::OVERRIDE_00237BE8, fake_unpack_sample);

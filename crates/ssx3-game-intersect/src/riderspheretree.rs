@@ -821,7 +821,7 @@ mod triangle_fixtures {
 mod tests {
     use super::triangle_fixtures::triangle;
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, SP as STACK_TOP, fill, put_vec};
     use ssx3_ee_rt::cpu::sx;
     use std::sync::atomic::{AtomicU32, Ordering};
@@ -860,7 +860,7 @@ mod tests {
     /// `__builtin_delete(ptr, flags)`: records the whole of `a0..a3` and how many times it ran.
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_delete));
+            return fall_back(c);
         }
         let n = c.bus.read32(DELETED + 0x20);
         for (k, reg) in [A0, A1, A2, A3].into_iter().enumerate() {
@@ -874,7 +874,7 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
+        hook(0x0031_7e50, fake_delete);
         c.bus.write32(GATE, MAGIC);
     }
 

@@ -1018,7 +1018,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::maybe_stale;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0, V1};
@@ -1151,7 +1151,7 @@ mod tests {
 
     fn fake_sprintf(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(c, prev_cell(fake_sprintf));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0]]);
         // The text, over the whole buffer.
@@ -1164,7 +1164,7 @@ mod tests {
 
     fn fake_ea_mem_free(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(c, prev_cell(fake_ea_mem_free));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0]]);
         answer(c, 0);
@@ -1172,7 +1172,7 @@ mod tests {
 
     fn fake_builtin_delete(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(c, prev_cell(fake_builtin_delete));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0]]);
         answer(c, 0);
@@ -1180,7 +1180,7 @@ mod tests {
 
     fn fake_operator_new(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(c, prev_cell(fake_operator_new));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0]]);
         let v = script_next(c, SCR_NEW);
@@ -1189,7 +1189,7 @@ mod tests {
 
     fn fake_reset(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(c, prev_cell(fake_reset));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0]]);
         answer(c, 0);
@@ -1197,7 +1197,7 @@ mod tests {
 
     fn fake_free_buffers(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(c, prev_cell(fake_free_buffers));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0]]);
         answer(c, 0);
@@ -1205,7 +1205,7 @@ mod tests {
 
     fn fake_set_rate(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(c, prev_cell(fake_set_rate));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0], c.g[A1][0]]);
         answer(c, 0);
@@ -1213,7 +1213,7 @@ mod tests {
 
     fn fake_queue_range(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(c, prev_cell(fake_queue_range));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0]]);
         let name = c.g[A1][0] as u32;
@@ -1227,7 +1227,7 @@ mod tests {
 
     fn fake_get_chunk(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(c, prev_cell(fake_get_chunk));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0]]);
         let v = script_next(c, SCR_GET_CHUNK);
@@ -1236,7 +1236,7 @@ mod tests {
 
     fn fake_release_chunk(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(c, prev_cell(fake_release_chunk));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0], c.g[A1][0]]);
         answer(c, 0);
@@ -1244,7 +1244,7 @@ mod tests {
 
     fn fake_is_idle(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(c, prev_cell(fake_is_idle));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0]]);
         let v = script_next(c, SCR_IDLE);
@@ -1253,7 +1253,7 @@ mod tests {
 
     fn fake_parse_chunks(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(c, prev_cell(fake_parse_chunks));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0], c.g[A1][0], c.g[A2][0]]);
         let v = script_next(c, SCR_PARSE_UPDATE);
@@ -1262,7 +1262,7 @@ mod tests {
 
     fn fake_decompress(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(c, prev_cell(fake_decompress));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0]]);
         let v = script_next(c, SCR_DECOMP);
@@ -1271,7 +1271,7 @@ mod tests {
 
     fn fake_set_hull_resident(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(c, prev_cell(fake_set_hull_resident));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0], c.g[A1][0]]);
         answer(c, 0);
@@ -1279,7 +1279,7 @@ mod tests {
 
     fn fake_alloc_resource(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(c, prev_cell(fake_alloc_resource));
+            return fall_back(c);
         }
         journal(
             c,
@@ -1291,7 +1291,7 @@ mod tests {
 
     fn fake_resolve_resource(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(c, prev_cell(fake_resolve_resource));
+            return fall_back(c);
         }
         journal(
             c,
@@ -1302,7 +1302,7 @@ mod tests {
 
     fn fake_mem_copy(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(c, prev_cell(fake_mem_copy));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0], c.g[A1][0], c.g[A2][0]]);
         answer(c, 0);
@@ -1310,7 +1310,7 @@ mod tests {
 
     fn fake_eac_unpack(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(c, prev_cell(fake_eac_unpack));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0], c.g[A1][0]]);
         let v = c.bus.read64(CFG_EAC_RET);
@@ -1319,7 +1319,7 @@ mod tests {
 
     fn fake_calc_mem_size(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(c, prev_cell(fake_calc_mem_size));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0], c.g[A1][0], c.g[A2][0]]);
         let v = c.bus.read64(CFG_CALC_RET);
@@ -1328,7 +1328,7 @@ mod tests {
 
     fn fake_stream_file_create(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(c, prev_cell(fake_stream_file_create));
+            return fall_back(c);
         }
         journal(
             c,
@@ -1340,7 +1340,7 @@ mod tests {
 
     fn fake_stream_file_destroy(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(c, prev_cell(fake_stream_file_destroy));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0]]);
         answer(c, 0);
@@ -1348,7 +1348,7 @@ mod tests {
 
     fn fake_cancel_request(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(c, prev_cell(fake_cancel_request));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0], c.g[A1][0]]);
         answer(c, 0);
@@ -1357,64 +1357,28 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0041_7828, fake_sprintf, prev_cell(fake_sprintf));
-            hook(0x0031_7e98, fake_ea_mem_free, prev_cell(fake_ea_mem_free));
-            hook(
-                0x0031_7e50,
-                fake_builtin_delete,
-                prev_cell(fake_builtin_delete),
-            );
-            hook(0x0031_7e30, fake_operator_new, prev_cell(fake_operator_new));
-            hook(0x003a_6ed8, fake_reset, prev_cell(fake_reset));
-            hook(0x003a_6f38, fake_free_buffers, prev_cell(fake_free_buffers));
-            hook(0x003a_7058, fake_set_rate, prev_cell(fake_set_rate));
-            hook(0x003a_7238, fake_parse_chunks, prev_cell(fake_parse_chunks));
-            hook(0x003a_7218, fake_decompress, prev_cell(fake_decompress));
-            hook(
-                0x003a_8650,
-                fake_set_hull_resident,
-                prev_cell(fake_set_hull_resident),
-            );
-            hook(
-                0x003a_8a90,
-                fake_alloc_resource,
-                prev_cell(fake_alloc_resource),
-            );
-            hook(
-                0x003a_8cd0,
-                fake_resolve_resource,
-                prev_cell(fake_resolve_resource),
-            );
-            hook(0x003b_47f8, fake_eac_unpack, prev_cell(fake_eac_unpack));
-            hook(
-                0x003e_06b0,
-                fake_calc_mem_size,
-                prev_cell(fake_calc_mem_size),
-            );
-            hook(
-                0x003e_06d8,
-                fake_stream_file_create,
-                prev_cell(fake_stream_file_create),
-            );
-            hook(
-                0x003e_0a28,
-                fake_stream_file_destroy,
-                prev_cell(fake_stream_file_destroy),
-            );
-            hook(0x003e_0c88, fake_queue_range, prev_cell(fake_queue_range));
-            hook(
-                0x003e_0e90,
-                fake_cancel_request,
-                prev_cell(fake_cancel_request),
-            );
-            hook(0x003e_12e0, fake_get_chunk, prev_cell(fake_get_chunk));
-            hook(
-                0x003e_13e8,
-                fake_release_chunk,
-                prev_cell(fake_release_chunk),
-            );
-            hook(0x003e_1530, fake_is_idle, prev_cell(fake_is_idle));
-            hook(0x003e_6574, fake_mem_copy, prev_cell(fake_mem_copy));
+            hook(0x0041_7828, fake_sprintf);
+            hook(0x0031_7e98, fake_ea_mem_free);
+            hook(0x0031_7e50, fake_builtin_delete);
+            hook(0x0031_7e30, fake_operator_new);
+            hook(0x003a_6ed8, fake_reset);
+            hook(0x003a_6f38, fake_free_buffers);
+            hook(0x003a_7058, fake_set_rate);
+            hook(0x003a_7238, fake_parse_chunks);
+            hook(0x003a_7218, fake_decompress);
+            hook(0x003a_8650, fake_set_hull_resident);
+            hook(0x003a_8a90, fake_alloc_resource);
+            hook(0x003a_8cd0, fake_resolve_resource);
+            hook(0x003b_47f8, fake_eac_unpack);
+            hook(0x003e_06b0, fake_calc_mem_size);
+            hook(0x003e_06d8, fake_stream_file_create);
+            hook(0x003e_0a28, fake_stream_file_destroy);
+            hook(0x003e_0c88, fake_queue_range);
+            hook(0x003e_0e90, fake_cancel_request);
+            hook(0x003e_12e0, fake_get_chunk);
+            hook(0x003e_13e8, fake_release_chunk);
+            hook(0x003e_1530, fake_is_idle);
+            hook(0x003e_6574, fake_mem_copy);
         });
         c.bus.write32(GATE, MAGIC);
     }

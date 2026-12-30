@@ -1031,7 +1031,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, elf_image};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
 
@@ -1136,7 +1136,7 @@ mod tests {
 
     fn fake_get_bits(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_bits));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0]]);
         let v = script_next(c, GB_POS, GB_SCRIPT, GB_SCRIPT_LEN);
@@ -1146,7 +1146,7 @@ mod tests {
 
     fn fake_get_bits32(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_bits32));
+            return fall_back(c);
         }
         let v = script_next(c, GB32_POS, GB32_SCRIPT, GB32_SCRIPT_LEN);
         c.g[V0][0] = sx(v);
@@ -1155,7 +1155,7 @@ mod tests {
 
     fn fake_show_bits(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_show_bits));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0]]);
         let v = script_next(c, SHOW_POS, SHOW_SCRIPT, SHOW_SCRIPT_LEN);
@@ -1165,7 +1165,7 @@ mod tests {
 
     fn fake_flush_buffer(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_flush_buffer));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0]]);
         void_return(c);
@@ -1174,7 +1174,7 @@ mod tests {
 
     fn fake_marker_bit(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_marker_bit));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0]]);
         void_return(c);
@@ -1183,7 +1183,7 @@ mod tests {
 
     fn fake_error(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_error));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0]]);
         void_return(c);
@@ -1192,7 +1192,7 @@ mod tests {
 
     fn fake_release_target(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_release_target));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0], c.g[A1][0], c.g[A2][0]]);
         void_return(c);
@@ -1203,7 +1203,7 @@ mod tests {
         ($name:ident, $generated:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 void_return(c);
                 c.pc = c.g[RA][0] as u32;
@@ -1283,98 +1283,30 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x003b_1300, fake_get_bits, prev_cell(fake_get_bits));
-            hook(0x003b_13a8, fake_get_bits32, prev_cell(fake_get_bits32));
-            hook(0x003b_1258, fake_show_bits, prev_cell(fake_show_bits));
-            hook(0x003b_1290, fake_flush_buffer, prev_cell(fake_flush_buffer));
-            hook(0x003b_2360, fake_marker_bit, prev_cell(fake_marker_bit));
-            hook(0x003b_11e8, fake_error, prev_cell(fake_error));
-            hook(
-                0x003b_1228,
-                fake_release_target,
-                prev_cell(fake_release_target),
-            );
-            hook(
-                0x003b_1340,
-                fake_flush_buffer32,
-                prev_cell(fake_flush_buffer32),
-            );
-            hook(
-                0x003b_1498,
-                fake_next_start_code,
-                prev_cell(fake_next_start_code),
-            );
-            hook(
-                0x003b_14f0,
-                fake_sequence_header,
-                prev_cell(fake_sequence_header),
-            );
-            hook(
-                0x003b_16e0,
-                fake_group_of_pictures_header,
-                prev_cell(fake_group_of_pictures_header),
-            );
-            hook(
-                0x003b_17a8,
-                fake_picture_header,
-                prev_cell(fake_picture_header),
-            );
-            hook(
-                0x003b_1988,
-                fake_extension_and_user_data,
-                prev_cell(fake_extension_and_user_data),
-            );
-            hook(
-                0x003b_1ab0,
-                fake_sequence_extension,
-                prev_cell(fake_sequence_extension),
-            );
-            hook(
-                0x003b_1cc0,
-                fake_sequence_display_extension,
-                prev_cell(fake_sequence_display_extension),
-            );
-            hook(
-                0x003b_1d58,
-                fake_quant_matrix_extension,
-                prev_cell(fake_quant_matrix_extension),
-            );
-            hook(
-                0x003b_1ee0,
-                fake_sequence_scalable_extension,
-                prev_cell(fake_sequence_scalable_extension),
-            );
-            hook(
-                0x003b_1fc8,
-                fake_picture_display_extension,
-                prev_cell(fake_picture_display_extension),
-            );
-            hook(
-                0x003b_20b8,
-                fake_picture_coding_extension,
-                prev_cell(fake_picture_coding_extension),
-            );
-            hook(
-                0x003b_2230,
-                fake_picture_spatial_scalable_extension,
-                prev_cell(fake_picture_spatial_scalable_extension),
-            );
-            hook(
-                0x003b_22f8,
-                fake_picture_temporal_scalable_extension,
-                prev_cell(fake_picture_temporal_scalable_extension),
-            );
-            hook(
-                0x003b_2318,
-                fake_extra_bit_information,
-                prev_cell(fake_extra_bit_information),
-            );
-            hook(0x003b_2380, fake_user_data, prev_cell(fake_user_data));
-            hook(
-                0x003b_2440,
-                fake_update_temporal_reference,
-                prev_cell(fake_update_temporal_reference),
-            );
+            hook(0x003b_1300, fake_get_bits);
+            hook(0x003b_13a8, fake_get_bits32);
+            hook(0x003b_1258, fake_show_bits);
+            hook(0x003b_1290, fake_flush_buffer);
+            hook(0x003b_2360, fake_marker_bit);
+            hook(0x003b_11e8, fake_error);
+            hook(0x003b_1228, fake_release_target);
+            hook(0x003b_1340, fake_flush_buffer32);
+            hook(0x003b_1498, fake_next_start_code);
+            hook(0x003b_14f0, fake_sequence_header);
+            hook(0x003b_16e0, fake_group_of_pictures_header);
+            hook(0x003b_17a8, fake_picture_header);
+            hook(0x003b_1988, fake_extension_and_user_data);
+            hook(0x003b_1ab0, fake_sequence_extension);
+            hook(0x003b_1cc0, fake_sequence_display_extension);
+            hook(0x003b_1d58, fake_quant_matrix_extension);
+            hook(0x003b_1ee0, fake_sequence_scalable_extension);
+            hook(0x003b_1fc8, fake_picture_display_extension);
+            hook(0x003b_20b8, fake_picture_coding_extension);
+            hook(0x003b_2230, fake_picture_spatial_scalable_extension);
+            hook(0x003b_22f8, fake_picture_temporal_scalable_extension);
+            hook(0x003b_2318, fake_extra_bit_information);
+            hook(0x003b_2380, fake_user_data);
+            hook(0x003b_2440, fake_update_temporal_reference);
         });
         c.bus.write32(GATE, MAGIC);
     }

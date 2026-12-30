@@ -666,7 +666,7 @@ mod tests {
     const RIDER_HUMAN: u32 = 0x874;
     const RIDER_LOCAL: u32 = 0x87c;
     const RIDER_LISTENER: u32 = 0x870;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
@@ -751,7 +751,7 @@ mod tests {
         ($name:ident, $shard:ident, $slot:ident, $gen:ident, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name));
+                    return fall_back($c);
                 }
                 $body
             }
@@ -913,7 +913,7 @@ mod tests {
 
     fn fake_get_channel_volume(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_channel_volume));
+            return fall_back(c);
         }
         let this = c.g[A0][0] as u32;
         let channel = c.g[A1][0] as u32;
@@ -928,46 +928,22 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0014_dc80, fake_get_be, prev_cell(fake_get_be));
-            hook(
-                0x0014_dd58,
-                fake_get_interface,
-                prev_cell(fake_get_interface),
-            );
-            hook(0x0014_4bc0, fake_track_record, prev_cell(fake_track_record));
-            hook(
-                0x0028_b1e8,
-                fake_get_be_library,
-                prev_cell(fake_get_be_library),
-            );
-            hook(0x0028_8ae0, fake_is_replay, prev_cell(fake_is_replay));
-            hook(
-                0x0029_17b8,
-                fake_get_surface_bank,
-                prev_cell(fake_get_surface_bank),
-            );
-            hook(
-                0x0028_7968,
-                fake_get_channel_gain,
-                prev_cell(fake_get_channel_gain),
-            );
-            hook(0x0028_8a20, fake_get_listener, prev_cell(fake_get_listener));
-            hook(0x0029_06b8, fake_play_pushed, prev_cell(fake_play_pushed));
-            hook(0x002a_d5f0, fake_stop_handle, prev_cell(fake_stop_handle));
-            hook(0x002a_9988, fake_set_radius, prev_cell(fake_set_radius));
-            hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
-            hook(0x0014_06c8, fake_transform, prev_cell(fake_transform));
-            hook(
-                0x0014_06f0,
-                fake_bone_transform,
-                prev_cell(fake_bone_transform),
-            );
-            hook(0x0014_06f8, fake_has_bone, prev_cell(fake_has_bone));
-            hook(
-                0x0028_7920,
-                fake_get_channel_volume,
-                prev_cell(fake_get_channel_volume),
-            );
+            hook(0x0014_dc80, fake_get_be);
+            hook(0x0014_dd58, fake_get_interface);
+            hook(0x0014_4bc0, fake_track_record);
+            hook(0x0028_b1e8, fake_get_be_library);
+            hook(0x0028_8ae0, fake_is_replay);
+            hook(0x0029_17b8, fake_get_surface_bank);
+            hook(0x0028_7968, fake_get_channel_gain);
+            hook(0x0028_8a20, fake_get_listener);
+            hook(0x0029_06b8, fake_play_pushed);
+            hook(0x002a_d5f0, fake_stop_handle);
+            hook(0x002a_9988, fake_set_radius);
+            hook(0x0041_6210, fake_memset);
+            hook(0x0014_06c8, fake_transform);
+            hook(0x0014_06f0, fake_bone_transform);
+            hook(0x0014_06f8, fake_has_bone);
+            hook(0x0028_7920, fake_get_channel_volume);
         });
         c.bus.write32(GATE, MAGIC);
     }

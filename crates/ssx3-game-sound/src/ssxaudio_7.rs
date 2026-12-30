@@ -1092,7 +1092,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng};
     use crate::difftest::{adopt_stale, hold_live};
     use ssx3_game_base::race::Rider;
@@ -1191,7 +1191,7 @@ mod tests {
 
     fn fake_play_music(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_play_music));
+            return fall_back(c);
         }
         c.bus.write32(REC_PLAY, c.g[T0][0] as u32);
         c.g[V0][0] = 0;
@@ -1200,7 +1200,7 @@ mod tests {
 
     fn fake_play_history_add(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_play_history_add));
+            return fall_back(c);
         }
         c.bus.write32(REC_HIST, c.g[T0][0] as u32);
         c.bus.write32(REC_HIST + 4, c.g[T1][0] as u32);
@@ -1210,7 +1210,7 @@ mod tests {
 
     fn fake_monitor_create(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_monitor_create));
+            return fall_back(c);
         }
         c.bus.write64(REC_MON, c.g[A2][0]);
         for i in 0..4 {
@@ -1223,7 +1223,7 @@ mod tests {
 
     fn fake_on_end_async(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_on_end_async));
+            return fall_back(c);
         }
         for i in 0..3 {
             c.bus
@@ -1238,7 +1238,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     let v = c.bus.read32(RES + 4 * $idx);
                     c.g[V0][0] = sx(v);
@@ -1250,30 +1250,20 @@ mod tests {
                 $(
                     hook(
                         ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
-                        $name,
-                        prev_cell($name),
-                    );
+                        $name);
                 )*
                 hook(
                     0x0028_cf98,
-                    fake_play_music,
-                    prev_cell(fake_play_music),
-                );
+                    fake_play_music);
                 hook(
                     0x0029_5628,
-                    fake_play_history_add,
-                    prev_cell(fake_play_history_add),
-                );
+                    fake_play_history_add);
                 hook(
                     0x002a_dca0,
-                    fake_monitor_create,
-                    prev_cell(fake_monitor_create),
-                );
+                    fake_monitor_create);
                 hook(
                     0x0028_bf38,
-                    fake_on_end_async,
-                    prev_cell(fake_on_end_async),
-                );
+                    fake_on_end_async);
             }
         };
     }

@@ -934,7 +934,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
@@ -1001,7 +1001,7 @@ mod tests {
         ($name:ident, $module:ident, $generated:ident, $value:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 c.g[V0][0] = $value;
                 c.pc = c.g[RA][0] as u32;
@@ -1066,7 +1066,7 @@ mod tests {
     );
     fn fake_ui_object_set_anim_param(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ui_object_set_anim_param));
+            return fall_back(c);
         }
         let key = c.g[A1][0] & 0xffff;
         let data = c.f[12] as u64;
@@ -1076,7 +1076,7 @@ mod tests {
 
     fn fake_ui_list_v03(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ui_list_v03));
+            return fall_back(c);
         }
         let n = c.bus.read32(CFG_CALLS);
         c.bus.write32(CFG_CALLS, n.wrapping_add(1));
@@ -1091,7 +1091,7 @@ mod tests {
 
     fn fake_fixunssfsi(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_fixunssfsi));
+            return fall_back(c);
         }
         let fp = f32::from_bits(c.f[12]);
         let v: u32 = if !(fp > 0.0) {
@@ -1108,59 +1108,19 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x0039_75e0,
-                fake_ui_anim_apply,
-                prev_cell(fake_ui_anim_apply),
-            );
-            hook(
-                0x0039_74b0,
-                fake_ui_anim_advance,
-                prev_cell(fake_ui_anim_advance),
-            );
-            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
-            hook(
-                0x003a_4868,
-                fake_list_node_dtor_body,
-                prev_cell(fake_list_node_dtor_body),
-            );
-            hook(
-                0x0039_7948,
-                fake_list_delete_all,
-                prev_cell(fake_list_delete_all),
-            );
-            hook(
-                0x0039_fc48,
-                fake_ui_object_dtor,
-                prev_cell(fake_ui_object_dtor),
-            );
-            hook(
-                0x0039_be70,
-                fake_ui_pair_free_children,
-                prev_cell(fake_ui_pair_free_children),
-            );
-            hook(
-                0x0039_a670,
-                fake_ui_list_box_clear,
-                prev_cell(fake_ui_list_box_clear),
-            );
-            hook(
-                0x003a_0b38,
-                fake_ui_text_free_strings,
-                prev_cell(fake_ui_text_free_strings),
-            );
-            hook(
-                0x003a_18c0,
-                fake_cui_text_scroll_clear_lines,
-                prev_cell(fake_cui_text_scroll_clear_lines),
-            );
-            hook(
-                0x003a_0048,
-                fake_ui_object_set_anim_param,
-                prev_cell(fake_ui_object_set_anim_param),
-            );
-            hook(0x0039_7a68, fake_ui_list_v03, prev_cell(fake_ui_list_v03));
-            hook(0x0041_39f8, fake_fixunssfsi, prev_cell(fake_fixunssfsi));
+            hook(0x0039_75e0, fake_ui_anim_apply);
+            hook(0x0039_74b0, fake_ui_anim_advance);
+            hook(0x0031_7e50, fake_delete);
+            hook(0x003a_4868, fake_list_node_dtor_body);
+            hook(0x0039_7948, fake_list_delete_all);
+            hook(0x0039_fc48, fake_ui_object_dtor);
+            hook(0x0039_be70, fake_ui_pair_free_children);
+            hook(0x0039_a670, fake_ui_list_box_clear);
+            hook(0x003a_0b38, fake_ui_text_free_strings);
+            hook(0x003a_18c0, fake_cui_text_scroll_clear_lines);
+            hook(0x003a_0048, fake_ui_object_set_anim_param);
+            hook(0x0039_7a68, fake_ui_list_v03);
+            hook(0x0041_39f8, fake_fixunssfsi);
         });
         c.bus.write32(GATE, MAGIC);
     }

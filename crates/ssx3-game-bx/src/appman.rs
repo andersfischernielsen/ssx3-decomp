@@ -515,7 +515,7 @@ mod loop_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
 
@@ -598,7 +598,7 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_delete));
+            return fall_back(c);
         }
         note(c, J_DELETE, &[c.g[A0][0], c.g[A1][0]]);
         c.g[V0][0] = c.bus.read64(CFG_RET);
@@ -607,7 +607,7 @@ mod tests {
 
     fn fake_set_callback(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_set_callback));
+            return fall_back(c);
         }
         let lanes = [
             c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0], c.g[T0][0], c.g[T1][0], c.g[T2][0],
@@ -620,7 +620,7 @@ mod tests {
 
     fn fake_expf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_expf));
+            return fall_back(c);
         }
         let arg = c.f[12];
         note(c, J_EXPF, &[arg as u64, c.f[13] as u64]);
@@ -634,9 +634,9 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
-            hook(0x0031_7478, fake_set_callback, prev_cell(fake_set_callback));
-            hook(0x0040_d758, fake_expf, prev_cell(fake_expf));
+            hook(0x0031_7e50, fake_delete);
+            hook(0x0031_7478, fake_set_callback);
+            hook(0x0040_d758, fake_expf);
         });
         c.bus.write32(GATE, MAGIC);
     }

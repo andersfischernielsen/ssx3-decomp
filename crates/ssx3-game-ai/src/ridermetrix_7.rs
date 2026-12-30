@@ -609,7 +609,7 @@ mod tests {
     const RM_HANDPLANTS: u32 = 0x80;
     const RM_RIDER: u32 = 0x1ac;
     const RM_HUDFX: u32 = 0x1b0;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_game_base::replay::adopt_replay;
 
@@ -673,7 +673,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     fake_body(c, $idx);
                 }
@@ -682,7 +682,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine (no unwind unless the fixture sets one).
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
                 c.bus.write32(UNWIND, u32::MAX);
             }

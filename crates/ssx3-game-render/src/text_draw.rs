@@ -383,7 +383,7 @@ mod tests {
     fn pair(c: &mut Cpu, at: u32) -> [FpuF32; 2] {
         [float(c, at), float(c, at.wrapping_add(4))]
     }
-    use crate::difftest::fakes::{FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{FAKE, fall_back, hook};
     use crate::difftest::{GAME_GP, Rng};
     use ssx3_game_base::object_calls::testing::*;
     use ssx3_game_base::{journaled, scripted_callees};
@@ -409,13 +409,13 @@ mod tests {
 
     fn measure_with_lanes(c: &mut Cpu) {
         log_lanes(c);
-        fall_back(c, prev_cell(measure_with_lanes));
+        fall_back(c);
     }
 
     fn arm_with_lanes() {
         arm();
         let slot = 0x0039_1fb0;
-        hook(slot, measure_with_lanes, prev_cell(measure_with_lanes));
+        hook(slot, measure_with_lanes);
     }
 
     const FONT: u32 = BASE + 0x1000;

@@ -1036,7 +1036,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, T0, T1, T2, T3, V0};
@@ -1166,7 +1166,7 @@ mod tests {
 
     fn fake_operator_new(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_operator_new));
+            return fall_back(c);
         }
         let idx = bump_call(c);
         let ctrl = c.bus.read32(ALLOC_CTRL);
@@ -1199,7 +1199,7 @@ mod tests {
 
     fn fake_upload_texture(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_upload_texture));
+            return fall_back(c);
         }
         let idx = bump_call(c);
         finish_call(c, 0, idx);
@@ -1207,7 +1207,7 @@ mod tests {
 
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_memset));
+            return fall_back(c);
         }
         let idx = bump_call(c);
         finish_call(c, 0, idx);
@@ -1215,7 +1215,7 @@ mod tests {
 
     fn fake_memcpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_memcpy));
+            return fall_back(c);
         }
         let idx = bump_call(c);
         finish_call(c, 0, idx);
@@ -1223,7 +1223,7 @@ mod tests {
 
     fn fake_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_free));
+            return fall_back(c);
         }
         let idx = bump_call(c);
         finish_call(c, 0, idx);
@@ -1231,7 +1231,7 @@ mod tests {
 
     fn fake_sin_cos(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_sin_cos));
+            return fall_back(c);
         }
         let idx = bump_call(c);
         let out_sin = c.g[A0][0] as u32;
@@ -1266,7 +1266,7 @@ mod tests {
 
     fn fake_light_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_light_dtor));
+            return fall_back(c);
         }
         let idx = bump_call(c);
         let h = (c.g[A0][0] as u32) ^ (c.g[A1][0] as u32) ^ 0x5a5a_0000;
@@ -1275,7 +1275,7 @@ mod tests {
 
     fn fake_graphics_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_graphics_dtor));
+            return fall_back(c);
         }
         let idx = bump_call(c);
         let h = (c.g[A0][0] as u32) ^ (c.g[A1][0] as u32) ^ 0xa5a5_0000;
@@ -1284,7 +1284,7 @@ mod tests {
 
     fn fake_renderer_init(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_renderer_init));
+            return fall_back(c);
         }
         let idx = bump_call(c);
         let h = (c.g[A0][0] as u32) ^ (c.g[A1][0] as u32) ^ 0x1357_9bdf;
@@ -1312,27 +1312,15 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0031_7e30, fake_operator_new, prev_cell(fake_operator_new));
-            hook(
-                0x0039_1a48,
-                fake_upload_texture,
-                prev_cell(fake_upload_texture),
-            );
-            hook(0x003e_6448, fake_memset, prev_cell(fake_memset));
-            hook(0x003e_6574, fake_memcpy, prev_cell(fake_memcpy));
-            hook(0x0031_7e98, fake_free, prev_cell(fake_free));
-            hook(0x0031_be50, fake_sin_cos, prev_cell(fake_sin_cos));
-            hook(0x0038_ae28, fake_light_dtor, prev_cell(fake_light_dtor));
-            hook(
-                0x0036_95d8,
-                fake_graphics_dtor,
-                prev_cell(fake_graphics_dtor),
-            );
-            hook(
-                0x0039_3048,
-                fake_renderer_init,
-                prev_cell(fake_renderer_init),
-            );
+            hook(0x0031_7e30, fake_operator_new);
+            hook(0x0039_1a48, fake_upload_texture);
+            hook(0x003e_6448, fake_memset);
+            hook(0x003e_6574, fake_memcpy);
+            hook(0x0031_7e98, fake_free);
+            hook(0x0031_be50, fake_sin_cos);
+            hook(0x0038_ae28, fake_light_dtor);
+            hook(0x0036_95d8, fake_graphics_dtor);
+            hook(0x0039_3048, fake_renderer_init);
         });
     }
 

@@ -1072,7 +1072,7 @@ mod tests {
     const RIDER_ANIM_MODEL: u32 = 0x784;
     const RIDER_VIEW_INDEX: u32 = 0x8a8;
     const RIDER_CARVE: u32 = 0xac4;
-    use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, FAKE, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1189,7 +1189,7 @@ mod tests {
 
     fn fake_spawn_at(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_spawn_at));
+            return fall_back(c);
         }
         let n = c.bus.read32(CFG + CFG_CALLS);
         c.bus.write32(CFG + CFG_CALLS, n.wrapping_add(1));
@@ -1212,7 +1212,7 @@ mod tests {
 
     fn fake_get_layer(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_layer));
+            return fall_back(c);
         }
         let v = c.bus.read64(CFG + CFG_ANIM_RET);
         let ra = c.g[RA][0] as u32;
@@ -1222,7 +1222,7 @@ mod tests {
 
     fn fake_weather(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_weather));
+            return fall_back(c);
         }
         let v = c.bus.read32(CFG + CFG_WEATHER);
         let ra = c.g[RA][0] as u32;
@@ -1233,7 +1233,7 @@ mod tests {
 
     fn fake_splash(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_splash));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         c.g[V0][0] = 0;
@@ -1242,7 +1242,7 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_delete));
+            return fall_back(c);
         }
         let v = c.bus.read64(CFG + CFG_DELETE_RET);
         let ra = c.g[RA][0] as u32;
@@ -1253,11 +1253,11 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0037_17c0, fake_spawn_at, prev_cell(fake_spawn_at));
-            hook(0x0031_1ae8, fake_get_layer, prev_cell(fake_get_layer));
-            hook(0x002e_e6f0, fake_weather, prev_cell(fake_weather));
-            hook(0x002f_4118, fake_splash, prev_cell(fake_splash));
-            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
+            hook(0x0037_17c0, fake_spawn_at);
+            hook(0x0031_1ae8, fake_get_layer);
+            hook(0x002e_e6f0, fake_weather);
+            hook(0x002f_4118, fake_splash);
+            hook(0x0031_7e50, fake_delete);
         });
     }
 

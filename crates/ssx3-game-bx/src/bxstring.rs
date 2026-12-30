@@ -1687,7 +1687,7 @@ mod tests {
         a_bx_string_concat_in_place as a_bx_string_concat_in_place_t,
         a_bx_string_free_extra as a_bx_string_free_extra_t, a_bx_string_mid,
     };
-    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, Map, fall_back_from, hook};
     use crate::difftest::{DATA, GAME_GP, Rng};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1756,7 +1756,7 @@ mod tests {
     macro_rules! gated {
         ($c:ident, $name:ident, $gen:path) => {
             if $c.bus.read32(GATE) != MAGIC {
-                return fall_back($c, prev_cell($name));
+                return fall_back_from($c, $name);
             }
         };
     }
@@ -1906,38 +1906,18 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(
-            0x0031_7e30,
-            fake_operator_new_named,
-            prev_cell(fake_operator_new_named),
-        );
-        hook(
-            0x0031_7e50,
-            fake_builtin_delete,
-            prev_cell(fake_builtin_delete),
-        );
-        hook(0x0031_7e98, fake_ea_mem_free, prev_cell(fake_ea_mem_free));
-        hook(0x0031_8040, fake_alloc_buffer, prev_cell(fake_alloc_buffer));
-        hook(0x0031_80b8, fake_release, prev_cell(fake_release));
-        hook(
-            0x0031_8120,
-            fake_copy_before_write,
-            prev_cell(fake_copy_before_write),
-        );
-        hook(
-            0x0031_8188,
-            fake_alloc_before_write,
-            prev_cell(fake_alloc_before_write),
-        );
-        hook(0x0031_83d8, fake_assign_copy, prev_cell(fake_assign_copy));
-        hook(0x0031_84e8, fake_assign_cstr, prev_cell(fake_assign_cstr));
-        hook(
-            0x0031_8830,
-            fake_concat_in_place,
-            prev_cell(fake_concat_in_place),
-        );
-        hook(0x0041_605c, fake_memcpy, prev_cell(fake_memcpy));
-        hook(0x0041_6810, fake_strlen, prev_cell(fake_strlen));
+        hook(0x0031_7e30, fake_operator_new_named);
+        hook(0x0031_7e50, fake_builtin_delete);
+        hook(0x0031_7e98, fake_ea_mem_free);
+        hook(0x0031_8040, fake_alloc_buffer);
+        hook(0x0031_80b8, fake_release);
+        hook(0x0031_8120, fake_copy_before_write);
+        hook(0x0031_8188, fake_alloc_before_write);
+        hook(0x0031_83d8, fake_assign_copy);
+        hook(0x0031_84e8, fake_assign_cstr);
+        hook(0x0031_8830, fake_concat_in_place);
+        hook(0x0041_605c, fake_memcpy);
+        hook(0x0041_6810, fake_strlen);
         c.bus.write32(GATE, MAGIC);
     }
 
@@ -2613,7 +2593,7 @@ mod tests {
     macro_rules! gated_p {
         ($c:ident, $name:ident, $gen:path) => {
             if $c.bus.read32(GATE_P) != MAGIC_P {
-                return fall_back($c, prev_cell($name));
+                return fall_back_from($c, $name);
             }
         };
     }
@@ -2667,10 +2647,10 @@ mod tests {
     }
 
     fn arm_p(c: &mut Cpu) {
-        hook(0x0031_7e30, p_fake_new, prev_cell(p_fake_new));
-        hook(0x0031_7e98, p_fake_free, prev_cell(p_fake_free));
-        hook(0x0041_605c, p_fake_memcpy, prev_cell(p_fake_memcpy));
-        hook(0x0041_6810, p_fake_strlen, prev_cell(p_fake_strlen));
+        hook(0x0031_7e30, p_fake_new);
+        hook(0x0031_7e98, p_fake_free);
+        hook(0x0041_605c, p_fake_memcpy);
+        hook(0x0041_6810, p_fake_strlen);
         c.bus.write32(GATE_P, MAGIC_P);
     }
 

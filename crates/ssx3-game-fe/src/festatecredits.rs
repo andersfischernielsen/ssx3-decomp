@@ -280,7 +280,6 @@ mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
-    use std::sync::atomic::AtomicUsize;
 
     const GATE: u32 = DATA + 0x3f038;
     const MAGIC: u32 = 0x6e12_0003;
@@ -359,10 +358,9 @@ mod tests {
 
     macro_rules! fake {
         ($name:ident, $previous:ident, $generated:path, $body:expr) => {
-            static $previous: AtomicUsize = AtomicUsize::new(0);
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back(c, &$previous);
+                    return fakes::fall_back(c);
                 }
                 ($body)(c);
             }
@@ -574,7 +572,7 @@ mod tests {
     fn update_boundary() {
         fakes::boundary(update_a, 36, &|c, seed| {
             base(c, seed, 0x0018_63b8);
-            fakes::hook(0x0039_e510, update, &PREV_UPDATE);
+            fakes::hook(0x0039_e510, update);
             c.bus.write32(ssx3_game_base::tick::APPMAN_PTR, 0);
             c.bus.write32(
                 STATE + CREDITS_SCROLL,
@@ -592,7 +590,7 @@ mod tests {
             let position = |hz: u32, ticks: u32| {
                 let mut c = difftest::fresh();
                 base(&mut c, 0, 0x0018_63b8);
-                fakes::hook(0x0039_e510, update, &PREV_UPDATE);
+                fakes::hook(0x0039_e510, update);
                 let app = BASE + 0x2800;
                 c.bus.write32(ssx3_game_base::tick::APPMAN_PTR, app);
                 c.bus.write32(app + ssx3_game_base::tick::APPMAN_RATE, hz);
@@ -620,8 +618,8 @@ mod tests {
     fn input_boundary() {
         fakes::boundary(input_native, 48, &|c, seed| {
             base(c, seed, 0x0018_63e8);
-            fakes::hook(0x0018_0040, up, &PREV_UP);
-            fakes::hook(0x0018_0060, down, &PREV_DOWN);
+            fakes::hook(0x0018_0040, up);
+            fakes::hook(0x0018_0060, down);
             let case = seed as usize % 8;
             c.g[A1][0] = wide(seed + 1, PAD);
             c.bus.write32(PAD + OBJECT_VTABLE, TABLE);
@@ -671,8 +669,8 @@ mod tests {
     fn action_boundary() {
         fakes::boundary(action_a, 40, &|c, seed| {
             base(c, seed, 0x0018_64b0);
-            fakes::hook(0x001a_16c0, next_state, &PREV_NEXT_STATE);
-            fakes::hook(0x0039_f400, switch, &PREV_SWITCH);
+            fakes::hook(0x001a_16c0, next_state);
+            fakes::hook(0x0039_f400, switch);
             c.bus.write32(ENGINE + ENGINE_CUSTOM, CUSTOM);
             c.bus.write32(CUSTOM + CUSTOM_VTABLE, TABLE);
             slot(c, TABLE, CUSTOM_NEXT_STATE_SLOT, -16, NEXT_STATE);
@@ -709,10 +707,10 @@ mod tests {
     fn deactivate_boundary() {
         fakes::boundary(deactivate_a, 36, &|c, seed| {
             base(c, seed, 0x0018_65a8);
-            fakes::hook(0x0039_7840, first, &PREV_FIRST);
-            fakes::hook(0x0031_7670, hash, &PREV_HASH);
-            fakes::hook(0x0039_d860, lookup, &PREV_LOOKUP);
-            fakes::hook(0x001a_0708, selection, &PREV_SELECTION);
+            fakes::hook(0x0039_7840, first);
+            fakes::hook(0x0031_7670, hash);
+            fakes::hook(0x0039_d860, lookup);
+            fakes::hook(0x001a_0708, selection);
             c.bus.write64(
                 FIRST_ANSWER,
                 if seed % 3 == 0 {
@@ -753,8 +751,8 @@ mod tests {
     fn event_ctor_boundary() {
         fakes::boundary(event_ctor_native, 24, &|c, seed| {
             base(c, seed, 0x0018_6610);
-            fakes::hook(0x0039_e2a0, base_ctor, &PREV_BASE_CTOR);
-            fakes::hook(0x0020_06b8, embedded_ctor, &PREV_EMBEDDED_CTOR);
+            fakes::hook(0x0039_e2a0, base_ctor);
+            fakes::hook(0x0020_06b8, embedded_ctor);
             c.g[A1][0] = wide(seed + 1, ENGINE);
             if seed >= 18 {
                 c.bus.write32(UNWIND_AT, seed % 2);
@@ -773,7 +771,7 @@ mod tests {
     fn credits_ctor_boundary() {
         fakes::boundary(credits_ctor_native, 24, &|c, seed| {
             base(c, seed, 0x001d_e4b0);
-            fakes::hook(0x0039_e2a0, base_ctor, &PREV_BASE_CTOR);
+            fakes::hook(0x0039_e2a0, base_ctor);
             c.g[A1][0] = wide(seed + 1, ENGINE);
             if seed >= 18 {
                 c.bus.write32(UNWIND_AT, 0);
@@ -788,11 +786,11 @@ mod tests {
     fn init_boundary() {
         fakes::boundary(init_a, 64, &|c, seed| {
             base(c, seed, 0x0018_5a98);
-            fakes::hook(0x0031_7670, hash, &PREV_HASH);
-            fakes::hook(0x0039_7cc0, create, &PREV_CREATE);
-            fakes::hook(0x0039_c870, start, &PREV_START);
-            fakes::hook(0x0039_d860, lookup, &PREV_LOOKUP);
-            fakes::hook(0x003a_4a88, visible, &PREV_VISIBLE);
+            fakes::hook(0x0031_7670, hash);
+            fakes::hook(0x0039_7cc0, create);
+            fakes::hook(0x0039_c870, start);
+            fakes::hook(0x0039_d860, lookup);
+            fakes::hook(0x003a_4a88, visible);
             c.bus.write32(WIDGET + OBJECT_VTABLE, TABLE);
             c.bus.write32(FLAGS_WIDGET + OBJECT_VTABLE, TABLE2);
             slot(c, TABLE, WIDGET_VISIBLE_SLOT, -12, SET_VISIBLE);

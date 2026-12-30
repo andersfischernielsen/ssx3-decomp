@@ -3635,7 +3635,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name));
+                        return fakes::fall_back(c);
                     }
                     fake(c, $target);
                 }
@@ -3643,8 +3643,7 @@ mod tests {
 
             fn install_fakes() {
                 $(fakes::hook(
-                    ssx3_game_base::ports::named(stringify!(ee::$module::$slot)), $name, fakes::prev_cell($name),
-                );)*
+                    ssx3_game_base::ports::named(stringify!(ee::$module::$slot)), $name);)*
             }
         };
     }
@@ -5700,14 +5699,14 @@ mod chat_tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name));
+                        return fakes::fall_back(c);
                     }
                     fake(c, $target);
                 }
             )*
 
             fn install_fakes() {
-                $(fakes::hook(ssx3_game_base::ports::named(stringify!(ee::$m::$slot)), $name, fakes::prev_cell($name));)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!(ee::$m::$slot)), $name);)*
             }
         };
     }
@@ -5717,14 +5716,14 @@ mod chat_tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name));
+                        return fakes::fall_back(c);
                     }
                     fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
                 }
             )*
 
             fn install_folds() {
-                $(fakes::hook(ssx3_game_base::ports::named(stringify!(ee::$m::$slot)), $name, fakes::prev_cell($name));)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!(ee::$m::$slot)), $name);)*
             }
         };
     }
@@ -6023,7 +6022,7 @@ mod chat_tests {
     /// that does nothing.
     fn hook_new(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(hook_new));
+            return fakes::fall_back(c);
         }
         let size = c.g[A0][0] as u32;
         assert!(size < 0x1000, "allocation of {size:#x}");
@@ -6035,7 +6034,7 @@ mod chat_tests {
 
     fn hook_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(hook_free));
+            return fakes::fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -6044,8 +6043,8 @@ mod chat_tests {
     fn install() {
         install_fakes();
         install_folds();
-        fakes::hook(0x0031_7e30, hook_new, fakes::prev_cell(hook_new));
-        fakes::hook(0x0031_7e98, hook_free, fakes::prev_cell(hook_free));
+        fakes::hook(0x0031_7e30, hook_new);
+        fakes::hook(0x0031_7e98, hook_free);
     }
 
     fn miss(c: &mut Cpu, target: u32) {

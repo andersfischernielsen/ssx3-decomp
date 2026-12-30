@@ -162,7 +162,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
-    use fakes::{Map, fall_back, hook, prev_cell};
+    use fakes::{Map, fall_back, hook};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
     use ssx3_ee_rt::funcs::call_indirect;
 
@@ -252,7 +252,7 @@ mod tests {
 
     fn eval_bool(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(eval_bool));
+            return fall_back(c);
         }
         let (arguments, index) = record(c, EVAL_BOOL);
         let at = JOURNAL + index * 0x80;
@@ -338,13 +338,13 @@ mod tests {
                     if INPUT_FRAGMENTS.with(|on| on.get()) {
                         ssx3_game_base::difftest::fakes::deleted_body(c)
                     } else {
-                        fall_back(c, prev_cell($name))
+                        fall_back(c)
                     }
                 }
             )*
             /// The fragments of `CFEInput_GetState` back in their slots (gated).
             fn install_input_fragments() {
-                $(hook(ssx3_game_base::ports::named(stringify!(ee::s02::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ee::s02::$slot)), $name);)*
                 INPUT_FRAGMENTS.with(|on| on.set(true));
             }
         };
@@ -414,7 +414,7 @@ mod tests {
             128,
             &|c, seed| {
                 setup(c, seed, 0x0017_fdf0);
-                hook(0x0032_0c48, eval_bool, prev_cell(eval_bool));
+                hook(0x0032_0c48, eval_bool);
                 c.hooks.jump_out = input_switch;
                 install_input_fragments();
                 // The old body's jump table over the key (`0x45d530`, eight words: key k loads
@@ -507,14 +507,14 @@ mod tests {
 
     fn list_get_at(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(list_get_at));
+            return fall_back(c);
         }
         menu_callback(c, LIST_GET_AT);
     }
 
     fn owner_callback(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(owner_callback));
+            return fall_back(c);
         }
         menu_callback(c, OWNER_CALLBACK);
     }
@@ -527,8 +527,8 @@ mod tests {
 
     fn menu_setup(c: &mut Cpu, seed: u32, entry: u32, forward: bool) {
         setup(c, seed, entry);
-        hook(0x0039_7870, list_get_at, prev_cell(list_get_at));
-        hook(0x003a_5b20, owner_callback, prev_cell(owner_callback));
+        hook(0x0039_7870, list_get_at);
+        hook(0x003a_5b20, owner_callback);
         let case = seed % 32;
         let variant = seed / 32;
         c.bus.write32(PRESERVE, u32::from(variant % 2 == 0));

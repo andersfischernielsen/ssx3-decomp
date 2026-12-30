@@ -463,7 +463,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3};
     use ssx3_ee_rt::cpu::sx;
@@ -515,7 +515,7 @@ mod tests {
 
     fn fake_static_init(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_static_init));
+            return fall_back(c);
         }
         fakes::fake_call(c, ENTRY_STATIC_INIT);
         if c.bus.read32(CFG_UNWIND) != 0 {
@@ -524,7 +524,7 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x002d_40c0, fake_static_init, prev_cell(fake_static_init));
+        hook(0x002d_40c0, fake_static_init);
         c.bus.write32(GATE, MAGIC);
     }
 

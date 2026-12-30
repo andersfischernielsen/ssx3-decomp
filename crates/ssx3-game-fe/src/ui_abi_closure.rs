@@ -355,7 +355,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
-    use fakes::{Map, fall_back, hook, prev_cell};
+    use fakes::{Map, fall_back, fall_back_from, hook};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, SP, T3};
 
     const GATE: u32 = DATA + 0x3f078;
@@ -487,7 +487,7 @@ mod tests {
         ($name:ident, $generated:path, $body:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 ($body)(c);
             }
@@ -498,7 +498,7 @@ mod tests {
         visitor,
         ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
-            fall_back(c, prev_cell(visitor));
+            fall_back_from(c, visitor);
         }
     );
 
@@ -619,7 +619,7 @@ mod tests {
         internal,
         ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
-            fall_back(c, prev_cell(internal));
+            fall_back_from(c, internal);
         }
     );
 
@@ -638,7 +638,7 @@ mod tests {
             }
             // Both setters execute the real deletion chain. Persistent frees below
             // are observed by `free`; they are not mapped out with workspace free.
-            fall_back(c, prev_cell(free_text));
+            fall_back_from(c, free_text);
         }
     );
 
@@ -678,21 +678,21 @@ mod tests {
         real_copy,
         ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
-            fall_back(c, prev_cell(real_copy));
+            fall_back_from(c, real_copy);
         }
     );
     fake!(
         real_ncopy,
         ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
-            fall_back(c, prev_cell(real_ncopy));
+            fall_back_from(c, real_ncopy);
         }
     );
     fake!(
         real_length,
         ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
-            fall_back(c, prev_cell(real_length));
+            fall_back_from(c, real_length);
         }
     );
 
@@ -701,11 +701,7 @@ mod tests {
         fakes::machine(c, seed, u64::from(MAGIC ^ entry), 0);
         macro_rules! install {
             ($slot:path, $fake:ident) => {
-                hook(
-                    ssx3_game_base::ports::named(stringify!($slot)),
-                    $fake,
-                    prev_cell($fake),
-                );
+                hook(ssx3_game_base::ports::named(stringify!($slot)), $fake);
             };
         }
         install!(ee::s13::OVERRIDE_003979F8, visitor);
@@ -898,35 +894,35 @@ mod tests {
             real_node,
             ssx3_game_base::difftest::fakes::deleted_body,
             |c: &mut Cpu| {
-                fall_back(c, prev_cell(real_node));
+                fall_back_from(c, real_node);
             }
         );
         fake!(
             real_flat_group,
             ssx3_game_base::difftest::fakes::deleted_body,
             |c: &mut Cpu| {
-                fall_back(c, prev_cell(real_flat_group));
+                fall_back_from(c, real_flat_group);
             }
         );
         fake!(
             real_flat_pair,
             ssx3_game_base::difftest::fakes::deleted_body,
             |c: &mut Cpu| {
-                fall_back(c, prev_cell(real_flat_pair));
+                fall_back_from(c, real_flat_pair);
             }
         );
         fake!(
             real_input_visit,
             ssx3_game_base::difftest::fakes::deleted_body,
             |c: &mut Cpu| {
-                fall_back(c, prev_cell(real_input_visit));
+                fall_back_from(c, real_input_visit);
             }
         );
         fake!(
             real_group,
             ssx3_game_base::difftest::fakes::deleted_body,
             |c: &mut Cpu| {
-                fall_back(c, prev_cell(real_group));
+                fall_back_from(c, real_group);
             }
         );
 
@@ -1008,11 +1004,7 @@ mod tests {
             setup(c, seed, GROUP_INPUT);
             macro_rules! install {
                 ($slot:path, $fake:ident) => {
-                    hook(
-                        ssx3_game_base::ports::named(stringify!($slot)),
-                        $fake,
-                        prev_cell($fake),
-                    );
+                    hook(ssx3_game_base::ports::named(stringify!($slot)), $fake);
                 };
             }
             install!(ee::s13::OVERRIDE_00397788, real_node);

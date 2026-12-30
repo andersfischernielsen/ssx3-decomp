@@ -784,7 +784,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, AT, RA, T0, T1, T2, T3, V0, V1};
 
@@ -867,7 +867,7 @@ mod tests {
 
     fn fake_floating_v49(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_floating_v49));
+            return fall_back(c);
         }
         mutate(c, CFG_FV49_MUT_ADDR, CFG_FV49_MUT_VAL);
         let ans = c.bus.read64(CFG + CFG_FV49_RET);
@@ -878,7 +878,7 @@ mod tests {
 
     fn fake_operator_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_operator_delete));
+            return fall_back(c);
         }
         let ans = c.bus.read64(CFG + CFG_DELETE_RET);
         clobber(c);
@@ -888,7 +888,7 @@ mod tests {
 
     fn fake_mod_obj_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mod_obj_dtor));
+            return fall_back(c);
         }
         let ans = c.bus.read64(CFG + CFG_DTOR_RET);
         clobber(c);
@@ -898,7 +898,7 @@ mod tests {
 
     fn fake_mod_obj_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mod_obj_ctor));
+            return fall_back(c);
         }
         mutate(c, CFG_CTOR_MUT_ADDR, CFG_CTOR_MUT_VAL);
         let ans = c.bus.read64(CFG + CFG_CTOR_RET);
@@ -909,7 +909,7 @@ mod tests {
 
     fn fake_alloc_bound_box(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_alloc_bound_box));
+            return fall_back(c);
         }
         mutate(c, CFG_BBOX_MUT_ADDR, CFG_BBOX_MUT_VAL);
         let ans = c.bus.read64(CFG + CFG_BBOX_RET);
@@ -920,7 +920,7 @@ mod tests {
 
     fn fake_operator_new_named(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_operator_new_named));
+            return fall_back(c);
         }
         mutate(c, CFG_NEW_MUT_ADDR, CFG_NEW_MUT_VAL);
         let ans = c.bus.read64(CFG + CFG_NEW_RET);
@@ -980,7 +980,7 @@ mod tests {
 
     fn fake_mod_obj_v42(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mod_obj_v42));
+            return fall_back(c);
         }
         mutate(c, C2_MV42_ADDR + (CFG2 - CFG), C2_MV42_VAL + (CFG2 - CFG));
         clobber(c);
@@ -990,7 +990,7 @@ mod tests {
 
     fn fake_compute_velocities(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_compute_velocities));
+            return fall_back(c);
         }
         clobber(c);
         c.g[V0][0] = 0;
@@ -999,7 +999,7 @@ mod tests {
 
     fn fake_mod_obj_ctor_2(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mod_obj_ctor_2));
+            return fall_back(c);
         }
         mutate(c, CFG_CTOR_MUT_ADDR, CFG_CTOR_MUT_VAL);
         let ans = c.bus.read64(CFG + CFG_CTOR_RET);
@@ -1011,7 +1011,7 @@ mod tests {
     /// `IntersectInfo_EvalDerivative(info, vel, rotVel)`: writes both out-vectors.
     fn fake_eval_derivative(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_eval_derivative));
+            return fall_back(c);
         }
         let (vel, rot) = (c.g[A1][0] as u32, c.g[A2][0] as u32);
         for k in 0..3 {
@@ -1030,7 +1030,7 @@ mod tests {
     /// `Math_SinCos(&s, &c, angle)`: writes one word to each pointer.
     fn fake_sin_cos(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_sin_cos));
+            return fall_back(c);
         }
         let (s, co) = (c.g[A0][0] as u32, c.g[A1][0] as u32);
         let w = bump(c);
@@ -1093,41 +1093,17 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0034_f048, fake_floating_v49, prev_cell(fake_floating_v49));
-            hook(
-                0x0031_7e50,
-                fake_operator_delete,
-                prev_cell(fake_operator_delete),
-            );
-            hook(0x0035_53c0, fake_mod_obj_dtor, prev_cell(fake_mod_obj_dtor));
-            hook(0x0035_5280, fake_mod_obj_ctor, prev_cell(fake_mod_obj_ctor));
-            hook(
-                0x0034_eeb8,
-                fake_alloc_bound_box,
-                prev_cell(fake_alloc_bound_box),
-            );
-            hook(
-                0x0031_7e30,
-                fake_operator_new_named,
-                prev_cell(fake_operator_new_named),
-            );
-            hook(0x0035_6ae0, fake_mod_obj_v42, prev_cell(fake_mod_obj_v42));
-            hook(
-                0x0034_e798,
-                fake_compute_velocities,
-                prev_cell(fake_compute_velocities),
-            );
-            hook(
-                0x0035_52d8,
-                fake_mod_obj_ctor_2,
-                prev_cell(fake_mod_obj_ctor_2),
-            );
-            hook(
-                0x0035_1660,
-                fake_eval_derivative,
-                prev_cell(fake_eval_derivative),
-            );
-            hook(0x0031_be50, fake_sin_cos, prev_cell(fake_sin_cos));
+            hook(0x0034_f048, fake_floating_v49);
+            hook(0x0031_7e50, fake_operator_delete);
+            hook(0x0035_53c0, fake_mod_obj_dtor);
+            hook(0x0035_5280, fake_mod_obj_ctor);
+            hook(0x0034_eeb8, fake_alloc_bound_box);
+            hook(0x0031_7e30, fake_operator_new_named);
+            hook(0x0035_6ae0, fake_mod_obj_v42);
+            hook(0x0034_e798, fake_compute_velocities);
+            hook(0x0035_52d8, fake_mod_obj_ctor_2);
+            hook(0x0035_1660, fake_eval_derivative);
+            hook(0x0031_be50, fake_sin_cos);
         });
         c.bus.write32(GATE, MAGIC);
     }

@@ -2856,7 +2856,6 @@ mod tests {
         self, FAKE, Map, boundary, boundary_mapped, fall_back, hook, machine, mix,
     };
     use crate::difftest::{DATA, Rng};
-    use std::sync::atomic::AtomicUsize;
 
     /// Working base for fixtures: clear of the pointers the fakes answer (`DATA..DATA+0x40000`).
     const DB: u32 = DATA + 0x4_0000;
@@ -3375,18 +3374,16 @@ mod tests {
     const GATE_ON: u32 = 0xc0de_0001;
     const FSF_RESULT: u32 = DB + 0xf08;
 
-    static FSF_PREV: AtomicUsize = AtomicUsize::new(0);
-
     fn fake_frame_state_for(c: &mut Cpu) {
         if c.bus.read32(GATE) != GATE_ON {
-            return fall_back(c, &FSF_PREV);
+            return fall_back(c);
         }
         c.g[V0][0] = sx(c.bus.read32(FSF_RESULT));
         c.pc = c.g[RA][0] as u32;
     }
 
     fn install_frame_state_for() {
-        hook(0x0041_4818, fake_frame_state_for, &FSF_PREV);
+        hook(0x0041_4818, fake_frame_state_for);
     }
 
     // The fake resolves to a frame state at `DB+0x1000` (seed % 3 == 0: none, the chain ends).
@@ -3430,11 +3427,9 @@ mod tests {
     const SEQ: u32 = DB + 0xe00;
     const SEQ_N: u32 = DB + 0xe80;
 
-    static NSL_PREV: AtomicUsize = AtomicUsize::new(0);
-
     fn fake_next_stack_level(c: &mut Cpu) {
         if c.bus.read32(GATE) != GATE_ON {
-            return fall_back(c, &NSL_PREV);
+            return fall_back(c);
         }
         let n = c.bus.read32(SEQ_N);
         c.bus.write32(SEQ_N, n + 1);
@@ -3443,7 +3438,7 @@ mod tests {
     }
 
     fn install_next_stack_level() {
-        hook(0x0041_0b80, fake_next_stack_level, &NSL_PREV);
+        hook(0x0041_0b80, fake_next_stack_level);
     }
 
     // Nine chains over the probe pc 0x1500 (frame returns resolve to 0x1800):
@@ -3526,14 +3521,9 @@ mod tests {
     /// What the fake `terminate()` answers in `v0` (a record to clear).
     const TERM_V0: u32 = DB + 0x700;
 
-    static TERM_PREV: AtomicUsize = AtomicUsize::new(0);
-    static THROW_PREV: AtomicUsize = AtomicUsize::new(0);
-    static FREE_PREV: AtomicUsize = AtomicUsize::new(0);
-    static SJ_PREV: AtomicUsize = AtomicUsize::new(0);
-
-    fn gated(c: &mut Cpu, gate: u32, prev: &AtomicUsize, v0: u32) {
+    fn gated(c: &mut Cpu, gate: u32, v0: u32) {
         match c.bus.read32(gate) {
-            0 => fall_back(c, prev),
+            0 => fall_back(c),
             1 => {
                 c.g[V0][0] = sx(v0);
                 c.pc = c.g[RA][0] as u32;
@@ -3542,22 +3532,22 @@ mod tests {
         }
     }
     fn fake_terminate(c: &mut Cpu) {
-        gated(c, TERM_GATE, &TERM_PREV, TERM_V0);
+        gated(c, TERM_GATE, TERM_V0);
     }
     fn fake_throw_bad_cast(c: &mut Cpu) {
-        gated(c, THROW_GATE, &THROW_PREV, 0);
+        gated(c, THROW_GATE, 0);
     }
     fn fake_free(c: &mut Cpu) {
-        gated(c, FREE_GATE, &FREE_PREV, 0);
+        gated(c, FREE_GATE, 0);
     }
     fn fake_sjthrow(c: &mut Cpu) {
-        gated(c, SJ_GATE, &SJ_PREV, 0);
+        gated(c, SJ_GATE, 0);
     }
     fn install_fakes() {
-        hook(0x0041_2800, fake_terminate, &TERM_PREV);
-        hook(0x0041_2cd8, fake_throw_bad_cast, &THROW_PREV);
-        hook(0x0041_8910, fake_free, &FREE_PREV);
-        hook(0x0041_0570, fake_sjthrow, &SJ_PREV);
+        hook(0x0041_2800, fake_terminate);
+        hook(0x0041_2cd8, fake_throw_bad_cast);
+        hook(0x0041_8910, fake_free);
+        hook(0x0041_0570, fake_sjthrow);
     }
 
     // ----------------------------------------------------------------- decode_sleb128
@@ -4171,22 +4161,10 @@ mod tests {
     const ZERO: u32 = DB + 0xfac;
     const DUMP: u32 = DB + 0xd00;
 
-    static F_THROW_PREV: AtomicUsize = AtomicUsize::new(0);
-    static F_RTTI_PREV: AtomicUsize = AtomicUsize::new(0);
-    static F_UNC_PREV: AtomicUsize = AtomicUsize::new(0);
-    static F_CEI_PREV: AtomicUsize = AtomicUsize::new(0);
-    static F_SCP_PREV: AtomicUsize = AtomicUsize::new(0);
-    static F_BADT_PREV: AtomicUsize = AtomicUsize::new(0);
-    static F_PUSH_PREV: AtomicUsize = AtomicUsize::new(0);
-    static F_ALLOC_PREV: AtomicUsize = AtomicUsize::new(0);
-    static F_ISPTR_PREV: AtomicUsize = AtomicUsize::new(0);
-    static F_MALLOC_PREV: AtomicUsize = AtomicUsize::new(0);
-    static F_THELP_PREV: AtomicUsize = AtomicUsize::new(0);
-
     /// The gate protocol: `answer` is the cell `v0` comes from when the gate is 1.
-    fn gated_at(c: &mut Cpu, gate: u32, prev: &AtomicUsize, answer: u32) {
+    fn gated_at(c: &mut Cpu, gate: u32, answer: u32) {
         match c.bus.read32(gate) {
-            0 => fall_back(c, prev),
+            0 => fall_back(c),
             1 => {
                 let v = c.bus.read32(answer);
                 c.g[V0][0] = sx(v);
@@ -4199,7 +4177,7 @@ mod tests {
     fn f_throw(c: &mut Cpu) {
         let gate = c.bus.read32(G_THROW);
         if gate == 0 {
-            return fall_back(c, &F_THROW_PREV);
+            return fall_back(c);
         }
         let n = c.bus.read32(THROW_N);
         c.bus.write32(THROW_N, n + 1);
@@ -4217,7 +4195,7 @@ mod tests {
     }
     fn f_rtti(c: &mut Cpu) {
         if c.bus.read32(G_RTTI) == 0 {
-            return fall_back(c, &F_RTTI_PREV);
+            return fall_back(c);
         }
         let n = c.bus.read32(RTTI_N);
         c.bus.write32(RTTI_N, n + 1);
@@ -4226,34 +4204,34 @@ mod tests {
         c.pc = c.g[RA][0] as u32;
     }
     fn f_unc(c: &mut Cpu) {
-        gated_at(c, G_UNC, &F_UNC_PREV, ZERO);
+        gated_at(c, G_UNC, ZERO);
     }
     fn f_cei(c: &mut Cpu) {
-        gated_at(c, G_CEI, &F_CEI_PREV, ZERO);
+        gated_at(c, G_CEI, ZERO);
     }
     fn f_scp(c: &mut Cpu) {
-        gated_at(c, G_SCP, &F_SCP_PREV, A_SCP);
+        gated_at(c, G_SCP, A_SCP);
     }
     fn f_badt(c: &mut Cpu) {
-        gated_at(c, G_BADT, &F_BADT_PREV, A_SCP);
+        gated_at(c, G_BADT, A_SCP);
     }
     fn f_push(c: &mut Cpu) {
-        gated_at(c, G_PUSH, &F_PUSH_PREV, ZERO);
+        gated_at(c, G_PUSH, ZERO);
     }
     fn f_alloc(c: &mut Cpu) {
-        gated_at(c, G_ALLOC, &F_ALLOC_PREV, A_ALLOC);
+        gated_at(c, G_ALLOC, A_ALLOC);
     }
     fn f_isptr(c: &mut Cpu) {
-        gated_at(c, G_ISPTR, &F_ISPTR_PREV, A_ISPTR);
+        gated_at(c, G_ISPTR, A_ISPTR);
     }
     fn f_malloc(c: &mut Cpu) {
-        gated_at(c, G_MALLOC, &F_MALLOC_PREV, A_MALLOC);
+        gated_at(c, G_MALLOC, A_MALLOC);
     }
     /// `throw_helper`: stores the answer state in `*udata_p` (a3), rewrites the saved `s0` slot of
     /// the throw frame (so the landing restores a changed register) and answers the handler.
     fn f_thelp(c: &mut Cpu) {
         if c.bus.read32(G_THELP) == 0 {
-            return fall_back(c, &F_THELP_PREV);
+            return fall_back(c);
         }
         let (a2, a3) = (c.g[A2][0] as u32, c.g[A3][0] as u32);
         let state = c.bus.read32(A_USTATE);
@@ -4274,7 +4252,6 @@ mod tests {
                 hook(
                     ssx3_game_base::ports::named(stringify!(ssx3_ee::s15::$slot)),
                     $fake,
-                    &$prev,
                 )
             };
         }

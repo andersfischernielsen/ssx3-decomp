@@ -233,7 +233,6 @@ mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
     use ssx3_ee_rt::cpu::reg::{A2, A3, T0, T1, T2, T3, V1};
-    use std::sync::atomic::AtomicUsize;
 
     const GATE: u32 = DATA + 0x3f1d0;
     const MAGIC: u32 = 0x6e13_000e;
@@ -292,10 +291,9 @@ mod tests {
 
     macro_rules! fake_callee {
         ($fake:ident, $previous:ident, $target:expr, $generated:path) => {
-            static $previous: AtomicUsize = AtomicUsize::new(0);
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back(c, &$previous);
+                    return fakes::fall_back(c);
                 }
                 callback(c, $target);
             }
@@ -367,9 +365,9 @@ mod tests {
                 0xfedc_ba98_7654_3210 ^ u64::from(seed) ^ index as u64,
             ];
         }
-        fakes::hook(0x003a_efa8, fake_audio_done, &PREVIOUS_AUDIO_DONE);
-        fakes::hook(0x003a_e888, fake_set_rate, &PREVIOUS_SET_RATE);
-        fakes::hook(0x003b_1140, fake_release_frame, &PREVIOUS_RELEASE_FRAME);
+        fakes::hook(0x003a_efa8, fake_audio_done);
+        fakes::hook(0x003a_e888, fake_set_rate);
+        fakes::hook(0x003b_1140, fake_release_frame);
     }
 
     fn run(c: &mut Cpu, body: GuestFn, returns_value: bool) {
@@ -564,21 +562,21 @@ mod tests {
 
     fn shutdown_fake<const TARGET: u32>(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC || c.bus.read32(MODE) != 1 {
-            return fakes::fall_back(c, fakes::prev_cell(shutdown_fake::<TARGET>));
+            return fakes::fall_back(c);
         }
         shutdown_callback(c, TARGET);
     }
 
     fn real_shutdown_settings(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC || c.bus.read32(MODE) != 1 {
-            return fakes::fall_back(c, fakes::prev_cell(real_shutdown_settings));
+            return fakes::fall_back(c);
         }
         ssx3_game_base::difftest::fakes::deleted_body(c);
     }
 
     fn real_shutdown_copy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC || c.bus.read32(MODE) != 1 {
-            return fakes::fall_back(c, fakes::prev_cell(real_shutdown_copy));
+            return fakes::fall_back(c);
         }
         ssx3_game_base::difftest::fakes::deleted_body(c);
     }
@@ -682,7 +680,6 @@ mod tests {
                 fakes::hook(
                     ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)),
                     shutdown_fake::<$target>,
-                    fakes::prev_cell(shutdown_fake::<$target>),
                 );
             };
         }
@@ -691,16 +688,8 @@ mod tests {
         install!(s14, OVERRIDE_003E0A28, STREAM_DESTROY);
         install!(s10, OVERRIDE_00317E98, EA_FREE);
         install!(s10, OVERRIDE_00317E50, BUILTIN_DELETE);
-        fakes::hook(
-            0x003d_e928,
-            real_shutdown_settings,
-            fakes::prev_cell(real_shutdown_settings),
-        );
-        fakes::hook(
-            0x003e_6574,
-            real_shutdown_copy,
-            fakes::prev_cell(real_shutdown_copy),
-        );
+        fakes::hook(0x003d_e928, real_shutdown_settings);
+        fakes::hook(0x003e_6574, real_shutdown_copy);
     }
 
     fn new_shutdown(c: &mut Cpu) {
@@ -856,14 +845,14 @@ mod tests {
 
     fn audio_fake<const TARGET: u32>(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC || c.bus.read32(MODE) != 2 {
-            return fakes::fall_back(c, fakes::prev_cell(audio_fake::<TARGET>));
+            return fakes::fall_back(c);
         }
         audio_callback(c, TARGET);
     }
 
     fn real_audio_producer<const TARGET: u32>(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC || c.bus.read32(MODE) != 2 {
-            return fakes::fall_back(c, fakes::prev_cell(real_audio_producer::<TARGET>));
+            return fakes::fall_back(c);
         }
         let return_address = c.g[RA][0];
         let result = match TARGET {
@@ -963,7 +952,6 @@ mod tests {
                 fakes::hook(
                     ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)),
                     audio_fake::<$target>,
-                    fakes::prev_cell(audio_fake::<$target>),
                 );
             };
         }
@@ -980,7 +968,6 @@ mod tests {
                 fakes::hook(
                     ssx3_game_base::ports::named(stringify!(ee::s13::$slot)),
                     real_audio_producer::<$target>,
-                    fakes::prev_cell(real_audio_producer::<$target>),
                 );
             };
         }

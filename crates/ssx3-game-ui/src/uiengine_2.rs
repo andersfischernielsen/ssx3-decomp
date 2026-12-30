@@ -356,7 +356,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0039_8a78, a_ui_icon_render, "UI
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
 
     /// Private fixture range: DATA + 0x174_0000 .. DATA + 0x178_0000.
@@ -397,7 +397,7 @@ mod tests {
         ($name:ident, $generated:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 fakes::fold(c, $generated)
             }
@@ -415,13 +415,9 @@ mod tests {
     fold_fake!(fold_sin_cos, ssx3_game_base::difftest::fakes::deleted_body);
 
     fn arm() {
-        hook(0x0039_8a60, fold_swap_words, prev_cell(fold_swap_words));
-        hook(
-            0x0039_feb8,
-            fold_apply_alignment,
-            prev_cell(fold_apply_alignment),
-        );
-        hook(0x0031_be50, fold_sin_cos, prev_cell(fold_sin_cos));
+        hook(0x0039_8a60, fold_swap_words);
+        hook(0x0039_feb8, fold_apply_alignment);
+        hook(0x0031_be50, fold_sin_cos);
     }
 
     /// The virtual calls (the size getter and the sprite drawer) are fake targets: the getter

@@ -1316,7 +1316,7 @@ mod tests {
     const CACHE_MEMMAN: u32 = 0xc;
     const CACHE_RESOLVER: u32 = 0x3e8;
     const CACHE_HULL_COUNT: u32 = 0x3ec;
-    use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, FAKE, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_words};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1409,7 +1409,7 @@ mod tests {
         ($name:ident, $shard:ident, $gen:ident, |$c:ident, $n:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name));
+                    return fall_back($c);
                 }
                 let $n = $c.bus.read32(CFG_CALLS);
                 $c.bus.write32(CFG_CALLS, $n.wrapping_add(1));
@@ -1513,64 +1513,20 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x003a_7768, fake_alloc_block, prev_cell(fake_alloc_block));
-            hook(0x003a_7790, fake_free_block, prev_cell(fake_free_block));
-            hook(
-                0x003a_6d50,
-                fake_streamman_ctor,
-                prev_cell(fake_streamman_ctor),
-            );
-            hook(
-                0x003a_7010,
-                fake_streamman_cancel,
-                prev_cell(fake_streamman_cancel),
-            );
-            hook(
-                0x003a_7aa8,
-                fake_world_memman_dtor,
-                prev_cell(fake_world_memman_dtor),
-            );
-            hook(
-                0x003a_7b98,
-                fake_memman_free_section_allocator,
-                prev_cell(fake_memman_free_section_allocator),
-            );
-            hook(
-                0x003a_7d80,
-                fake_section_table_dtor,
-                prev_cell(fake_section_table_dtor),
-            );
-            hook(
-                0x003a_8230,
-                fake_free_section_table,
-                prev_cell(fake_free_section_table),
-            );
-            hook(
-                0x003a_8330,
-                fake_release_all_hulls,
-                prev_cell(fake_release_all_hulls),
-            );
-            hook(
-                0x003a_8528,
-                fake_free_hull_page,
-                prev_cell(fake_free_hull_page),
-            );
-            hook(
-                0x003a_8f80,
-                fake_streamer_ctor,
-                prev_cell(fake_streamer_ctor),
-            );
-            hook(
-                0x003a_9188,
-                fake_streamer_reset,
-                prev_cell(fake_streamer_reset),
-            );
-            hook(
-                0x003a_9890,
-                fake_streamer_is_section_unloaded,
-                prev_cell(fake_streamer_is_section_unloaded),
-            );
-            hook(0x0031_7e98, fake_mem_free, prev_cell(fake_mem_free));
+            hook(0x003a_7768, fake_alloc_block);
+            hook(0x003a_7790, fake_free_block);
+            hook(0x003a_6d50, fake_streamman_ctor);
+            hook(0x003a_7010, fake_streamman_cancel);
+            hook(0x003a_7aa8, fake_world_memman_dtor);
+            hook(0x003a_7b98, fake_memman_free_section_allocator);
+            hook(0x003a_7d80, fake_section_table_dtor);
+            hook(0x003a_8230, fake_free_section_table);
+            hook(0x003a_8330, fake_release_all_hulls);
+            hook(0x003a_8528, fake_free_hull_page);
+            hook(0x003a_8f80, fake_streamer_ctor);
+            hook(0x003a_9188, fake_streamer_reset);
+            hook(0x003a_9890, fake_streamer_is_section_unloaded);
+            hook(0x0031_7e98, fake_mem_free);
         });
     }
 
@@ -2255,7 +2211,7 @@ mod tests {
         ($name:ident, $shard:ident, $gen:ident, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(LD_GATE) != LD_MAGIC {
-                    return fall_back($c, prev_cell($name));
+                    return fall_back($c);
                 }
                 $body
                 $c.pc = $c.g[RA][0] as u32;
@@ -2321,18 +2277,18 @@ mod tests {
     fn arm_ld(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0031_7d70, ld_alloc, prev_cell(ld_alloc));
-            hook(0x0031_7e30, ld_new, prev_cell(ld_new));
-            hook(0x0031_7e98, ld_free, prev_cell(ld_free));
-            hook(0x0041_605c, ld_memcpy, prev_cell(ld_memcpy));
-            hook(0x0041_6810, ld_strlen, prev_cell(ld_strlen));
-            hook(0x003a_7a20, ld_memman_ctor, prev_cell(ld_memman_ctor));
-            hook(0x003a_7c88, ld_table_ctor, prev_cell(ld_table_ctor));
-            hook(0x003e_18c8, ld_file_load, prev_cell(ld_file_load));
-            hook(0x003a_ad98, ld_chunk_create, prev_cell(ld_chunk_create));
-            hook(0x003a_6e98, ld_stream_init, prev_cell(ld_stream_init));
-            hook(0x003a_9000, ld_attach, prev_cell(ld_attach));
-            hook(0x003a_82c8, ld_hull_slots, prev_cell(ld_hull_slots));
+            hook(0x0031_7d70, ld_alloc);
+            hook(0x0031_7e30, ld_new);
+            hook(0x0031_7e98, ld_free);
+            hook(0x0041_605c, ld_memcpy);
+            hook(0x0041_6810, ld_strlen);
+            hook(0x003a_7a20, ld_memman_ctor);
+            hook(0x003a_7c88, ld_table_ctor);
+            hook(0x003e_18c8, ld_file_load);
+            hook(0x003a_ad98, ld_chunk_create);
+            hook(0x003a_6e98, ld_stream_init);
+            hook(0x003a_9000, ld_attach);
+            hook(0x003a_82c8, ld_hull_slots);
         });
         c.bus.write32(LD_GATE, LD_MAGIC);
     }

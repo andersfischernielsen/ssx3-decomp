@@ -915,7 +915,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng};
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
@@ -979,7 +979,7 @@ mod tests {
         ($name:ident, $shard:ident :: $slot:ident / $gen:ident, $addr:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 fakes::fake_call(c, $addr);
             }
@@ -1044,7 +1044,7 @@ mod tests {
 
     fn fake_get_app(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_app));
+            return fall_back(c);
         }
         fakes::fake_call(c, 0x0028_b1c0);
         c.g[V0][0] = c.bus.read64(ANS_GETAPP);
@@ -1052,7 +1052,7 @@ mod tests {
 
     fn fake_get_view_count(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_view_count));
+            return fall_back(c);
         }
         fakes::fake_call(c, 0x0028_b1f8);
         c.g[V0][0] = c.bus.read64(ANS_VIEW);
@@ -1060,7 +1060,7 @@ mod tests {
 
     fn fake_strcasecmp(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_strcasecmp));
+            return fall_back(c);
         }
         fakes::fake_call(c, 0x0041_aa88);
         c.g[V0][0] = c.bus.read64(ANS_STRCASECMP);
@@ -1068,7 +1068,7 @@ mod tests {
 
     fn fake_expect(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_expect));
+            return fall_back(c);
         }
         fakes::fake_call(c, 0x002a_7ef0);
         c.g[V0][0] = c.bus.read64(ANS_EXPECT);
@@ -1076,7 +1076,7 @@ mod tests {
 
     fn fake_read_quoted(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_read_quoted));
+            return fall_back(c);
         }
         fakes::fake_call(c, 0x002a_7cf0);
         c.g[V0][0] = c.bus.read64(ANS_READQUOTED);
@@ -1084,7 +1084,7 @@ mod tests {
 
     fn fake_bxfile_size(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_bxfile_size));
+            return fall_back(c);
         }
         fakes::fake_call(c, 0x0031_7f98);
         c.g[V0][0] = c.bus.read64(ANS_SIZE);
@@ -1092,7 +1092,7 @@ mod tests {
 
     fn fake_operator_new(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_operator_new));
+            return fall_back(c);
         }
         fakes::fake_call(c, 0x0031_7e30);
         let n = c.bus.read32(ALLOC_CTR);
@@ -1102,7 +1102,7 @@ mod tests {
 
     fn fake_get_preset_gain(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_preset_gain));
+            return fall_back(c);
         }
         fakes::fake_call(c, 0x0028_8370);
         let n = c.bus.read32(GAINS_CTR);
@@ -1113,11 +1113,7 @@ mod tests {
     fn arm(c: &mut Cpu) {
         macro_rules! hook_fake {
             ($slot:path, $fake:ident) => {
-                hook(
-                    ssx3_game_base::ports::named(stringify!($slot)),
-                    $fake,
-                    prev_cell($fake),
-                );
+                hook(ssx3_game_base::ports::named(stringify!($slot)), $fake);
             };
         }
         hook_fake!(ee::s07::OVERRIDE_0028B1C0, fake_get_app);

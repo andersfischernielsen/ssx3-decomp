@@ -1171,7 +1171,7 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[];
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
@@ -1241,7 +1241,7 @@ mod tests {
 
     fn fake_create_emitter(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_create_emitter));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -1252,7 +1252,7 @@ mod tests {
 
     fn fake_attached_create(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_attached_create));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -1263,7 +1263,7 @@ mod tests {
 
     fn fake_find_index(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_find_index));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -1272,25 +1272,17 @@ mod tests {
     }
 
     fn arm_create_emitter(c: &mut Cpu) {
-        hook(
-            0x002e_cc28,
-            fake_create_emitter,
-            prev_cell(fake_create_emitter),
-        );
+        hook(0x002e_cc28, fake_create_emitter);
         c.bus.write32(GATE, MAGIC);
     }
 
     fn arm_attached_create(c: &mut Cpu) {
-        hook(
-            0x002f_2130,
-            fake_attached_create,
-            prev_cell(fake_attached_create),
-        );
+        hook(0x002f_2130, fake_attached_create);
         c.bus.write32(GATE, MAGIC);
     }
 
     fn arm_find_index(c: &mut Cpu) {
-        hook(0x0038_ac50, fake_find_index, prev_cell(fake_find_index));
+        hook(0x0038_ac50, fake_find_index);
         c.bus.write32(GATE, MAGIC);
     }
 
@@ -1871,7 +1863,7 @@ mod tests {
 
     fn uv_fake_state(c: &mut Cpu) {
         if c.bus.read32(UV_GATE) != UV_MAGIC {
-            return fall_back(c, prev_cell(uv_fake_state));
+            return fall_back(c);
         }
         let n = c.bus.read32(U);
         c.bus.write32(U, n + 1);
@@ -1882,7 +1874,7 @@ mod tests {
 
     fn uv_fake_section(c: &mut Cpu) {
         if c.bus.read32(UV_GATE) != UV_MAGIC {
-            return fall_back(c, prev_cell(uv_fake_section));
+            return fall_back(c);
         }
         c.g[V0][0] = sx(c.bus.read32(U + 0xc));
         uv_return(c);
@@ -1890,7 +1882,7 @@ mod tests {
 
     fn uv_fake_factor(c: &mut Cpu) {
         if c.bus.read32(UV_GATE) != UV_MAGIC {
-            return fall_back(c, prev_cell(uv_fake_factor));
+            return fall_back(c);
         }
         c.f[0] = c.bus.read32(U + 0x10);
         uv_return(c);
@@ -1898,35 +1890,35 @@ mod tests {
 
     fn uv_fake_lighting(c: &mut Cpu) {
         if c.bus.read32(UV_GATE) != UV_MAGIC {
-            return fall_back(c, prev_cell(uv_fake_lighting));
+            return fall_back(c);
         }
         c.f[0] = c.bus.read32(U + 0x14);
         uv_return(c);
     }
 
-    fn uv_fake_name(c: &mut Cpu, index: usize, fake: impl Fn(&mut Cpu) + Copy + 'static) {
+    fn uv_fake_name(c: &mut Cpu, index: usize) {
         if c.bus.read32(UV_GATE) != UV_MAGIC {
-            return fall_back(c, prev_cell(fake));
+            return fall_back(c);
         }
         c.g[V0][0] = sx(UV_NAMES[index]);
         uv_return(c);
     }
 
     fn uv_fake_name0(c: &mut Cpu) {
-        uv_fake_name(c, 0, uv_fake_name0);
+        uv_fake_name(c, 0);
     }
 
     fn uv_fake_name1(c: &mut Cpu) {
-        uv_fake_name(c, 1, uv_fake_name1);
+        uv_fake_name(c, 1);
     }
 
     fn uv_fake_name2(c: &mut Cpu) {
-        uv_fake_name(c, 2, uv_fake_name2);
+        uv_fake_name(c, 2);
     }
 
     fn uv_fake_entry(c: &mut Cpu) {
         if c.bus.read32(UV_GATE) != UV_MAGIC {
-            return fall_back(c, prev_cell(uv_fake_entry));
+            return fall_back(c);
         }
         let tag = c.g[A0][0] as u32;
         let k = UV_NAMES.iter().position(|n| *n == tag).unwrap_or(2) as u32;
@@ -1937,11 +1929,7 @@ mod tests {
     fn arm_update_view(c: &mut Cpu) {
         macro_rules! arm {
             ($slot:path, $fake:ident) => {
-                hook(
-                    ssx3_game_base::ports::named(stringify!($slot)),
-                    $fake,
-                    prev_cell($fake),
-                )
+                hook(ssx3_game_base::ports::named(stringify!($slot)), $fake)
             };
         }
         arm!(ssx3_ee::s00::OVERRIDE_0011FE98, uv_fake_state);

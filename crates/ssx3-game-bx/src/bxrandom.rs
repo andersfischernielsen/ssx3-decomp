@@ -412,7 +412,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back_from, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -462,7 +462,7 @@ mod tests {
     macro_rules! gated {
         ($c:ident, $name:ident, $gen:path) => {
             if $c.bus.read32(GATE) != MAGIC {
-                return fall_back($c, prev_cell($name));
+                return fall_back_from($c, $name);
             }
         };
     }
@@ -537,19 +537,11 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x0031_7a08, fake_rand_next, prev_cell(fake_rand_next));
-        hook(0x0031_7958, fake_rand_seed, prev_cell(fake_rand_seed));
-        hook(
-            0x0031_7810,
-            fake_rand_next_game,
-            prev_cell(fake_rand_next_game),
-        );
-        hook(
-            0x0031_7830,
-            fake_rand_float_range,
-            prev_cell(fake_rand_float_range),
-        );
-        hook(0x003e_6574, fake_ea_mem_copy, prev_cell(fake_ea_mem_copy));
+        hook(0x0031_7a08, fake_rand_next);
+        hook(0x0031_7958, fake_rand_seed);
+        hook(0x0031_7810, fake_rand_next_game);
+        hook(0x0031_7830, fake_rand_float_range);
+        hook(0x003e_6574, fake_ea_mem_copy);
         c.bus.write32(GATE, MAGIC);
     }
 

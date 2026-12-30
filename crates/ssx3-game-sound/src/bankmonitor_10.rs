@@ -843,7 +843,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, FAKE, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -896,7 +896,7 @@ mod tests {
         ($name:ident, $module:ident, $slot:ident, $gen:ident, |$c:ident| $body:expr) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name));
+                    return fall_back($c);
                 }
                 $body
             }
@@ -970,11 +970,11 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0041_605c, fake_0041605c, prev_cell(fake_0041605c));
-            hook(0x003c_fc30, fake_003cfc30, prev_cell(fake_003cfc30));
-            hook(0x002a_e478, fake_002ae478, prev_cell(fake_002ae478));
-            hook(0x002a_a910, fake_002aa910, prev_cell(fake_002aa910));
-            hook(0x002b_0088, fake_002b0088, prev_cell(fake_002b0088));
+            hook(0x0041_605c, fake_0041605c);
+            hook(0x003c_fc30, fake_003cfc30);
+            hook(0x002a_e478, fake_002ae478);
+            hook(0x002a_a910, fake_002aa910);
+            hook(0x002b_0088, fake_002b0088);
         });
         c.bus.write32(GATE, MAGIC);
     }

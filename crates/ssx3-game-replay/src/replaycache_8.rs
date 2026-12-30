@@ -1095,7 +1095,6 @@ mod tests {
         FREE_FRAME_LIST_AT, HIGHLIGHTS, Replay, ReplayFrame, ReplayFrameList, ReplayHighlight,
         highlight_addr,
     };
-    use std::sync::atomic::AtomicUsize;
 
     // A `ScriptPlayerEntity`: the system header, the channel players, the playing flag and the
     // entity comm.
@@ -1299,10 +1298,9 @@ mod tests {
     macro_rules! gate_fakes {
         ($(($fake:ident, $prev:ident, $addr:expr, $slot:path, $generated:path)),* $(,)?) => {
             $(
-                static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$prev);
+                        return fall_back(c);
                     }
                     fake_answer(c, $addr);
                 }
@@ -1310,7 +1308,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and gate them on for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, &$prev); )*
+                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $fake); )*
                 c.bus.write32(GATE, MAGIC);
             }
         };

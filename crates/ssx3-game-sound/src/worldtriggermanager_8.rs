@@ -186,7 +186,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng};
     use ssx3_ee_rt::cpu::sx;
 
@@ -209,7 +209,7 @@ mod tests {
     /// and falls back to the generated body while the gate is off.
     fn fake_static_init(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_static_init));
+            return fall_back(c);
         }
         c.g[V0][0] = sx(0);
         c.pc = c.g[RA][0] as u32;
@@ -218,7 +218,7 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x002b_8818, fake_static_init, prev_cell(fake_static_init));
+            hook(0x002b_8818, fake_static_init);
         });
         c.bus.write32(GATE, MAGIC);
     }

@@ -313,7 +313,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 mod tests {
     use super::*;
     use crate::difftest::DATA;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, V0};
 
     /// This module's gate word and magic (`target/gate/native/n29/gates.tsv` row `cubicspline_8`).
@@ -356,7 +356,7 @@ mod tests {
         ($name:ident, $target:expr, $gen:path, $ret:ident, $counter:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let unwind = c.bus.read32(CFG + CFG_UNWIND) == $target;
                 let skip = c.bus.read32(CFG + CFG_UNWIND_SKIP);
@@ -414,10 +414,10 @@ mod tests {
     fn install() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0031_6a00, fake_block_man, prev_cell(fake_block_man));
-            hook(0x0031_7930, fake_rand, prev_cell(fake_rand));
-            hook(0x0031_ff20, fake_core_ctor, prev_cell(fake_core_ctor));
-            hook(0x0031_ff38, fake_core_dtor, prev_cell(fake_core_dtor));
+            hook(0x0031_6a00, fake_block_man);
+            hook(0x0031_7930, fake_rand);
+            hook(0x0031_ff20, fake_core_ctor);
+            hook(0x0031_ff38, fake_core_dtor);
         });
     }
 

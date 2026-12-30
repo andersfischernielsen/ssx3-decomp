@@ -103,7 +103,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
-    use fakes::{fall_back, hook, prev_cell};
+    use fakes::{fall_back, hook};
     use ssx3_ee_rt::cpu::reg::{A2, A3, T0, T1, T2, T3};
 
     const GATE: u32 = DATA + 0x3f240;
@@ -133,7 +133,7 @@ mod tests {
 
     fn get_parameters(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(get_parameters));
+            return fall_back(c);
         }
         let seed = c.bus.read32(SEED);
         let globals = c.bus.read32(GLOBALS);
@@ -150,7 +150,7 @@ mod tests {
         c.bus.write64(JOURNAL, c.g[A0][0]);
         if c.bus.read32(REAL_GETTER) != 0 {
             // The real getter: its port, on both sides (a replay has no generated code).
-            return fall_back(c, prev_cell(get_parameters));
+            return fall_back(c);
         }
         if seed & 8 != 0 {
             c.bus
@@ -241,7 +241,7 @@ mod tests {
                 },
             );
         }
-        hook(0x0039_53b0, get_parameters, prev_cell(get_parameters));
+        hook(0x0039_53b0, get_parameters);
     }
 
     fn record_outcome(c: &mut Cpu, implementation: GuestFn) {

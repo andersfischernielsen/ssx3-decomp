@@ -701,7 +701,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, maybe_stale};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
@@ -821,7 +821,7 @@ mod tests {
 
     fn fake_mem_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mem_alloc));
+            return fall_back(c);
         }
         let size = c.g[A0][0] as u32;
         let ptr = match size {
@@ -836,7 +836,7 @@ mod tests {
 
     fn fake_builtin_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_builtin_delete));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -844,7 +844,7 @@ mod tests {
 
     fn fake_attach_modifier(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_attach_modifier));
+            return fall_back(c);
         }
         let v = c.bus.read32(ATTACH_RESULT);
         c.g[V0][0] = sx(v);
@@ -853,7 +853,7 @@ mod tests {
 
     fn fake_particle_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_particle_ctor));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -861,7 +861,7 @@ mod tests {
 
     fn fake_flag_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_flag_ctor));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -869,7 +869,7 @@ mod tests {
 
     fn fake_add_halo(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_add_halo));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -877,7 +877,7 @@ mod tests {
 
     fn fake_node_interface(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_node_interface));
+            return fall_back(c);
         }
         let v = c.bus.read32(IFACE_RESULT);
         let f = c.bus.read32(IFACE_FRESULT);
@@ -888,7 +888,7 @@ mod tests {
 
     fn fake_be_get(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_be_get));
+            return fall_back(c);
         }
         let v = c.bus.read32(BE_RESULT);
         c.g[V0][0] = sx(v);
@@ -897,7 +897,7 @@ mod tests {
 
     fn fake_be_interface(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_be_interface));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -906,31 +906,15 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0031_7d70, fake_mem_alloc, prev_cell(fake_mem_alloc));
-            hook(
-                0x0031_7e50,
-                fake_builtin_delete,
-                prev_cell(fake_builtin_delete),
-            );
-            hook(
-                0x002f_ae38,
-                fake_attach_modifier,
-                prev_cell(fake_attach_modifier),
-            );
-            hook(
-                0x0035_78a8,
-                fake_particle_ctor,
-                prev_cell(fake_particle_ctor),
-            );
-            hook(0x0034_add8, fake_flag_ctor, prev_cell(fake_flag_ctor));
-            hook(0x0035_5eb0, fake_add_halo, prev_cell(fake_add_halo));
-            hook(
-                0x0014_06c0,
-                fake_node_interface,
-                prev_cell(fake_node_interface),
-            );
-            hook(0x0014_dc80, fake_be_get, prev_cell(fake_be_get));
-            hook(0x0014_dd58, fake_be_interface, prev_cell(fake_be_interface));
+            hook(0x0031_7d70, fake_mem_alloc);
+            hook(0x0031_7e50, fake_builtin_delete);
+            hook(0x002f_ae38, fake_attach_modifier);
+            hook(0x0035_78a8, fake_particle_ctor);
+            hook(0x0034_add8, fake_flag_ctor);
+            hook(0x0035_5eb0, fake_add_halo);
+            hook(0x0014_06c0, fake_node_interface);
+            hook(0x0014_dc80, fake_be_get);
+            hook(0x0014_dd58, fake_be_interface);
         });
     }
 

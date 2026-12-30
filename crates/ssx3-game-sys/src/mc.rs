@@ -932,7 +932,6 @@ mod tests {
     use crate::difftest::fakes::{self, Map};
     use crate::difftest::{DATA, Rng};
     use std::cell::RefCell;
-    use std::sync::atomic::AtomicUsize;
 
     // The mailbox between a fixture and the fakes (the fixture's machine only).
     const MB: u32 = DATA + 0x7f00;
@@ -971,10 +970,9 @@ mod tests {
         c.bus.read32(MB_GATE) & bit != 0
     }
 
-    static PREV_RPC: AtomicUsize = AtomicUsize::new(0);
     fn fake_rpc(c: &mut Cpu) {
         if !gated(c, G_RPC) {
-            return fakes::fall_back(c, &PREV_RPC);
+            return fakes::fall_back(c);
         }
         let sp = c.g[SP][0] as u32;
         let t3 = c.g[T3][0] as u32;
@@ -990,10 +988,9 @@ mod tests {
         c.g[V0][0] = sx(res);
     }
 
-    static PREV_CHECK: AtomicUsize = AtomicUsize::new(0);
     fn fake_check(c: &mut Cpu) {
         if !gated(c, G_CHECK) {
-            return fakes::fall_back(c, &PREV_CHECK);
+            return fakes::fall_back(c);
         }
         let n = c.bus.read32(MB_CHECK_N);
         c.bus.write32(MB_CHECK_N, n + 1);
@@ -1006,72 +1003,65 @@ mod tests {
         c.g[V0][0] = sx(res);
     }
 
-    static PREV_OPEN: AtomicUsize = AtomicUsize::new(0);
     fn fake_open(c: &mut Cpu) {
         if !gated(c, G_OPEN) {
-            return fakes::fall_back(c, &PREV_OPEN);
+            return fakes::fall_back(c);
         }
         let res = c.bus.read32(MB_OPEN_RESULT);
         fakes::fake_call(c, MC_OPEN);
         c.g[V0][0] = sx(res);
     }
 
-    static PREV_SYNC: AtomicUsize = AtomicUsize::new(0);
     fn fake_sync(c: &mut Cpu) {
         if !gated(c, G_SYNC) {
-            return fakes::fall_back(c, &PREV_SYNC);
+            return fakes::fall_back(c);
         }
         let res = c.bus.read32(MB_SYNC_RESULT);
         fakes::fake_call(c, MC_SYNC);
         c.g[V0][0] = sx(res);
     }
 
-    static PREV_INIT_RPC: AtomicUsize = AtomicUsize::new(0);
     fn fake_init_rpc(c: &mut Cpu) {
         if !gated(c, G_INIT_RPC) {
-            return fakes::fall_back(c, &PREV_INIT_RPC);
+            return fakes::fall_back(c);
         }
         fakes::fake_call(c, SIF_INIT_RPC);
     }
 
-    static PREV_BIND: AtomicUsize = AtomicUsize::new(0);
     fn fake_bind(c: &mut Cpu) {
         if !gated(c, G_BIND) {
-            return fakes::fall_back(c, &PREV_BIND);
+            return fakes::fall_back(c);
         }
         let res = c.bus.read32(MB_BIND_RESULT);
         fakes::fake_call(c, SIF_BIND_RPC);
         c.g[V0][0] = sx(res);
     }
 
-    /// `libmc_DelayThread`: logged (with its tick count) and counted; no time passes.
-    static PREV_DELAY: AtomicUsize = AtomicUsize::new(0);
     fn fake_delay(c: &mut Cpu) {
         if !gated(c, G_DELAY) {
-            return fakes::fall_back(c, &PREV_DELAY);
+            return fakes::fall_back(c);
         }
         let n = c.bus.read32(MB_DELAY_N);
         c.bus.write32(MB_DELAY_N, n + 1);
         fakes::fake_call(c, MC_DELAY_THREAD);
     }
 
-    static PREV_PRINTF: AtomicUsize = AtomicUsize::new(0);
     fn fake_printf(c: &mut Cpu) {
         if !gated(c, G_PRINTF) {
-            return fakes::fall_back(c, &PREV_PRINTF);
+            return fakes::fall_back(c);
         }
         fakes::fake_call(c, SCE_PRINTF);
     }
 
     fn install() {
-        fakes::hook(0x0042_6d18, fake_rpc, &PREV_RPC);
-        fakes::hook(0x0042_6f08, fake_check, &PREV_CHECK);
-        fakes::hook(0x0040_9d10, fake_open, &PREV_OPEN);
-        fakes::hook(0x0040_a360, fake_sync, &PREV_SYNC);
-        fakes::hook(0x0042_6408, fake_init_rpc, &PREV_INIT_RPC);
-        fakes::hook(0x0042_6b48, fake_bind, &PREV_BIND);
-        fakes::hook(0x0042_5c60, fake_printf, &PREV_PRINTF);
-        fakes::hook(0x0040_a328, fake_delay, &PREV_DELAY);
+        fakes::hook(0x0042_6d18, fake_rpc);
+        fakes::hook(0x0042_6f08, fake_check);
+        fakes::hook(0x0040_9d10, fake_open);
+        fakes::hook(0x0040_a360, fake_sync);
+        fakes::hook(0x0042_6408, fake_init_rpc);
+        fakes::hook(0x0042_6b48, fake_bind);
+        fakes::hook(0x0042_5c60, fake_printf);
+        fakes::hook(0x0040_a328, fake_delay);
     }
 
     /// The old `PollSema` of a busy lock fails; everything else as the default map.

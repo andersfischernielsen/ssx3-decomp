@@ -1254,7 +1254,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1311,7 +1311,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
@@ -1397,7 +1397,7 @@ mod tests {
     /// `proto_ping_reply` core: the old body runs it for real, its calls are not compared.
     fn fake_3e7500(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_3e7500));
+            return fall_back(c);
         }
         fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
@@ -1405,84 +1405,24 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x0025_79c8,
-                fake_2579c8,
-                prev_cell(fake_2579c8),
-            );
-            hook(
-                0x0025_5e40,
-                fake_255e40,
-                prev_cell(fake_255e40),
-            );
-            hook(
-                0x0025_7678,
-                fake_257678,
-                prev_cell(fake_257678),
-            );
-            hook(
-                0x0025_78f8,
-                fake_2578f8,
-                prev_cell(fake_2578f8),
-            );
-            hook(
-                0x0026_6df8,
-                fake_266df8,
-                prev_cell(fake_266df8),
-            );
-            hook(
-                0x0025_8cb0,
-                fake_258cb0,
-                prev_cell(fake_258cb0),
-            );
-            hook(
-                0x0039_fa88,
-                fake_39fa88,
-                prev_cell(fake_39fa88),
-            );
-            hook(
-                0x0020_ab50,
-                fake_20ab50,
-                prev_cell(fake_20ab50),
-            );
-            hook(
-                0x0025_7cd8,
-                fake_257cd8,
-                prev_cell(fake_257cd8),
-            );
-            hook(
-                0x003e_6574,
-                fake_3e6574,
-                prev_cell(fake_3e6574),
-            );
-            hook(
-                0x0025_81b8,
-                fake_2581b8,
-                prev_cell(fake_2581b8),
-            );
-            hook(
-                0x0025_8870,
-                fake_258870,
-                prev_cell(fake_258870),
-            );
-            hook(
-                0x0025_8188,
-                fake_258188,
-                prev_cell(fake_258188),
-            );
-            hook(
-                0x0025_5dc0,
-                fake_255dc0,
-                prev_cell(fake_255dc0),
-            );
-            hook(
-                0x0031_7e50,
-                fake_317e50,
-                prev_cell(fake_317e50),
-            );
+            hook(0x0025_79c8, fake_2579c8);
+            hook(0x0025_5e40, fake_255e40);
+            hook(0x0025_7678, fake_257678);
+            hook(0x0025_78f8, fake_2578f8);
+            hook(0x0026_6df8, fake_266df8);
+            hook(0x0025_8cb0, fake_258cb0);
+            hook(0x0039_fa88, fake_39fa88);
+            hook(0x0020_ab50, fake_20ab50);
+            hook(0x0025_7cd8, fake_257cd8);
+            hook(0x003e_6574, fake_3e6574);
+            hook(0x0025_81b8, fake_2581b8);
+            hook(0x0025_8870, fake_258870);
+            hook(0x0025_8188, fake_258188);
+            hook(0x0025_5dc0, fake_255dc0);
+            hook(0x0031_7e50, fake_317e50);
             macro_rules! hook_all {
                 ($($slot:path, $fake:ident;)*) => {
-                    $(hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, prev_cell($fake));)*
+                    $(hook(ssx3_game_base::ports::named(stringify!($slot)), $fake);)*
                 };
             }
             hook_all! {

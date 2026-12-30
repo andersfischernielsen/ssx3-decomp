@@ -1436,7 +1436,7 @@ mod tests {
     const FONT_GLYPH_FIRST: u32 = 0xc;
     const FONT_GLYPH_LAST: u32 = 0x10;
     const FONT_PAD_X: u32 = 0x28;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1532,7 +1532,7 @@ mod tests {
 
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_memset));
+            return fall_back(c);
         }
         let dest = c.g[A0][0] as u32;
         let value = c.g[A1][0] as u8;
@@ -1545,21 +1545,21 @@ mod tests {
 
     fn fake_ea_mem_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ea_mem_free));
+            return fall_back(c);
         }
         c.pc = c.g[RA][0] as u32;
     }
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_delete));
+            return fall_back(c);
         }
         c.pc = c.g[RA][0] as u32;
     }
 
     fn fake_measure_text_w(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_measure_text_w));
+            return fall_back(c);
         }
         let h = fakes::mix(
             c.g[A0][0] ^ c.g[A1][0].rotate_left(17) ^ ((c.f[12] as u64) << 32) ^ c.f[13] as u64,
@@ -1571,7 +1571,7 @@ mod tests {
 
     fn fake_draw_text_w(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_draw_text_w));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1587,7 +1587,7 @@ mod tests {
 
     fn fake_draw_text_f(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_draw_text_f));
+            return fall_back(c);
         }
         copy_spill(c);
         c.pc = c.g[RA][0] as u32;
@@ -1595,28 +1595,20 @@ mod tests {
 
     fn fake_draw_text_centered_f(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_draw_text_centered_f));
+            return fall_back(c);
         }
         copy_spill(c);
         c.pc = c.g[RA][0] as u32;
     }
 
     fn install_fakes() {
-        hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
-        hook(0x0031_7e98, fake_ea_mem_free, prev_cell(fake_ea_mem_free));
-        hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
-        hook(
-            0x0039_21f0,
-            fake_measure_text_w,
-            prev_cell(fake_measure_text_w),
-        );
-        hook(0x0039_1e30, fake_draw_text_w, prev_cell(fake_draw_text_w));
-        hook(0x0039_1c48, fake_draw_text_f, prev_cell(fake_draw_text_f));
-        hook(
-            0x0039_29f8,
-            fake_draw_text_centered_f,
-            prev_cell(fake_draw_text_centered_f),
-        );
+        hook(0x0041_6210, fake_memset);
+        hook(0x0031_7e98, fake_ea_mem_free);
+        hook(0x0031_7e50, fake_delete);
+        hook(0x0039_21f0, fake_measure_text_w);
+        hook(0x0039_1e30, fake_draw_text_w);
+        hook(0x0039_1c48, fake_draw_text_f);
+        hook(0x0039_29f8, fake_draw_text_centered_f);
     }
 
     // --- DeferMan_ctor. ------------------------------------------------------------------------

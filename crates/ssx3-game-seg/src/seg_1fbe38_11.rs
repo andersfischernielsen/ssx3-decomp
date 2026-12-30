@@ -650,7 +650,7 @@ mod tests {
     const GAME_AI: u32 = 0x0c;
     const AI_RIDERS: u32 = 0x28;
 
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, GP, RA, V0};
 
@@ -812,7 +812,7 @@ mod tests {
         ($name:ident, $module:ident, $gen:ident, $answer:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 c.g[V0][0] = $answer;
                 c.pc = c.g[RA][0] as u32;
@@ -833,23 +833,15 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0014_dc80, fake_get_be, prev_cell(fake_get_be));
-            hook(
-                0x0014_dd58,
-                fake_get_interface,
-                prev_cell(fake_get_interface),
-            );
-            hook(0x0030_b4c0, fake_pending_a, prev_cell(fake_pending_a));
-            hook(0x0030_b4d8, fake_pending_b, prev_cell(fake_pending_b));
-            hook(0x0030_b4f0, fake_pending_c, prev_cell(fake_pending_c));
-            hook(0x0030_b508, fake_hud_target, prev_cell(fake_hud_target));
-            hook(
-                0x0023_8550,
-                fake_rider_gate_hit,
-                prev_cell(fake_rider_gate_hit),
-            );
-            hook(0x0034_3c60, fake_crowd_add, prev_cell(fake_crowd_add));
-            hook(0x0034_3f38, fake_crowd_remove, prev_cell(fake_crowd_remove));
+            hook(0x0014_dc80, fake_get_be);
+            hook(0x0014_dd58, fake_get_interface);
+            hook(0x0030_b4c0, fake_pending_a);
+            hook(0x0030_b4d8, fake_pending_b);
+            hook(0x0030_b4f0, fake_pending_c);
+            hook(0x0030_b508, fake_hud_target);
+            hook(0x0023_8550, fake_rider_gate_hit);
+            hook(0x0034_3c60, fake_crowd_add);
+            hook(0x0034_3f38, fake_crowd_remove);
         });
         c.bus.write32(GATE, MAGIC);
     }

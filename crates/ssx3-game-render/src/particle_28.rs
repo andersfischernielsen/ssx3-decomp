@@ -559,7 +559,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -604,7 +604,7 @@ mod tests {
     /// Gated `PS2GraphicsMan_UpdateViewMatrices` fake; leaves `v0 = 0`.
     fn fake_update(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_update));
+            return fall_back(c);
         }
         let n = c.bus.read32(CTRL_UPDATE).wrapping_add(1);
         c.bus.write32(CTRL_UPDATE, n);
@@ -619,7 +619,7 @@ mod tests {
     /// Gated `SprStream_BeginBlock` fake; hands out a rotating block pointer in the fixture.
     fn fake_begin(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_begin));
+            return fall_back(c);
         }
         let n = c.bus.read32(CTRL_BEGIN).wrapping_add(1);
         c.bus.write32(CTRL_BEGIN, n);
@@ -635,7 +635,7 @@ mod tests {
     /// Gated `SprStream_EndBlockAligned` fake; returns a rotating next pointer in the fixture.
     fn fake_end(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_end));
+            return fall_back(c);
         }
         let n = c.bus.read32(CTRL_END).wrapping_add(1);
         c.bus.write32(CTRL_END, n);
@@ -651,9 +651,9 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0037_d968, fake_update, prev_cell(fake_update));
-            hook(0x0038_f460, fake_begin, prev_cell(fake_begin));
-            hook(0x0038_f668, fake_end, prev_cell(fake_end));
+            hook(0x0037_d968, fake_update);
+            hook(0x0038_f460, fake_begin);
+            hook(0x0038_f668, fake_end);
         });
     }
 

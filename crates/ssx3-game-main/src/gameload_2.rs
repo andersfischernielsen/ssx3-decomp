@@ -901,7 +901,6 @@ mod tests {
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::view_man::GameViewMan;
     use ssx3_game_base::world::World;
-    use std::sync::atomic::AtomicUsize;
 
     /// This module's gate word and magic (`target/gate/native/n24/gates.tsv` row `gameload_2`).
     const GATE: u32 = DATA + 0x3440;
@@ -1113,17 +1112,16 @@ mod tests {
     macro_rules! gmu_fakes {
         ($($name:ident $prev:ident $idx:literal $addr:literal $shard:ident $slot:ident $gen:ident;)*) => {
             $(
-                static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GMU_CTRL) != GMU_MAGIC {
-                        return fall_back(c, &$prev);
+                        return fall_back(c);
                     }
                     gmu_fake(c, $addr, $idx);
                 }
             )*
             fn gmu_install_fakes() {
                 $(
-                    hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, &$prev);
+                    hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);
                 )*
             }
         };

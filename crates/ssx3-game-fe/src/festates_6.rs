@@ -5710,14 +5710,14 @@ mod tests {
                     // Faked only while a fixture of this module runs, and only for the callees the
                     // entry under test lists (`//@callees`); otherwise the real body runs.
                     if c.bus.read32(GATE) != MAGIC || !faked_for(c.bus.read32(ENTRY), $address) {
-                        return fakes::fall_back(c, fakes::prev_cell($fake));
+                        return fakes::fall_back(c);
                     }
                     fake(c, $address);
                 }
             )*
 
             fn install_fakes() {
-                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, fakes::prev_cell($fake));)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $fake);)*
             }
         };
     }
@@ -11576,7 +11576,7 @@ mod tests {
                     if FS_MENU_FRAGMENTS.with(|on| on.get()) {
                         ssx3_game_base::difftest::fakes::deleted_body(c)
                     } else {
-                        fakes::fall_back(c, fakes::prev_cell($name))
+                        fakes::fall_back(c)
                     }
                 }
             )*
@@ -11584,9 +11584,7 @@ mod tests {
             fn install_fs_menu_fragments() {
                 $(fakes::hook(
                     ssx3_game_base::ports::named(stringify!(ssx3_ee::s05::$slot)),
-                    $name,
-                    fakes::prev_cell($name),
-                );)*
+                    $name);)*
                 FS_MENU_FRAGMENTS.with(|on| on.set(true));
             }
         };

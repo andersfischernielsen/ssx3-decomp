@@ -999,7 +999,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1077,7 +1077,7 @@ mod tests {
         ($name:ident, $shard:ident, $slot:ident, $gen:ident, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name));
+                    return fall_back($c);
                 }
                 $body
             }
@@ -1338,46 +1338,22 @@ mod tests {
 
     /// Hook the gated fakes (once per process) and open this machine's gate.
     fn arm(c: &mut Cpu) {
-        hook(0x0020_2768, fake_vmeth, prev_cell(fake_vmeth));
-        hook(
-            0x0022_cd40,
-            fake_section_man_init,
-            prev_cell(fake_section_man_init),
-        );
-        hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
-        hook(0x0022_d278, fake_event_loaded, prev_cell(fake_event_loaded));
-        hook(
-            0x0022_d478,
-            fake_request_activate,
-            prev_cell(fake_request_activate),
-        );
-        hook(0x0022_e288, fake_push_free, prev_cell(fake_push_free));
-        hook(
-            0x0023_1250,
-            fake_request_state,
-            prev_cell(fake_request_state),
-        );
-        hook(
-            0x0023_1278,
-            fake_request_overlay,
-            prev_cell(fake_request_overlay),
-        );
-        hook(0x0014_dc80, fake_be_instance, prev_cell(fake_be_instance));
-        hook(0x0014_dd58, fake_be_interface, prev_cell(fake_be_interface));
-        hook(0x0014_4bc0, fake_track, prev_cell(fake_track));
-        hook(0x0022_e180, fake_select_peak, prev_cell(fake_select_peak));
-        hook(0x002d_bf98, fake_fog_finish, prev_cell(fake_fog_finish));
-        hook(
-            0x002e_2f98,
-            fake_clear_sources,
-            prev_cell(fake_clear_sources),
-        );
-        hook(0x002e_2ff8, fake_add_sources, prev_cell(fake_add_sources));
-        hook(
-            0x002e_30d0,
-            fake_render_flares,
-            prev_cell(fake_render_flares),
-        );
+        hook(0x0020_2768, fake_vmeth);
+        hook(0x0022_cd40, fake_section_man_init);
+        hook(0x0031_7e50, fake_delete);
+        hook(0x0022_d278, fake_event_loaded);
+        hook(0x0022_d478, fake_request_activate);
+        hook(0x0022_e288, fake_push_free);
+        hook(0x0023_1250, fake_request_state);
+        hook(0x0023_1278, fake_request_overlay);
+        hook(0x0014_dc80, fake_be_instance);
+        hook(0x0014_dd58, fake_be_interface);
+        hook(0x0014_4bc0, fake_track);
+        hook(0x0022_e180, fake_select_peak);
+        hook(0x002d_bf98, fake_fog_finish);
+        hook(0x002e_2f98, fake_clear_sources);
+        hook(0x002e_2ff8, fake_add_sources);
+        hook(0x002e_30d0, fake_render_flares);
         c.bus.write32(GATE, MAGIC);
     }
 

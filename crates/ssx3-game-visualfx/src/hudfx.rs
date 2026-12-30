@@ -221,7 +221,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
@@ -271,7 +271,7 @@ mod tests {
     /// argument registers like the real callee, and returns 0.
     fn fake_sprintf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_sprintf));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         for r in [A0, A1, A2, A3] {
@@ -283,7 +283,7 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0041_7828, fake_sprintf, prev_cell(fake_sprintf));
+            hook(0x0041_7828, fake_sprintf);
         });
         c.bus.write32(GATE, MAGIC);
     }

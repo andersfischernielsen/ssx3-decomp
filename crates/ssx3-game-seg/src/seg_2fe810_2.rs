@@ -635,7 +635,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, elf_image};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -718,7 +718,7 @@ mod tests {
 
     fn fake_error(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_error));
+            return fall_back(c);
         }
         c.bus.write64(JOURNAL, c.g[A0][0]);
         c.bus.write64(JOURNAL + 8, c.g[A1][0]);
@@ -735,7 +735,7 @@ mod tests {
 
     fn fake_dispatch(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_dispatch));
+            return fall_back(c);
         }
         let record = c.g[A1][0] as u32;
         let record_val = c.bus.read32(record);
@@ -756,8 +756,8 @@ mod tests {
     fn install_fakes() {
         static ONCE: Once = Once::new();
         ONCE.call_once(|| {
-            hook(0x0040_2c30, fake_dispatch, prev_cell(fake_dispatch));
-            hook(0x0040_34a8, fake_error, prev_cell(fake_error));
+            hook(0x0040_2c30, fake_dispatch);
+            hook(0x0040_34a8, fake_error);
         });
     }
 
@@ -1022,14 +1022,14 @@ mod tests {
 
     fn fold_scalbnf(c: &mut Cpu) {
         if c.bus.read32(GATE + 4) != MAGIC {
-            return fall_back(c, prev_cell(fold_scalbnf));
+            return fall_back(c);
         }
         fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     fn fold_floorf(c: &mut Cpu) {
         if c.bus.read32(GATE + 4) != MAGIC {
-            return fall_back(c, prev_cell(fold_floorf));
+            return fall_back(c);
         }
         fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
@@ -1037,8 +1037,8 @@ mod tests {
     fn install_krem_folds() {
         static ONCE: Once = Once::new();
         ONCE.call_once(|| {
-            hook(0x0040_f9f8, fold_scalbnf, prev_cell(fold_scalbnf));
-            hook(0x0040_f8e8, fold_floorf, prev_cell(fold_floorf));
+            hook(0x0040_f9f8, fold_scalbnf);
+            hook(0x0040_f8e8, fold_floorf);
         });
     }
 

@@ -818,7 +818,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, SP as TEST_SP, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP as SP_REG, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
@@ -890,7 +890,7 @@ mod tests {
 
     fn fake_setup_pred_block(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(c, prev_cell(fake_setup_pred_block));
+            return fall_back(c);
         }
         let n = c.bus.read32(SETUP_COUNT);
         let sp = c.g[SP][0] as u32;
@@ -924,7 +924,7 @@ mod tests {
 
     fn fake_errorf(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(c, prev_cell(fake_errorf));
+            return fall_back(c);
         }
         let n = c.bus.read32(ERR_COUNT);
         let base = ERR_JOURNAL + (n % 8) * 0x18;
@@ -944,12 +944,8 @@ mod tests {
     fn install_fakes() {
         static ONCE: Once = Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x0040_4758,
-                fake_setup_pred_block,
-                prev_cell(fake_setup_pred_block),
-            );
-            hook(0x0040_3470, fake_errorf, prev_cell(fake_errorf));
+            hook(0x0040_4758, fake_setup_pred_block);
+            hook(0x0040_3470, fake_errorf);
         });
     }
 

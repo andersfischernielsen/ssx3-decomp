@@ -1663,7 +1663,7 @@ mod tests {
     const TRACK_SEGMENTS: u32 = 0x18;
     const AI_PATH_ENABLED: u32 = 0x3c;
     const PATH_REC_VTABLE: u32 = 0x34;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
 
@@ -1755,7 +1755,7 @@ mod tests {
         ($name:ident, $shard:ident, $slot:ident, $gen:ident, $addr:expr) => {
             fn $name(c: &mut Cpu) {
                 if !fake_gate(c) {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $addr, ra);
@@ -1767,7 +1767,7 @@ mod tests {
         ($name:ident, $shard:ident, $slot:ident, $gen:ident, $addr:expr, $v0:expr) => {
             fn $name(c: &mut Cpu) {
                 if !fake_gate(c) {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $addr, ra);
@@ -1918,7 +1918,7 @@ mod tests {
     /// `PathData_ReadInt`: copy the raw four bytes unless `dst == src`, then log the call.
     fn fake_read_int(c: &mut Cpu) {
         if !fake_gate(c) {
-            return fall_back(c, prev_cell(fake_read_int));
+            return fall_back(c);
         }
         let dst = c.g[A0][0];
         let src = c.g[A1][0];
@@ -1939,7 +1939,7 @@ mod tests {
     /// `EA_MemAllocNamed`: return the message/node pointer configured in the fixture by size.
     fn fake_mem_alloc(c: &mut Cpu) {
         if !fake_gate(c) {
-            return fall_back(c, prev_cell(fake_mem_alloc));
+            return fall_back(c);
         }
         let size = c.g[A0][0];
         let ra = c.g[RA][0] as u32;
@@ -1957,71 +1957,27 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0026_ba68, fake_read_int, prev_cell(fake_read_int));
-            hook(0x0026_ba48, fake_read_vec3, prev_cell(fake_read_vec3));
-            hook(0x0026_a338, fake_read_segment, prev_cell(fake_read_segment));
-            hook(0x0026_a378, fake_read_event, prev_cell(fake_read_event));
-            hook(
-                0x0026_9ec0,
-                fake_init_ai_fields,
-                prev_cell(fake_init_ai_fields),
-            );
-            hook(
-                0x0026_9ed8,
-                fake_read_ai_field,
-                prev_cell(fake_read_ai_field),
-            );
-            hook(
-                0x0026_a068,
-                fake_init_track_fields,
-                prev_cell(fake_init_track_fields),
-            );
-            hook(
-                0x0026_a070,
-                fake_read_track_field,
-                prev_cell(fake_read_track_field),
-            );
-            hook(0x0026_adf0, fake_parse, prev_cell(fake_parse));
-            hook(0x0026_ada8, fake_load_file, prev_cell(fake_load_file));
-            hook(
-                0x0026_7e18,
-                fake_net_event_dtor,
-                prev_cell(fake_net_event_dtor),
-            );
-            hook(
-                0x0026_4cf0,
-                fake_set_local_character,
-                prev_cell(fake_set_local_character),
-            );
-            hook(
-                0x0026_b410,
-                fake_read_ai_paths,
-                prev_cell(fake_read_ai_paths),
-            );
-            hook(
-                0x0026_b310,
-                fake_read_track_paths,
-                prev_cell(fake_read_track_paths),
-            );
-            hook(
-                0x0026_b7d8,
-                fake_read_float_int_pairs,
-                prev_cell(fake_read_float_int_pairs),
-            );
-            hook(0x0026_b880, fake_read_markers, prev_cell(fake_read_markers));
-            hook(0x0031_7d70, fake_mem_alloc, prev_cell(fake_mem_alloc));
-            hook(
-                0x0031_7e50,
-                fake_operator_delete,
-                prev_cell(fake_operator_delete),
-            );
-            hook(0x0031_7e98, fake_mem_free, prev_cell(fake_mem_free));
-            hook(
-                0x0031_8260,
-                fake_cbxstring_dtor,
-                prev_cell(fake_cbxstring_dtor),
-            );
-            hook(0x003e_22f0, fake_load_decomp, prev_cell(fake_load_decomp));
+            hook(0x0026_ba68, fake_read_int);
+            hook(0x0026_ba48, fake_read_vec3);
+            hook(0x0026_a338, fake_read_segment);
+            hook(0x0026_a378, fake_read_event);
+            hook(0x0026_9ec0, fake_init_ai_fields);
+            hook(0x0026_9ed8, fake_read_ai_field);
+            hook(0x0026_a068, fake_init_track_fields);
+            hook(0x0026_a070, fake_read_track_field);
+            hook(0x0026_adf0, fake_parse);
+            hook(0x0026_ada8, fake_load_file);
+            hook(0x0026_7e18, fake_net_event_dtor);
+            hook(0x0026_4cf0, fake_set_local_character);
+            hook(0x0026_b410, fake_read_ai_paths);
+            hook(0x0026_b310, fake_read_track_paths);
+            hook(0x0026_b7d8, fake_read_float_int_pairs);
+            hook(0x0026_b880, fake_read_markers);
+            hook(0x0031_7d70, fake_mem_alloc);
+            hook(0x0031_7e50, fake_operator_delete);
+            hook(0x0031_7e98, fake_mem_free);
+            hook(0x0031_8260, fake_cbxstring_dtor);
+            hook(0x003e_22f0, fake_load_decomp);
         });
         c.bus.write32(GATE, MAGIC);
     }

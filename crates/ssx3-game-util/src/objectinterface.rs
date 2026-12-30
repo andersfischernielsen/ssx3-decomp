@@ -970,7 +970,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, FAKE, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill, hold_live, put_vec};
 
     const SEEDS: u32 = 200;
@@ -1035,7 +1035,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_alloc));
+            return fall_back(c);
         }
         let v = c.bus.read32(ALLOC_ANSWER);
         answer(c, v);
@@ -1043,7 +1043,7 @@ mod tests {
 
     fn fake_matrix(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_matrix));
+            return fall_back(c);
         }
         let v = c.bus.read32(MATRIX_ANSWER);
         answer(c, v);
@@ -1052,12 +1052,10 @@ mod tests {
     /// Hook the fakes into the override slots (once per process) and gate them on for this
     /// machine.
     fn arm(c: &mut Cpu) {
-        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 2] = [
-            (0x0031_7d70, fake_alloc, prev_cell(fake_alloc)),
-            (0x002d_9c00, fake_matrix, prev_cell(fake_matrix)),
-        ];
-        for (slot, f, prev) in slots {
-            hook(slot, f, prev);
+        let slots: [(u32, fn(&mut Cpu)); 2] =
+            [(0x0031_7d70, fake_alloc), (0x002d_9c00, fake_matrix)];
+        for (slot, f) in slots {
+            hook(slot, f);
         }
         c.bus.write32(GATE, MAGIC);
     }

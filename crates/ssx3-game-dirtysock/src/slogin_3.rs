@@ -963,7 +963,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, FAKE, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1002,7 +1002,7 @@ mod tests {
 
     fn fake_set_error(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_set_error));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read32(CFG_SET_RET) as i32 as i64 as u64;
         c.pc = c.g[RA][0] as u32;
@@ -1010,7 +1010,7 @@ mod tests {
 
     fn fake_abort_at_flush(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_abort_at_flush));
+            return fall_back(c);
         }
         c.g[V0][0] = read_cfg64(c, CFG_FLUSH_LO, CFG_FLUSH_HI);
         c.pc = c.g[RA][0] as u32;
@@ -1018,7 +1018,7 @@ mod tests {
 
     fn fake_abort_at_close(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_abort_at_close));
+            return fall_back(c);
         }
         c.g[V0][0] = read_cfg64(c, CFG_CLOSE_LO, CFG_CLOSE_HI);
         c.pc = c.g[RA][0] as u32;
@@ -1026,7 +1026,7 @@ mod tests {
 
     fn fake_abort_at_finish(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_abort_at_finish));
+            return fall_back(c);
         }
         c.g[V0][0] = read_cfg64(c, CFG_FINISH_LO, CFG_FINISH_HI);
         c.pc = c.g[RA][0] as u32;
@@ -1034,7 +1034,7 @@ mod tests {
 
     fn fake_get_error(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_error));
+            return fall_back(c);
         }
         c.g[V0][0] = read_cfg64(c, CFG_GET_LO, CFG_GET_HI);
         c.pc = c.g[RA][0] as u32;
@@ -1043,23 +1043,11 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: Once = Once::new();
         ONCE.call_once(|| {
-            hook(0x003f_86f0, fake_set_error, prev_cell(fake_set_error));
-            hook(
-                0x003f_8720,
-                fake_abort_at_flush,
-                prev_cell(fake_abort_at_flush),
-            );
-            hook(
-                0x003f_8768,
-                fake_abort_at_close,
-                prev_cell(fake_abort_at_close),
-            );
-            hook(
-                0x003f_87b0,
-                fake_abort_at_finish,
-                prev_cell(fake_abort_at_finish),
-            );
-            hook(0x003f_8710, fake_get_error, prev_cell(fake_get_error));
+            hook(0x003f_86f0, fake_set_error);
+            hook(0x003f_8720, fake_abort_at_flush);
+            hook(0x003f_8768, fake_abort_at_close);
+            hook(0x003f_87b0, fake_abort_at_finish);
+            hook(0x003f_8710, fake_get_error);
         });
         c.bus.write32(GATE, MAGIC);
     }

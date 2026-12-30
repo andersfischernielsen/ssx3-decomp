@@ -4909,7 +4909,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, SP};
     use ssx3_ee_rt::cpu::sx;
 
@@ -5143,7 +5143,7 @@ mod tests {
     /// A fake `SPCH_RandNext` (gated): the forced word, so a draw can repeat for ever.
     fn fake_rand(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_rand));
+            return fall_back(c);
         }
         c.g[V0][0] = sx(c.bus.read32(FORCED));
         c.pc = c.g[RA][0] as u32;
@@ -5152,7 +5152,7 @@ mod tests {
     /// A fake `SPCH_AssignVariations` (gated): the forced answer.
     fn fake_assign(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_assign));
+            return fall_back(c);
         }
         c.g[V0][0] = sx(c.bus.read32(FORCED));
         c.pc = c.g[RA][0] as u32;
@@ -5187,7 +5187,7 @@ mod tests {
     #[test]
     fn random_no_repeat_boundary() {
         store_v0!(t, a_random_no_repeat);
-        hook(0x003d_b4d0, fake_rand, prev_cell(fake_rand));
+        hook(0x003d_b4d0, fake_rand);
         run(t, 0x003d_b5c0, &|c, r, seed| {
             let range = pick(r, &[1u32, 2, 3, 4, 6, 22, 50, 100, 0x1_0000]);
             let key = if seed % 4 == 0 {
@@ -5561,7 +5561,7 @@ mod tests {
     #[test]
     fn resolve_event_parts_boundary() {
         store_v0!(t, a_resolve_event_parts);
-        hook(0x003d_93c0, fake_assign, prev_cell(fake_assign));
+        hook(0x003d_93c0, fake_assign);
         run(t, 0x003d_95b8, &|c, r, seed| {
             let ly = DATA + 0x100;
             let sl = DATA + 0x500;
@@ -5811,7 +5811,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE2) != MAGIC2 {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     let v = answer(c, $k);
                     c.g[V0][0] = sx(v);
@@ -5823,9 +5823,7 @@ mod tests {
                 $(
                     hook(
                         ssx3_game_base::ports::named(stringify!(ssx3_ee::s14::$slot)),
-                        $name,
-                        prev_cell($name),
-                    );
+                        $name);
                 )*
             }
         };
@@ -5861,7 +5859,7 @@ mod tests {
     /// `SPCH_QueueEventArgs` (gated): the 20 words it was given go to `OUT`; answers script 6.
     fn fake_queue_args(c: &mut Cpu) {
         if c.bus.read32(GATE2) != MAGIC2 {
-            return fall_back(c, prev_cell(fake_queue_args));
+            return fall_back(c);
         }
         let buf = c.g[A0][0] as u32;
         for i in 0..20 {
@@ -5877,7 +5875,7 @@ mod tests {
     /// answers script 25.
     fn fake_eval(c: &mut Cpu) {
         if c.bus.read32(GATE2) != MAGIC2 {
-            return fall_back(c, prev_cell(fake_eval));
+            return fall_back(c);
         }
         let out = c.g[A3][0] as u32;
         let v = c.bus.read32(NEG);
@@ -5890,7 +5888,7 @@ mod tests {
     /// `SPCH_PickWeighted` (gated): the first `event[6]` bytes of `ORDER` go to its output.
     fn fake_pick(c: &mut Cpu) {
         if c.bus.read32(GATE2) != MAGIC2 {
-            return fall_back(c, prev_cell(fake_pick));
+            return fall_back(c);
         }
         let event = c.g[A0][0] as u32;
         let out = c.g[A1][0] as u32;
@@ -5905,7 +5903,7 @@ mod tests {
     /// `SPCH_GetBankIdBytes` (gated): the two words at `IDS` go to its two outputs.
     fn fake_ids(c: &mut Cpu) {
         if c.bus.read32(GATE2) != MAGIC2 {
-            return fall_back(c, prev_cell(fake_ids));
+            return fall_back(c);
         }
         let (a, b) = (c.g[A1][0] as u32, c.g[A2][0] as u32);
         let (x, y) = (c.bus.read32(IDS), c.bus.read32(IDS + 4));
@@ -5917,10 +5915,10 @@ mod tests {
 
     fn install_fakes() {
         install_scripted();
-        hook(0x003d_7418, fake_queue_args, prev_cell(fake_queue_args));
-        hook(0x003d_b208, fake_eval, prev_cell(fake_eval));
-        hook(0x003d_8cb0, fake_pick, prev_cell(fake_pick));
-        hook(0x003d_a3a8, fake_ids, prev_cell(fake_ids));
+        hook(0x003d_7418, fake_queue_args);
+        hook(0x003d_b208, fake_eval);
+        hook(0x003d_8cb0, fake_pick);
+        hook(0x003d_a3a8, fake_ids);
     }
 
     /// `map` plus the hooks of this list: the fallback hook answers `FB_ANS[a0]`, the accept

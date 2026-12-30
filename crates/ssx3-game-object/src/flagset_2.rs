@@ -420,7 +420,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
@@ -500,7 +500,7 @@ mod tests {
 
     fn fake_world_obj_save(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_world_obj_save));
+            return fall_back(c);
         }
         let stream = c.g[A1][0] as u32;
         let new_vt = c.bus.read32(CFG + CFG_SAVE_MUT_VT);
@@ -514,11 +514,7 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x0034_fe90,
-                fake_world_obj_save,
-                prev_cell(fake_world_obj_save),
-            );
+            hook(0x0034_fe90, fake_world_obj_save);
         });
         c.bus.write32(GATE, MAGIC);
     }
@@ -737,7 +733,7 @@ mod tests {
 
     fn fake_cull(c: &mut Cpu) {
         if c.bus.read32(GATE2) != MAGIC2 {
-            return fall_back(c, prev_cell(fake_cull));
+            return fall_back(c);
         }
         let n = c.bus.read32(CFG2_CULL_N);
         let answer = c.bus.read64(CFG2_CULL + 8 * (n % 8));
@@ -757,7 +753,7 @@ mod tests {
 
     fn fake_draw(c: &mut Cpu) {
         if c.bus.read32(GATE2) != MAGIC2 {
-            return fall_back(c, prev_cell(fake_draw));
+            return fall_back(c);
         }
         let n = c.bus.read32(CFG2_DRAW_N);
         c.bus.write32(CFG2_DRAW_N, n + 1);
@@ -773,8 +769,8 @@ mod tests {
     fn arm2(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0034_b168, fake_cull, prev_cell(fake_cull));
-            hook(0x0034_c2e0, fake_draw, prev_cell(fake_draw));
+            hook(0x0034_b168, fake_cull);
+            hook(0x0034_c2e0, fake_draw);
         });
         c.bus.write32(GATE2, MAGIC2);
     }

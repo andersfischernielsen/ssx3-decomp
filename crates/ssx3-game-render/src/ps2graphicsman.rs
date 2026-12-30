@@ -1123,7 +1123,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row
@@ -1222,7 +1222,7 @@ mod tests {
 
     fn fake_mem_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mem_alloc));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG_RET);
         if c.bus.read32(CFG_UNWIND) != 0 {
@@ -1234,7 +1234,7 @@ mod tests {
 
     fn fake_operator_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_operator_delete));
+            return fall_back(c);
         }
         c.g[V0][0] = V0_CONST_DELETE;
         if c.bus.read32(CFG_UNWIND) != 0 {
@@ -1256,7 +1256,7 @@ mod tests {
 
     fn fake_mem_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mem_free));
+            return fall_back(c);
         }
         c.g[V0][0] = V0_CONST_FREE;
         bump_and_maybe_unwind(c);
@@ -1264,7 +1264,7 @@ mod tests {
 
     fn fake_destroy_nb(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_destroy_nb));
+            return fall_back(c);
         }
         c.g[V0][0] = V0_CONST_DELETE;
         bump_and_maybe_unwind(c);
@@ -1272,7 +1272,7 @@ mod tests {
 
     fn fake_destroy_b(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_destroy_b));
+            return fall_back(c);
         }
         c.g[V0][0] = V0_CONST_DELETE;
         bump_and_maybe_unwind(c);
@@ -1280,7 +1280,7 @@ mod tests {
 
     fn fake_vram_free_unlocked(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_vram_free_unlocked));
+            return fall_back(c);
         }
         c.g[V0][0] = V0_CONST_DELETE;
         bump_and_maybe_unwind(c);
@@ -1288,7 +1288,7 @@ mod tests {
 
     fn fake_vram_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_vram_alloc));
+            return fall_back(c);
         }
         for (i, r) in [A0, A1, A2, A3, T0, T1].into_iter().enumerate() {
             c.bus.write64(JOURNAL + 8 * i as u32, c.g[r][0]);
@@ -1303,7 +1303,7 @@ mod tests {
 
     fn fake_vram_free_block(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_vram_free_block));
+            return fall_back(c);
         }
         c.g[V0][0] = V0_CONST_FREE;
         bump_and_maybe_unwind(c);
@@ -1311,7 +1311,7 @@ mod tests {
 
     fn fake_free_btex(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_free_btex));
+            return fall_back(c);
         }
         c.g[V0][0] = V0_CONST_FREE;
         bump_and_maybe_unwind(c);
@@ -1319,7 +1319,7 @@ mod tests {
 
     fn fake_free_nbtex(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_free_nbtex));
+            return fall_back(c);
         }
         c.g[V0][0] = V0_CONST_FREE;
         bump_and_maybe_unwind(c);
@@ -1327,7 +1327,7 @@ mod tests {
 
     fn fake_load_texture(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_load_texture));
+            return fall_back(c);
         }
         let regs = [A0, A1, A2, A3, T0, T1, T2, T3];
         for (i, r) in regs.into_iter().enumerate() {
@@ -1349,29 +1349,17 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0031_7d70, fake_mem_alloc, prev_cell(fake_mem_alloc));
-            hook(
-                0x0031_7e50,
-                fake_operator_delete,
-                prev_cell(fake_operator_delete),
-            );
-            hook(0x0031_7e98, fake_mem_free, prev_cell(fake_mem_free));
-            hook(0x0036_7230, fake_destroy_nb, prev_cell(fake_destroy_nb));
-            hook(0x0036_7310, fake_destroy_b, prev_cell(fake_destroy_b));
-            hook(
-                0x0036_6548,
-                fake_vram_free_unlocked,
-                prev_cell(fake_vram_free_unlocked),
-            );
-            hook(0x0036_6ce0, fake_vram_alloc, prev_cell(fake_vram_alloc));
-            hook(
-                0x0036_63d8,
-                fake_vram_free_block,
-                prev_cell(fake_vram_free_block),
-            );
-            hook(0x0036_72c0, fake_free_btex, prev_cell(fake_free_btex));
-            hook(0x0036_71c8, fake_free_nbtex, prev_cell(fake_free_nbtex));
-            hook(0x0036_7440, fake_load_texture, prev_cell(fake_load_texture));
+            hook(0x0031_7d70, fake_mem_alloc);
+            hook(0x0031_7e50, fake_operator_delete);
+            hook(0x0031_7e98, fake_mem_free);
+            hook(0x0036_7230, fake_destroy_nb);
+            hook(0x0036_7310, fake_destroy_b);
+            hook(0x0036_6548, fake_vram_free_unlocked);
+            hook(0x0036_6ce0, fake_vram_alloc);
+            hook(0x0036_63d8, fake_vram_free_block);
+            hook(0x0036_72c0, fake_free_btex);
+            hook(0x0036_71c8, fake_free_nbtex);
+            hook(0x0036_7440, fake_load_texture);
         });
     }
 
@@ -2168,14 +2156,14 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != BT_MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     bt_fake(c, $target, $cells);
                 }
             )*
             fn install_bt_fakes() {
                 $(
-                    hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::s12::$slot)), $name, prev_cell($name));
+                    hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::s12::$slot)), $name);
                 )*
             }
         };

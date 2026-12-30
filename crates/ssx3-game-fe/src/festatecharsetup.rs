@@ -525,7 +525,6 @@ mod tests {
     use super::*;
     use crate::difftest::{self, DATA, GAME_GP, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
-    use std::sync::atomic::AtomicUsize;
 
     const GATE: u32 = DATA + 0x3f034;
     const MAGIC: u32 = 0x6e12_0002;
@@ -634,10 +633,9 @@ mod tests {
             $target:expr, $argc:expr, |$c:ident, $args:ident, $n:ident| $body:block;
         )*) => {
             $(
-                static $previous: AtomicUsize = AtomicUsize::new(0);
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back($c, &$previous);
+                        return fakes::fall_back($c);
                     }
                     let ($args, $n) = record($c, $target, $argc);
                     let _ = (&$args, $n);
@@ -645,7 +643,7 @@ mod tests {
                 }
             )*
             fn install_fakes() {
-                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $name, &$previous);)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $name);)*
             }
         };
     }
@@ -903,10 +901,9 @@ mod tests {
 
     macro_rules! compose_old {
         ($name:ident, $previous:ident, $generated:path) => {
-            static $previous: AtomicUsize = AtomicUsize::new(0);
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back(c, &$previous);
+                    return fakes::fall_back(c);
                 }
                 $generated(c);
             }
@@ -947,10 +944,10 @@ mod tests {
         difftest::elf_image(c);
         fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
         install_fakes();
-        fakes::hook(0x0019_f3e8, transform_old, &PREV_TRANSFORM);
-        fakes::hook(0x0019_f548, board_transform_old, &PREV_BOARD_TRANSFORM);
-        fakes::hook(0x0031_be50, sin_cos_old, &PREV_SIN_COS);
-        fakes::hook(0x0015_e050, camera_old, &PREV_CAMERA);
+        fakes::hook(0x0019_f3e8, transform_old);
+        fakes::hook(0x0019_f548, board_transform_old);
+        fakes::hook(0x0031_be50, sin_cos_old);
+        fakes::hook(0x0015_e050, camera_old);
         c.pc = entry;
         for offset in (0..0x4000).step_by(4) {
             c.bus.write32(BASE + offset, 0);

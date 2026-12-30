@@ -850,7 +850,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -926,7 +926,7 @@ mod tests {
 
     fn fake_new_rewards_set_bit(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_new_rewards_set_bit));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -938,7 +938,7 @@ mod tests {
 
     fn fake_rewards_file_unload(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_rewards_file_unload));
+            return fall_back(c);
         }
         c.g[V0][0] = fakes::mix(c.g[A0][0] ^ 0x1111_2222_3333_4444);
         c.pc = c.g[RA][0] as u32;
@@ -946,7 +946,7 @@ mod tests {
 
     fn fake_operator_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_operator_delete));
+            return fall_back(c);
         }
         c.g[V0][0] = fakes::mix(c.g[A0][0] ^ 0x5555_6666_7777_8888);
         c.pc = c.g[RA][0] as u32;
@@ -954,7 +954,7 @@ mod tests {
 
     fn fake_collectible_tier(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_collectible_tier));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -966,7 +966,7 @@ mod tests {
 
     fn fake_mission_tier(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mission_tier));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -978,7 +978,7 @@ mod tests {
 
     fn fake_is_better_place(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_is_better_place));
+            return fall_back(c);
         }
         let mask = c.bus.read32(CFG_MASK);
         let i = c.g[A2][0] as u32;
@@ -992,7 +992,7 @@ mod tests {
 
     fn fake_clear_new_rewards(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_clear_new_rewards));
+            return fall_back(c);
         }
         c.g[V0][0] = fakes::mix(c.g[A0][0] ^ 0x0f0f_1e1e_2d2d_3c3c);
         c.pc = c.g[RA][0] as u32;
@@ -1000,7 +1000,7 @@ mod tests {
 
     fn fake_find_rider_by_profile(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_find_rider_by_profile));
+            return fall_back(c);
         }
         c.g[V0][0] = fakes::mix(c.g[A0][0] ^ 0x1020_3040_5060_7080);
         c.pc = c.g[RA][0] as u32;
@@ -1008,7 +1008,7 @@ mod tests {
 
     fn fake_get_rider_character(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_rider_character));
+            return fall_back(c);
         }
         c.g[V0][0] = fakes::mix(c.g[A0][0] ^ 0x90a0_b0c0_d0e0_f001);
         c.pc = c.g[RA][0] as u32;
@@ -1016,7 +1016,7 @@ mod tests {
 
     fn fake_next_points_threshold(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_next_points_threshold));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -1027,7 +1027,7 @@ mod tests {
 
     fn fake_next_collectible_threshold(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_next_collectible_threshold));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -1039,7 +1039,7 @@ mod tests {
 
     fn fake_next_mission_threshold(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_next_mission_threshold));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -1051,7 +1051,7 @@ mod tests {
 
     fn fake_audio_system(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_audio_system));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG_AUDIO_OBJ);
         c.pc = c.g[RA][0] as u32;
@@ -1059,7 +1059,7 @@ mod tests {
 
     fn fake_belibrary_get_instance(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_belibrary_get_instance));
+            return fall_back(c);
         }
         c.g[V0][0] = fakes::mix(c.g[A0][0] ^ 0x0102_0304_0506_0708);
         c.pc = c.g[RA][0] as u32;
@@ -1067,7 +1067,7 @@ mod tests {
 
     fn fake_belibrary_get_interface(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_belibrary_get_interface));
+            return fall_back(c);
         }
         c.g[V0][0] = fakes::mix(c.g[A0][0].rotate_left(19) ^ c.g[A1][0] ^ 0x1112_1314_1516_1718);
         c.pc = c.g[RA][0] as u32;
@@ -1075,7 +1075,7 @@ mod tests {
 
     fn fake_reward_set_bit(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_reward_set_bit));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -1087,7 +1087,7 @@ mod tests {
 
     fn fake_get_rewards_file(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_rewards_file));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG_REWARDS);
         c.pc = c.g[RA][0] as u32;
@@ -1095,7 +1095,7 @@ mod tests {
 
     fn fake_spend_money(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_spend_money));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -1107,7 +1107,7 @@ mod tests {
 
     fn fake_count_unlocked_posters(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_count_unlocked_posters));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG_COUNT1);
         c.pc = c.g[RA][0] as u32;
@@ -1115,7 +1115,7 @@ mod tests {
 
     fn fake_get_poster_count(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_poster_count));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG_COUNT2);
         c.pc = c.g[RA][0] as u32;
@@ -1123,7 +1123,7 @@ mod tests {
 
     fn fake_unlock_rider_item(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_unlock_rider_item));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -1138,7 +1138,7 @@ mod tests {
 
     fn fake_get_money(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_money));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -1151,100 +1151,28 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x0015_a5b0,
-                fake_new_rewards_set_bit,
-                prev_cell(fake_new_rewards_set_bit),
-            );
-            hook(
-                0x0015_ae00,
-                fake_rewards_file_unload,
-                prev_cell(fake_rewards_file_unload),
-            );
-            hook(
-                0x0031_7e50,
-                fake_operator_delete,
-                prev_cell(fake_operator_delete),
-            );
-            hook(
-                0x0015_89b0,
-                fake_collectible_tier,
-                prev_cell(fake_collectible_tier),
-            );
-            hook(0x0015_8a50, fake_mission_tier, prev_cell(fake_mission_tier));
-            hook(
-                0x0015_6a60,
-                fake_is_better_place,
-                prev_cell(fake_is_better_place),
-            );
-            hook(
-                0x0015_a510,
-                fake_clear_new_rewards,
-                prev_cell(fake_clear_new_rewards),
-            );
-            hook(
-                0x0014_a130,
-                fake_find_rider_by_profile,
-                prev_cell(fake_find_rider_by_profile),
-            );
-            hook(
-                0x0014_a080,
-                fake_get_rider_character,
-                prev_cell(fake_get_rider_character),
-            );
-            hook(
-                0x0015_8be0,
-                fake_next_points_threshold,
-                prev_cell(fake_next_points_threshold),
-            );
-            hook(
-                0x0015_8c80,
-                fake_next_collectible_threshold,
-                prev_cell(fake_next_collectible_threshold),
-            );
-            hook(
-                0x0015_8d58,
-                fake_next_mission_threshold,
-                prev_cell(fake_next_mission_threshold),
-            );
-            hook(0x0028_b180, fake_audio_system, prev_cell(fake_audio_system));
-            hook(
-                0x0014_dc80,
-                fake_belibrary_get_instance,
-                prev_cell(fake_belibrary_get_instance),
-            );
-            hook(
-                0x0014_dd58,
-                fake_belibrary_get_interface,
-                prev_cell(fake_belibrary_get_interface),
-            );
-            hook(
-                0x0015_73f0,
-                fake_reward_set_bit,
-                prev_cell(fake_reward_set_bit),
-            );
-            hook(
-                0x0015_a478,
-                fake_get_rewards_file,
-                prev_cell(fake_get_rewards_file),
-            );
-            hook(0x0015_0b48, fake_spend_money, prev_cell(fake_spend_money));
-            hook(
-                0x0015_75c0,
-                fake_count_unlocked_posters,
-                prev_cell(fake_count_unlocked_posters),
-            );
-            hook(
-                0x0015_72b0,
-                fake_get_poster_count,
-                prev_cell(fake_get_poster_count),
-            );
-            hook(
-                0x0015_8618,
-                fake_unlock_rider_item,
-                prev_cell(fake_unlock_rider_item),
-            );
-            hook(0x0015_0928, fake_get_money, prev_cell(fake_get_money));
+            hook(0x0015_a5b0, fake_new_rewards_set_bit);
+            hook(0x0015_ae00, fake_rewards_file_unload);
+            hook(0x0031_7e50, fake_operator_delete);
+            hook(0x0015_89b0, fake_collectible_tier);
+            hook(0x0015_8a50, fake_mission_tier);
+            hook(0x0015_6a60, fake_is_better_place);
+            hook(0x0015_a510, fake_clear_new_rewards);
+            hook(0x0014_a130, fake_find_rider_by_profile);
+            hook(0x0014_a080, fake_get_rider_character);
+            hook(0x0015_8be0, fake_next_points_threshold);
+            hook(0x0015_8c80, fake_next_collectible_threshold);
+            hook(0x0015_8d58, fake_next_mission_threshold);
+            hook(0x0028_b180, fake_audio_system);
+            hook(0x0014_dc80, fake_belibrary_get_instance);
+            hook(0x0014_dd58, fake_belibrary_get_interface);
+            hook(0x0015_73f0, fake_reward_set_bit);
+            hook(0x0015_a478, fake_get_rewards_file);
+            hook(0x0015_0b48, fake_spend_money);
+            hook(0x0015_75c0, fake_count_unlocked_posters);
+            hook(0x0015_72b0, fake_get_poster_count);
+            hook(0x0015_8618, fake_unlock_rider_item);
+            hook(0x0015_0928, fake_get_money);
         });
         c.bus.write32(GATE, MAGIC);
     }

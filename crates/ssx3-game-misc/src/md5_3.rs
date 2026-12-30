@@ -235,7 +235,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, elf_image, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use std::sync::Once;
@@ -295,29 +295,29 @@ mod tests {
         if try_unwind(c, 1) {
             return;
         }
-        fall_back(c, prev_cell(fake_memcpy));
+        fall_back(c);
     }
 
     fn fake_transform(c: &mut Cpu) {
         if try_unwind(c, 1) {
             return;
         }
-        fall_back(c, prev_cell(fake_transform));
+        fall_back(c);
     }
 
     fn fake_update(c: &mut Cpu) {
         if try_unwind(c, 2) {
             return;
         }
-        fall_back(c, prev_cell(fake_update));
+        fall_back(c);
     }
 
     fn arm(c: &mut Cpu) {
         static ONCE: Once = Once::new();
         ONCE.call_once(|| {
-            hook(0x0041_605c, fake_memcpy, prev_cell(fake_memcpy));
-            hook(0x0031_c350, fake_transform, prev_cell(fake_transform));
-            hook(0x0031_d3a8, fake_update, prev_cell(fake_update));
+            hook(0x0041_605c, fake_memcpy);
+            hook(0x0031_c350, fake_transform);
+            hook(0x0031_d3a8, fake_update);
         });
         c.bus.write32(GATE, MAGIC);
     }

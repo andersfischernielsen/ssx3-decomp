@@ -534,7 +534,7 @@ mod edge_tests {
 mod tests {
     use super::*;
     use crate::difftest::GAME_GP;
-    use crate::difftest::fakes::{FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{FAKE, fall_back, hook};
     use ssx3_core::view::{MenuAspect, set_hud_squeeze, set_menu_aspect};
     use ssx3_game_base::object_calls::testing::*;
     use ssx3_game_base::{journaled, scripted_callees};
@@ -566,22 +566,20 @@ mod tests {
 
     fn align_x_with_lanes(c: &mut Cpu) {
         log_lanes(c);
-        let me = prev_cell(align_x_with_lanes);
-        fall_back(c, me);
+        fall_back(c);
     }
 
     fn align_y_with_lanes(c: &mut Cpu) {
         log_lanes(c);
-        let me = prev_cell(align_y_with_lanes);
-        fall_back(c, me);
+        fall_back(c);
     }
 
     fn arm_with_lanes() {
         arm();
         let slot = 0x0021_e750;
-        hook(slot, align_x_with_lanes, prev_cell(align_x_with_lanes));
+        hook(slot, align_x_with_lanes);
         let slot = 0x0021_e7a8;
-        hook(slot, align_y_with_lanes, prev_cell(align_y_with_lanes));
+        hook(slot, align_y_with_lanes);
     }
 
     const ELEMENT: u32 = BASE + 0x1000;

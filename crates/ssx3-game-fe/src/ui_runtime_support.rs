@@ -630,7 +630,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
-    use fakes::{Map, fall_back, hook, prev_cell};
+    use fakes::{Map, fall_back, hook};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T3};
 
     const GATE: u32 = DATA + 0x3f074;
@@ -764,7 +764,7 @@ mod tests {
         ($name:ident, $generated:path, $body:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 ($body)(c);
             }
@@ -1019,11 +1019,7 @@ mod tests {
         fakes::machine(c, seed, u64::from(MAGIC ^ entry), 0);
         macro_rules! install {
             ($slot:path, $fake:ident) => {
-                hook(
-                    ssx3_game_base::ports::named(stringify!($slot)),
-                    $fake,
-                    prev_cell($fake),
-                );
+                hook(ssx3_game_base::ports::named(stringify!($slot)), $fake);
             };
         }
         install!(ee::s12::OVERRIDE_003779E0, restore);

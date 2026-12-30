@@ -865,7 +865,7 @@ mod tests {
     const STREAMER_INFO: u32 = 0x04;
     const STREAMER_SECTIONS: u32 = 0x08;
     const STREAMER_HULLS: u32 = 0x10;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, AT, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -945,7 +945,7 @@ mod tests {
 
     fn fake_32c540(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_32c540));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -953,7 +953,7 @@ mod tests {
 
     fn fake_327da8(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_327da8));
+            return fall_back(c);
         }
         let v = c.bus.read32(CFG + CFG_PROC_RET);
         c.g[V0][0] = sx(v);
@@ -964,7 +964,7 @@ mod tests {
         ($name:ident, $cfg:expr, $gen:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let v = c.bus.read32(CFG + $cfg);
                 c.g[V0][0] = sx(v);
@@ -996,7 +996,7 @@ mod tests {
 
     fn fake_check_node_box(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_check_node_box));
+            return fall_back(c);
         }
         if c.bus.read32(CFG + CFG_CLEAR_OK) != 0 {
             let p = c.g[A3][0] as u32;
@@ -1008,7 +1008,7 @@ mod tests {
 
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_memset));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1017,30 +1017,14 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0032_c540, fake_32c540, prev_cell(fake_32c540));
-            hook(0x0032_7da8, fake_327da8, prev_cell(fake_327da8));
-            hook(
-                0x003a_bf50,
-                fake_relocate_parts,
-                prev_cell(fake_relocate_parts),
-            );
-            hook(
-                0x003a_bfc0,
-                fake_relocate_part,
-                prev_cell(fake_relocate_part),
-            );
-            hook(0x003a_c048, fake_patch_chain, prev_cell(fake_patch_chain));
-            hook(
-                0x003a_8618,
-                fake_is_hull_resident,
-                prev_cell(fake_is_hull_resident),
-            );
-            hook(
-                0x003a_9bb8,
-                fake_check_node_box,
-                prev_cell(fake_check_node_box),
-            );
-            hook(0x003e_6448, fake_memset, prev_cell(fake_memset));
+            hook(0x0032_c540, fake_32c540);
+            hook(0x0032_7da8, fake_327da8);
+            hook(0x003a_bf50, fake_relocate_parts);
+            hook(0x003a_bfc0, fake_relocate_part);
+            hook(0x003a_c048, fake_patch_chain);
+            hook(0x003a_8618, fake_is_hull_resident);
+            hook(0x003a_9bb8, fake_check_node_box);
+            hook(0x003e_6448, fake_memset);
         });
         c.bus.write32(GATE, MAGIC);
     }

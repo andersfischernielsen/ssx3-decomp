@@ -65,7 +65,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x003b_39b8, a_shps_find, "SHPS_Fi
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
 
@@ -87,7 +87,7 @@ mod tests {
     /// returns to `ra` or unwinds to `UNWIND_PC`.
     fn fake_shps_find_entry_by_name(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_shps_find_entry_by_name));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CONFIG_VALUE);
         if c.bus.read32(CONFIG_UNWIND) != 0 {
@@ -100,11 +100,7 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x003b_3900,
-                fake_shps_find_entry_by_name,
-                prev_cell(fake_shps_find_entry_by_name),
-            );
+            hook(0x003b_3900, fake_shps_find_entry_by_name);
         });
     }
 

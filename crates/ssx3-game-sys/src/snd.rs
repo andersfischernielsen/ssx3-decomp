@@ -6748,7 +6748,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, elf_image};
 
     const SEEDS: u32 = 300;
@@ -6845,7 +6845,7 @@ mod tests {
         ($name:ident, $gen:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 c.g[V0][0] = sx(c.bus.read32(ANSWER));
                 c.pc = c.g[RA][0] as u32;
@@ -6886,7 +6886,7 @@ mod tests {
     /// the script at `NEXT_IDX` into `*cursor` and answer 1, then 0.
     fn fake_next(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_next));
+            return fall_back(c);
         }
         let n = c.bus.read32(NEXT_N);
         c.bus.write32(NEXT_N, n + 1);
@@ -6904,21 +6904,21 @@ mod tests {
     /// Hook the fakes into the override slots (once per process) and gate them on for this
     /// machine, answering 0.
     fn arm(c: &mut Cpu) {
-        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 11] = [
-            (0x003b_a938, fake_calc_pitch, prev_cell(fake_calc_pitch)),
-            (0x003c_25e0, fake_apply_pitch, prev_cell(fake_apply_pitch)),
-            (0x003b_89e0, fake_stop, prev_cell(fake_stop)),
-            (0x003b_a7b0, fake_calc_volume, prev_cell(fake_calc_volume)),
-            (0x003c_2a50, fake_apply_volume, prev_cell(fake_apply_volume)),
-            (0x003c_27e0, fake_apply_send, prev_cell(fake_apply_send)),
-            (0x003b_a550, fake_release, prev_cell(fake_release)),
-            (0x003b_a6e8, fake_handle, prev_cell(fake_handle)),
-            (0x003b_aa00, fake_next, prev_cell(fake_next)),
-            (0x003c_8a88, fake_ee_pitch, prev_cell(fake_ee_pitch)),
-            (0x003c_8560, fake_ee_volume, prev_cell(fake_ee_volume)),
+        let slots: [(u32, fn(&mut Cpu)); 11] = [
+            (0x003b_a938, fake_calc_pitch),
+            (0x003c_25e0, fake_apply_pitch),
+            (0x003b_89e0, fake_stop),
+            (0x003b_a7b0, fake_calc_volume),
+            (0x003c_2a50, fake_apply_volume),
+            (0x003c_27e0, fake_apply_send),
+            (0x003b_a550, fake_release),
+            (0x003b_a6e8, fake_handle),
+            (0x003b_aa00, fake_next),
+            (0x003c_8a88, fake_ee_pitch),
+            (0x003c_8560, fake_ee_volume),
         ];
-        for (slot, f, prev) in slots {
-            hook(slot, f, prev);
+        for (slot, f) in slots {
+            hook(slot, f);
         }
         c.bus.write32(GATE, MAGIC);
         c.bus.write32(ANSWER, 0);
@@ -7605,28 +7605,28 @@ mod tests {
     /// The fakes of this list, hooked into their override slots (once per process; gated by
     /// the same word as [`arm`]'s). Call it after [`arm`].
     fn arm2(_c: &mut Cpu) {
-        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 18] = [
-            (0x003c_38e0, fake_apply_pan, prev_cell(fake_apply_pan)),
-            (0x003c_2ec8, fake_apply_fx, prev_cell(fake_apply_fx)),
-            (0x003c_3010, fake_time_stretch, prev_cell(fake_time_stretch)),
-            (0x003c_30c8, fake_distortion, prev_cell(fake_distortion)),
-            (0x003c_3178, fake_lowpass, prev_cell(fake_lowpass)),
-            (0x003c_3250, fake_highpass, prev_cell(fake_highpass)),
-            (0x003c_60e0, fake_run_service, prev_cell(fake_run_service)),
-            (0x003b_64d8, fake_validate, prev_cell(fake_validate)),
-            (0x003c_6540, fake_get_patch, prev_cell(fake_get_patch)),
-            (0x003b_b588, fake_play_patch, prev_cell(fake_play_patch)),
-            (0x003b_bda0, fake_pt_header, prev_cell(fake_pt_header)),
-            (0x003b_5c60, fake_mem_alloc, prev_cell(fake_mem_alloc)),
-            (0x003c_51e8, fake_mem_copy, prev_cell(fake_mem_copy)),
-            (0x003c_7218, fake_init_patch, prev_cell(fake_init_patch)),
-            (0x003c_8158, fake_ee_start, prev_cell(fake_ee_start)),
-            (0x003c_83a0, fake_ee_activate, prev_cell(fake_ee_activate)),
-            (0x003c_8468, fake_ee_stop, prev_cell(fake_ee_stop)),
-            (0x003c_8598, fake_ee_aux, prev_cell(fake_ee_aux)),
+        let slots: [(u32, fn(&mut Cpu)); 18] = [
+            (0x003c_38e0, fake_apply_pan),
+            (0x003c_2ec8, fake_apply_fx),
+            (0x003c_3010, fake_time_stretch),
+            (0x003c_30c8, fake_distortion),
+            (0x003c_3178, fake_lowpass),
+            (0x003c_3250, fake_highpass),
+            (0x003c_60e0, fake_run_service),
+            (0x003b_64d8, fake_validate),
+            (0x003c_6540, fake_get_patch),
+            (0x003b_b588, fake_play_patch),
+            (0x003b_bda0, fake_pt_header),
+            (0x003b_5c60, fake_mem_alloc),
+            (0x003c_51e8, fake_mem_copy),
+            (0x003c_7218, fake_init_patch),
+            (0x003c_8158, fake_ee_start),
+            (0x003c_83a0, fake_ee_activate),
+            (0x003c_8468, fake_ee_stop),
+            (0x003c_8598, fake_ee_aux),
         ];
-        for (slot, f, prev) in slots {
-            hook(slot, f, prev);
+        for (slot, f) in slots {
+            hook(slot, f);
         }
     }
 
@@ -8254,7 +8254,7 @@ mod tests {
         ($name:ident, $gen:path, $word:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 c.g[V0][0] = sx(c.bus.read32($word));
                 c.pc = c.g[RA][0] as u32;
@@ -8364,7 +8364,7 @@ mod tests {
     /// `GROUPS` and step the cursor, then 0.
     fn fake_next_group(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_next_group));
+            return fall_back(c);
         }
         let cursor = c.g[A0][0] as u32;
         let i = c.bus.read32(cursor);
@@ -8380,7 +8380,7 @@ mod tests {
     /// `SND_GetGroupVoiceRange(group, lo, hi)`: stores the two scripted words.
     fn fake_range(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_range));
+            return fall_back(c);
         }
         let (lo, hi) = (c.g[A1][0] as u32, c.g[A2][0] as u32);
         let (a, b) = (c.bus.read32(RANGE_LO), c.bus.read32(RANGE_HI));
@@ -8393,7 +8393,7 @@ mod tests {
     /// negative the handle word is stored.
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_alloc));
+            return fall_back(c);
         }
         let n = c.bus.read32(ALLOC_N);
         c.bus.write32(ALLOC_N, n + 1);
@@ -8411,7 +8411,7 @@ mod tests {
     /// 1 while there are more than `PARSE_K` timbres.
     fn fake_parse_patch(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_parse_patch));
+            return fall_back(c);
         }
         let n = c.bus.read32(PARSE_N);
         c.bus.write32(PARSE_N, n + 1);
@@ -8428,7 +8428,7 @@ mod tests {
     /// `SND_PlayPatchVoices(...)`: answers the next word of `PPV`.
     fn fake_ppv(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ppv));
+            return fall_back(c);
         }
         let n = c.bus.read32(PPV_N);
         c.bus.write32(PPV_N, n + 1);
@@ -8439,7 +8439,7 @@ mod tests {
     /// `SND_IsHandleDone(handle)`: bit `n` of `DONE_BITS`.
     fn fake_done(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_done));
+            return fall_back(c);
         }
         let n = c.bus.read32(DONE_N);
         c.bus.write32(DONE_N, n + 1);
@@ -8450,7 +8450,7 @@ mod tests {
     /// `SND_IopUploadWait(handle)`: not done twice, then done, over and over.
     fn fake_wait(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_wait));
+            return fall_back(c);
         }
         let n = c.bus.read32(WAIT_N);
         c.bus.write32(WAIT_N, n + 1);
@@ -8461,7 +8461,7 @@ mod tests {
     /// `SND_SpuMemAlloc(kind, size)`: one scripted answer per kind.
     fn fake_spu_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_spu_alloc));
+            return fall_back(c);
         }
         let word = if c.g[A0][0] as u32 == 0x100 {
             IOPMEM_ANS
@@ -8476,16 +8476,14 @@ mod tests {
         ($(($shard:ident, $slot:ident, $fake:ident)),* $(,)?) => {
             vec![$((
                 ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
-                $fake as fn(&mut Cpu),
-                prev_cell($fake),
-            )),*]
+                $fake as fn(&mut Cpu),)),*]
         };
     }
 
     /// The fakes of this list, hooked into their override slots (once per process) and gated
     /// on for this machine (the gate word of [`arm`]). Slots no other fake uses.
     fn arm3(c: &mut Cpu) {
-        let slots: Vec<(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize)> = slots3![
+        let slots: Vec<(u32, fn(&mut Cpu))> = slots3![
             (s14, OVERRIDE_003C8B40, fake_set_ts),
             (s14, OVERRIDE_003C8B80, fake_set_dist),
             (s14, OVERRIDE_003C8D00, fake_set_lp),
@@ -8523,8 +8521,8 @@ mod tests {
             (s13, OVERRIDE_003C42F8, fake_wait),
             (s13, OVERRIDE_003B6788, fake_relocate),
         ];
-        for (slot, f, prev) in slots {
-            hook(slot, f, prev);
+        for (slot, f) in slots {
+            hook(slot, f);
         }
         c.bus.write32(GATE, MAGIC);
     }
@@ -9121,7 +9119,7 @@ mod tests {
         ($name:ident, $gen:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE4) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 c.g[V0][0] = sx(c.bus.read32(ANSWER));
                 c.pc = c.g[RA][0] as u32;
@@ -9133,7 +9131,7 @@ mod tests {
         ($name:ident, $gen:path, $word:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE4) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 c.g[V0][0] = sx(c.bus.read32($word));
                 c.pc = c.g[RA][0] as u32;
@@ -9146,7 +9144,7 @@ mod tests {
         ($name:ident, $gen:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE4) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let n = c.bus.read32(STAT_N);
                 c.bus.write32(STAT_N, n + 1);
@@ -9217,7 +9215,7 @@ mod tests {
     /// `out`.
     fn fake_pan_gains4(c: &mut Cpu) {
         if c.bus.read32(GATE4) != MAGIC {
-            return fall_back(c, prev_cell(fake_pan_gains4));
+            return fall_back(c);
         }
         let n = c.bus.read32(PAN_N);
         c.bus.write32(PAN_N, n + 1);
@@ -9236,7 +9234,7 @@ mod tests {
         arm(c);
         arm2(c);
         arm3(c);
-        let slots: Vec<(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize)> = slots3![
+        let slots: Vec<(u32, fn(&mut Cpu))> = slots3![
             (s13, OVERRIDE_003B64D8, fake_val4),
             (s13, OVERRIDE_003C6540, fake_gp4),
             (s13, OVERRIDE_003B6528, fake_size4),
@@ -9256,8 +9254,8 @@ mod tests {
             (s15, OVERRIDE_00424150, fake_stat_b4),
             (s13, OVERRIDE_003BC000, fake_pan_gains4),
         ];
-        for (slot, f, prev) in slots {
-            hook(slot, f, prev);
+        for (slot, f) in slots {
+            hook(slot, f);
         }
         c.bus.write32(GATE4, MAGIC);
     }

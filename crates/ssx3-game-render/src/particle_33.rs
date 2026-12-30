@@ -632,7 +632,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::sx;
@@ -654,16 +654,16 @@ mod tests {
     /// than the private window).
     const DEFER_MAN: u32 = 0x0080_95f0;
 
-    fn gated(c: &mut Cpu, prev: &std::sync::atomic::AtomicUsize) -> bool {
+    fn gated(c: &mut Cpu) -> bool {
         if c.bus.read32(GATE) != MAGIC {
-            fall_back(c, prev);
+            fall_back(c);
             return true;
         }
         false
     }
 
     fn fake_update(c: &mut Cpu) {
-        if gated(c, prev_cell(fake_update)) {
+        if gated(c) {
             return;
         }
         let ra = c.g[RA][0] as u32;
@@ -671,7 +671,7 @@ mod tests {
     }
 
     fn fake_width(c: &mut Cpu) {
-        if gated(c, prev_cell(fake_width)) {
+        if gated(c) {
             return;
         }
         let ra = c.g[RA][0] as u32;
@@ -680,7 +680,7 @@ mod tests {
     }
 
     fn fake_mesh(c: &mut Cpu) {
-        if gated(c, prev_cell(fake_mesh)) {
+        if gated(c) {
             return;
         }
         let ra = c.g[RA][0] as u32;
@@ -688,7 +688,7 @@ mod tests {
     }
 
     fn fake_edge(c: &mut Cpu) {
-        if gated(c, prev_cell(fake_edge)) {
+        if gated(c) {
             return;
         }
         let ra = c.g[RA][0] as u32;
@@ -696,7 +696,7 @@ mod tests {
     }
 
     fn fake_memset(c: &mut Cpu) {
-        if gated(c, prev_cell(fake_memset)) {
+        if gated(c) {
             return;
         }
         let ptr = c.g[A0][0] as u32;
@@ -712,11 +712,11 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0037_d968, fake_update, prev_cell(fake_update));
-            hook(0x0039_5330, fake_width, prev_cell(fake_width));
-            hook(0x0038_6d10, fake_mesh, prev_cell(fake_mesh));
-            hook(0x0038_6dd0, fake_edge, prev_cell(fake_edge));
-            hook(0x003e_6448, fake_memset, prev_cell(fake_memset));
+            hook(0x0037_d968, fake_update);
+            hook(0x0039_5330, fake_width);
+            hook(0x0038_6d10, fake_mesh);
+            hook(0x0038_6dd0, fake_edge);
+            hook(0x003e_6448, fake_memset);
         });
     }
 

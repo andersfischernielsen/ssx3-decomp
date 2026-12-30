@@ -1119,7 +1119,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
@@ -1233,7 +1233,7 @@ mod tests {
 
     fn fake_build_mesh(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_build_mesh));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0], c.g[A1][0]]);
         c.g[V0][0] = 0;
@@ -1242,7 +1242,7 @@ mod tests {
 
     fn fake_game_process_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_game_process_ctor));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0], c.g[A1][0]]);
         c.g[V0][0] = 0;
@@ -1251,7 +1251,7 @@ mod tests {
 
     fn fake_group_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_group_ctor));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0]]);
         c.g[V0][0] = 0;
@@ -1260,7 +1260,7 @@ mod tests {
 
     fn fake_game_process_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_game_process_dtor));
+            return fall_back(c);
         }
         journal(c, &[(c.g[A0][0] as u32) as u64, c.g[A1][0]]);
         c.g[V0][0] = 0;
@@ -1269,7 +1269,7 @@ mod tests {
 
     fn fake_group_matches(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_group_matches));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -1283,7 +1283,7 @@ mod tests {
 
     fn fake_group_add_flag(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_group_add_flag));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0], c.g[A1][0], c.g[A2][0]]);
         c.g[V0][0] = 0;
@@ -1292,7 +1292,7 @@ mod tests {
 
     fn fake_group_load(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_group_load));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0], c.g[A1][0]]);
         c.g[V0][0] = 0;
@@ -1301,7 +1301,7 @@ mod tests {
 
     fn fake_fence_add_impulse(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_fence_add_impulse));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0], c.f[12] as u64, c.f[13] as u64, 0]);
         c.g[V0][0] = 0;
@@ -1310,7 +1310,7 @@ mod tests {
 
     fn fake_fence_propagate(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_fence_propagate));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0], c.g[A1][0], c.g[A2][0]]);
         c.g[V0][0] = 0;
@@ -1319,7 +1319,7 @@ mod tests {
 
     fn fake_fence_update_verts(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_fence_update_verts));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0]]);
         c.g[V0][0] = 0;
@@ -1327,44 +1327,16 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x0034_b228, fake_build_mesh, prev_cell(fake_build_mesh));
-        hook(
-            0x0035_4648,
-            fake_game_process_ctor,
-            prev_cell(fake_game_process_ctor),
-        );
-        hook(0x0034_af38, fake_group_ctor, prev_cell(fake_group_ctor));
-        hook(
-            0x0035_46c8,
-            fake_game_process_dtor,
-            prev_cell(fake_game_process_dtor),
-        );
-        hook(
-            0x0034_afe8,
-            fake_group_matches,
-            prev_cell(fake_group_matches),
-        );
-        hook(
-            0x0034_b038,
-            fake_group_add_flag,
-            prev_cell(fake_group_add_flag),
-        );
-        hook(0x0034_c378, fake_group_load, prev_cell(fake_group_load));
-        hook(
-            0x0034_d6f0,
-            fake_fence_add_impulse,
-            prev_cell(fake_fence_add_impulse),
-        );
-        hook(
-            0x0034_cc80,
-            fake_fence_propagate,
-            prev_cell(fake_fence_propagate),
-        );
-        hook(
-            0x0034_cf98,
-            fake_fence_update_verts,
-            prev_cell(fake_fence_update_verts),
-        );
+        hook(0x0034_b228, fake_build_mesh);
+        hook(0x0035_4648, fake_game_process_ctor);
+        hook(0x0034_af38, fake_group_ctor);
+        hook(0x0035_46c8, fake_game_process_dtor);
+        hook(0x0034_afe8, fake_group_matches);
+        hook(0x0034_b038, fake_group_add_flag);
+        hook(0x0034_c378, fake_group_load);
+        hook(0x0034_d6f0, fake_fence_add_impulse);
+        hook(0x0034_cc80, fake_fence_propagate);
+        hook(0x0034_cf98, fake_fence_update_verts);
         c.bus.write32(GATE, MAGIC);
     }
 
@@ -2011,7 +1983,7 @@ mod tests {
         ($name:ident $shard:ident $gen:ident |$c:ident| $body:expr) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE2) != MAGIC2 {
-                    return fall_back($c, prev_cell($name));
+                    return fall_back($c);
                 }
                 $body;
             }
@@ -2072,15 +2044,11 @@ mod tests {
     fn arm2(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x002d_1cb0, fake_world_wind, prev_cell(fake_world_wind));
-            hook(0x002d_1c98, fake_world_frame, prev_cell(fake_world_frame));
-            hook(
-                0x0034_bca0,
-                fake_compute_verts,
-                prev_cell(fake_compute_verts),
-            );
-            hook(0x0034_b168, fake_cull, prev_cell(fake_cull));
-            hook(0x0034_c2e0, fake_draw, prev_cell(fake_draw));
+            hook(0x002d_1cb0, fake_world_wind);
+            hook(0x002d_1c98, fake_world_frame);
+            hook(0x0034_bca0, fake_compute_verts);
+            hook(0x0034_b168, fake_cull);
+            hook(0x0034_c2e0, fake_draw);
         });
         c.bus.write32(GATE2, MAGIC2);
     }

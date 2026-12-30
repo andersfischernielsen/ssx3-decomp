@@ -184,7 +184,7 @@ fn all_players_finished(c: &mut Cpu) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, RA as CALLER, adopt_stale};
     use ssx3_game_base::vbase::VbPtr;
 
@@ -218,7 +218,7 @@ mod tests {
 
     fn fake_is_loaded(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_is_loaded));
+            return fall_back(c);
         }
         let k = c.bus.read32(CALLS);
         c.bus.write32(CALLS, k + 1);
@@ -319,7 +319,7 @@ mod tests {
                 0x0012_a180,
                 seeds,
                 &|c, seed| {
-                    hook(0x0011_d640, fake_is_loaded, prev_cell(fake_is_loaded));
+                    hook(0x0011_d640, fake_is_loaded);
                     c.bus.write32(GATE, MAGIC);
                     c.bus.write32(STOP_AT, stop);
                     // The longest one first, for the unwinds.

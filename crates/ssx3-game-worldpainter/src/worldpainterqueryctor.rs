@@ -534,7 +534,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale};
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
@@ -608,7 +608,7 @@ mod tests {
         ($name:ident $shard:ident $gen:ident |$c:ident| $body:expr;) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name));
+                    return fall_back($c);
                 }
                 $body
             }
@@ -653,17 +653,13 @@ mod tests {
     }; }
 
     fn arm(c: &mut Cpu) {
-        hook(
-            0x002c_0a10,
-            fake_update_lookup,
-            prev_cell(fake_update_lookup),
-        );
-        hook(0x002b_ccc8, fake_blend, prev_cell(fake_blend));
-        hook(0x002b_dac8, fake_isequal, prev_cell(fake_isequal));
-        hook(0x002b_e0c8, fake_setdefaults, prev_cell(fake_setdefaults));
-        hook(0x002b_af90, fake_wp_find, prev_cell(fake_wp_find));
-        hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
-        hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
+        hook(0x002c_0a10, fake_update_lookup);
+        hook(0x002b_ccc8, fake_blend);
+        hook(0x002b_dac8, fake_isequal);
+        hook(0x002b_e0c8, fake_setdefaults);
+        hook(0x002b_af90, fake_wp_find);
+        hook(0x0031_7e50, fake_delete);
+        hook(0x0031_7d70, fake_alloc);
         c.bus.write32(GATE, MAGIC);
     }
 

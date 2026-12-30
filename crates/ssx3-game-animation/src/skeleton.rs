@@ -691,7 +691,6 @@ mod tests {
     use crate::difftest::{DATA, Rng, SP as STACK, fakes, put_vec};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, SP};
     use ssx3_ee_rt::vu0::{Src, Vu0, W, X, Y, Z};
-    use std::sync::atomic::AtomicUsize;
 
     const MODEL: u32 = DATA + 0x65_0040;
     const SEG: u32 = MODEL + 0x400;
@@ -1038,10 +1037,9 @@ mod tests {
         }
     }
 
-    static PREV_BUILD: AtomicUsize = AtomicUsize::new(0);
     fn fake_build(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_BUILD);
+            return fakes::fall_back(c);
         }
         let call = record(c);
         let model = abi::arg(c, 0);
@@ -1064,7 +1062,7 @@ mod tests {
             a_build_matrices(c);
             journal(c);
         }
-        fakes::hook(0x0031_0120, fake_build, &PREV_BUILD);
+        fakes::hook(0x0031_0120, fake_build);
         fakes::boundary(typed, 64, &|c, seed| {
             model(c, seed, 0x0031_03f0);
             match seed % 8 {
@@ -1091,12 +1089,9 @@ mod tests {
         c.bus.write32(HEAD + 0x2c8, 0);
     }
 
-    static PREV_FREE: AtomicUsize = AtomicUsize::new(0);
-    static PREV_DELETE: AtomicUsize = AtomicUsize::new(0);
-
     fn fake_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_FREE);
+            return fakes::fall_back(c);
         }
         let call = record(c);
         let node = abi::arg(c, 0);
@@ -1116,7 +1111,7 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_DELETE);
+            return fakes::fall_back(c);
         }
         let call = record(c);
         let node = abi::arg(c, 0);
@@ -1135,8 +1130,8 @@ mod tests {
             a_remove(c);
             journal(c);
         }
-        fakes::hook(0x0031_3c08, fake_free, &PREV_FREE);
-        fakes::hook(0x0031_7e50, fake_delete, &PREV_DELETE);
+        fakes::hook(0x0031_3c08, fake_free);
+        fakes::hook(0x0031_7e50, fake_delete);
         fakes::boundary(typed, 64, &|c, seed| {
             let shape = seed % 10;
             list(c, seed, 0x0031_45f8, shape == 3);

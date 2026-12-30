@@ -424,7 +424,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill, fresh};
     use ssx3_ee_rt::cpu::sx;
 
@@ -471,7 +471,7 @@ mod tests {
     /// off it runs what the slot held.
     fn fake_queue_request(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_queue_request));
+            return fall_back(c);
         }
         let n = c.bus.read32(FAKE_N);
         c.bus.write32(FAKE_N, n + 1);
@@ -497,11 +497,7 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x003b_76e8,
-                fake_queue_request,
-                prev_cell(fake_queue_request),
-            );
+            hook(0x003b_76e8, fake_queue_request);
         });
         c.bus.write32(GATE, MAGIC);
     }

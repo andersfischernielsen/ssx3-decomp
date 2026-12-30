@@ -512,7 +512,7 @@ mod tests {
     const SELF_LAST_POS: u32 = 0x20;
     const SELF_HEAD: u32 = 0x30;
     const SELF_NORMAL: u32 = 0x40;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, SP, adopt_stale, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -572,7 +572,7 @@ mod tests {
 
     fn fake_get_position(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            fall_back(c, prev_cell(fake_get_position));
+            fall_back(c);
             return;
         }
         let at = match c.bus.read32(CFG + CFG_POS_RET) {
@@ -585,7 +585,7 @@ mod tests {
 
     fn fake_get_layer_anim_id(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            fall_back(c, prev_cell(fake_get_layer_anim_id));
+            fall_back(c);
             return;
         }
         let v = c.bus.read32(CFG + CFG_ANIM_RET);
@@ -594,12 +594,8 @@ mod tests {
     }
 
     fn arm() {
-        hook(0x0014_0910, fake_get_position, prev_cell(fake_get_position));
-        hook(
-            0x0031_2aa0,
-            fake_get_layer_anim_id,
-            prev_cell(fake_get_layer_anim_id),
-        );
+        hook(0x0014_0910, fake_get_position);
+        hook(0x0031_2aa0, fake_get_layer_anim_id);
     }
 
     // --- Fixture. -----------------------------------------------------------------------------

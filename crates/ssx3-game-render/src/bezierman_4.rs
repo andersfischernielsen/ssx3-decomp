@@ -921,7 +921,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, FAKE, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, elf_image, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, GP, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -982,7 +982,7 @@ mod tests {
         ($name:ident, $addr:expr, $slot:path, $gen:path;) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let serial = bump_serial(c);
                 fakes::fake_call(c, $addr);
@@ -993,7 +993,7 @@ mod tests {
 
     fn fake_build_packet(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_build_packet));
+            return fall_back(c);
         }
         let serial = bump_serial(c);
         c.bus.write64(BUILD_SLOTS + 8 * serial, c.g[A2][0]);
@@ -1002,7 +1002,7 @@ mod tests {
 
     fn fake_sin_cos(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_sin_cos));
+            return fall_back(c);
         }
         let serial = bump_serial(c);
         let out_sin = c.g[A0][0] as u32;
@@ -1051,36 +1051,20 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0037_d968, fake_update_view, prev_cell(fake_update_view));
-            hook(0x0031_be50, fake_sin_cos, prev_cell(fake_sin_cos));
-            hook(0x0037_4a88, fake_mark_used, prev_cell(fake_mark_used));
-            hook(
-                0x0037_4ae0,
-                fake_mark_used_mixed,
-                prev_cell(fake_mark_used_mixed),
-            );
-            hook(
-                0x0037_4b38,
-                fake_release_unused,
-                prev_cell(fake_release_unused),
-            );
-            hook(0x0039_4ed0, fake_defer_find, prev_cell(fake_defer_find));
-            hook(0x0039_5000, fake_defer_find1, prev_cell(fake_defer_find1));
-            hook(0x0037_47a0, fake_cache_patch, prev_cell(fake_cache_patch));
-            hook(0x0038_c788, fake_build_packet, prev_cell(fake_build_packet));
-            hook(0x0038_ca70, fake_emit_type1, prev_cell(fake_emit_type1));
-            hook(0x0038_ce20, fake_emit_type2, prev_cell(fake_emit_type2));
-            hook(0x0036_4240, fake_compute_sort, prev_cell(fake_compute_sort));
-            hook(
-                0x0036_2978,
-                fake_append_packet,
-                prev_cell(fake_append_packet),
-            );
-            hook(
-                0x0038_d968,
-                fake_render_patch_fx,
-                prev_cell(fake_render_patch_fx),
-            );
+            hook(0x0037_d968, fake_update_view);
+            hook(0x0031_be50, fake_sin_cos);
+            hook(0x0037_4a88, fake_mark_used);
+            hook(0x0037_4ae0, fake_mark_used_mixed);
+            hook(0x0037_4b38, fake_release_unused);
+            hook(0x0039_4ed0, fake_defer_find);
+            hook(0x0039_5000, fake_defer_find1);
+            hook(0x0037_47a0, fake_cache_patch);
+            hook(0x0038_c788, fake_build_packet);
+            hook(0x0038_ca70, fake_emit_type1);
+            hook(0x0038_ce20, fake_emit_type2);
+            hook(0x0036_4240, fake_compute_sort);
+            hook(0x0036_2978, fake_append_packet);
+            hook(0x0038_d968, fake_render_patch_fx);
         });
     }
 

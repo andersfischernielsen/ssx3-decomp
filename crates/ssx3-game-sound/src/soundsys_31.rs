@@ -551,7 +551,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -617,7 +617,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
@@ -698,25 +698,17 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
-            hook(0x0028_7968, fake_gain, prev_cell(fake_gain));
-            hook(0x0029_06b8, fake_play_pushed, prev_cell(fake_play_pushed));
-            hook(0x0028_b1d8, fake_get_race_man, prev_cell(fake_get_race_man));
-            hook(0x002a_3c00, fake_arcade_say, prev_cell(fake_arcade_say));
-            hook(0x0028_8ae0, fake_replay, prev_cell(fake_replay));
-            hook(0x0028_5d98, fake_find_rider, prev_cell(fake_find_rider));
-            hook(0x002d_a1c0, fake_proximity, prev_cell(fake_proximity));
-            hook(
-                0x002a_9988,
-                fake_sndplay_radius,
-                prev_cell(fake_sndplay_radius),
-            );
-            hook(
-                0x0028_8a20,
-                fake_closest_camera,
-                prev_cell(fake_closest_camera),
-            );
-            hook(0x002a_d5f0, fake_stop_handle, prev_cell(fake_stop_handle));
+            hook(0x0041_6210, fake_memset);
+            hook(0x0028_7968, fake_gain);
+            hook(0x0029_06b8, fake_play_pushed);
+            hook(0x0028_b1d8, fake_get_race_man);
+            hook(0x002a_3c00, fake_arcade_say);
+            hook(0x0028_8ae0, fake_replay);
+            hook(0x0028_5d98, fake_find_rider);
+            hook(0x002d_a1c0, fake_proximity);
+            hook(0x002a_9988, fake_sndplay_radius);
+            hook(0x0028_8a20, fake_closest_camera);
+            hook(0x002a_d5f0, fake_stop_handle);
         });
         c.bus.write32(GATE, MAGIC);
     }

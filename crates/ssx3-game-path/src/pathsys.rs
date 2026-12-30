@@ -772,7 +772,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, elf_image, put_words};
     use ssx3_ee_rt::cpu::sx;
 
@@ -866,7 +866,7 @@ mod tests {
     /// `operator new`: answers `NEW_ANSWER`.
     fn fake_new(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_new));
+            return fall_back(c);
         }
         let v = c.bus.read32(NEW_ANSWER);
         answer(c, v);
@@ -875,7 +875,7 @@ mod tests {
     /// `Path_Read`: the sizes of the script, by call index.
     fn fake_path_read(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_path_read));
+            return fall_back(c);
         }
         let n = c.bus.read32(PR_N);
         c.bus.write32(PR_N, n + 1);
@@ -885,14 +885,14 @@ mod tests {
 
     fn fake_be_instance(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_be_instance));
+            return fall_back(c);
         }
         answer(c, DATA + 0x7300);
     }
 
     fn fake_be_interface(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_be_interface));
+            return fall_back(c);
         }
         answer(c, DATA + 0x7400);
     }
@@ -900,7 +900,7 @@ mod tests {
     /// `isSessionPoint`: the bits of the script, by call index.
     fn fake_session(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_session));
+            return fall_back(c);
         }
         let n = c.bus.read32(SS_N);
         c.bus.write32(SS_N, n + 1);
@@ -911,15 +911,15 @@ mod tests {
     /// Hook the fakes into the override slots (once per process) and gate them on for this
     /// machine.
     fn arm(c: &mut Cpu) {
-        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 5] = [
-            (0x0031_7e30, fake_new, prev_cell(fake_new)),
-            (0x0026_a180, fake_path_read, prev_cell(fake_path_read)),
-            (0x0014_dc80, fake_be_instance, prev_cell(fake_be_instance)),
-            (0x0014_dd58, fake_be_interface, prev_cell(fake_be_interface)),
-            (0x0015_4630, fake_session, prev_cell(fake_session)),
+        let slots: [(u32, fn(&mut Cpu)); 5] = [
+            (0x0031_7e30, fake_new),
+            (0x0026_a180, fake_path_read),
+            (0x0014_dc80, fake_be_instance),
+            (0x0014_dd58, fake_be_interface),
+            (0x0015_4630, fake_session),
         ];
-        for (slot, f, prev) in slots {
-            hook(slot, f, prev);
+        for (slot, f) in slots {
+            hook(slot, f);
         }
         c.bus.write32(GATE, MAGIC);
     }

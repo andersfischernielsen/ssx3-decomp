@@ -1014,7 +1014,6 @@ mod tests {
     use crate::difftest::{DATA, Rng, fill};
     use crate::driver_fakes::{self, BIG_ENTRIES, LOCK, OBJECT, OTHER, Row, STREAM_SHAPES, UNLOCK};
     use crate::sound_state::adopt_stale;
-    use std::sync::atomic::AtomicUsize;
 
     /// This module's gate word and magic (`target/gate/native/n20/gates.tsv` row `streamsys_2`).
     const GATE: u32 = DATA + 0x25b0;
@@ -1081,10 +1080,9 @@ mod tests {
     macro_rules! gated_fakes {
         ($(($fake:ident, $prev:ident, $slot:expr, $gen:expr, $ans:ident)),* $(,)?) => {
             $(
-                static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$prev);
+                        return fall_back(c);
                     }
                     let v = $ans(c);
                     c.g[V0][0] = sx(v);
@@ -1092,7 +1090,7 @@ mod tests {
                 }
             )*
             fn arm_fakes(c: &mut Cpu) {
-                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, &$prev); )*
+                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $fake); )*
                 c.bus.write32(GATE, MAGIC);
             }
         };

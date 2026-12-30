@@ -730,7 +730,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng};
 
     /// This module's gate word and magic (`target/gate/native/n23/gates.tsv` row `beintoption`).
@@ -793,70 +793,70 @@ mod tests {
 
     fn fake_648(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_648));
+            return fall_back(c);
         }
         fake_answer(c, 0, CFG_648);
     }
 
     fn fake_600(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_600));
+            return fall_back(c);
         }
         fake_answer(c, 1, CFG_600);
     }
 
     fn fake_4f8(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_4f8));
+            return fall_back(c);
         }
         fake_answer(c, 2, CFG_4F8);
     }
 
     fn fake_458(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_458));
+            return fall_back(c);
         }
         fake_answer(c, 3, CFG_458);
     }
 
     fn fake_678(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_678));
+            return fall_back(c);
         }
         fake_answer(c, 4, CFG_QKEY);
     }
 
     fn fake_6e8(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_6e8));
+            return fall_back(c);
         }
         fake_answer(c, 5, CFG_6E8);
     }
 
     fn fake_strlen(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_strlen));
+            return fall_back(c);
         }
         fake_answer(c, 6, CFG_STRLEN);
     }
 
     fn fake_dcb(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_dcb));
+            return fall_back(c);
         }
         fake_answer(c, 7, CFG_DCB);
     }
 
     fn fake_870(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_870));
+            return fall_back(c);
         }
         fake_answer(c, 8, CFG_MAX);
     }
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_delete));
+            return fall_back(c);
         }
         fake_answer(c, 9, CFG_DELETE);
     }
@@ -864,16 +864,16 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0014_f648, fake_648, prev_cell(fake_648));
-            hook(0x0014_f600, fake_600, prev_cell(fake_600));
-            hook(0x0014_f4f8, fake_4f8, prev_cell(fake_4f8));
-            hook(0x0014_f458, fake_458, prev_cell(fake_458));
-            hook(0x0014_f678, fake_678, prev_cell(fake_678));
-            hook(0x0014_f6e8, fake_6e8, prev_cell(fake_6e8));
-            hook(0x0041_6810, fake_strlen, prev_cell(fake_strlen));
-            hook(0x003d_cb20, fake_dcb, prev_cell(fake_dcb));
-            hook(0x0014_f870, fake_870, prev_cell(fake_870));
-            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
+            hook(0x0014_f648, fake_648);
+            hook(0x0014_f600, fake_600);
+            hook(0x0014_f4f8, fake_4f8);
+            hook(0x0014_f458, fake_458);
+            hook(0x0014_f678, fake_678);
+            hook(0x0014_f6e8, fake_6e8);
+            hook(0x0041_6810, fake_strlen);
+            hook(0x003d_cb20, fake_dcb);
+            hook(0x0014_f870, fake_870);
+            hook(0x0031_7e50, fake_delete);
         });
     }
 
@@ -882,14 +882,14 @@ mod tests {
     /// holds the magic.
     fn fold_sprintf(c: &mut Cpu) {
         if c.bus.read32(GATE + 4) != MAGIC {
-            return fall_back(c, prev_cell(fold_sprintf));
+            return fall_back(c);
         }
         fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     fn fold_str_hash(c: &mut Cpu) {
         if c.bus.read32(GATE + 4) != MAGIC {
-            return fall_back(c, prev_cell(fold_str_hash));
+            return fall_back(c);
         }
         fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
@@ -897,8 +897,8 @@ mod tests {
     fn install_folds() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0041_7828, fold_sprintf, prev_cell(fold_sprintf));
-            hook(0x0031_7670, fold_str_hash, prev_cell(fold_str_hash));
+            hook(0x0041_7828, fold_sprintf);
+            hook(0x0031_7670, fold_str_hash);
         });
     }
 

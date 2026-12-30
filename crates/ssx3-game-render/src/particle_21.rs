@@ -537,7 +537,7 @@ mod tests {
     const FONT_DEF: u32 = 0x08;
     const FONT_FIRST: u32 = 0x0c;
     const FONT_LAST: u32 = 0x10;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::*;
@@ -562,7 +562,7 @@ mod tests {
 
     fn fake_update_view(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_update_view));
+            return fall_back(c);
         }
         c.pc = c.g[RA][0] as u32;
         fakes::may_unwind(c);
@@ -571,7 +571,7 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0037_d968, fake_update_view, prev_cell(fake_update_view));
+            hook(0x0037_d968, fake_update_view);
         });
     }
 

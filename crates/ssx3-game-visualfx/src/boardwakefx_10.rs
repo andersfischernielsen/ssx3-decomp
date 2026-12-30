@@ -801,7 +801,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, FAKE, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill, fresh, put_vec};
     use crate::lensfx_state::{halt_message, live_lens};
     use ssx3_ee_rt::cpu::reg::{A0, A1, GP, RA, V0};
@@ -892,7 +892,7 @@ mod tests {
         ($name:ident, $addr:literal, $gen:ident $(,)?) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let n = c.bus.read32(CFG + CFG_GETTER_N);
                 c.bus.write32(CFG + CFG_GETTER_N, n.wrapping_add(1));
@@ -923,7 +923,7 @@ mod tests {
 
     fn fake_splash_manager(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_splash_manager));
+            return fall_back(c);
         }
         let n = c.bus.read32(CFG + CFG_SPLASH_N);
         c.bus.write32(CFG + CFG_SPLASH_N, n.wrapping_add(1));
@@ -935,7 +935,7 @@ mod tests {
 
     fn fake_set_snow_amount(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_set_snow_amount));
+            return fall_back(c);
         }
         let n = c.bus.read32(CFG + CFG_SET_N);
         c.bus.write32(CFG + CFG_SET_N, n.wrapping_add(1));
@@ -948,7 +948,7 @@ mod tests {
 
     fn fake_snow_box_update(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_snow_box_update));
+            return fall_back(c);
         }
         let n = c.bus.read32(CFG + CFG_BOX_N);
         c.bus.write32(CFG + CFG_BOX_N, n.wrapping_add(1));
@@ -972,7 +972,7 @@ mod tests {
 
     fn fake_wrap_offset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_wrap_offset));
+            return fall_back(c);
         }
         let n = c.bus.read32(CFG + CFG_WRAP_N);
         c.bus.write32(CFG + CFG_WRAP_N, n.wrapping_add(1));
@@ -986,7 +986,7 @@ mod tests {
 
     fn fake_render_box(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_render_box));
+            return fall_back(c);
         }
         let n = c.bus.read32(CFG + CFG_RENDER_N);
         c.bus.write32(CFG + CFG_RENDER_N, n.wrapping_add(1));
@@ -1032,7 +1032,7 @@ mod tests {
     /// fixture forced at `PS_CFG+0`, unwinds when `PS_CFG+8` is set.
     fn fake_occluded(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_occluded));
+            return fall_back(c);
         }
         let point = c.g[A1][0] as u32;
         for w in 0..4u32 {
@@ -1053,7 +1053,7 @@ mod tests {
     /// (`PS_CFG+0x30+4*n`) is set.
     fn fake_project(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_project));
+            return fall_back(c);
         }
         let n = c.bus.read32(PS_CFG + 0x38);
         c.bus.write32(PS_CFG + 0x38, n.wrapping_add(1));
@@ -1082,7 +1082,7 @@ mod tests {
     /// unwinds at the call index in `Q_CFG+4`.
     fn fake_query(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_query));
+            return fall_back(c);
         }
         let n = c.bus.read32(Q_CFG);
         c.bus.write32(Q_CFG, n.wrapping_add(1));
@@ -1116,11 +1116,7 @@ mod tests {
         ONCE.call_once(|| {
             macro_rules! hook_slot {
                 ($slot:path, $fake:ident) => {
-                    hook(
-                        ssx3_game_base::ports::named(stringify!($slot)),
-                        $fake,
-                        prev_cell($fake),
-                    );
+                    hook(ssx3_game_base::ports::named(stringify!($slot)), $fake);
                 };
             }
             hook_slot!(ssx3_ee::s09::OVERRIDE_002EE448, fake_weather08);

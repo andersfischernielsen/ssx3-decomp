@@ -3319,7 +3319,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name));
+                        return fakes::fall_back(c);
                     }
                     fake(c, $target);
                 }
@@ -3327,8 +3327,7 @@ mod tests {
 
             fn install_fakes() {
                 $(fakes::hook(
-                    ssx3_game_base::ports::named(stringify!(ee::$module::$slot)), $name, fakes::prev_cell($name),
-                );)*
+                    ssx3_game_base::ports::named(stringify!(ee::$module::$slot)), $name);)*
             }
         };
     }
@@ -4235,45 +4234,45 @@ mod tests {
         // as a counted fake: the arena blocks the fake allocator hands out are not a heap).
         // "Real code" is the callee's port (the slot's body before the hook), on both sides: a
         // generated body is not there in replay.
-        use crate::difftest::fakes::{fall_back, prev_cell};
+        use crate::difftest::fakes::fall_back_from;
         if c.bus.read32(N47) != 0 {
             match target {
                 BX_CTOR_CSTR => {
-                    return fall_back(c, prev_cell(fake_003182d8));
+                    return fall_back_from(c, fake_003182d8);
                 }
                 BX_APPEND_CSTR => {
-                    return fall_back(c, prev_cell(fake_00318910));
+                    return fall_back_from(c, fake_00318910);
                 }
                 BX_DTOR => {
-                    return fall_back(c, prev_cell(fake_00318260));
+                    return fall_back_from(c, fake_00318260);
                 }
                 SESSION_INFO => {
-                    return fall_back(c, prev_cell(fake_00154678));
+                    return fall_back_from(c, fake_00154678);
                 }
                 _ => {}
             }
         } else if target == EA_MEM_FREE {
-            return fall_back(c, prev_cell(fake_00317e98));
+            return fall_back_from(c, fake_00317e98);
         }
         if c.bus.read32(N37) != 0 {
             match target {
                 FORMAT_ASCII_2 => {
-                    return fall_back(c, prev_cell(fake_002c27c0));
+                    return fall_back_from(c, fake_002c27c0);
                 }
                 FROM_ASCII_2 => {
-                    return fall_back(c, prev_cell(fake_002c2540));
+                    return fall_back_from(c, fake_002c2540);
                 }
                 TO_ASCII_2 => {
-                    return fall_back(c, prev_cell(fake_002c2580));
+                    return fall_back_from(c, fake_002c2580);
                 }
                 SET_WIDE => {
-                    return fall_back(c, prev_cell(fake_003a0e90));
+                    return fall_back_from(c, fake_003a0e90);
                 }
                 SET_STRING => {
-                    return fall_back(c, prev_cell(fake_003a0c50));
+                    return fall_back_from(c, fake_003a0c50);
                 }
                 ASCII_LENGTH => {
-                    return fall_back(c, prev_cell(fake_00416810));
+                    return fall_back_from(c, fake_00416810);
                 }
                 _ => {}
             }

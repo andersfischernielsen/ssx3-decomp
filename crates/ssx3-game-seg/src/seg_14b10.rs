@@ -470,7 +470,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
 
@@ -528,7 +528,7 @@ mod tests {
 
     fn fake_game_comm_on_race_end(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_game_comm_on_race_end));
+            return fall_back(c);
         }
         fakes::fake_call(c, C_GAME_COMM_ON_RACE_END);
         if c.bus.read32(CFG_UNWIND) != 0 {
@@ -538,7 +538,7 @@ mod tests {
 
     fn fake_ai_destroy_all_riders(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ai_destroy_all_riders));
+            return fall_back(c);
         }
         fakes::fake_call(c, AI_DESTROY_ALL_RIDERS);
         if c.bus.read32(CFG_UNWIND) != 0 {
@@ -547,16 +547,8 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(
-            0x0025_8a48,
-            fake_game_comm_on_race_end,
-            prev_cell(fake_game_comm_on_race_end),
-        );
-        hook(
-            0x0012_b090,
-            fake_ai_destroy_all_riders,
-            prev_cell(fake_ai_destroy_all_riders),
-        );
+        hook(0x0025_8a48, fake_game_comm_on_race_end);
+        hook(0x0012_b090, fake_ai_destroy_all_riders);
         c.bus.write32(GATE, MAGIC);
     }
 

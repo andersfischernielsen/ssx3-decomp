@@ -960,7 +960,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
 
@@ -1072,7 +1072,7 @@ mod tests {
 
     fn fake_ustr_n_cmp(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ustr_n_cmp));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -1099,7 +1099,7 @@ mod tests {
 
     fn fake_sprintf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_sprintf));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -1112,7 +1112,7 @@ mod tests {
 
     fn fake_mem_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mem_free));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         note(c, J_MEMFREE, &[a0]);
@@ -1123,7 +1123,7 @@ mod tests {
 
     fn fake_operator_new(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_operator_new));
+            return fall_back(c);
         }
         let args = [c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0]];
         note(c, J_NEW, &args);
@@ -1134,7 +1134,7 @@ mod tests {
 
     fn fake_mem_copy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mem_copy));
+            return fall_back(c);
         }
         let args = [c.g[A0][0], c.g[A1][0], c.g[A2][0]];
         note(c, J_MEMCOPY, &args);
@@ -1145,7 +1145,7 @@ mod tests {
 
     fn fake_timer_gettick(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_timer_gettick));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG_RET);
         c.g[V1][0] = 0;
@@ -1154,7 +1154,7 @@ mod tests {
 
     fn fake_game_link_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_game_link_alloc));
+            return fall_back(c);
         }
         let args = [c.g[A0][0], c.g[A1][0], c.g[A2][0]];
         note(c, J_ALLOC, &args);
@@ -1173,7 +1173,7 @@ mod tests {
 
     fn fake_game_link_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_game_link_free));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         note(c, J_FREE, &[a0]);
@@ -1187,7 +1187,7 @@ mod tests {
 
     fn fake_mutex_lock(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mutex_lock));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         note(c, J_LOCK, &[a0]);
@@ -1201,7 +1201,7 @@ mod tests {
 
     fn fake_mutex_unlock(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mutex_unlock));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         note(c, J_LOCK, &[a0]);
@@ -1215,7 +1215,7 @@ mod tests {
 
     fn fake_resize_block(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_resize_block));
+            return fall_back(c);
         }
         let args = [c.g[A0][0], c.g[A1][0]];
         note(c, J_RESIZE, &args);
@@ -1229,7 +1229,7 @@ mod tests {
 
     fn fake_thread_createparam(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_thread_createparam));
+            return fall_back(c);
         }
         let args = [
             c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0], c.g[T0][0], c.g[T1][0],
@@ -1247,7 +1247,7 @@ mod tests {
 
     fn fake_thread_yield(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_thread_yield));
+            return fall_back(c);
         }
         let args = [
             c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0], c.g[T0][0], c.g[T1][0], c.g[T2][0],
@@ -1261,7 +1261,7 @@ mod tests {
 
     fn fake_mutex_create(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mutex_create));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         note(c, J_MUTEX, &[a0]);
@@ -1273,36 +1273,20 @@ mod tests {
     fn install() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x003d_bdd0, fake_ustr_n_cmp, prev_cell(fake_ustr_n_cmp));
-            hook(0x0041_7828, fake_sprintf, prev_cell(fake_sprintf));
-            hook(0x0025_23a8, fake_mem_free, prev_cell(fake_mem_free));
-            hook(0x0031_7e30, fake_operator_new, prev_cell(fake_operator_new));
-            hook(0x003e_6574, fake_mem_copy, prev_cell(fake_mem_copy));
-            hook(
-                0x003e_4e98,
-                fake_timer_gettick,
-                prev_cell(fake_timer_gettick),
-            );
-            hook(
-                0x002c_28c0,
-                fake_game_link_alloc,
-                prev_cell(fake_game_link_alloc),
-            );
-            hook(
-                0x002c_28f8,
-                fake_game_link_free,
-                prev_cell(fake_game_link_free),
-            );
-            hook(0x003e_5700, fake_mutex_lock, prev_cell(fake_mutex_lock));
-            hook(0x003e_5760, fake_mutex_unlock, prev_cell(fake_mutex_unlock));
-            hook(0x0031_9bd8, fake_resize_block, prev_cell(fake_resize_block));
-            hook(
-                0x003e_50c8,
-                fake_thread_createparam,
-                prev_cell(fake_thread_createparam),
-            );
-            hook(0x003e_5398, fake_thread_yield, prev_cell(fake_thread_yield));
-            hook(0x003e_5698, fake_mutex_create, prev_cell(fake_mutex_create));
+            hook(0x003d_bdd0, fake_ustr_n_cmp);
+            hook(0x0041_7828, fake_sprintf);
+            hook(0x0025_23a8, fake_mem_free);
+            hook(0x0031_7e30, fake_operator_new);
+            hook(0x003e_6574, fake_mem_copy);
+            hook(0x003e_4e98, fake_timer_gettick);
+            hook(0x002c_28c0, fake_game_link_alloc);
+            hook(0x002c_28f8, fake_game_link_free);
+            hook(0x003e_5700, fake_mutex_lock);
+            hook(0x003e_5760, fake_mutex_unlock);
+            hook(0x0031_9bd8, fake_resize_block);
+            hook(0x003e_50c8, fake_thread_createparam);
+            hook(0x003e_5398, fake_thread_yield);
+            hook(0x003e_5698, fake_mutex_create);
         });
     }
 

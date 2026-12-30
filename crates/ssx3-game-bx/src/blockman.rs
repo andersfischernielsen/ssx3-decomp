@@ -249,7 +249,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0031_6a48, a_block_man_init, "Bl
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -292,7 +292,7 @@ mod tests {
 
     fn fake_align_size(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_align_size));
+            return fall_back(c);
         }
         let this = c.g[A0][0] as u32;
         let align = c.bus.read32(this.wrapping_add(BLOCKMAN_ALIGNMENT)).max(1);
@@ -305,7 +305,7 @@ mod tests {
 
     fn fake_operator_new_named(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_operator_new_named));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG_RET);
         c.pc = c.g[RA][0] as u32;
@@ -315,12 +315,8 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0031_6a20, fake_align_size, prev_cell(fake_align_size));
-            hook(
-                0x0031_7e30,
-                fake_operator_new_named,
-                prev_cell(fake_operator_new_named),
-            );
+            hook(0x0031_6a20, fake_align_size);
+            hook(0x0031_7e30, fake_operator_new_named);
         });
         c.bus.write32(GATE, MAGIC);
     }

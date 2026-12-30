@@ -812,7 +812,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, FAKE, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, FAKE, Map, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
 
@@ -907,14 +907,14 @@ mod tests {
 
     fn fake_scroll_set_range(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_scroll_set_range));
+            return fall_back(c);
         }
         answer(c, 0);
     }
 
     fn fake_list_first(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_list_first));
+            return fall_back(c);
         }
         let value = c.bus.read64(CFG_FIRST_RET);
         answer(c, value);
@@ -922,7 +922,7 @@ mod tests {
 
     fn fake_list_sentinel(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_list_sentinel));
+            return fall_back(c);
         }
         let node = c.g[A0][0] as u32;
         let sentinel = c.bus.read32(CFG_SENTINEL);
@@ -931,7 +931,7 @@ mod tests {
 
     fn fake_list_get_at(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_list_get_at));
+            return fall_back(c);
         }
         let index = c.g[A1][0] as u32;
         let len = c.bus.read32(CFG_GETAT_LEN);
@@ -945,7 +945,7 @@ mod tests {
 
     fn fake_event_thread(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_event_thread));
+            return fall_back(c);
         }
         let flag = c.g[A1][0] & 1;
         let ev = if flag == 0 {
@@ -958,49 +958,49 @@ mod tests {
 
     fn fake_screen_start_thread(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_screen_start_thread));
+            return fall_back(c);
         }
         answer(c, 0);
     }
 
     fn fake_object_update_anim(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_object_update_anim));
+            return fall_back(c);
         }
         answer(c, 0);
     }
 
     fn fake_object_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_object_dtor));
+            return fall_back(c);
         }
         answer(c, 0);
     }
 
     fn fake_object_load(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_object_load));
+            return fall_back(c);
         }
         answer(c, 0);
     }
 
     fn fake_anim_apply(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_anim_apply));
+            return fall_back(c);
         }
         answer(c, 0);
     }
 
     fn fake_anim_advance(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_anim_advance));
+            return fall_back(c);
         }
         answer(c, 0);
     }
 
     fn fake_set_current_item(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_set_current_item));
+            return fall_back(c);
         }
         answer(c, 0);
     }
@@ -1012,7 +1012,7 @@ mod tests {
 
     fn fake_get_size_vec(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_size_vec));
+            return fall_back(c);
         }
         let out = c.g[A1][0] as u32;
         for i in 0..3u32 {
@@ -1024,7 +1024,7 @@ mod tests {
 
     fn fake_set_size_vec(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_set_size_vec));
+            return fall_back(c);
         }
         let src = c.g[A1][0] as u32;
         for i in 0..3u32 {
@@ -1039,40 +1039,20 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x0039_da20,
-                fake_scroll_set_range,
-                prev_cell(fake_scroll_set_range),
-            );
-            hook(0x0039_7840, fake_list_first, prev_cell(fake_list_first));
-            hook(
-                0x0039_7718,
-                fake_list_sentinel,
-                prev_cell(fake_list_sentinel),
-            );
-            hook(0x0039_7870, fake_list_get_at, prev_cell(fake_list_get_at));
-            hook(0x0039_ff78, fake_event_thread, prev_cell(fake_event_thread));
-            hook(
-                0x0039_c870,
-                fake_screen_start_thread,
-                prev_cell(fake_screen_start_thread),
-            );
-            hook(
-                0x003a_0000,
-                fake_object_update_anim,
-                prev_cell(fake_object_update_anim),
-            );
-            hook(0x0039_fc48, fake_object_dtor, prev_cell(fake_object_dtor));
-            hook(0x0039_fe00, fake_object_load, prev_cell(fake_object_load));
-            hook(0x0039_75e0, fake_anim_apply, prev_cell(fake_anim_apply));
-            hook(0x0039_74b0, fake_anim_advance, prev_cell(fake_anim_advance));
-            hook(
-                0x0039_ad38,
-                fake_set_current_item,
-                prev_cell(fake_set_current_item),
-            );
-            hook(0x0039_ff50, fake_get_size_vec, prev_cell(fake_get_size_vec));
-            hook(0x0039_c778, fake_set_size_vec, prev_cell(fake_set_size_vec));
+            hook(0x0039_da20, fake_scroll_set_range);
+            hook(0x0039_7840, fake_list_first);
+            hook(0x0039_7718, fake_list_sentinel);
+            hook(0x0039_7870, fake_list_get_at);
+            hook(0x0039_ff78, fake_event_thread);
+            hook(0x0039_c870, fake_screen_start_thread);
+            hook(0x003a_0000, fake_object_update_anim);
+            hook(0x0039_fc48, fake_object_dtor);
+            hook(0x0039_fe00, fake_object_load);
+            hook(0x0039_75e0, fake_anim_apply);
+            hook(0x0039_74b0, fake_anim_advance);
+            hook(0x0039_ad38, fake_set_current_item);
+            hook(0x0039_ff50, fake_get_size_vec);
+            hook(0x0039_c778, fake_set_size_vec);
         });
     }
 

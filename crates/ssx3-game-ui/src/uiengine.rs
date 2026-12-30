@@ -1082,7 +1082,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1156,7 +1156,7 @@ mod tests {
         ($name:ident, $shard:ident, $gen:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 c.pc = c.g[RA][0] as u32;
             }
@@ -1167,7 +1167,7 @@ mod tests {
         ($name:ident, $shard:ident, $gen:ident, $offset:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 c.g[V0][0] = c.bus.read64(CFG + $offset);
                 c.pc = c.g[RA][0] as u32;
@@ -1188,7 +1188,7 @@ mod tests {
 
     fn fake_accept_visitor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_accept_visitor));
+            return fall_back(c);
         }
         let p = c.g[A1][0] as u32;
         let vt = c.bus.read32(p);
@@ -1214,48 +1214,20 @@ mod tests {
     void_fake!(fake_set_item_wide_string, s13, f_00399d80__generated);
 
     fn arm(c: &mut Cpu) {
-        hook(
-            0x0039_fe00,
-            fake_ui_object_load,
-            prev_cell(fake_ui_object_load),
-        );
-        hook(
-            0x0039_8380,
-            fake_texture_set_find,
-            prev_cell(fake_texture_set_find),
-        );
-        hook(0x0031_7e98, fake_mem_free, prev_cell(fake_mem_free));
-        hook(
-            0x0031_7e50,
-            fake_operator_delete,
-            prev_cell(fake_operator_delete),
-        );
-        hook(0x0039_16c0, fake_font_dtor, prev_cell(fake_font_dtor));
-        hook(
-            0x0039_79f8,
-            fake_accept_visitor,
-            prev_cell(fake_accept_visitor),
-        );
-        hook(0x0041_7828, fake_sprintf, prev_cell(fake_sprintf));
-        hook(0x003e_18c8, fake_file_load, prev_cell(fake_file_load));
-        hook(
-            0x0039_8138,
-            fake_load_textures,
-            prev_cell(fake_load_textures),
-        );
-        hook(0x003d_bca0, fake_ustr_length, prev_cell(fake_ustr_length));
-        hook(
-            0x0031_7e30,
-            fake_operator_new_ui,
-            prev_cell(fake_operator_new_ui),
-        );
-        hook(0x003d_be20, fake_ustr_copy, prev_cell(fake_ustr_copy));
-        hook(0x0019_5eb8, fake_felocale_v04, prev_cell(fake_felocale_v04));
-        hook(
-            0x0039_9d80,
-            fake_set_item_wide_string,
-            prev_cell(fake_set_item_wide_string),
-        );
+        hook(0x0039_fe00, fake_ui_object_load);
+        hook(0x0039_8380, fake_texture_set_find);
+        hook(0x0031_7e98, fake_mem_free);
+        hook(0x0031_7e50, fake_operator_delete);
+        hook(0x0039_16c0, fake_font_dtor);
+        hook(0x0039_79f8, fake_accept_visitor);
+        hook(0x0041_7828, fake_sprintf);
+        hook(0x003e_18c8, fake_file_load);
+        hook(0x0039_8138, fake_load_textures);
+        hook(0x003d_bca0, fake_ustr_length);
+        hook(0x0031_7e30, fake_operator_new_ui);
+        hook(0x003d_be20, fake_ustr_copy);
+        hook(0x0019_5eb8, fake_felocale_v04);
+        hook(0x0039_9d80, fake_set_item_wide_string);
         c.bus.write32(GATE, MAGIC);
     }
 

@@ -456,15 +456,11 @@ mod tests {
             ($fake:ident, $slot:ident, $old:ident, $target:expr) => {{
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($fake));
+                        return fakes::fall_back(c);
                     }
                     record_call(c, $target);
                 }
-                fakes::hook(
-                    ssx3_game_base::ports::named(stringify!(s12::$slot)),
-                    $fake,
-                    fakes::prev_cell($fake),
-                );
+                fakes::hook(ssx3_game_base::ports::named(stringify!(s12::$slot)), $fake);
             }};
         }
         hook!(

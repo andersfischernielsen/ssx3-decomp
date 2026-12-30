@@ -310,7 +310,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -437,7 +437,7 @@ mod tests {
 
     fn fake_push_view(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_push_view));
+            return fall_back(c);
         }
         let n = next_call(c);
         record(c, n, REC_A0, c.g[A0][0] as u32);
@@ -449,7 +449,7 @@ mod tests {
 
     fn fake_pop_view(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_pop_view));
+            return fall_back(c);
         }
         let n = next_call(c);
         record(c, n, REC_A0, c.g[A0][0] as u32);
@@ -461,7 +461,7 @@ mod tests {
 
     fn fake_push_matrix(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_push_matrix));
+            return fall_back(c);
         }
         let n = next_call(c);
         record(c, n, REC_A0, c.g[A0][0] as u32);
@@ -473,7 +473,7 @@ mod tests {
 
     fn fake_pop_matrix(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_pop_matrix));
+            return fall_back(c);
         }
         let n = next_call(c);
         record(c, n, REC_A0, c.g[A0][0] as u32);
@@ -485,7 +485,7 @@ mod tests {
 
     fn fake_load_matrix(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_load_matrix));
+            return fall_back(c);
         }
         let n = next_call(c);
         record(c, n, REC_A0, c.g[A0][0] as u32);
@@ -498,7 +498,7 @@ mod tests {
 
     fn fake_screen_width(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_screen_width));
+            return fall_back(c);
         }
         let n = next_call(c);
         record(c, n, REC_A0, c.g[A0][0] as u32);
@@ -511,7 +511,7 @@ mod tests {
 
     fn fake_screen_height(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_screen_height));
+            return fall_back(c);
         }
         let n = next_call(c);
         record(c, n, REC_A0, c.g[A0][0] as u32);
@@ -524,7 +524,7 @@ mod tests {
 
     fn fake_set_viewport(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_set_viewport));
+            return fall_back(c);
         }
         let n = next_call(c);
         record(c, n, REC_A0, c.g[A0][0] as u32);
@@ -540,7 +540,7 @@ mod tests {
 
     fn fake_set_ortho(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_set_ortho));
+            return fall_back(c);
         }
         let n = next_call(c);
         record(c, n, REC_A0, c.g[A0][0] as u32);
@@ -559,7 +559,7 @@ mod tests {
 
     fn fake_math_cos(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_math_cos));
+            return fall_back(c);
         }
         let n = next_call(c);
         record(c, n, REC_F12, c.f[12]);
@@ -574,7 +574,7 @@ mod tests {
 
     fn fake_draw_sprite(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_draw_sprite));
+            return fall_back(c);
         }
         let n = next_call(c);
         record(c, n, REC_A0, c.g[A0][0] as u32);
@@ -612,21 +612,17 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0037_65b8, fake_push_view, prev_cell(fake_push_view));
-            hook(0x0037_6768, fake_pop_view, prev_cell(fake_pop_view));
-            hook(0x0037_6a70, fake_set_viewport, prev_cell(fake_set_viewport));
-            hook(0x0037_7458, fake_set_ortho, prev_cell(fake_set_ortho));
-            hook(0x0037_7cf0, fake_draw_sprite, prev_cell(fake_draw_sprite));
-            hook(0x0039_5330, fake_screen_width, prev_cell(fake_screen_width));
-            hook(
-                0x0039_5350,
-                fake_screen_height,
-                prev_cell(fake_screen_height),
-            );
-            hook(0x0039_56e8, fake_push_matrix, prev_cell(fake_push_matrix));
-            hook(0x0039_5730, fake_pop_matrix, prev_cell(fake_pop_matrix));
-            hook(0x0039_5c38, fake_load_matrix, prev_cell(fake_load_matrix));
-            hook(0x0031_c040, fake_math_cos, prev_cell(fake_math_cos));
+            hook(0x0037_65b8, fake_push_view);
+            hook(0x0037_6768, fake_pop_view);
+            hook(0x0037_6a70, fake_set_viewport);
+            hook(0x0037_7458, fake_set_ortho);
+            hook(0x0037_7cf0, fake_draw_sprite);
+            hook(0x0039_5330, fake_screen_width);
+            hook(0x0039_5350, fake_screen_height);
+            hook(0x0039_56e8, fake_push_matrix);
+            hook(0x0039_5730, fake_pop_matrix);
+            hook(0x0039_5c38, fake_load_matrix);
+            hook(0x0031_c040, fake_math_cos);
         });
         c.bus.write32(GATE, MAGIC);
     }

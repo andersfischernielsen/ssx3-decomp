@@ -1041,7 +1041,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, FAKE, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ps2f::FpuF32;
     use ssx3_ee_rt::Cpu;
@@ -1086,7 +1086,7 @@ mod tests {
 
     fn fake_random(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_random));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, RANDOM_ADDR, ra);
@@ -1094,7 +1094,7 @@ mod tests {
 
     fn fake_spawn(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_spawn));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, SPAWN_ADDR, ra);
@@ -1102,7 +1102,7 @@ mod tests {
 
     fn fake_emitter_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_emitter_ctor));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, EMITTER_CTOR_ADDR, ra);
@@ -1110,7 +1110,7 @@ mod tests {
 
     fn fake_memitter_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_memitter_free));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, MEMITTER_FREE_ADDR, ra);
@@ -1118,7 +1118,7 @@ mod tests {
 
     fn fake_emitter_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_emitter_dtor));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, EMITTER_DTOR_ADDR, ra);
@@ -1126,7 +1126,7 @@ mod tests {
 
     fn fake_emitter_reset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_emitter_reset));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, EMITTER_RESET_ADDR, ra);
@@ -1134,7 +1134,7 @@ mod tests {
 
     fn fake_mem_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mem_free));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, EA_MEM_FREE_ADDR, ra);
@@ -1142,7 +1142,7 @@ mod tests {
 
     fn fake_operator_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_operator_delete));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, OPERATOR_DELETE_ADDR, ra);
@@ -1151,26 +1151,14 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0031_77f0, fake_random, prev_cell(fake_random));
-            hook(0x0037_10d0, fake_spawn, prev_cell(fake_spawn));
-            hook(0x0037_0b60, fake_emitter_ctor, prev_cell(fake_emitter_ctor));
-            hook(
-                0x0037_15b0,
-                fake_memitter_free,
-                prev_cell(fake_memitter_free),
-            );
-            hook(0x0037_0c08, fake_emitter_dtor, prev_cell(fake_emitter_dtor));
-            hook(
-                0x0037_0d60,
-                fake_emitter_reset,
-                prev_cell(fake_emitter_reset),
-            );
-            hook(0x0031_7e98, fake_mem_free, prev_cell(fake_mem_free));
-            hook(
-                0x0031_7e50,
-                fake_operator_delete,
-                prev_cell(fake_operator_delete),
-            );
+            hook(0x0031_77f0, fake_random);
+            hook(0x0037_10d0, fake_spawn);
+            hook(0x0037_0b60, fake_emitter_ctor);
+            hook(0x0037_15b0, fake_memitter_free);
+            hook(0x0037_0c08, fake_emitter_dtor);
+            hook(0x0037_0d60, fake_emitter_reset);
+            hook(0x0031_7e98, fake_mem_free);
+            hook(0x0031_7e50, fake_operator_delete);
         });
     }
 
@@ -1777,7 +1765,7 @@ mod tests {
 
     fn fake_stream_read(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_stream_read));
+            return fall_back(c);
         }
         let p = c.g[A1][0] as u32;
         let n = c.g[A2][0] as u32;
@@ -1801,7 +1789,7 @@ mod tests {
         const EM: u32 = F + 0x7400;
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0026_ea20, fake_stream_read, prev_cell(fake_stream_read));
+            hook(0x0026_ea20, fake_stream_read);
         });
         fakes::boundary(new_dynamic_emitter_load, 96, &|c, seed| {
             let mut r = prepare(c, seed, 0x0037_1318);

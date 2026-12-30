@@ -1,7 +1,7 @@
 //! The callees of the updates of the lobby and the buddy client and of the functions that send for
 //! the lobby, for [`crate::row_fakes`].
 
-use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+use crate::difftest::fakes::{self, fall_back, hook};
 use crate::row_fakes::{self, Look, active, answer, callees, heap, stand_in};
 use Look::*;
 use ssx3_ee_rt::Cpu;
@@ -157,7 +157,7 @@ callees! {
 /// `ProtoAriesSend`: a text without a size ends at its NUL.
 fn fake_send(c: &mut Cpu) {
     if !active("lobby") {
-        return fall_back(c, prev_cell(fake_send));
+        return fall_back(c);
     }
     let size = c.g[T0][0];
     let text = if (size as i64) < 0 {
@@ -173,7 +173,7 @@ fn arm_all() {
     arm();
     ONCE.call_once(|| {
         let slot = 0x003f_5910;
-        hook(slot, fake_send, prev_cell(fake_send));
+        hook(slot, fake_send);
     });
 }
 

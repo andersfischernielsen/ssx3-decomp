@@ -345,7 +345,7 @@ mod tests {
         ($name:ident, $slot:ident, $gen:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back(c, fakes::prev_cell($name));
+                    return fakes::fall_back(c);
                 }
                 c.g[V0][0] = 0;
                 crate::abi::ret(c);
@@ -363,19 +363,11 @@ mod tests {
     );
 
     fn hook_leaves() {
-        fakes::hook(0x0040_2c30, leaf_dispatch, fakes::prev_cell(leaf_dispatch));
-        fakes::hook(
-            0x0040_6df0,
-            leaf_ipu_command,
-            fakes::prev_cell(leaf_ipu_command),
-        );
-        fakes::hook(0x0040_8b80, leaf_csc, fakes::prev_cell(leaf_csc));
-        fakes::hook(0x0040_8df0, leaf_csc_dma, fakes::prev_cell(leaf_csc_dma));
-        fakes::hook(
-            0x0040_2e10,
-            leaf_get_picture_common,
-            fakes::prev_cell(leaf_get_picture_common),
-        );
+        fakes::hook(0x0040_2c30, leaf_dispatch);
+        fakes::hook(0x0040_6df0, leaf_ipu_command);
+        fakes::hook(0x0040_8b80, leaf_csc);
+        fakes::hook(0x0040_8df0, leaf_csc_dma);
+        fakes::hook(0x0040_2e10, leaf_get_picture_common);
     }
 
     /// The RAM the transfers read (the real IPU's DMA reads it; far from the fixtures).

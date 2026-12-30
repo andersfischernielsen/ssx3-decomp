@@ -114,7 +114,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
-    use std::sync::atomic::AtomicUsize;
 
     const GATE: u32 = DATA + 0x3f004;
     const MAGIC: u32 = 0x6e11_0002;
@@ -140,10 +139,9 @@ mod tests {
         }
     }
 
-    static PREV_ALLOCATE: AtomicUsize = AtomicUsize::new(0);
     fn fake_allocate(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, &PREV_ALLOCATE);
+            return fall_back(c);
         }
         for (i, reg) in [A0, A1, A2, A3].into_iter().enumerate() {
             c.bus.write64(ALLOCATE_ARGS + 8 * i as u32, c.g[reg][0]);
@@ -156,10 +154,9 @@ mod tests {
         clobber_arguments(c, ALLOCATE);
     }
 
-    static PREV_MEMSET: AtomicUsize = AtomicUsize::new(0);
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, &PREV_MEMSET);
+            return fall_back(c);
         }
         for (i, reg) in [A0, A1, A2].into_iter().enumerate() {
             c.bus.write64(MEMSET_ARGS + 8 * i as u32, c.g[reg][0]);
@@ -180,10 +177,9 @@ mod tests {
         clobber_arguments(c, MEMSET);
     }
 
-    static PREV_FREE: AtomicUsize = AtomicUsize::new(0);
     fn fake_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, &PREV_FREE);
+            return fall_back(c);
         }
         c.bus.write64(FREE_ARG, c.g[A0][0]);
         c.bus.write32(STATE + MENU_SELECTIONS, NEW_BUFFER);
@@ -193,9 +189,9 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x0031_7e30, fake_allocate, &PREV_ALLOCATE);
-        hook(0x0041_6210, fake_memset, &PREV_MEMSET);
-        hook(0x0031_7e98, fake_free, &PREV_FREE);
+        hook(0x0031_7e30, fake_allocate);
+        hook(0x0041_6210, fake_memset);
+        hook(0x0031_7e98, fake_free);
         c.bus.write32(GATE, MAGIC);
     }
 

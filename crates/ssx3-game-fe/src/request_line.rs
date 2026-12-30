@@ -211,7 +211,6 @@ mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
-    use std::sync::atomic::AtomicUsize;
 
     const GATE: u32 = DATA + 0x3f064;
     const MAGIC: u32 = 0x6e12_000e;
@@ -290,10 +289,9 @@ mod tests {
 
     macro_rules! fake {
         ($name:ident, $previous:ident, $generated:path, $body:expr) => {
-            static $previous: AtomicUsize = AtomicUsize::new(0);
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back(c, &$previous);
+                    return fakes::fall_back(c);
                 }
                 ($body)(c);
             }
@@ -550,16 +548,12 @@ mod tests {
         for offset in (0..0x4000).step_by(4) {
             c.bus.write32(BASE + offset, 0);
         }
-        fakes::hook(0x003a_4a88, fake_show, &PREV_SHOW);
-        fakes::hook(0x0019_8a88, fake_song_title, &PREV_SONG_TITLE);
-        fakes::hook(0x003a_0c50, fake_set_string, &PREV_SET_STRING);
+        fakes::hook(0x003a_4a88, fake_show);
+        fakes::hook(0x0019_8a88, fake_song_title);
+        fakes::hook(0x003a_0c50, fake_set_string);
         macro_rules! hook {
             ($slot:path, $fake:ident, $previous:ident) => {
-                fakes::hook(
-                    ssx3_game_base::ports::named(stringify!($slot)),
-                    $fake,
-                    &$previous,
-                );
+                fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $fake);
             };
         }
         hook!(ee::s07::OVERRIDE_0028B180, fake_audio, PREV_AUDIO);

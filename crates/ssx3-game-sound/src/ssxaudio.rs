@@ -1329,7 +1329,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_words};
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
@@ -1445,7 +1445,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     let a = ANS + 16 * $idx;
                     c.g[V0][0] = c.bus.read64(a);
@@ -1454,7 +1454,7 @@ mod tests {
                 }
             )*
             fn arm_generic(_c: &mut Cpu) {
-                $( hook(ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)), $name, prev_cell($name)); )*
+                $( hook(ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)), $name); )*
             }
         };
     }
@@ -1492,7 +1492,7 @@ mod tests {
 
     fn fake_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ctor));
+            return fall_back(c);
         }
         for (i, reg) in [A0, A1, A2, A3, T0].into_iter().enumerate() {
             c.bus.write64(CTOR_JOURNAL + 8 * i as u32, c.g[reg][0]);
@@ -1505,7 +1505,7 @@ mod tests {
 
     fn fake_get_channel_volume(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_channel_volume));
+            return fall_back(c);
         }
         let n = c.bus.read32(GVC);
         c.bus.write32(GVC, n.wrapping_add(1));
@@ -1516,7 +1516,7 @@ mod tests {
 
     fn fake_track_sound(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_track_sound));
+            return fall_back(c);
         }
         for (i, reg) in [A0, A1, A2, A3, T0, T1].into_iter().enumerate() {
             c.bus.write64(TRACK_JOURNAL + 8 * i as u32, c.g[reg][0]);
@@ -1528,13 +1528,9 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x0028_4c68, fake_ctor, prev_cell(fake_ctor));
-        hook(
-            0x0028_7920,
-            fake_get_channel_volume,
-            prev_cell(fake_get_channel_volume),
-        );
-        hook(0x0029_5628, fake_track_sound, prev_cell(fake_track_sound));
+        hook(0x0028_4c68, fake_ctor);
+        hook(0x0028_7920, fake_get_channel_volume);
+        hook(0x0029_5628, fake_track_sound);
         arm_generic(c);
         c.bus.write32(GATE, MAGIC);
     }

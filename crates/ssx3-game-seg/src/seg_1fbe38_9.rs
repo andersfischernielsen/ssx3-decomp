@@ -716,7 +716,7 @@ mod tests {
     const AI_RIDERS: u32 = 0x28;
 
     use crate::abi::arg;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
 
@@ -949,7 +949,7 @@ mod tests {
 
     fn fake_cast_int(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_cast_int));
+            return fall_back(c);
         }
         let a0 = arg(c, 0);
         c.g[V0][0] = sx(a0.wrapping_add(0x40));
@@ -975,7 +975,7 @@ mod tests {
         ($name:ident, $generated:path, [$($lane:expr),* $(,)?]) => {
             fn $name(c: &mut Cpu) {
                 if !gated(c) {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let v = fake_hash(&[$(arg(c, $lane)),*]);
                 c.g[V0][0] = sx(if v == 0 { 1 } else { v });
@@ -1022,29 +1022,13 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0022_6610, fake_cast_int, prev_cell(fake_cast_int));
-            hook(
-                0x0030_ba80,
-                fake_collected_count,
-                prev_cell(fake_collected_count),
-            );
-            hook(0x0030_a6d8, fake_jump_to_task, prev_cell(fake_jump_to_task));
-            hook(0x0030_a700, fake_goto_task, prev_cell(fake_goto_task));
-            hook(
-                0x0030_a728,
-                fake_process_command,
-                prev_cell(fake_process_command),
-            );
-            hook(
-                0x0030_3d90,
-                fake_game_mode_matches,
-                prev_cell(fake_game_mode_matches),
-            );
-            hook(
-                0x0030_3e60,
-                fake_event_matches,
-                prev_cell(fake_event_matches),
-            );
+            hook(0x0022_6610, fake_cast_int);
+            hook(0x0030_ba80, fake_collected_count);
+            hook(0x0030_a6d8, fake_jump_to_task);
+            hook(0x0030_a700, fake_goto_task);
+            hook(0x0030_a728, fake_process_command);
+            hook(0x0030_3d90, fake_game_mode_matches);
+            hook(0x0030_3e60, fake_event_matches);
         });
         c.bus.write32(GATE, MAGIC);
     }

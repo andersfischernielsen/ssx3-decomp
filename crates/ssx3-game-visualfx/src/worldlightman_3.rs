@@ -879,7 +879,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_game_base::lighting::adopt_world_light_man;
@@ -976,7 +976,7 @@ mod tests {
     /// Gated fakes for the four anim/flag queries.
     fn fake_00312aa0(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_00312aa0));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         let layer = c.g[A1][0] as u32 & 1;
@@ -986,7 +986,7 @@ mod tests {
 
     fn fake_00311ae8(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_00311ae8));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, ANIM_GET_LAYER_ENTRY, ra);
@@ -995,7 +995,7 @@ mod tests {
 
     fn fake_00311b20(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_00311b20));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, ANIM_GET_LAYER_SEQUENCE, ra);
@@ -1004,7 +1004,7 @@ mod tests {
 
     fn fake_001446a0(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_001446a0));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         let flags_at = c.g[A0][0] as u32;
@@ -1017,10 +1017,10 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0031_2aa0, fake_00312aa0, prev_cell(fake_00312aa0));
-            hook(0x0031_1ae8, fake_00311ae8, prev_cell(fake_00311ae8));
-            hook(0x0031_1b20, fake_00311b20, prev_cell(fake_00311b20));
-            hook(0x0014_46a0, fake_001446a0, prev_cell(fake_001446a0));
+            hook(0x0031_2aa0, fake_00312aa0);
+            hook(0x0031_1ae8, fake_00311ae8);
+            hook(0x0031_1b20, fake_00311b20);
+            hook(0x0014_46a0, fake_001446a0);
         });
         c.bus.write32(GATE, MAGIC);
     }

@@ -624,7 +624,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, elf_image};
     use ssx3_ee_rt::cpu::sx;
 
@@ -737,7 +737,7 @@ mod tests {
 
     fn fake_rtti2(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_rtti2));
+            return fall_back(c);
         }
         let n = c.bus.read32(LOG_N);
         for i in 0..4 {
@@ -755,7 +755,7 @@ mod tests {
     #[test]
     fn cplus_type_matcher_boundary() {
         store_v0!(t, a_cplus_type_matcher);
-        hook(0x0041_5260, fake_rtti2, prev_cell(fake_rtti2));
+        hook(0x0041_5260, fake_rtti2);
         run(t, 0x0041_2928, SEEDS, &|c, r, seed| {
             let obj = DATA + 0x100;
             let desc = DATA + 0x200;

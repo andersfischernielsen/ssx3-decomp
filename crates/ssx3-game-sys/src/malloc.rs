@@ -1442,9 +1442,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{
-        boundary_mapped, fake, fall_back, hook, kernel_map, machine, prev_cell,
-    };
+    use crate::difftest::fakes::{boundary_mapped, fake, fall_back, hook, kernel_map, machine};
     use crate::difftest::{DATA, Rng};
 
     const GATE: u32 = DATA + 0x1f_0000;
@@ -1491,7 +1489,7 @@ mod tests {
         ($name:ident, $old:path, $target:expr, $post:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let ra = c.g[RA][0] as u32;
                 fake(c, $target, ra);
@@ -1508,13 +1506,13 @@ mod tests {
     gated!(f_sbrk_r, g::f_0041fd70__generated, 0x0041_fd70, post_sbrk_r);
 
     fn install() {
-        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 3] = [
-            (0x0041_d990, f_extend, prev_cell(f_extend)),
-            (0x0042_44a0, f_sbrk, prev_cell(f_sbrk)),
-            (0x0041_fd70, f_sbrk_r, prev_cell(f_sbrk_r)),
+        let slots: [(u32, fn(&mut Cpu)); 3] = [
+            (0x0041_d990, f_extend),
+            (0x0042_44a0, f_sbrk),
+            (0x0041_fd70, f_sbrk_r),
         ];
-        for (slot, f, prev) in slots {
-            hook(slot, f, prev);
+        for (slot, f) in slots {
+            hook(slot, f);
         }
     }
 

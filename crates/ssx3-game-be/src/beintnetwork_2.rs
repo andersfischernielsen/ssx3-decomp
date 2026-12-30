@@ -387,7 +387,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -457,7 +457,7 @@ mod tests {
 
     fn fake_get_be(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_be));
+            return fall_back(c);
         }
         if next_call_unwind(c) {
             return;
@@ -468,7 +468,7 @@ mod tests {
 
     fn fake_get_interface(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_interface));
+            return fall_back(c);
         }
         if next_call_unwind(c) {
             return;
@@ -479,7 +479,7 @@ mod tests {
 
     fn fake_init_profile(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_init_profile));
+            return fall_back(c);
         }
         if next_call_unwind(c) {
             return;
@@ -490,7 +490,7 @@ mod tests {
 
     fn fake_reset_rivalries(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_reset_rivalries));
+            return fall_back(c);
         }
         if next_call_unwind(c) {
             return;
@@ -501,7 +501,7 @@ mod tests {
 
     fn fake_discard(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_discard));
+            return fall_back(c);
         }
         if next_call_unwind(c) {
             return;
@@ -513,19 +513,11 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0014_dc80, fake_get_be, prev_cell(fake_get_be));
-            hook(
-                0x0014_dd58,
-                fake_get_interface,
-                prev_cell(fake_get_interface),
-            );
-            hook(0x0015_1600, fake_init_profile, prev_cell(fake_init_profile));
-            hook(
-                0x0015_6810,
-                fake_reset_rivalries,
-                prev_cell(fake_reset_rivalries),
-            );
-            hook(0x0015_bb08, fake_discard, prev_cell(fake_discard));
+            hook(0x0014_dc80, fake_get_be);
+            hook(0x0014_dd58, fake_get_interface);
+            hook(0x0015_1600, fake_init_profile);
+            hook(0x0015_6810, fake_reset_rivalries);
+            hook(0x0015_bb08, fake_discard);
         });
     }
 

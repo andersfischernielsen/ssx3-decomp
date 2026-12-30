@@ -668,7 +668,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, hold_live};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, GP, RA};
     use ssx3_ee_rt::cpu::sx;
@@ -747,7 +747,7 @@ mod tests {
         ($fake:ident, $target:expr, $shard:ident, $generated:ident) => {
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($fake));
+                    return fall_back(c);
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $target, ra);
@@ -780,34 +780,22 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0014_dc80, fake_be_get, prev_cell(fake_be_get));
-            hook(0x0014_dd58, fake_be_iface, prev_cell(fake_be_iface));
-            hook(0x0014_6e98, fake_human_rider, prev_cell(fake_human_rider));
-            hook(0x0014_7398, fake_rider_char, prev_cell(fake_rider_char));
-            hook(
-                0x0014_7410,
-                fake_rider_alt_char,
-                prev_cell(fake_rider_alt_char),
-            );
-            hook(0x0014_5750, fake_race_rival, prev_cell(fake_race_rival));
-            hook(0x0023_7cd8, fake_game_rand, prev_cell(fake_game_rand));
-            hook(0x0023_c770, fake_game_shuffle, prev_cell(fake_game_shuffle));
-            hook(0x0014_4bc0, fake_mode_level, prev_cell(fake_mode_level));
-            hook(0x0015_4ab8, fake_score_submit, prev_cell(fake_score_submit));
-            hook(
-                0x0014_a0e0,
-                fake_profile_index,
-                prev_cell(fake_profile_index),
-            );
-            hook(0x0014_a080, fake_char_id, prev_cell(fake_char_id));
-            hook(0x0015_77e0, fake_profile_char, prev_cell(fake_profile_char));
-            hook(0x0015_a2e0, fake_profile_use, prev_cell(fake_profile_use));
-            hook(0x0015_9cd0, fake_profile_set, prev_cell(fake_profile_set));
-            hook(
-                0x0015_4ee8,
-                fake_race_time_submit,
-                prev_cell(fake_race_time_submit),
-            );
+            hook(0x0014_dc80, fake_be_get);
+            hook(0x0014_dd58, fake_be_iface);
+            hook(0x0014_6e98, fake_human_rider);
+            hook(0x0014_7398, fake_rider_char);
+            hook(0x0014_7410, fake_rider_alt_char);
+            hook(0x0014_5750, fake_race_rival);
+            hook(0x0023_7cd8, fake_game_rand);
+            hook(0x0023_c770, fake_game_shuffle);
+            hook(0x0014_4bc0, fake_mode_level);
+            hook(0x0015_4ab8, fake_score_submit);
+            hook(0x0014_a0e0, fake_profile_index);
+            hook(0x0014_a080, fake_char_id);
+            hook(0x0015_77e0, fake_profile_char);
+            hook(0x0015_a2e0, fake_profile_use);
+            hook(0x0015_9cd0, fake_profile_set);
+            hook(0x0015_4ee8, fake_race_time_submit);
         });
         c.bus.write32(GATE, MAGIC);
     }

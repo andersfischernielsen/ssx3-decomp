@@ -1191,7 +1191,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1285,7 +1285,7 @@ mod tests {
 
     fn fake_destroy_all(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_destroy_all));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG_RET0);
         c.pc = c.g[RA][0] as u32;
@@ -1293,7 +1293,7 @@ mod tests {
 
     fn fake_reset_one(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_reset_one));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1301,7 +1301,7 @@ mod tests {
 
     fn fake_builtin_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_builtin_delete));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1309,7 +1309,7 @@ mod tests {
 
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_memset));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1317,7 +1317,7 @@ mod tests {
 
     fn fake_operator_new(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_operator_new));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG_RET1);
         c.pc = c.g[RA][0] as u32;
@@ -1325,7 +1325,7 @@ mod tests {
 
     fn fake_update_instance(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_update_instance));
+            return fall_back(c);
         }
         let n = c.bus.read32(CFG_LIVE_COUNT);
         let idx = n.min(7);
@@ -1337,7 +1337,7 @@ mod tests {
 
     fn fake_stop(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_stop));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1345,7 +1345,7 @@ mod tests {
 
     fn fake_mem_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mem_alloc));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG_RET2);
         c.pc = c.g[RA][0] as u32;
@@ -1353,7 +1353,7 @@ mod tests {
 
     fn fake_anim_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_anim_ctor));
+            return fall_back(c);
         }
         journal(
             c,
@@ -1365,7 +1365,7 @@ mod tests {
 
     fn fake_audio_get_instance(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_audio_get_instance));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG_AUDIO_PTR);
         c.pc = c.g[RA][0] as u32;
@@ -1373,7 +1373,7 @@ mod tests {
 
     fn fake_audio_stub(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_audio_stub));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1381,7 +1381,7 @@ mod tests {
 
     fn fake_bake_node_history(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_bake_node_history));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1389,7 +1389,7 @@ mod tests {
 
     fn fake_mem_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mem_free));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1397,7 +1397,7 @@ mod tests {
 
     fn fake_apply_history_data(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_apply_history_data));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1405,7 +1405,7 @@ mod tests {
 
     fn fake_emitter_reset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_emitter_reset));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1414,45 +1414,21 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x002d_9b40, fake_destroy_all, prev_cell(fake_destroy_all));
-            hook(0x0037_15b0, fake_reset_one, prev_cell(fake_reset_one));
-            hook(
-                0x0031_7e50,
-                fake_builtin_delete,
-                prev_cell(fake_builtin_delete),
-            );
-            hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
-            hook(0x0031_7e30, fake_operator_new, prev_cell(fake_operator_new));
-            hook(
-                0x002d_7ca8,
-                fake_update_instance,
-                prev_cell(fake_update_instance),
-            );
-            hook(0x002d_81b0, fake_stop, prev_cell(fake_stop));
-            hook(0x0031_7d70, fake_mem_alloc, prev_cell(fake_mem_alloc));
-            hook(0x0034_1aa0, fake_anim_ctor, prev_cell(fake_anim_ctor));
-            hook(
-                0x0028_b180,
-                fake_audio_get_instance,
-                prev_cell(fake_audio_get_instance),
-            );
-            hook(0x0029_e560, fake_audio_stub, prev_cell(fake_audio_stub));
-            hook(
-                0x002d_66a0,
-                fake_bake_node_history,
-                prev_cell(fake_bake_node_history),
-            );
-            hook(0x0031_7e98, fake_mem_free, prev_cell(fake_mem_free));
-            hook(
-                0x002d_a028,
-                fake_apply_history_data,
-                prev_cell(fake_apply_history_data),
-            );
-            hook(
-                0x0037_1600,
-                fake_emitter_reset,
-                prev_cell(fake_emitter_reset),
-            );
+            hook(0x002d_9b40, fake_destroy_all);
+            hook(0x0037_15b0, fake_reset_one);
+            hook(0x0031_7e50, fake_builtin_delete);
+            hook(0x0041_6210, fake_memset);
+            hook(0x0031_7e30, fake_operator_new);
+            hook(0x002d_7ca8, fake_update_instance);
+            hook(0x002d_81b0, fake_stop);
+            hook(0x0031_7d70, fake_mem_alloc);
+            hook(0x0034_1aa0, fake_anim_ctor);
+            hook(0x0028_b180, fake_audio_get_instance);
+            hook(0x0029_e560, fake_audio_stub);
+            hook(0x002d_66a0, fake_bake_node_history);
+            hook(0x0031_7e98, fake_mem_free);
+            hook(0x002d_a028, fake_apply_history_data);
+            hook(0x0037_1600, fake_emitter_reset);
         });
         c.bus.write32(GATE, MAGIC);
     }

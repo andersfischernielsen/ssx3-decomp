@@ -1881,7 +1881,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        fakes::fall_back(c, fakes::prev_cell($name));
+                        fakes::fall_back(c);
                         return;
                     }
                     let v = next_answer(c, $id);
@@ -1897,9 +1897,7 @@ mod tests {
                 $(
                     fakes::hook(
                         ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
-                        $name,
-                        fakes::prev_cell($name),
-                    );
+                        $name);
                 )*
                 put32(c, GATE, MAGIC);
             }

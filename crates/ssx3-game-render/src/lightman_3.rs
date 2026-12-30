@@ -411,7 +411,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -455,7 +455,7 @@ mod tests {
     /// post-call unwind check is exercised.
     fn fake_draw_prims(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_draw_prims));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0] as u32;
         let a1 = c.g[A1][0] as u32;
@@ -474,7 +474,7 @@ mod tests {
     fn prepare(c: &mut Cpu, seed: u32, salt: u64) -> Rng {
         let r = fakes::machine(c, seed, MAGIC as u64 ^ salt, 0);
         c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
-        hook(0x0014_06c0, fake_draw_prims, prev_cell(fake_draw_prims));
+        hook(0x0014_06c0, fake_draw_prims);
         c.bus.write32(GATE, MAGIC);
         r
     }
@@ -624,18 +624,14 @@ mod tests {
 
     fn fake_transform_point(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_transform_point));
+            return fall_back(c);
         }
         fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
     }
 
     fn xform_fixture(c: &mut Cpu, seed: u32, salt: u64) -> (Rng, u32, u32, u32) {
         let (mut r, rect, uv) = fixture(c, seed, salt);
-        hook(
-            0x0038_e0a8,
-            fake_transform_point,
-            prev_cell(fake_transform_point),
-        );
+        hook(0x0038_e0a8, fake_transform_point);
         let mat = match (seed / 5) % 5 {
             0..=2 => MAT,
             3 => VERTS + 4 * (seed % 40),

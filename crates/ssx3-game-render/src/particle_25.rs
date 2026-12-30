@@ -758,7 +758,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::sx;
@@ -982,21 +982,21 @@ mod tests {
 
     fn fake_spr_begin(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_spr_begin));
+            return fall_back(c);
         }
         fake_call(c, 0x0038_f460);
     }
 
     fn fake_spr_end(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_spr_end));
+            return fall_back(c);
         }
         fake_call(c, 0x0038_f668);
     }
 
     fn fake_tex_upload(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_tex_upload));
+            return fall_back(c);
         }
         fake_call(c, 0x0036_7db8);
     }
@@ -1004,9 +1004,9 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0038_f460, fake_spr_begin, prev_cell(fake_spr_begin));
-            hook(0x0038_f668, fake_spr_end, prev_cell(fake_spr_end));
-            hook(0x0036_7db8, fake_tex_upload, prev_cell(fake_tex_upload));
+            hook(0x0038_f460, fake_spr_begin);
+            hook(0x0038_f668, fake_spr_end);
+            hook(0x0036_7db8, fake_tex_upload);
         });
     }
 

@@ -1619,7 +1619,7 @@ mod update_tests {
         ($name:ident, $old:path, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back($c, fakes::prev_cell($name));
+                    return fakes::fall_back($c);
                 }
                 $body
             }
@@ -1819,7 +1819,7 @@ mod update_tests {
 
     macro_rules! hook_all {
         ($(($slot:path, $fake:ident)),* $(,)?) => {
-            $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, fakes::prev_cell($fake));)*
+            $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $fake);)*
         };
     }
 

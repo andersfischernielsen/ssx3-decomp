@@ -1324,7 +1324,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, FAKE, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, SP as TEST_SP};
 
     const SEEDS: u32 = 300;
@@ -1459,7 +1459,7 @@ mod tests {
         ($(($name:ident, $m:ident, $gen:ident)),* $(,)?) => {
             $(fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let n = next(c, CNT);
                 answer(c, 0x0080_0000 + (fakes::mix(n as u64 + 77) & 0x3fff0) as u32);
@@ -1502,7 +1502,7 @@ mod tests {
         ($(($name:ident, $gen:ident, $n:ident, $scr:ident)),* $(,)?) => {
             $(fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let n = next(c, $n);
                 let v = c.bus.read32($scr + 4 * (n % 16));
@@ -1533,7 +1533,7 @@ mod tests {
         ($(($name:ident, $gen:ident)),* $(,)?) => {
             $(fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let page = c.g[A0][0] as u32;
                 let v = c.bus.read32(SEL_AFTER);
@@ -1554,7 +1554,7 @@ mod tests {
         ($(($name:ident, $gen:ident)),* $(,)?) => {
             $(fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let n = next(c, AX_N);
                 c.f[0] = c.bus.read32(AX_SCR + 4 * (n % 16));
@@ -1603,7 +1603,7 @@ mod tests {
     /// `RenderTriStrip` stand-in: logs the four vertices (`a2`).
     fn f_tri(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(f_tri));
+            return fall_back(c);
         }
         let v = c.g[A2][0] as u32;
         let words = vertex_words(4, true);
@@ -1614,7 +1614,7 @@ mod tests {
     /// The line draw stand-in: logs the two vertices (`a2`).
     fn f_line(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(f_line));
+            return fall_back(c);
         }
         let v = c.g[A2][0] as u32;
         let words = vertex_words(2, false);
@@ -1626,7 +1626,7 @@ mod tests {
     /// set (it does not write the rest).
     fn f_quad(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(f_quad));
+            return fall_back(c);
         }
         let (v, r, t) = (c.g[A0][0] as u32, c.g[A1][0] as u32, c.g[A2][0] as u32);
         snapshot(c, 0x7175_6431, r, &[0, 4, 8, 0xc]);
@@ -1645,11 +1645,11 @@ mod tests {
     macro_rules! slots {
         ($(($m:ident, $slot:ident, $f:ident)),* $(,)?) => {
             fn arm(c: &mut Cpu) {
-                let slots: Vec<(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize)> = vec![
-                    $((ssx3_game_base::ports::named(stringify!(ssx3_ee::$m::$slot)), $f as fn(&mut Cpu), prev_cell($f))),*
+                let slots: Vec<(u32, fn(&mut Cpu))> = vec![
+                    $((ssx3_game_base::ports::named(stringify!(ssx3_ee::$m::$slot)), $f as fn(&mut Cpu))),*
                 ];
-                for (slot, f, prev) in slots {
-                    hook(slot, f, prev);
+                for (slot, f) in slots {
+                    hook(slot, f);
                 }
                 c.bus.write32(GATE, MAGIC);
             }

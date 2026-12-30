@@ -145,7 +145,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, FAKE, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, SP as TEST_SP};
     use ssx3_ee_rt::cpu::sx;
 
@@ -204,7 +204,7 @@ mod tests {
         ($(($name:ident, $m:ident, $gen:ident)),* $(,)?) => {
             $(fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let n = c.bus.read32(CNT);
                 c.bus.write32(CNT, n + 1);
@@ -219,8 +219,8 @@ mod tests {
     );
 
     fn arm(c: &mut Cpu) {
-        hook(0x002c_a280, f_item_dtor, prev_cell(f_item_dtor));
-        hook(0x002c_aa80, f_page_dtor, prev_cell(f_page_dtor));
+        hook(0x002c_a280, f_item_dtor);
+        hook(0x002c_aa80, f_page_dtor);
         c.bus.write32(GATE, MAGIC);
     }
 

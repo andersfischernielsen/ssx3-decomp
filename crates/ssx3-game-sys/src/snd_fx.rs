@@ -1129,7 +1129,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, elf_image, fill};
 
     const SEEDS: u32 = 300;
@@ -1221,7 +1221,7 @@ mod tests {
         ($name:ident, $gen:path, $word:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 c.g[V0][0] = sx(c.bus.read32($word));
                 c.pc = c.g[RA][0] as u32;
@@ -1328,7 +1328,7 @@ mod tests {
     /// `SND_GetFxParams(bus, kind)`: a record of its own per kind (`RECS + (kind << 4)`).
     fn fake_get_fx(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_fx));
+            return fall_back(c);
         }
         let kind = c.g[A1][0] as u32;
         c.g[V0][0] = sx(RECS.wrapping_add(kind << 4));
@@ -1338,7 +1338,7 @@ mod tests {
     /// `SND_SetFxVolume(bus, flags, c, pair)`: records the pair it was given.
     fn fake_fx_volume(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_fx_volume));
+            return fall_back(c);
         }
         let p = c.g[A3][0] as u32;
         let (x, y) = (c.bus.read32(p), c.bus.read32(p.wrapping_add(4)));
@@ -1352,7 +1352,7 @@ mod tests {
     /// the script at `NEXT_IDX` into `*cursor` and answer 1, then 0.
     fn fake_next(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_next));
+            return fall_back(c);
         }
         let n = c.bus.read32(NEXT_N);
         c.bus.write32(NEXT_N, n + 1);
@@ -1370,7 +1370,7 @@ mod tests {
     /// `SND_SifDmaKick(0)`: frees eight queue slots (the signed byte at `+0xcc0` drops by 8).
     fn fake_kick(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_kick));
+            return fall_back(c);
         }
         let q = c.bus.read8(SYNC + SY_QUEUED);
         c.bus.write8(SYNC + SY_QUEUED, q.wrapping_sub(8));
@@ -1382,7 +1382,7 @@ mod tests {
     /// script word.
     fn fake_queue(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_queue));
+            return fall_back(c);
         }
         let q = c.bus.read8(SYNC + SY_QUEUED);
         c.bus.write8(SYNC + SY_QUEUED, q.wrapping_add(3));
@@ -1400,11 +1400,10 @@ mod tests {
                 (
                     ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$name)),
                     $fake as fn(&mut Cpu),
-                    prev_cell($fake),
                 )
             };
         }
-        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 24] = [
+        let slots: [(u32, fn(&mut Cpu)); 24] = [
             slot!(s13, OVERRIDE_003B8290, fake_mask),
             slot!(s13, OVERRIDE_003B8218, fake_get_fx),
             slot!(s13, OVERRIDE_003C36A8, fake_wrapper),
@@ -1430,8 +1429,8 @@ mod tests {
             slot!(s15, OVERRIDE_004261B0, fake_send_cmd),
             slot!(s15, OVERRIDE_004261F0, fake_isend_cmd),
         ];
-        for (slot, f, prev) in slots {
-            hook(slot, f, prev);
+        for (slot, f) in slots {
+            hook(slot, f);
         }
         put32(c, GATE, MAGIC);
         put32(c, ANSWER, 0);

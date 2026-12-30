@@ -847,7 +847,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0011_c298, a_rider_load_step, "R
 mod tests {
     use super::*;
     const SKEL_BONES: u32 = 0x2c;
-    use crate::difftest::fakes::{self, fall_back, hook, mix, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook, mix};
     use crate::difftest::{DATA, Rng, SP, elf_image};
     use ssx3_game_base::difftest::Portable as _;
 
@@ -1029,7 +1029,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     fake_body(c, $addr);
                 }
@@ -1038,7 +1038,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

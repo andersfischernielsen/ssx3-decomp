@@ -307,7 +307,7 @@ mod native {
 #[cfg(test)]
 mod tests {
     use super::native::a_cps2_chunk_resolve_release;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, elf_image, fill, put_words};
     use ssx3_ee_rt::Cpu;
@@ -399,7 +399,7 @@ mod tests {
         ($name:ident, $addr:expr, $gen:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 c.g[V0][0] = 0;
                 finish(c);
@@ -411,7 +411,7 @@ mod tests {
         ($name:ident, $addr:expr, $gen:path, $cfg:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 c.g[V0][0] = c.bus.read64($cfg);
                 finish(c);
@@ -423,7 +423,7 @@ mod tests {
     /// (the key's address is a stack cell and is not compared), answers 0.
     fn fake_hash_remove(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_hash_remove));
+            return fall_back(c);
         }
         let n = c.bus.read32(F + 0x80);
         c.bus.write32(F + 0x80, n.wrapping_add(1));
@@ -542,25 +542,25 @@ mod tests {
     #[allow(unused_unsafe)]
     fn arm(c: &mut Cpu) {
         unsafe {
-            hook(0x0032_84b8, fake_hash_remove, prev_cell(fake_hash_remove));
-            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
-            hook(0x0028_b1c8, fake_28b1c8, prev_cell(fake_28b1c8));
-            hook(0x002b_6b30, fake_2b6b30, prev_cell(fake_2b6b30));
-            hook(0x0016_cf18, fake_16cf18, prev_cell(fake_16cf18));
-            hook(0x002b_b5a8, fake_2bb5a8, prev_cell(fake_2bb5a8));
-            hook(0x0027_8a58, fake_278a58, prev_cell(fake_278a58));
-            hook(0x0028_b180, fake_28b180, prev_cell(fake_28b180));
-            hook(0x0028_6d18, fake_286d18, prev_cell(fake_286d18));
-            hook(0x0014_dc80, fake_14dc80, prev_cell(fake_14dc80));
-            hook(0x0014_dd58, fake_14dd58, prev_cell(fake_14dd58));
-            hook(0x0015_47e0, fake_1547e0, prev_cell(fake_1547e0));
-            hook(0x0021_0608, fake_210608, prev_cell(fake_210608));
-            hook(0x003a_d198, fake_3ad198, prev_cell(fake_3ad198));
-            hook(0x0024_2570, fake_242570, prev_cell(fake_242570));
-            hook(0x0012_a490, fake_12a490, prev_cell(fake_12a490));
-            hook(0x002d_9b40, fake_2d9b40, prev_cell(fake_2d9b40));
-            hook(0x003a_bf20, fake_virt_mgr, prev_cell(fake_virt_mgr));
-            hook(0x003a_bf50, fake_virt6, prev_cell(fake_virt6));
+            hook(0x0032_84b8, fake_hash_remove);
+            hook(0x0031_7e50, fake_delete);
+            hook(0x0028_b1c8, fake_28b1c8);
+            hook(0x002b_6b30, fake_2b6b30);
+            hook(0x0016_cf18, fake_16cf18);
+            hook(0x002b_b5a8, fake_2bb5a8);
+            hook(0x0027_8a58, fake_278a58);
+            hook(0x0028_b180, fake_28b180);
+            hook(0x0028_6d18, fake_286d18);
+            hook(0x0014_dc80, fake_14dc80);
+            hook(0x0014_dd58, fake_14dd58);
+            hook(0x0015_47e0, fake_1547e0);
+            hook(0x0021_0608, fake_210608);
+            hook(0x003a_d198, fake_3ad198);
+            hook(0x0024_2570, fake_242570);
+            hook(0x0012_a490, fake_12a490);
+            hook(0x002d_9b40, fake_2d9b40);
+            hook(0x003a_bf20, fake_virt_mgr);
+            hook(0x003a_bf50, fake_virt6);
         }
         c.bus.write32(GATE, MAGIC);
     }

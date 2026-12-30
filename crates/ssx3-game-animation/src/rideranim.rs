@@ -1668,7 +1668,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, put_words};
 
     /// The rider offsets the fixtures write raw.
@@ -1787,7 +1787,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     answer(c, $tag, $bit);
                 }
@@ -1796,12 +1796,11 @@ mod tests {
             /// Hook the fakes into their override slots (once per process) and gate them on
             /// for this machine.
             fn arm(c: &mut Cpu) {
-                let slots: Vec<(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize)> = vec![$((
+                let slots: Vec<(u32, fn(&mut Cpu))> = vec![$((
                     ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
-                    $name as fn(&mut Cpu), prev_cell($name),
-                )),*];
-                for (slot, f, prev) in slots {
-                    hook(slot, f, prev);
+                    $name as fn(&mut Cpu),)),*];
+                for (slot, f) in slots {
+                    hook(slot, f);
                 }
                 c.bus.write32(GATE, MAGIC);
             }
@@ -2724,7 +2723,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     answer(c, $tag, false);
                 }
@@ -2732,12 +2731,11 @@ mod tests {
 
             /// Hook the second list's fakes into their override slots (once per process).
             fn arm2(c: &mut Cpu) {
-                let slots: Vec<(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize)> = vec![$((
+                let slots: Vec<(u32, fn(&mut Cpu))> = vec![$((
                     ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
-                    $name as fn(&mut Cpu), prev_cell($name),
-                )),*];
-                for (slot, f, prev) in slots {
-                    hook(slot, f, prev);
+                    $name as fn(&mut Cpu),)),*];
+                for (slot, f) in slots {
+                    hook(slot, f);
                 }
                 c.bus.write32(GATE, MAGIC);
             }

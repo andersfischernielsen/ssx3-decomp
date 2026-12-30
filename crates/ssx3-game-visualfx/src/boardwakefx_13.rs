@@ -640,7 +640,7 @@ mod tests {
     const TRAIL_BASE_INDEX: u32 = 0x8;
     const TRAIL_BASE: u32 = 0xc;
     const TRAIL_HEAD: u32 = 0xb4;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill, put_vec, store32};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_game_base::vbase::VbPtr;
@@ -708,7 +708,7 @@ mod tests {
     /// (call `n` at `LOG + 0x80 * n`), answers `CTL_RET`, or unwinds at call `CTL_SPAWN_UNWIND_AT`.
     fn fake_spawn_at(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_spawn_at));
+            return fall_back(c);
         }
         let n = c.bus.read32(CTL + CTL_SPAWNS);
         put32(c, CTL + CTL_SPAWNS, n + 1);
@@ -740,7 +740,7 @@ mod tests {
     /// body must re-read after the call.
     fn fake_get_velocity(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_velocity));
+            return fall_back(c);
         }
         let n = c.bus.read32(CTL + CTL_VELS);
         put32(c, CTL + CTL_VELS, n + 1);
@@ -773,15 +773,15 @@ mod tests {
     /// The real scatter, folded: its calls and its subtree stay out of the old side's trace.
     fn fake_scatter_fold(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_scatter_fold));
+            return fall_back(c);
         }
         fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x0037_17c0, fake_spawn_at, prev_cell(fake_spawn_at));
-        hook(0x0014_0910, fake_get_velocity, prev_cell(fake_get_velocity));
-        hook(0x002d_e398, fake_scatter_fold, prev_cell(fake_scatter_fold));
+        hook(0x0037_17c0, fake_spawn_at);
+        hook(0x0014_0910, fake_get_velocity);
+        hook(0x002d_e398, fake_scatter_fold);
         put32(c, GATE, MAGIC);
     }
 

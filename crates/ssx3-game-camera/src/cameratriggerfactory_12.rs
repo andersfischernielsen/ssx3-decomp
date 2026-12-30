@@ -516,7 +516,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
 
     const SEEDS: u32 = 64;
@@ -606,7 +606,7 @@ mod tests {
     /// 32 bits, so a narrowed or dropped lane shows up in RAM.
     fn fake_chase_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_chase_dtor));
+            return fall_back(c);
         }
         let this = c.g[A0][0];
         let flags = c.g[A1][0];
@@ -621,7 +621,7 @@ mod tests {
     /// 64 bits.
     fn fake_static_init(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_static_init));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -636,7 +636,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     log_pass(c);
                     answer(c, 0);
@@ -667,24 +667,24 @@ mod tests {
     /// Hook the fakes into the override slots (once per process) and open the gate / reset the
     /// per-machine pass journal.
     fn arm(c: &mut Cpu) {
-        hook(0x0016_2568, fake_162568, prev_cell(fake_162568));
-        hook(0x0016_2998, fake_162998, prev_cell(fake_162998));
-        hook(0x0016_2a20, fake_162a20, prev_cell(fake_162a20));
-        hook(0x0016_2b80, fake_162b80, prev_cell(fake_162b80));
-        hook(0x0016_2c78, fake_162c78, prev_cell(fake_162c78));
-        hook(0x0016_3010, fake_163010, prev_cell(fake_163010));
-        hook(0x0016_3270, fake_163270, prev_cell(fake_163270));
-        hook(0x0016_33b0, fake_1633b0, prev_cell(fake_1633b0));
-        hook(0x0016_3450, fake_163450, prev_cell(fake_163450));
-        hook(0x0016_2b90, fake_162b90, prev_cell(fake_162b90));
-        hook(0x0016_35f8, fake_1635f8, prev_cell(fake_1635f8));
-        hook(0x0016_4878, fake_164878, prev_cell(fake_164878));
-        hook(0x0016_46a0, fake_1646a0, prev_cell(fake_1646a0));
-        hook(0x0016_41c0, fake_1641c0, prev_cell(fake_1641c0));
-        hook(0x0016_43a8, fake_1643a8, prev_cell(fake_1643a8));
-        hook(0x0016_5540, fake_165540, prev_cell(fake_165540));
-        hook(0x0016_2458, fake_chase_dtor, prev_cell(fake_chase_dtor));
-        hook(0x0017_7650, fake_static_init, prev_cell(fake_static_init));
+        hook(0x0016_2568, fake_162568);
+        hook(0x0016_2998, fake_162998);
+        hook(0x0016_2a20, fake_162a20);
+        hook(0x0016_2b80, fake_162b80);
+        hook(0x0016_2c78, fake_162c78);
+        hook(0x0016_3010, fake_163010);
+        hook(0x0016_3270, fake_163270);
+        hook(0x0016_33b0, fake_1633b0);
+        hook(0x0016_3450, fake_163450);
+        hook(0x0016_2b90, fake_162b90);
+        hook(0x0016_35f8, fake_1635f8);
+        hook(0x0016_4878, fake_164878);
+        hook(0x0016_46a0, fake_1646a0);
+        hook(0x0016_41c0, fake_1641c0);
+        hook(0x0016_43a8, fake_1643a8);
+        hook(0x0016_5540, fake_165540);
+        hook(0x0016_2458, fake_chase_dtor);
+        hook(0x0017_7650, fake_static_init);
         c.bus.write32(GATE, MAGIC);
         c.bus.write32(PASS_N, 0);
     }

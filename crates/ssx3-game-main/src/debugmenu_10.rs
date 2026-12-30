@@ -582,7 +582,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::V0;
 
@@ -664,7 +664,7 @@ mod tests {
 
     fn fake_page_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_page_ctor));
+            return fall_back(c);
         }
         let n = next_call(c);
         record(c, n, &[(REC_A0, c.g[A0][0])]);
@@ -676,7 +676,7 @@ mod tests {
 
     fn fake_title_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_title_ctor));
+            return fall_back(c);
         }
         let n = next_call(c);
         record(c, n, &[(REC_A0, c.g[A0][0]), (REC_A1, c.g[A1][0])]);
@@ -688,7 +688,7 @@ mod tests {
 
     fn fake_spacer_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_spacer_ctor));
+            return fall_back(c);
         }
         let n = next_call(c);
         record(c, n, &[(REC_A0, c.g[A0][0]), (REC_A1, c.g[A1][0])]);
@@ -700,7 +700,7 @@ mod tests {
 
     fn fake_int_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_int_ctor));
+            return fall_back(c);
         }
         let n = next_call(c);
         record(
@@ -723,7 +723,7 @@ mod tests {
 
     fn fake_float_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_float_ctor));
+            return fall_back(c);
         }
         let n = next_call(c);
         record(
@@ -746,7 +746,7 @@ mod tests {
 
     fn fake_submenu_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_submenu_ctor));
+            return fall_back(c);
         }
         let n = next_call(c);
         record(
@@ -766,7 +766,7 @@ mod tests {
 
     fn fake_add_item(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_add_item));
+            return fall_back(c);
         }
         let n = next_call(c);
         record(
@@ -786,7 +786,7 @@ mod tests {
 
     fn fake_item_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_item_dtor));
+            return fall_back(c);
         }
         let n = next_call(c);
         record(c, n, &[(REC_A0, c.g[A0][0]), (REC_A1, c.g[A1][0])]);
@@ -798,7 +798,7 @@ mod tests {
 
     fn fake_page_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_page_dtor));
+            return fall_back(c);
         }
         let n = next_call(c);
         record(c, n, &[(REC_A0, c.g[A0][0]), (REC_A1, c.g[A1][0])]);
@@ -810,7 +810,7 @@ mod tests {
 
     fn fake_on_activate(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_on_activate));
+            return fall_back(c);
         }
         let n = next_call(c);
         record(c, n, &[(REC_A0, c.g[A0][0]), (REC_A1, c.g[A1][0])]);
@@ -822,7 +822,7 @@ mod tests {
 
     fn fake_on_deactivate(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_on_deactivate));
+            return fall_back(c);
         }
         let n = next_call(c);
         record(c, n, &[(REC_A0, c.g[A0][0])]);
@@ -835,21 +835,17 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x002c_aa58, fake_page_ctor, prev_cell(fake_page_ctor));
-            hook(0x002c_d2a0, fake_title_ctor, prev_cell(fake_title_ctor));
-            hook(0x002c_d350, fake_spacer_ctor, prev_cell(fake_spacer_ctor));
-            hook(0x002c_d8f8, fake_int_ctor, prev_cell(fake_int_ctor));
-            hook(0x002c_dce8, fake_float_ctor, prev_cell(fake_float_ctor));
-            hook(0x002c_ccc8, fake_submenu_ctor, prev_cell(fake_submenu_ctor));
-            hook(0x002c_bcc8, fake_add_item, prev_cell(fake_add_item));
-            hook(0x002c_a280, fake_item_dtor, prev_cell(fake_item_dtor));
-            hook(0x002c_aa80, fake_page_dtor, prev_cell(fake_page_dtor));
-            hook(0x002c_bf60, fake_on_activate, prev_cell(fake_on_activate));
-            hook(
-                0x002c_bfd0,
-                fake_on_deactivate,
-                prev_cell(fake_on_deactivate),
-            );
+            hook(0x002c_aa58, fake_page_ctor);
+            hook(0x002c_d2a0, fake_title_ctor);
+            hook(0x002c_d350, fake_spacer_ctor);
+            hook(0x002c_d8f8, fake_int_ctor);
+            hook(0x002c_dce8, fake_float_ctor);
+            hook(0x002c_ccc8, fake_submenu_ctor);
+            hook(0x002c_bcc8, fake_add_item);
+            hook(0x002c_a280, fake_item_dtor);
+            hook(0x002c_aa80, fake_page_dtor);
+            hook(0x002c_bf60, fake_on_activate);
+            hook(0x002c_bfd0, fake_on_deactivate);
         });
         c.bus.write32(GATE, MAGIC);
     }

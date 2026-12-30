@@ -1388,7 +1388,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
 
     const GATE: u32 = DATA + 0x2820;
@@ -1460,7 +1460,7 @@ mod tests {
 
     fn fake_mem_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mem_alloc));
+            return fall_back(c);
         }
         let n = c.bus.read32(CFG + CFG_ALLOC_COUNT);
         c.bus.write32(CFG + CFG_ALLOC_COUNT, n.wrapping_add(1));
@@ -1471,14 +1471,14 @@ mod tests {
 
     fn fake_mem_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mem_free));
+            return fall_back(c);
         }
         answer(c, 0);
     }
 
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_memset));
+            return fall_back(c);
         }
         let dst_full = c.g[A0][0];
         let dst = dst_full as u32;
@@ -1494,7 +1494,7 @@ mod tests {
 
     fn fake_memcpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_memcpy));
+            return fall_back(c);
         }
         let dst = c.g[A0][0] as u32;
         let src = c.g[A1][0] as u32;
@@ -1508,7 +1508,7 @@ mod tests {
 
     fn fake_list_grow(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_list_grow));
+            return fall_back(c);
         }
         let ret = c.bus.read32(CFG + CFG_GROW_RET);
         if (ret as i32) > 0 {
@@ -1521,7 +1521,7 @@ mod tests {
 
     fn fake_hash_string(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_hash_string));
+            return fall_back(c);
         }
         let v = c.bus.read32(CFG + CFG_HASH_INDEX);
         answer(c, v);
@@ -1529,7 +1529,7 @@ mod tests {
 
     fn fake_hash_grow_pool(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_hash_grow_pool));
+            return fall_back(c);
         }
         c.bus.write64(JOURNAL + 0x10, c.g[A1][0]);
         let ret = c.bus.read32(CFG + CFG_HASH_GROW_RET);
@@ -1543,7 +1543,7 @@ mod tests {
 
     fn fake_merge_sort(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_merge_sort));
+            return fall_back(c);
         }
         c.bus.write64(JOURNAL, c.g[T0][0]);
         answer(c, 0);
@@ -1551,7 +1551,7 @@ mod tests {
 
     fn fake_filter(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_filter));
+            return fall_back(c);
         }
         c.bus.write64(JOURNAL + 0x20, c.g[A2][0]);
         let n = c.bus.read32(CFG + CFG_FILTER_COUNT);
@@ -1562,7 +1562,7 @@ mod tests {
 
     fn fake_compare(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_compare));
+            return fall_back(c);
         }
         let n = c.bus.read32(CFG + CFG_COMPARE_COUNT);
         c.bus.write32(CFG + CFG_COMPARE_COUNT, n.wrapping_add(1));
@@ -1571,20 +1571,16 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x0025_91e8, fake_mem_alloc, prev_cell(fake_mem_alloc));
-        hook(0x0025_9210, fake_mem_free, prev_cell(fake_mem_free));
-        hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
-        hook(0x0041_605c, fake_memcpy, prev_cell(fake_memcpy));
-        hook(0x003e_e028, fake_list_grow, prev_cell(fake_list_grow));
-        hook(0x003e_ea48, fake_hash_string, prev_cell(fake_hash_string));
-        hook(
-            0x003e_e900,
-            fake_hash_grow_pool,
-            prev_cell(fake_hash_grow_pool),
-        );
-        hook(0x003e_f210, fake_merge_sort, prev_cell(fake_merge_sort));
-        hook(0x003e_e3e0, fake_filter, prev_cell(fake_filter));
-        hook(0x003e_eab8, fake_compare, prev_cell(fake_compare));
+        hook(0x0025_91e8, fake_mem_alloc);
+        hook(0x0025_9210, fake_mem_free);
+        hook(0x0041_6210, fake_memset);
+        hook(0x0041_605c, fake_memcpy);
+        hook(0x003e_e028, fake_list_grow);
+        hook(0x003e_ea48, fake_hash_string);
+        hook(0x003e_e900, fake_hash_grow_pool);
+        hook(0x003e_f210, fake_merge_sort);
+        hook(0x003e_e3e0, fake_filter);
+        hook(0x003e_eab8, fake_compare);
         c.bus.write32(GATE, MAGIC);
     }
 

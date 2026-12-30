@@ -135,7 +135,7 @@ fn a_update_view(c: &mut Cpu) {
 mod tests {
     use super::*;
     use crate::difftest::GAME_GP;
-    use crate::difftest::fakes::{fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{fall_back, hook};
     use crate::difftest::{adopt_stale, maybe_stale};
     use ssx3_game_base::journaled;
     use ssx3_game_base::object_calls::testing::*;
@@ -161,7 +161,7 @@ mod tests {
     /// of small ones, so the view and its flag are kept in memory.
     fn node(c: &mut Cpu) {
         if !gated(c, GATE) {
-            return fall_back(c, prev_cell(node));
+            return fall_back(c);
         }
         let n = c.bus.read32(WALKS);
         put(c, WALKS, n + 1);
@@ -177,7 +177,7 @@ mod tests {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             let slot = 0x003a_a028;
-            hook(slot, node, prev_cell(node));
+            hook(slot, node);
         });
     }
 

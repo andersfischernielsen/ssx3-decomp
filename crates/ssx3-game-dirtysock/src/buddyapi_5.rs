@@ -1021,7 +1021,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, T0, T1, T2, T3, V0};
@@ -1096,7 +1096,7 @@ mod tests {
         ($name:ident, $shard:ident, $gen:ident, |$c:ident| $body:expr) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name));
+                    return fall_back($c);
                 }
                 $body
             }
@@ -1263,44 +1263,20 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x003f_4c68,
-                fake_dirty_rpc_call,
-                prev_cell(fake_dirty_rpc_call),
-            );
-            hook(
-                0x003f_4c98,
-                fake_dirty_rpc_init_request,
-                prev_cell(fake_dirty_rpc_init_request),
-            );
-            hook(
-                0x003f_4a78,
-                fake_process_replies,
-                prev_cell(fake_process_replies),
-            );
-            hook(0x003f_4de8, fake_net_tick, prev_cell(fake_net_tick));
-            hook(
-                0x003f_5a70,
-                fake_proto_aries_peek,
-                prev_cell(fake_proto_aries_peek),
-            );
-            hook(
-                0x0025_6bb0,
-                fake_net_rpc_alloc,
-                prev_cell(fake_net_rpc_alloc),
-            );
-            hook(0x0025_6bd8, fake_net_rpc_free, prev_cell(fake_net_rpc_free));
-            hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
-            hook(0x0041_605c, fake_memcpy, prev_cell(fake_memcpy));
-            hook(0x0042_4698, fake_sync_dcache, prev_cell(fake_sync_dcache));
-            hook(
-                0x0042_47d8,
-                fake_invalid_dcache,
-                prev_cell(fake_invalid_dcache),
-            );
-            hook(0x0042_4020, fake_flush_cache, prev_cell(fake_flush_cache));
-            hook(0x0042_61b0, fake_sif_send_cmd, prev_cell(fake_sif_send_cmd));
-            hook(0x0041_6810, fake_strlen, prev_cell(fake_strlen));
+            hook(0x003f_4c68, fake_dirty_rpc_call);
+            hook(0x003f_4c98, fake_dirty_rpc_init_request);
+            hook(0x003f_4a78, fake_process_replies);
+            hook(0x003f_4de8, fake_net_tick);
+            hook(0x003f_5a70, fake_proto_aries_peek);
+            hook(0x0025_6bb0, fake_net_rpc_alloc);
+            hook(0x0025_6bd8, fake_net_rpc_free);
+            hook(0x0041_6210, fake_memset);
+            hook(0x0041_605c, fake_memcpy);
+            hook(0x0042_4698, fake_sync_dcache);
+            hook(0x0042_47d8, fake_invalid_dcache);
+            hook(0x0042_4020, fake_flush_cache);
+            hook(0x0042_61b0, fake_sif_send_cmd);
+            hook(0x0041_6810, fake_strlen);
         });
     }
 

@@ -132,7 +132,7 @@ fn rival_level(c: &mut Cpu) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, RA as CALLER};
     use crate::guest_calls::stack_token;
 
@@ -208,13 +208,13 @@ mod tests {
         ($($name:ident $slot:ident $body:ident $address:literal;)*) => {
             $(fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 callee(c, $address)
             })*
 
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::s01::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::s01::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

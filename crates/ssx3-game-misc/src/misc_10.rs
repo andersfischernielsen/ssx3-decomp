@@ -953,7 +953,7 @@ mod tests {
     /// `GameModule.surf_prop_cache`.
     const GAME_SURFACES: u32 = 0x44;
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, fill, maybe_stale};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, V0};
@@ -1077,7 +1077,7 @@ mod tests {
 
     fn fake_get_sub_state(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_get_sub_state));
+            return fall_back(c);
         }
         journal64(c, T1_JOURNAL + J_SUB_A0, c.g[A0][0]);
         let v = c.bus.read64(T1_CFG_SUB);
@@ -1089,7 +1089,7 @@ mod tests {
 
     fn fake_get_main_state(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_get_main_state));
+            return fall_back(c);
         }
         journal64(c, T1_JOURNAL + J_MAIN_A0, c.g[A0][0]);
         let v = c.bus.read64(T1_CFG_MAIN);
@@ -1101,7 +1101,7 @@ mod tests {
 
     fn fake_check_reset_path(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_check_reset_path));
+            return fall_back(c);
         }
         journal64(c, T1_JOURNAL + J_RESET_A0, c.g[A0][0]);
         journal64(c, T1_JOURNAL + J_RESET_A1, c.g[A1][0]);
@@ -1114,7 +1114,7 @@ mod tests {
 
     fn fake_pulse_rumble(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_pulse_rumble));
+            return fall_back(c);
         }
         journal64(c, T1_JOURNAL + J_PULSE_A0, c.g[A0][0]);
         journal32(c, T1_JOURNAL + J_PULSE_F12, c.f[12]);
@@ -1126,7 +1126,7 @@ mod tests {
 
     fn fake_get_position(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_get_position));
+            return fall_back(c);
         }
         journal64(c, T1_JOURNAL + J_POS_A0, c.g[A0][0]);
         let v = c.bus.read64(T1_CFG_POS);
@@ -1138,7 +1138,7 @@ mod tests {
 
     fn fake_get_velocity(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_get_velocity));
+            return fall_back(c);
         }
         journal64(c, T1_JOURNAL + J_VEL_A0, c.g[A0][0]);
         let v = c.bus.read64(T1_CFG_VEL);
@@ -1150,7 +1150,7 @@ mod tests {
 
     fn fake_air_predictor_prime(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_air_predictor_prime));
+            return fall_back(c);
         }
         journal64(c, T1_JOURNAL + J_AIR_A0, c.g[A0][0]);
         journal64(c, T1_JOURNAL + J_AIR_A1, c.g[A1][0]);
@@ -1164,7 +1164,7 @@ mod tests {
 
     fn fake_anim_layer(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_anim_layer));
+            return fall_back(c);
         }
         journal64(c, T1_JOURNAL + J_ANIM_A0, c.g[A0][0]);
         journal64(c, T1_JOURNAL + J_ANIM_A1, c.g[A1][0]);
@@ -1177,7 +1177,7 @@ mod tests {
 
     fn fake_start_wipeout(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_start_wipeout));
+            return fall_back(c);
         }
         journal64(c, T1_JOURNAL + J_WIPE_A0, c.g[A0][0]);
         journal64(c, T1_JOURNAL + J_WIPE_A1, c.g[A1][0]);
@@ -1193,7 +1193,7 @@ mod tests {
 
     fn fake_play_bump_anim(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_play_bump_anim));
+            return fall_back(c);
         }
         journal64(c, T1_JOURNAL + J_BUMP_A0, c.g[A0][0]);
         journal64(c, T1_JOURNAL + J_BUMP_A1, c.g[A1][0]);
@@ -1209,7 +1209,7 @@ mod tests {
     /// fixture's eight-word full-64 table.
     fn fake_rand_next_game(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_rand_next_game));
+            return fall_back(c);
         }
         let n = c.bus.read32(RAND_CTR);
         c.bus.write32(RAND_CTR, n.wrapping_add(1));
@@ -1230,7 +1230,7 @@ mod tests {
 
     fn fake_roll_skip_tricks(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_roll_skip_tricks));
+            return fall_back(c);
         }
         journal64(c, T2_JOURNAL, c.g[A0][0]);
         journal32(c, T2_JOURNAL + 8, c.f[12]);
@@ -1280,7 +1280,7 @@ mod tests {
 
     fn fake_mem_copy(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_mem_copy));
+            return fall_back(c);
         }
         let dst = c.g[A0][0] as u32;
         let src = c.g[A1][0] as u32;
@@ -1300,7 +1300,7 @@ mod tests {
 
     fn fake_attach_modifier(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_attach_modifier));
+            return fall_back(c);
         }
         journal64(c, T3_JOURNAL + J3_ATTACH, c.g[A0][0]);
         journal64(c, T3_JOURNAL + J3_ATTACH + 8, c.g[A1][0]);
@@ -1321,7 +1321,7 @@ mod tests {
 
     fn fake_alloc_named(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_alloc_named));
+            return fall_back(c);
         }
         journal64(c, T3_JOURNAL + J3_ALLOC, c.g[A0][0]);
         journal64(c, T3_JOURNAL + J3_ALLOC + 8, c.g[A1][0]);
@@ -1336,7 +1336,7 @@ mod tests {
 
     fn fake_anim_ctor(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_anim_ctor));
+            return fall_back(c);
         }
         journal64(c, T3_JOURNAL + J3_CTOR, c.g[A0][0]);
         journal64(c, T3_JOURNAL + J3_CTOR + 8, c.g[A1][0]);
@@ -1359,58 +1359,22 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x0011_fee8,
-                fake_get_sub_state,
-                prev_cell(fake_get_sub_state),
-            );
-            hook(
-                0x0011_fe98,
-                fake_get_main_state,
-                prev_cell(fake_get_main_state),
-            );
-            hook(
-                0x0011_6120,
-                fake_check_reset_path,
-                prev_cell(fake_check_reset_path),
-            );
-            hook(
-                0x0011_35b8,
-                fake_air_predictor_prime,
-                prev_cell(fake_air_predictor_prime),
-            );
-            hook(
-                0x0010_eb30,
-                fake_start_wipeout,
-                prev_cell(fake_start_wipeout),
-            );
-            hook(
-                0x0010_8388,
-                fake_play_bump_anim,
-                prev_cell(fake_play_bump_anim),
-            );
-            hook(
-                0x0010_c1d0,
-                fake_roll_skip_tricks,
-                prev_cell(fake_roll_skip_tricks),
-            );
-            hook(0x0014_0c70, fake_pulse_rumble, prev_cell(fake_pulse_rumble));
-            hook(0x0014_08f0, fake_get_position, prev_cell(fake_get_position));
-            hook(0x0014_0910, fake_get_velocity, prev_cell(fake_get_velocity));
-            hook(0x0031_1ae8, fake_anim_layer, prev_cell(fake_anim_layer));
-            hook(
-                0x0031_7810,
-                fake_rand_next_game,
-                prev_cell(fake_rand_next_game),
-            );
-            hook(
-                0x002f_ae38,
-                fake_attach_modifier,
-                prev_cell(fake_attach_modifier),
-            );
-            hook(0x0031_7d70, fake_alloc_named, prev_cell(fake_alloc_named));
-            hook(0x0034_1aa0, fake_anim_ctor, prev_cell(fake_anim_ctor));
-            hook(0x003e_6574, fake_mem_copy, prev_cell(fake_mem_copy));
+            hook(0x0011_fee8, fake_get_sub_state);
+            hook(0x0011_fe98, fake_get_main_state);
+            hook(0x0011_6120, fake_check_reset_path);
+            hook(0x0011_35b8, fake_air_predictor_prime);
+            hook(0x0010_eb30, fake_start_wipeout);
+            hook(0x0010_8388, fake_play_bump_anim);
+            hook(0x0010_c1d0, fake_roll_skip_tricks);
+            hook(0x0014_0c70, fake_pulse_rumble);
+            hook(0x0014_08f0, fake_get_position);
+            hook(0x0014_0910, fake_get_velocity);
+            hook(0x0031_1ae8, fake_anim_layer);
+            hook(0x0031_7810, fake_rand_next_game);
+            hook(0x002f_ae38, fake_attach_modifier);
+            hook(0x0031_7d70, fake_alloc_named);
+            hook(0x0034_1aa0, fake_anim_ctor);
+            hook(0x003e_6574, fake_mem_copy);
         });
         c.bus.write32(GATE, MAGIC);
     }

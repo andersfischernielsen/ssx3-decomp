@@ -476,7 +476,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -561,8 +561,8 @@ mod tests {
     ///
     /// Each fake `black_box`es its own name: in the skeleton build every `__generated` body is
     /// the same panic stub, so fakes with the same body (the two replay-stream fakes, the two
-    /// interface-handler fakes) would be folded into one function, and `hook`/`prev_cell`, which
-    /// know a fake by its address, would leave the second slot running its port. `arm` asserts
+    /// interface-handler fakes) would be folded into one function, and `hook`, which
+    /// knows a fake by its address, would leave the second slot running its port. `arm` asserts
     /// that the addresses differ.
     macro_rules! gated_fakes {
         ($($name:ident $shard:ident $slot:ident $gen:ident |$c:ident| $body:expr;)*) => {
@@ -570,7 +570,7 @@ mod tests {
                 fn $name($c: &mut Cpu) {
                     std::hint::black_box(concat!(module_path!(), "::", stringify!($name)));
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
@@ -586,9 +586,7 @@ mod tests {
                 $(
                     hook(
                         ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
-                        $name,
-                        prev_cell($name),
-                    );
+                        $name);
                 )*
                 c.bus.write32(GATE, MAGIC);
             }

@@ -228,7 +228,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{DATA, fakes, fill};
-    use fakes::{fall_back, hook, prev_cell};
+    use fakes::{fall_back, hook};
 
     const GATE: u32 = DATA + 0x3f210;
     const MAGIC: u32 = 0x6e13_0012;
@@ -286,7 +286,7 @@ mod tests {
 
     fn fake_destroy_emitter(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_destroy_emitter));
+            return fall_back(c);
         }
         // An abstract scripted DestroyEmitter contract at the real call target:
         // check the arguments the assigned caller supplies, without claiming
@@ -318,7 +318,7 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_delete));
+            return fall_back(c);
         }
         let index = c.bus.read32(CALLS);
         c.bus.write64(JOURNAL + index * 16 + 8, c.g[A0][0]);
@@ -339,7 +339,7 @@ mod tests {
 
     fn fake_refresh_emitters(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_refresh_emitters));
+            return fall_back(c);
         }
         assert_eq!(c.g[A0][0], wide(OBJECT, c.bus.read32(SEED) / 4));
         let attached = c.bus.read32(OBJECT + bolt::ATTACHED);
@@ -351,7 +351,7 @@ mod tests {
 
     fn fake_free_type_data(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_free_type_data));
+            return fall_back(c);
         }
         let references = (c.g[GP][0] as u32).wrapping_add(attached::TYPE_REFERENCES_GP);
         assert_eq!(c.bus.read32(references), 0);
@@ -364,7 +364,7 @@ mod tests {
 
     fn fake_emitter_release(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_emitter_release));
+            return fall_back(c);
         }
         // The release callee gets the emitter, not the effect: it logs the call and leaves the
         // effect's words alone (the dtor clears them itself).
@@ -385,7 +385,7 @@ mod tests {
 
     fn fake_sequence_get_at(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_sequence_get_at));
+            return fall_back(c);
         }
         let layer = c.bus.read32(GET_INDEX);
         assert!(layer < animation::LAYER_COUNT);
@@ -408,7 +408,7 @@ mod tests {
 
     fn fake_update_sequence(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_update_sequence));
+            return fall_back(c);
         }
         let sequence = c.g[A2][0] as u32;
         assert!(sequence >= SEQUENCES && sequence < SEQUENCES + 24 * SEQUENCE_BYTES);
@@ -443,7 +443,7 @@ mod tests {
 
     fn fake_evaluate_pose(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_evaluate_pose));
+            return fall_back(c);
         }
         let seed = c.bus.read32(SEED);
         assert_eq!(c.g[A0][0], wide(OBJECT, seed / 4));
@@ -476,12 +476,8 @@ mod tests {
 
     fn setup_bolt_dtor(c: &mut Cpu, seed: u32) {
         setup(c, seed, 0x002e_cb28);
-        hook(
-            0x002f_2218,
-            fake_destroy_emitter,
-            prev_cell(fake_destroy_emitter),
-        );
-        hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
+        hook(0x002f_2218, fake_destroy_emitter);
+        hook(0x0031_7e50, fake_delete);
         c.bus.write32(OBJECT + bolt::EMITTER_OWNER, OWNER_A);
         for index in 0..bolt::ENTRY_COUNT {
             let active = match seed % 4 {
@@ -538,11 +534,7 @@ mod tests {
 
     fn setup_bolt_update(c: &mut Cpu, seed: u32) {
         setup(c, seed, 0x002e_cf78);
-        hook(
-            0x002e_ccb8,
-            fake_refresh_emitters,
-            prev_cell(fake_refresh_emitters),
-        );
+        hook(0x002e_ccb8, fake_refresh_emitters);
         c.bus.write32(
             OBJECT + bolt::ATTACHED,
             [0, 1, 0x8000_0000, u32::MAX][seed as usize % 4],
@@ -569,17 +561,9 @@ mod tests {
         // The emitter's release slot, as the executable has it.
         c.bus
             .write32(EMITTER_RELEASE_ELF_WORD, ATTACHED_EMITTER_RELEASE);
-        hook(
-            0x002f_1810,
-            fake_free_type_data,
-            prev_cell(fake_free_type_data),
-        );
-        hook(
-            0x002f_17a8,
-            fake_emitter_release,
-            prev_cell(fake_emitter_release),
-        );
-        hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
+        hook(0x002f_1810, fake_free_type_data);
+        hook(0x002f_17a8, fake_emitter_release);
+        hook(0x0031_7e50, fake_delete);
         let references = (c.g[GP][0] as u32).wrapping_add(attached::TYPE_REFERENCES_GP);
         c.bus
             .write32(references, [1, 2, 0, u32::MAX][(seed / 4) as usize % 4]);
@@ -647,21 +631,9 @@ mod tests {
             PRODUCTION_RIDER_ANIM_TABLE + animation::UPDATE_SLOT + 4,
             RIDER_ANIM_UPDATE_SEQUENCE,
         );
-        hook(
-            0x0031_4760,
-            fake_sequence_get_at,
-            prev_cell(fake_sequence_get_at),
-        );
-        hook(
-            0x0010_36a0,
-            fake_update_sequence,
-            prev_cell(fake_update_sequence),
-        );
-        hook(
-            0x0031_2598,
-            fake_evaluate_pose,
-            prev_cell(fake_evaluate_pose),
-        );
+        hook(0x0031_4760, fake_sequence_get_at);
+        hook(0x0010_36a0, fake_update_sequence);
+        hook(0x0031_2598, fake_evaluate_pose);
         c.bus.write32(GET_INDEX, 0);
         let delta = [0, 0x3c88_8889, 0xbf80_0000, 0x3f80_0000][(seed / 4) as usize % 4];
         c.bus.write32(DELTA, delta);

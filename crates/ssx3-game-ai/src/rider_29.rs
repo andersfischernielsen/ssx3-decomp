@@ -379,7 +379,7 @@ mod tests {
     /// The player record's rumble words.
     const P_RUMBLE_A: u32 = 0xdfc;
     const P_RUMBLE_LEVEL: u32 = 0xe00;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
 
     // The rider's fields the fixtures fill: the stance flag, the rail mode, the rotation (the up
     // vector), the board axis (a matrix row), the animation controller and the gate index.
@@ -449,7 +449,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     let v: u32 = $body;
                     $c.g[V0][0] = sx(v);
@@ -460,7 +460,7 @@ mod tests {
             // Hook the fakes into the override slots (once per process) and open the gate
             // for this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

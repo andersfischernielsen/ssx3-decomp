@@ -579,7 +579,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, FAKE, LOG_UNWIND_AT, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, FAKE, LOG_UNWIND_AT, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, fresh};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, V0};
 
@@ -622,7 +622,7 @@ mod tests {
 
     fn fake_begin(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_begin));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, SPR_STREAM_BEGIN_BLOCK, ra);
@@ -634,7 +634,7 @@ mod tests {
 
     fn fake_end(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_end));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, SPR_STREAM_END_BLOCK, ra);
@@ -644,8 +644,8 @@ mod tests {
     }
 
     fn install_clut_fakes() {
-        hook(0x0038_f460, fake_begin, prev_cell(fake_begin));
-        hook(0x0038_f598, fake_end, prev_cell(fake_end));
+        hook(0x0038_f460, fake_begin);
+        hook(0x0038_f598, fake_end);
     }
 
     /// Common fixture for one seed: manager fog record + view matrix, mode, density, colour, the

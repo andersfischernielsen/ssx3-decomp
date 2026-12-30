@@ -372,7 +372,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, Rng, fill, put_vec};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, V0};
@@ -431,7 +431,7 @@ mod tests {
     /// a zero-magnitude angle and non-trivial sine/cosine otherwise.
     fn fake_sincos(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_sincos));
+            return fall_back(c);
         }
         let x = FpuF32(c.f[12]);
         let zero = x.0 & 0x7fff_ffff == 0;
@@ -455,7 +455,7 @@ mod tests {
     /// Gated `operator delete` fake: answers a 64-bit value from `a0` and `a1` only.
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_delete));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -464,8 +464,8 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x0031_be50, fake_sincos, prev_cell(fake_sincos));
-        hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
+        hook(0x0031_be50, fake_sincos);
+        hook(0x0031_7e50, fake_delete);
         c.bus.write32(GATE, MAGIC);
     }
 

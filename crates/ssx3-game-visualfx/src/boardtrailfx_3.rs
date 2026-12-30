@@ -565,7 +565,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, FAKE, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, V0};
     use ssx3_game_base::vbase::adopt_vbase;
@@ -638,7 +638,7 @@ mod tests {
 
     fn fake_game_process_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_game_process_ctor));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_BASE_RET);
         c.pc = if c.bus.read32(CFG + CFG_BASE_UNWIND) != 0 {
@@ -650,7 +650,7 @@ mod tests {
 
     fn fake_save_viewport(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_save_viewport));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_SAVE_RET);
         c.pc = if c.bus.read32(CFG + CFG_SAVE_UNWIND) != 0 {
@@ -662,7 +662,7 @@ mod tests {
 
     fn fake_fx_trail_set_flag(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_fx_trail_set_flag));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = if c.bus.read32(CFG + CFG_FLAG_UNWIND) != 0 {
@@ -674,7 +674,7 @@ mod tests {
 
     fn fake_fx_trail_add(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_fx_trail_add));
+            return fall_back(c);
         }
         let color = c.g[A1][0] as u32;
         let size = c.g[A2][0] as u32;
@@ -696,7 +696,7 @@ mod tests {
 
     fn fake_rider_main_state(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_rider_main_state));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_STATE);
         c.pc = if c.bus.read32(CFG + CFG_STATE_UNWIND) != 0 {
@@ -709,27 +709,11 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x0035_4648,
-                fake_game_process_ctor,
-                prev_cell(fake_game_process_ctor),
-            );
-            hook(
-                0x002e_aa28,
-                fake_save_viewport,
-                prev_cell(fake_save_viewport),
-            );
-            hook(
-                0x0039_2de8,
-                fake_fx_trail_set_flag,
-                prev_cell(fake_fx_trail_set_flag),
-            );
-            hook(0x0039_2d90, fake_fx_trail_add, prev_cell(fake_fx_trail_add));
-            hook(
-                0x0011_fe98,
-                fake_rider_main_state,
-                prev_cell(fake_rider_main_state),
-            );
+            hook(0x0035_4648, fake_game_process_ctor);
+            hook(0x002e_aa28, fake_save_viewport);
+            hook(0x0039_2de8, fake_fx_trail_set_flag);
+            hook(0x0039_2d90, fake_fx_trail_add);
+            hook(0x0011_fe98, fake_rider_main_state);
         });
     }
 

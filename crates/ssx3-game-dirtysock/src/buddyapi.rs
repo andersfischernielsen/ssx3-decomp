@@ -1109,7 +1109,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1150,14 +1150,14 @@ mod tests {
 
     fn fake_tag_strnzcpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_tag_strnzcpy));
+            return fall_back(c);
         }
         answer(c, 0);
     }
 
     fn fake_debug_printf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_debug_printf));
+            return fall_back(c);
         }
         if c.g[A1][0] as u32 == BUDDY_FMT_PACKET_HEADER {
             for i in 0..4usize {
@@ -1174,7 +1174,7 @@ mod tests {
 
     fn fake_debug_packet(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_debug_packet));
+            return fall_back(c);
         }
         let a1 = c.g[A1][0] as u32;
         if a1 == c.g[SP][0] as u32 {
@@ -1194,7 +1194,7 @@ mod tests {
 
     fn fake_proto_aries_send(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_proto_aries_send));
+            return fall_back(c);
         }
         c.bus.write64(J_SEND_T0, c.g[T0][0]);
         answer(c, 0);
@@ -1202,7 +1202,7 @@ mod tests {
 
     fn fake_proto_aries_tick(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_proto_aries_tick));
+            return fall_back(c);
         }
         let v = c.bus.read32(CFG + CFG_TICK);
         answer(c, v);
@@ -1210,7 +1210,7 @@ mod tests {
 
     fn fake_proto_aries_create(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_proto_aries_create));
+            return fall_back(c);
         }
         let v = c.bus.read32(CFG + CFG_ARIES);
         answer(c, v);
@@ -1218,28 +1218,28 @@ mod tests {
 
     fn fake_proto_aries_destroy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_proto_aries_destroy));
+            return fall_back(c);
         }
         answer(c, 0);
     }
 
     fn fake_disconnect(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_disconnect));
+            return fall_back(c);
         }
         answer(c, 0);
     }
 
     fn fake_flush_roster(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_flush_roster));
+            return fall_back(c);
         }
         answer(c, 0);
     }
 
     fn fake_lobby_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_lobby_alloc));
+            return fall_back(c);
         }
         let v = c.bus.read32(CFG + CFG_ALLOC);
         answer(c, v);
@@ -1247,14 +1247,14 @@ mod tests {
 
     fn fake_lobby_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_lobby_free));
+            return fall_back(c);
         }
         answer(c, 0);
     }
 
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_memset));
+            return fall_back(c);
         }
         let dst = c.g[A0][0] as u32;
         let val = (c.g[A1][0] as u32) as u8;
@@ -1267,7 +1267,7 @@ mod tests {
 
     fn fake_strchr(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_strchr));
+            return fall_back(c);
         }
         let s = c.g[A0][0] as u32;
         let ch = c.g[A1][0] as u8;
@@ -1291,35 +1291,19 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x003e_bb60, fake_tag_strnzcpy, prev_cell(fake_tag_strnzcpy));
-        hook(0x003e_fed0, fake_debug_printf, prev_cell(fake_debug_printf));
-        hook(0x003e_ff40, fake_debug_packet, prev_cell(fake_debug_packet));
-        hook(
-            0x003f_5910,
-            fake_proto_aries_send,
-            prev_cell(fake_proto_aries_send),
-        );
-        hook(
-            0x003f_5d88,
-            fake_proto_aries_tick,
-            prev_cell(fake_proto_aries_tick),
-        );
-        hook(
-            0x003f_5478,
-            fake_proto_aries_create,
-            prev_cell(fake_proto_aries_create),
-        );
-        hook(
-            0x003f_55b8,
-            fake_proto_aries_destroy,
-            prev_cell(fake_proto_aries_destroy),
-        );
-        hook(0x003f_0b50, fake_disconnect, prev_cell(fake_disconnect));
-        hook(0x003f_0be0, fake_flush_roster, prev_cell(fake_flush_roster));
-        hook(0x0025_91e8, fake_lobby_alloc, prev_cell(fake_lobby_alloc));
-        hook(0x0025_9210, fake_lobby_free, prev_cell(fake_lobby_free));
-        hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
-        hook(0x0041_6404, fake_strchr, prev_cell(fake_strchr));
+        hook(0x003e_bb60, fake_tag_strnzcpy);
+        hook(0x003e_fed0, fake_debug_printf);
+        hook(0x003e_ff40, fake_debug_packet);
+        hook(0x003f_5910, fake_proto_aries_send);
+        hook(0x003f_5d88, fake_proto_aries_tick);
+        hook(0x003f_5478, fake_proto_aries_create);
+        hook(0x003f_55b8, fake_proto_aries_destroy);
+        hook(0x003f_0b50, fake_disconnect);
+        hook(0x003f_0be0, fake_flush_roster);
+        hook(0x0025_91e8, fake_lobby_alloc);
+        hook(0x0025_9210, fake_lobby_free);
+        hook(0x0041_6210, fake_memset);
+        hook(0x0041_6404, fake_strchr);
         c.bus.write32(GATE, MAGIC);
     }
 

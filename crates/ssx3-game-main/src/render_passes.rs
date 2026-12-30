@@ -207,7 +207,7 @@ fn a_render_process_lists(c: &mut Cpu) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{FAKE, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{FAKE, Map, fall_back, hook};
     use crate::difftest::{GAME_GP, Rng, adopt_stale, cycle_budget, fresh};
     use ssx3_game_base::object_calls::testing::*;
     use ssx3_game_base::view_man::{
@@ -316,28 +316,28 @@ mod tests {
     /// The functions the original calls for the pass: their generated bodies, or in half the
     /// machines the ones `game.rs` installs.
     fn begin(c: &mut Cpu) {
-        installed_or(c, 0x0022_c1b0, begin);
+        installed_or(c, 0x0022_c1b0);
     }
 
     fn draw(c: &mut Cpu) {
-        installed_or(c, 0x0022_c410, draw);
+        installed_or(c, 0x0022_c410);
     }
 
-    fn installed_or(c: &mut Cpu, address: u32, me: impl Fn(&mut Cpu) + Copy + 'static) {
+    fn installed_or(c: &mut Cpu, address: u32) {
         if gated(c, GATE) && c.bus.read32(INSTALLED) != 0 {
             let typed = crate::game::TYPED.iter().find(|t| t.0 == address);
             return typed.unwrap().1(c);
         }
-        fall_back(c, prev_cell(me));
+        fall_back(c);
     }
 
     fn arm_pass() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             let slot = 0x0022_c1b0;
-            hook(slot, begin, prev_cell(begin));
+            hook(slot, begin);
             let slot = 0x0022_c410;
-            hook(slot, draw, prev_cell(draw));
+            hook(slot, draw);
         });
     }
 

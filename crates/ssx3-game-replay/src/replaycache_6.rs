@@ -1251,7 +1251,6 @@ mod tests {
         FRAME_LIST_AT, FRAMES, FREE_FRAME_LIST_AT, HIGHLIGHTS, ReplayFrame, ReplayFrameList,
         ReplayHighlight, frame_addr, highlight_addr,
     };
-    use std::sync::atomic::AtomicUsize;
 
     const SEEDS: u32 = 200;
     const MAGIC: u32 = 0x6d00_c3a7;
@@ -1462,10 +1461,9 @@ mod tests {
     macro_rules! gate_fakes {
         ($(($fake:ident, $prev:ident, $addr:expr, $slot:path, $generated:path)),* $(,)?) => {
             $(
-                static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE6) != MAGIC {
-                        return fall_back(c, &$prev);
+                        return fall_back(c);
                     }
                     fake_answer6(c, $addr);
                 }
@@ -1473,7 +1471,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and gate them on for
             /// this machine.
             fn arm6(c: &mut Cpu) {
-                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, &$prev); )*
+                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $fake); )*
                 c.bus.write32(GATE6, MAGIC);
             }
         };

@@ -1068,7 +1068,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1157,7 +1157,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_alloc));
+            return fall_back(c);
         }
         if fake_unwind(c) {
             return;
@@ -1168,7 +1168,7 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_delete));
+            return fall_back(c);
         }
         if fake_unwind(c) {
             return;
@@ -1179,7 +1179,7 @@ mod tests {
 
     fn fake_get_character(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_character));
+            return fall_back(c);
         }
         if fake_unwind(c) {
             return;
@@ -1190,7 +1190,7 @@ mod tests {
 
     fn fake_get_alt_character(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_alt_character));
+            return fall_back(c);
         }
         if fake_unwind(c) {
             return;
@@ -1201,7 +1201,7 @@ mod tests {
 
     fn fake_get_be(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_be));
+            return fall_back(c);
         }
         if fake_unwind(c) {
             return;
@@ -1212,7 +1212,7 @@ mod tests {
 
     fn fake_get_interface(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_interface));
+            return fall_back(c);
         }
         if fake_unwind(c) {
             return;
@@ -1229,7 +1229,7 @@ mod tests {
 
     fn fake_copy_profile(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_copy_profile));
+            return fall_back(c);
         }
         if fake_unwind(c) {
             return;
@@ -1240,7 +1240,7 @@ mod tests {
 
     fn fake_swap(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_swap));
+            return fall_back(c);
         }
         if fake_unwind(c) {
             return;
@@ -1251,7 +1251,7 @@ mod tests {
 
     fn fake_reset_profile_characters(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_reset_profile_characters));
+            return fall_back(c);
         }
         if fake_unwind(c) {
             return;
@@ -1262,7 +1262,7 @@ mod tests {
 
     fn fake_copy_profile_characters(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_copy_profile_characters));
+            return fall_back(c);
         }
         if fake_unwind(c) {
             return;
@@ -1273,7 +1273,7 @@ mod tests {
 
     fn fake_backup_character(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_backup_character));
+            return fall_back(c);
         }
         if fake_unwind(c) {
             return;
@@ -1284,7 +1284,7 @@ mod tests {
 
     fn fake_restore_character(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_restore_character));
+            return fall_back(c);
         }
         if fake_unwind(c) {
             return;
@@ -1295,7 +1295,7 @@ mod tests {
 
     fn fake_strcpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_strcpy));
+            return fall_back(c);
         }
         if fake_unwind(c) {
             return;
@@ -1306,7 +1306,7 @@ mod tests {
 
     fn fake_purge_interface(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_purge_interface));
+            return fall_back(c);
         }
         if fake_unwind(c) {
             return;
@@ -1318,52 +1318,20 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
-            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
-            hook(
-                0x0014_a080,
-                fake_get_character,
-                prev_cell(fake_get_character),
-            );
-            hook(
-                0x0014_a0b0,
-                fake_get_alt_character,
-                prev_cell(fake_get_alt_character),
-            );
-            hook(0x0014_dc80, fake_get_be, prev_cell(fake_get_be));
-            hook(
-                0x0014_dd58,
-                fake_get_interface,
-                prev_cell(fake_get_interface),
-            );
-            hook(0x0014_e9c0, fake_copy_profile, prev_cell(fake_copy_profile));
-            hook(0x0014_eb08, fake_swap, prev_cell(fake_swap));
-            hook(
-                0x0015_67b8,
-                fake_reset_profile_characters,
-                prev_cell(fake_reset_profile_characters),
-            );
-            hook(
-                0x0015_6858,
-                fake_copy_profile_characters,
-                prev_cell(fake_copy_profile_characters),
-            );
-            hook(
-                0x0015_6950,
-                fake_backup_character,
-                prev_cell(fake_backup_character),
-            );
-            hook(
-                0x0015_6988,
-                fake_restore_character,
-                prev_cell(fake_restore_character),
-            );
-            hook(
-                0x0015_c250,
-                fake_purge_interface,
-                prev_cell(fake_purge_interface),
-            );
-            hook(0x0041_66f4, fake_strcpy, prev_cell(fake_strcpy));
+            hook(0x0031_7d70, fake_alloc);
+            hook(0x0031_7e50, fake_delete);
+            hook(0x0014_a080, fake_get_character);
+            hook(0x0014_a0b0, fake_get_alt_character);
+            hook(0x0014_dc80, fake_get_be);
+            hook(0x0014_dd58, fake_get_interface);
+            hook(0x0014_e9c0, fake_copy_profile);
+            hook(0x0014_eb08, fake_swap);
+            hook(0x0015_67b8, fake_reset_profile_characters);
+            hook(0x0015_6858, fake_copy_profile_characters);
+            hook(0x0015_6950, fake_backup_character);
+            hook(0x0015_6988, fake_restore_character);
+            hook(0x0015_c250, fake_purge_interface);
+            hook(0x0041_66f4, fake_strcpy);
         });
     }
 

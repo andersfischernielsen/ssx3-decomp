@@ -947,7 +947,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, T0, T1, T2, T3, V0};
@@ -1020,7 +1020,7 @@ mod tests {
 
     fn fake_dma_send(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_dma_send));
+            return fall_back(c);
         }
         if fake_call(c, DMA_SEND_GIF_CHAIN) {
             return;
@@ -1033,7 +1033,7 @@ mod tests {
 
     fn fake_build_strips(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_build_strips));
+            return fall_back(c);
         }
         if fake_call(c, C_PS2_GRID_MESH_BUILD_STRIPS) {
             return;
@@ -1044,7 +1044,7 @@ mod tests {
 
     fn fake_new_named(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_new_named));
+            return fall_back(c);
         }
         if fake_call(c, OPERATOR_NEW_NAMED) {
             return;
@@ -1055,7 +1055,7 @@ mod tests {
 
     fn fake_build_dma_packet(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_build_dma_packet));
+            return fall_back(c);
         }
         let n = c.bus.read32(CTRL_DMA_COUNT);
         let t0 = c.g[T0][0];
@@ -1070,21 +1070,21 @@ mod tests {
 
     fn fake_pack_uv(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_pack_uv));
+            return fall_back(c);
         }
         fake_call(c, C_PS2_GRID_MESH_PACK_UV);
     }
 
     fn fake_pack_color(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_pack_color));
+            return fall_back(c);
         }
         fake_call(c, C_PS2_GRID_MESH_PACK_COLOR);
     }
 
     fn fake_pack_position(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_pack_position));
+            return fall_back(c);
         }
         fake_call(c, C_PS2_GRID_MESH_PACK_POSITION);
     }
@@ -1092,21 +1092,13 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0037_1f98, fake_dma_send, prev_cell(fake_dma_send));
-            hook(0x0038_5eb0, fake_build_strips, prev_cell(fake_build_strips));
-            hook(0x0031_7e30, fake_new_named, prev_cell(fake_new_named));
-            hook(
-                0x0038_6128,
-                fake_build_dma_packet,
-                prev_cell(fake_build_dma_packet),
-            );
-            hook(0x0038_5ba0, fake_pack_uv, prev_cell(fake_pack_uv));
-            hook(0x0038_5aa0, fake_pack_color, prev_cell(fake_pack_color));
-            hook(
-                0x0038_5a38,
-                fake_pack_position,
-                prev_cell(fake_pack_position),
-            );
+            hook(0x0037_1f98, fake_dma_send);
+            hook(0x0038_5eb0, fake_build_strips);
+            hook(0x0031_7e30, fake_new_named);
+            hook(0x0038_6128, fake_build_dma_packet);
+            hook(0x0038_5ba0, fake_pack_uv);
+            hook(0x0038_5aa0, fake_pack_color);
+            hook(0x0038_5a38, fake_pack_position);
         });
     }
 

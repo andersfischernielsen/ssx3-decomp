@@ -788,7 +788,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::driver_fakes::{self, OBJECT, OTHER, Row, Script, VIRTUAL_A, VIRTUAL_B};
 
@@ -811,7 +811,7 @@ mod tests {
         ($name:ident, $shard:ident :: $slot:ident / $gen:ident, $addr:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC as u32 {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 fakes::fake_call(c, $addr);
             }
@@ -848,7 +848,7 @@ mod tests {
     /// word (the old loop would otherwise spin on a fake that never clears it).
     fn fake_finish_current(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC as u32 {
-            return fall_back(c, prev_cell(fake_finish_current));
+            return fall_back(c);
         }
         if c.bus.read32(CFG_FINISH_DECREMENT) != 0 {
             let this = c.g[A0][0] as u32;
@@ -863,11 +863,7 @@ mod tests {
     fn install() {
         macro_rules! hook_fake {
             ($slot:path, $fake:ident) => {
-                hook(
-                    ssx3_game_base::ports::named(stringify!($slot)),
-                    $fake,
-                    prev_cell($fake),
-                );
+                hook(ssx3_game_base::ports::named(stringify!($slot)), $fake);
             };
         }
         hook_fake!(ee::s07::OVERRIDE_00289DF0, fake_finish_current);

@@ -670,7 +670,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, elf_image};
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -701,7 +701,7 @@ mod tests {
         ($fake:ident, $gen:path) => {
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($fake));
+                    return fall_back(c);
                 }
                 answer(c);
             }
@@ -830,151 +830,35 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x0024_7e60,
-                fake_render_toggles_menu_ctor,
-                prev_cell(fake_render_toggles_menu_ctor),
-            );
-            hook(
-                0x0024_8970,
-                fake_visual_effects_test_menu_ctor,
-                prev_cell(fake_visual_effects_test_menu_ctor),
-            );
-            hook(
-                0x0024_9148,
-                fake_light_glow_menu_ctor,
-                prev_cell(fake_light_glow_menu_ctor),
-            );
-            hook(
-                0x0024_8dc8,
-                fake_plants_menu_ctor,
-                prev_cell(fake_plants_menu_ctor),
-            );
-            hook(
-                0x0024_98a0,
-                fake_depth_fog_menu_ctor,
-                prev_cell(fake_depth_fog_menu_ctor),
-            );
-            hook(
-                0x0024_9b28,
-                fake_height_fog_menu_ctor,
-                prev_cell(fake_height_fog_menu_ctor),
-            );
-            hook(
-                0x0024_9c68,
-                fake_detail_system_menu_ctor,
-                prev_cell(fake_detail_system_menu_ctor),
-            );
-            hook(
-                0x0024_a228,
-                fake_screen_tint_menu_ctor,
-                prev_cell(fake_screen_tint_menu_ctor),
-            );
-            hook(
-                0x0024_abb8,
-                fake_shadow_menu_ctor,
-                prev_cell(fake_shadow_menu_ctor),
-            );
-            hook(
-                0x0024_ae90,
-                fake_snow_surface_menu_ctor,
-                prev_cell(fake_snow_surface_menu_ctor),
-            );
-            hook(
-                0x0024_b0e8,
-                fake_board_trail_menu_ctor,
-                prev_cell(fake_board_trail_menu_ctor),
-            );
-            hook(
-                0x0024_b6d0,
-                fake_flags_menu_ctor,
-                prev_cell(fake_flags_menu_ctor),
-            );
-            hook(
-                0x0024_b7d0,
-                fake_power_up_fx_toggles_menu_ctor,
-                prev_cell(fake_power_up_fx_toggles_menu_ctor),
-            );
-            hook(
-                0x0024_bbe8,
-                fake_snowfall_toggles_menu_ctor,
-                prev_cell(fake_snowfall_toggles_menu_ctor),
-            );
-            hook(
-                0x0024_bf60,
-                fake_splash_toggles_menu_ctor,
-                prev_cell(fake_splash_toggles_menu_ctor),
-            );
-            hook(
-                0x0024_cca0,
-                fake_tube_menu_ctor,
-                prev_cell(fake_tube_menu_ctor),
-            );
-            hook(
-                0x0024_ceb0,
-                fake_path_arrow_menu_ctor,
-                prev_cell(fake_path_arrow_menu_ctor),
-            );
-            hook(
-                0x0024_e7c8,
-                fake_path_arrow_menu_dtor,
-                prev_cell(fake_path_arrow_menu_dtor),
-            );
-            hook(
-                0x0024_e388,
-                fake_splash_toggles_menu_dtor,
-                prev_cell(fake_splash_toggles_menu_dtor),
-            );
-            hook(
-                0x0024_e200,
-                fake_snowfall_toggles_menu_dtor,
-                prev_cell(fake_snowfall_toggles_menu_dtor),
-            );
-            hook(
-                0x0024_e0f8,
-                fake_power_up_fx_toggles_menu_dtor,
-                prev_cell(fake_power_up_fx_toggles_menu_dtor),
-            );
-            hook(
-                0x0024_dfa0,
-                fake_board_trail_menu_dtor,
-                prev_cell(fake_board_trail_menu_dtor),
-            );
-            hook(
-                0x0024_dd70,
-                fake_screen_tint_menu_dtor,
-                prev_cell(fake_screen_tint_menu_dtor),
-            );
-            hook(
-                0x0024_dc68,
-                fake_depth_fog_menu_dtor,
-                prev_cell(fake_depth_fog_menu_dtor),
-            );
-            hook(
-                0x0024_dab8,
-                fake_light_glow_menu_dtor,
-                prev_cell(fake_light_glow_menu_dtor),
-            );
-            hook(
-                0x0024_d998,
-                fake_visual_effects_test_menu_dtor,
-                prev_cell(fake_visual_effects_test_menu_dtor),
-            );
-            hook(
-                0x0024_d710,
-                fake_render_toggles_menu_dtor,
-                prev_cell(fake_render_toggles_menu_dtor),
-            );
-            hook(
-                0x002c_a280,
-                fake_menu_item_dtor,
-                prev_cell(fake_menu_item_dtor),
-            );
-            hook(
-                0x002c_aa80,
-                fake_menu_base_dtor,
-                prev_cell(fake_menu_base_dtor),
-            );
+            hook(0x0024_7e60, fake_render_toggles_menu_ctor);
+            hook(0x0024_8970, fake_visual_effects_test_menu_ctor);
+            hook(0x0024_9148, fake_light_glow_menu_ctor);
+            hook(0x0024_8dc8, fake_plants_menu_ctor);
+            hook(0x0024_98a0, fake_depth_fog_menu_ctor);
+            hook(0x0024_9b28, fake_height_fog_menu_ctor);
+            hook(0x0024_9c68, fake_detail_system_menu_ctor);
+            hook(0x0024_a228, fake_screen_tint_menu_ctor);
+            hook(0x0024_abb8, fake_shadow_menu_ctor);
+            hook(0x0024_ae90, fake_snow_surface_menu_ctor);
+            hook(0x0024_b0e8, fake_board_trail_menu_ctor);
+            hook(0x0024_b6d0, fake_flags_menu_ctor);
+            hook(0x0024_b7d0, fake_power_up_fx_toggles_menu_ctor);
+            hook(0x0024_bbe8, fake_snowfall_toggles_menu_ctor);
+            hook(0x0024_bf60, fake_splash_toggles_menu_ctor);
+            hook(0x0024_cca0, fake_tube_menu_ctor);
+            hook(0x0024_ceb0, fake_path_arrow_menu_ctor);
+            hook(0x0024_e7c8, fake_path_arrow_menu_dtor);
+            hook(0x0024_e388, fake_splash_toggles_menu_dtor);
+            hook(0x0024_e200, fake_snowfall_toggles_menu_dtor);
+            hook(0x0024_e0f8, fake_power_up_fx_toggles_menu_dtor);
+            hook(0x0024_dfa0, fake_board_trail_menu_dtor);
+            hook(0x0024_dd70, fake_screen_tint_menu_dtor);
+            hook(0x0024_dc68, fake_depth_fog_menu_dtor);
+            hook(0x0024_dab8, fake_light_glow_menu_dtor);
+            hook(0x0024_d998, fake_visual_effects_test_menu_dtor);
+            hook(0x0024_d710, fake_render_toggles_menu_dtor);
+            hook(0x002c_a280, fake_menu_item_dtor);
+            hook(0x002c_aa80, fake_menu_base_dtor);
         });
         c.bus.write32(GATE, MAGIC);
     }

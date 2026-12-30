@@ -584,7 +584,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::SP as STACK_TOP;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
     use ssx3_ee_rt::cpu::sx;
 
@@ -618,7 +618,7 @@ mod tests {
 
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_memset));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, MEMSET, ra);
@@ -626,7 +626,7 @@ mod tests {
 
     fn fake_ea_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ea_memset));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, EA_MEMSET, ra);
@@ -634,7 +634,7 @@ mod tests {
 
     fn fake_ea_memcopy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ea_memcopy));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, EA_MEMCOPY, ra);
@@ -642,7 +642,7 @@ mod tests {
 
     fn fake_evict(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_evict));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, TEX_MAN_EVICT_TEXTURE, ra);
@@ -650,7 +650,7 @@ mod tests {
 
     fn fake_emit_path3(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_emit_path3));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, TEX_MAN_EMIT_PATH3_WINDOW, ra);
@@ -668,11 +668,11 @@ mod tests {
     }
 
     fn install_fakes() {
-        hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
-        hook(0x003e_6448, fake_ea_memset, prev_cell(fake_ea_memset));
-        hook(0x003e_6574, fake_ea_memcopy, prev_cell(fake_ea_memcopy));
-        hook(0x0036_9098, fake_evict, prev_cell(fake_evict));
-        hook(0x0036_8138, fake_emit_path3, prev_cell(fake_emit_path3));
+        hook(0x0041_6210, fake_memset);
+        hook(0x003e_6448, fake_ea_memset);
+        hook(0x003e_6574, fake_ea_memcopy);
+        hook(0x0036_9098, fake_evict);
+        hook(0x0036_8138, fake_emit_path3);
     }
 
     // --- GraphicsMan_ctor. --------------------------------------------------------------------

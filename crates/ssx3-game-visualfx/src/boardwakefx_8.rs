@@ -698,7 +698,7 @@ mod tests {
     const RIDER_FLAG_320: u32 = 0x320;
     const RIDER_UP: u32 = 0x370;
     const RIDER_SIDE_AXIS: u32 = 0x3b0;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill, put_vec, store32};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -943,7 +943,7 @@ mod tests {
 
     fn fake_spawn_at(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_spawn_at));
+            return fall_back(c);
         }
         c.bus.write64(JOURNAL + 0x00, c.g[T0][0]);
         c.bus.write64(JOURNAL + 0x08, c.g[A0][0]);
@@ -969,7 +969,7 @@ mod tests {
 
     fn fake_get_velocity(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_velocity));
+            return fall_back(c);
         }
         let this = c.g[A0][0] as u32;
         if c.bus.read32(CFG + CFG_MUTATE) != 0 {
@@ -999,8 +999,8 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0037_17c0, fake_spawn_at, prev_cell(fake_spawn_at));
-            hook(0x0014_0910, fake_get_velocity, prev_cell(fake_get_velocity));
+            hook(0x0037_17c0, fake_spawn_at);
+            hook(0x0014_0910, fake_get_velocity);
         });
     }
 

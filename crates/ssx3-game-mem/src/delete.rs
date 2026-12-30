@@ -147,7 +147,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, RA as FIXTURE_RA, fresh};
     use ssx3_ee_rt::cpu::reg::{S0, S1, SP as SP_REG};
 
@@ -174,7 +174,7 @@ mod tests {
         ($name:ident, $target:expr, $gen:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let n = c.bus.read32(CALLS);
                 c.bus.write32(CALLS, n + 1);
@@ -204,9 +204,9 @@ mod tests {
     );
 
     fn arm(c: &mut Cpu, unwind_at: u32) {
-        hook(0x003e_5700, fake_lock, prev_cell(fake_lock));
-        hook(0x0031_9b48, fake_free, prev_cell(fake_free));
-        hook(0x003e_5760, fake_unlock, prev_cell(fake_unlock));
+        hook(0x003e_5700, fake_lock);
+        hook(0x0031_9b48, fake_free);
+        hook(0x003e_5760, fake_unlock);
         c.bus.write32(GATE, MAGIC);
         c.bus.write32(CALLS, 0);
         c.bus.write32(UNWIND_AT, unwind_at);

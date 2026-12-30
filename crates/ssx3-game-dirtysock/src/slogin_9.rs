@@ -1288,7 +1288,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1360,7 +1360,7 @@ mod tests {
         ($name:ident, $module:ident, $gen:ident, $ctr:expr, $table:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let v = next_script(c, $ctr, $table);
                 c.g[V0][0] = v;
@@ -1421,7 +1421,7 @@ mod tests {
 
     fn fake_strcpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_strcpy));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1429,7 +1429,7 @@ mod tests {
 
     fn fake_reloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_reloc));
+            return fall_back(c);
         }
         let v = next_script(c, CTR_RELOC, SCRIPT_RELOC);
         c.g[V0][0] = v;
@@ -1439,15 +1439,15 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0041_65a8, fake_strcmp, prev_cell(fake_strcmp));
-            hook(0x003f_d2b8, fake_getsect, prev_cell(fake_getsect));
-            hook(0x003f_d210, fake_findsec, prev_cell(fake_findsec));
-            hook(0x003f_d6e0, fake_getsym, prev_cell(fake_getsym));
-            hook(0x003f_d1d8, fake_iself, prev_cell(fake_iself));
-            hook(0x003f_d1f0, fake_getheader, prev_cell(fake_getheader));
-            hook(0x003f_77f0, fake_relay, prev_cell(fake_relay));
-            hook(0x0041_66f4, fake_strcpy, prev_cell(fake_strcpy));
-            hook(0x003f_d2f8, fake_reloc, prev_cell(fake_reloc));
+            hook(0x0041_65a8, fake_strcmp);
+            hook(0x003f_d2b8, fake_getsect);
+            hook(0x003f_d210, fake_findsec);
+            hook(0x003f_d6e0, fake_getsym);
+            hook(0x003f_d1d8, fake_iself);
+            hook(0x003f_d1f0, fake_getheader);
+            hook(0x003f_77f0, fake_relay);
+            hook(0x0041_66f4, fake_strcpy);
+            hook(0x003f_d2f8, fake_reloc);
         });
         c.bus.write32(GATE, MAGIC);
     }
@@ -2334,21 +2334,21 @@ mod tests {
 
     fn fake_load_elf_open(c: &mut Cpu) {
         if c.bus.read32(LOAD_GATE) != LOAD_MAGIC {
-            return fall_back(c, prev_cell(fake_load_elf_open));
+            return fall_back(c);
         }
         fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     fn fake_load_find_symbol(c: &mut Cpu) {
         if c.bus.read32(LOAD_GATE) != LOAD_MAGIC {
-            return fall_back(c, prev_cell(fake_load_find_symbol));
+            return fall_back(c);
         }
         fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     fn fake_load_relocate_all(c: &mut Cpu) {
         if c.bus.read32(LOAD_GATE) != LOAD_MAGIC {
-            return fall_back(c, prev_cell(fake_load_relocate_all));
+            return fall_back(c);
         }
         fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
@@ -2356,21 +2356,9 @@ mod tests {
     fn arm_load(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x003f_d558,
-                fake_load_elf_open,
-                prev_cell(fake_load_elf_open),
-            );
-            hook(
-                0x003f_d758,
-                fake_load_find_symbol,
-                prev_cell(fake_load_find_symbol),
-            );
-            hook(
-                0x003f_d660,
-                fake_load_relocate_all,
-                prev_cell(fake_load_relocate_all),
-            );
+            hook(0x003f_d558, fake_load_elf_open);
+            hook(0x003f_d758, fake_load_find_symbol);
+            hook(0x003f_d660, fake_load_relocate_all);
         });
         c.bus.write32(LOAD_GATE, LOAD_MAGIC);
     }

@@ -550,7 +550,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, fall_back_from, hook};
     use crate::difftest::{DATA, Rng, fill, put_vec};
 
     const SEEDS: u32 = 300;
@@ -692,7 +692,7 @@ mod tests {
     /// previous occupant: both sides call the same one, and a replay has no generated body).
     fn fake_closest(c: &mut Cpu) {
         if enter(c, &[A0, A1, A2, A3]).is_some() {
-            fall_back(c, prev_cell(gate_closest));
+            fall_back_from(c, gate_closest);
         }
     }
 
@@ -700,7 +700,7 @@ mod tests {
     /// (its port, as above).
     fn fake_neg_dot(c: &mut Cpu) {
         if enter(c, &[A0, A1]).is_some() {
-            fall_back(c, prev_cell(gate_neg_dot));
+            fall_back_from(c, gate_neg_dot);
         }
     }
 
@@ -709,7 +709,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     let f: fn(&mut Cpu) = $body;
                     f(c)
@@ -719,7 +719,7 @@ mod tests {
             // Hook the fakes into the override slots (once per process) and open the gate for
             // this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

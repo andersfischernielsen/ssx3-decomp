@@ -578,7 +578,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, SP as STACK_TOP, elf_image};
 
     const SEEDS: u32 = 200;
@@ -658,7 +658,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_alloc));
+            return fall_back(c);
         }
         let v = c.bus.read32(ALLOC_ANSWER);
         answer(c, v);
@@ -666,7 +666,7 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_delete));
+            return fall_back(c);
         }
         let v = c.bus.read32(DELETE_ANSWER);
         answer(c, v);
@@ -676,7 +676,7 @@ mod tests {
         ($name:ident, $generated:path, $idx:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let v = c.bus.read32(SCRIPT + 4 * $idx);
                 answer(c, v);
@@ -709,7 +709,7 @@ mod tests {
     /// `sceCdReadClock(buf)`: writes the two scripted words into the buffer, answers the script.
     fn fake_read_clock(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_read_clock));
+            return fall_back(c);
         }
         let buf = c.g[A0][0] as u32;
         let (lo, hi) = (c.bus.read32(CLOCK_WORDS), c.bus.read32(CLOCK_WORDS + 4));
@@ -722,18 +722,18 @@ mod tests {
     /// Hook the fakes into the override slots (once per process) and gate them on for this
     /// machine.
     fn arm(c: &mut Cpu) {
-        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 8] = [
-            (0x0031_7d70, fake_alloc, prev_cell(fake_alloc)),
-            (0x0031_7e50, fake_delete, prev_cell(fake_delete)),
-            (0x0040_baa8, fake_spdif, prev_cell(fake_spdif)),
-            (0x0040_b9e8, fake_language, prev_cell(fake_language)),
-            (0x0040_bb38, fake_date_format, prev_cell(fake_date_format)),
-            (0x0040_bc08, fake_notation, prev_cell(fake_notation)),
-            (0x0040_bfe0, fake_local_time, prev_cell(fake_local_time)),
-            (0x0040_2520, fake_read_clock, prev_cell(fake_read_clock)),
+        let slots: [(u32, fn(&mut Cpu)); 8] = [
+            (0x0031_7d70, fake_alloc),
+            (0x0031_7e50, fake_delete),
+            (0x0040_baa8, fake_spdif),
+            (0x0040_b9e8, fake_language),
+            (0x0040_bb38, fake_date_format),
+            (0x0040_bc08, fake_notation),
+            (0x0040_bfe0, fake_local_time),
+            (0x0040_2520, fake_read_clock),
         ];
-        for (slot, f, prev) in slots {
-            hook(slot, f, prev);
+        for (slot, f) in slots {
+            hook(slot, f);
         }
         c.bus.write32(GATE, MAGIC);
     }

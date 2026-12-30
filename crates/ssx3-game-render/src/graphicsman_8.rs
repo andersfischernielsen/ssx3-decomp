@@ -770,7 +770,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -855,7 +855,7 @@ mod tests {
 
     fn fake_begin_block(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_begin_block));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, SPR_STREAM_BEGIN_BLOCK, ra);
@@ -864,7 +864,7 @@ mod tests {
 
     fn fake_end_block_aligned(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_end_block_aligned));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, SPR_STREAM_END_BLOCK_ALIGNED, ra);
@@ -881,12 +881,8 @@ mod tests {
     }
 
     fn install_bloom_fakes() {
-        hook(0x0038_f460, fake_begin_block, prev_cell(fake_begin_block));
-        hook(
-            0x0038_f668,
-            fake_end_block_aligned,
-            prev_cell(fake_end_block_aligned),
-        );
+        hook(0x0038_f460, fake_begin_block);
+        hook(0x0038_f668, fake_end_block_aligned);
     }
 
     // Branches reached over the 128 seeds:
@@ -1236,7 +1232,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if !df_gated(c) {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     df_fake(c, $target, $reg);
                 }
@@ -1244,7 +1240,7 @@ mod tests {
             fn install_df_fakes() {
                 install_bloom_fakes();
                 $(
-                    hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::s12::$slot)), $name, prev_cell($name));
+                    hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::s12::$slot)), $name);
                 )*
             }
         };

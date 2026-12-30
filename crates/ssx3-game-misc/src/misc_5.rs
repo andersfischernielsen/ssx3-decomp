@@ -924,7 +924,7 @@ mod tests {
 
     fn fake_path_time(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(fake_path_time));
+            return fakes::fall_back(c);
         }
         fakes::fake_call(c, PATH_PLAT_GET_TIME_MS);
         unwind_if_armed(c, PATH_PLAT_GET_TIME_MS);
@@ -932,7 +932,7 @@ mod tests {
 
     fn fake_path_refresh(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(fake_path_refresh));
+            return fakes::fall_back(c);
         }
         fakes::fake_call(c, PATH_PLAT_REFRESH_STATUS);
         unwind_if_armed(c, PATH_PLAT_REFRESH_STATUS);
@@ -940,7 +940,7 @@ mod tests {
 
     fn fake_path_select(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(fake_path_select));
+            return fakes::fall_back(c);
         }
         fakes::fake_call(c, PATH_SELECT_MASTER_TRACK);
         unwind_if_armed(c, PATH_SELECT_MASTER_TRACK);
@@ -948,33 +948,17 @@ mod tests {
 
     fn fake_path_tracks(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(fake_path_tracks));
+            return fakes::fall_back(c);
         }
         fakes::fake_call(c, PATH_UPDATE_TRACKS);
         unwind_if_armed(c, PATH_UPDATE_TRACKS);
     }
 
     fn arm_path(c: &mut Cpu) {
-        fakes::hook(
-            0x002a_f370,
-            fake_path_time,
-            fakes::prev_cell(fake_path_time),
-        );
-        fakes::hook(
-            0x002a_efa8,
-            fake_path_refresh,
-            fakes::prev_cell(fake_path_refresh),
-        );
-        fakes::hook(
-            0x003d_4b00,
-            fake_path_select,
-            fakes::prev_cell(fake_path_select),
-        );
-        fakes::hook(
-            0x003d_4f10,
-            fake_path_tracks,
-            fakes::prev_cell(fake_path_tracks),
-        );
+        fakes::hook(0x002a_f370, fake_path_time);
+        fakes::hook(0x002a_efa8, fake_path_refresh);
+        fakes::hook(0x003d_4b00, fake_path_select);
+        fakes::hook(0x003d_4f10, fake_path_tracks);
         c.bus.write32(GATE, MAGIC);
     }
 
@@ -1096,18 +1080,14 @@ mod tests {
 
     fn fake_sync_dcache(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(fake_sync_dcache));
+            return fakes::fall_back(c);
         }
         fakes::fake_call(c, SYNC_DCACHE);
         unwind_if_armed(c, SYNC_DCACHE);
     }
 
     fn arm_sync(c: &mut Cpu) {
-        fakes::hook(
-            0x0042_4698,
-            fake_sync_dcache,
-            fakes::prev_cell(fake_sync_dcache),
-        );
+        fakes::hook(0x0042_4698, fake_sync_dcache);
         c.bus.write32(GATE, MAGIC);
     }
 
@@ -1257,7 +1237,7 @@ mod tests {
 #[cfg(test)]
 mod chase_tests {
     use super::*;
-    use crate::difftest::fakes::{self, FAKE, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, FAKE, Map, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill, put_floats, put_vec, put_words};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2};
     use ssx3_ee_rt::cpu::sx;
@@ -1297,7 +1277,7 @@ mod chase_tests {
 
     fn fake_query(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_query));
+            return fall_back(c);
         }
         let buf = c.g[A1][0] as u32;
         for i in 0..48u32 {
@@ -1312,7 +1292,7 @@ mod chase_tests {
 
     fn fake_point_at(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_point_at));
+            return fall_back(c);
         }
         let out = c.g[A0][0] as u32;
         let w = [
@@ -1330,7 +1310,7 @@ mod chase_tests {
     /// The not-ready answer of the target's path interface (slot 9).
     fn fake_not_ready(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_not_ready));
+            return fall_back(c);
         }
         let regs = [c.g[A0][0], c.g[A1][0]];
         journal(c, 2, &regs);
@@ -1339,7 +1319,7 @@ mod chase_tests {
 
     fn fake_crouch_boost(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_crouch_boost));
+            return fall_back(c);
         }
         let regs = [c.g[A0][0], c.g[A1][0]];
         journal(c, 3, &regs);
@@ -1348,7 +1328,7 @@ mod chase_tests {
 
     fn fake_set_crouch(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_set_crouch));
+            return fall_back(c);
         }
         let regs = [c.g[A0][0], c.g[A1][0]];
         journal(c, 4, &regs);
@@ -1357,7 +1337,7 @@ mod chase_tests {
 
     fn fake_select_path(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_select_path));
+            return fall_back(c);
         }
         let regs = [c.g[A0][0], c.g[A1][0]];
         journal(c, 5, &regs);
@@ -1368,7 +1348,7 @@ mod chase_tests {
         ($name:ident, $generated:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let _ = ssx3_ee_rt::prof::trace::pop_last();
                 $generated(c);
@@ -1393,36 +1373,20 @@ mod chase_tests {
     );
 
     fn arm(c: &mut Cpu) {
-        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 10] = [
-            (0x0014_06c0, fake_query, prev_cell(fake_query)),
-            (0x0026_ab20, fake_point_at, prev_cell(fake_point_at)),
-            (0x0010_0680, fake_not_ready, prev_cell(fake_not_ready)),
-            (0x0010_c140, fake_crouch_boost, prev_cell(fake_crouch_boost)),
-            (0x0010_c0a8, fake_set_crouch, prev_cell(fake_set_crouch)),
-            (0x0011_2a50, fake_select_path, prev_cell(fake_select_path)),
-            (
-                0x0010_b980,
-                fold_find_jump_marker,
-                prev_cell(fold_find_jump_marker),
-            ),
-            (
-                0x0010_0610,
-                fold_get_steer_target,
-                prev_cell(fold_get_steer_target),
-            ),
-            (
-                0x0010_0348,
-                fold_compute_steer,
-                prev_cell(fold_compute_steer),
-            ),
-            (
-                0x0010_bd10,
-                fold_select_target,
-                prev_cell(fold_select_target),
-            ),
+        let slots: [(u32, fn(&mut Cpu)); 10] = [
+            (0x0014_06c0, fake_query),
+            (0x0026_ab20, fake_point_at),
+            (0x0010_0680, fake_not_ready),
+            (0x0010_c140, fake_crouch_boost),
+            (0x0010_c0a8, fake_set_crouch),
+            (0x0011_2a50, fake_select_path),
+            (0x0010_b980, fold_find_jump_marker),
+            (0x0010_0610, fold_get_steer_target),
+            (0x0010_0348, fold_compute_steer),
+            (0x0010_bd10, fold_select_target),
         ];
-        for (slot, f, prev) in slots {
-            hook(slot, f, prev);
+        for (slot, f) in slots {
+            hook(slot, f);
         }
         c.bus.write32(GATE, MAGIC);
     }
@@ -1643,7 +1607,7 @@ mod chase_tests {
 #[cfg(test)]
 mod board_press_tests {
     use super::*;
-    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1};
     use ssx3_ee_rt::cpu::sx;
@@ -1662,7 +1626,7 @@ mod board_press_tests {
     /// `Path_QueryEvents`, real and folded.
     fn fake_query_events(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_query_events));
+            return fall_back(c);
         }
         if c.bus.read32(IN_FOLD) != 0 {
             // Inside the folded reversed query: plain real code.
@@ -1674,7 +1638,7 @@ mod board_press_tests {
     /// `Path_QueryEventsReversed`, real and folded.
     fn fake_query_events_reversed(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_query_events_reversed));
+            return fall_back(c);
         }
         c.bus.write32(IN_FOLD, 1);
         fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
@@ -1682,12 +1646,8 @@ mod board_press_tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x0026_aa80, fake_query_events, prev_cell(fake_query_events));
-        hook(
-            0x0026_a090,
-            fake_query_events_reversed,
-            prev_cell(fake_query_events_reversed),
-        );
+        hook(0x0026_aa80, fake_query_events);
+        hook(0x0026_a090, fake_query_events_reversed);
         c.bus.write32(GATE, MAGIC);
     }
 
@@ -1818,7 +1778,7 @@ mod board_press_tests {
 #[cfg(test)]
 mod slot32_expf_tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill, maybe_stale};
     use ssx3_game_base::world::World;
@@ -1850,21 +1810,21 @@ mod slot32_expf_tests {
         if c.bus.read32(GATE) == MAGIC {
             return fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
         }
-        fall_back(c, prev_cell(fake_mem_copy));
+        fall_back(c);
     }
 
     fn fake_rem_pio2f(c: &mut Cpu) {
         if c.bus.read32(GATE) == MAGIC {
             return fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
         }
-        fall_back(c, prev_cell(fake_rem_pio2f));
+        fall_back(c);
     }
 
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0040_e878, fake_rem_pio2f, prev_cell(fake_rem_pio2f));
-            hook(0x003e_6574, fake_mem_copy, prev_cell(fake_mem_copy));
+            hook(0x0040_e878, fake_rem_pio2f);
+            hook(0x003e_6574, fake_mem_copy);
         });
         c.bus.write32(GATE, MAGIC);
     }

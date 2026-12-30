@@ -145,7 +145,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, RA, V0};
     use ssx3_game_base::profile_bolts::adopt_profile_bolts_map;
@@ -207,7 +207,7 @@ mod tests {
         ($fake:ident, $gen:ident, $cfg:expr) => {
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($fake));
+                    return fall_back(c);
                 }
                 if check_unwind(c) {
                     return;
@@ -224,7 +224,7 @@ mod tests {
 
     fn fake_set_equipped(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_set_equipped));
+            return fall_back(c);
         }
         if check_unwind(c) {
             return;
@@ -240,10 +240,10 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0014_bdb8, fake_get_db, prev_cell(fake_get_db));
-            hook(0x0014_dc50, fake_table4, prev_cell(fake_table4));
-            hook(0x0014_dc40, fake_table4_count, prev_cell(fake_table4_count));
-            hook(0x0015_1c90, fake_set_equipped, prev_cell(fake_set_equipped));
+            hook(0x0014_bdb8, fake_get_db);
+            hook(0x0014_dc50, fake_table4);
+            hook(0x0014_dc40, fake_table4_count);
+            hook(0x0015_1c90, fake_set_equipped);
         });
         c.bus.write32(GATE, MAGIC);
     }

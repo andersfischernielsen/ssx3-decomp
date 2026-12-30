@@ -149,7 +149,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0038_acd0, a_irradiance_load, "I
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -194,7 +194,7 @@ mod tests {
     /// `FILE_load(path, flags)`: answers the configured file pointer (zero for the no-file path).
     fn fake_file_load(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_file_load));
+            return fall_back(c);
         }
         let idx = next_call(c);
         let file = c.bus.read32(FILE_RESULT);
@@ -204,7 +204,7 @@ mod tests {
     /// `operator_new__FUi(size, tag, flags, d)`: answers the configured index/sample buffers.
     fn fake_operator_new(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_operator_new));
+            return fall_back(c);
         }
         let idx = next_call(c);
         let which = c.bus.read32(ALLOC_COUNT);
@@ -220,7 +220,7 @@ mod tests {
     /// `func_0041605C(dst, src, n)`: copies `min(n, COPY_LIMIT)` bytes and answers `dst`.
     fn fake_memcpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_memcpy));
+            return fall_back(c);
         }
         let idx = next_call(c);
         let dst = c.g[A0][0] as u32;
@@ -236,7 +236,7 @@ mod tests {
     /// `cMemMan_free(ptr)`: answers `ptr` (the old body leaves the last callee's `v0`).
     fn fake_ea_mem_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ea_mem_free));
+            return fall_back(c);
         }
         let idx = next_call(c);
         let ptr = c.g[A0][0] as u32;
@@ -246,10 +246,10 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x003e_18c8, fake_file_load, prev_cell(fake_file_load));
-            hook(0x0031_7e30, fake_operator_new, prev_cell(fake_operator_new));
-            hook(0x0041_605c, fake_memcpy, prev_cell(fake_memcpy));
-            hook(0x0031_7e98, fake_ea_mem_free, prev_cell(fake_ea_mem_free));
+            hook(0x003e_18c8, fake_file_load);
+            hook(0x0031_7e30, fake_operator_new);
+            hook(0x0041_605c, fake_memcpy);
+            hook(0x0031_7e98, fake_ea_mem_free);
         });
     }
 

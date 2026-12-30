@@ -964,7 +964,6 @@ mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
-    use std::sync::atomic::AtomicUsize;
 
     const GATE: u32 = DATA + 0x3f160;
     const MAGIC: u32 = 0x6e13_0007;
@@ -1144,7 +1143,7 @@ mod tests {
             // The real producer, not a configurable fake clobber policy,
             // determines which lanes reach the playlist/music continuation:
             // its port.
-            fakes::fall_back(c, &P_AUDIO);
+            fakes::fall_back(c);
             if index == c.bus.read32(UNWIND_AT) {
                 c.pc = 0xdead_0000 | index << 4;
             }
@@ -1363,16 +1362,15 @@ mod tests {
     macro_rules! fake_targets {
         ($(($name:ident, $previous:ident, $generated:path, $slot:path, $target:expr)),* $(,)?) => {
             $(
-                static $previous: AtomicUsize = AtomicUsize::new(0);
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, &$previous);
+                        return fakes::fall_back(c);
                     }
                     fake(c, $target);
                 }
             )*
             fn install_fakes() {
-                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $name, &$previous);)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $name);)*
             }
         };
     }

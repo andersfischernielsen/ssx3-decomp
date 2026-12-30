@@ -284,7 +284,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(OC428_CTRL) != OC428_MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name));
+                        return fakes::fall_back(c);
                     }
                     let ra = c.g[RA][0] as u32;
                     oc428_fake_call(c, $addr, ra);
@@ -294,7 +294,7 @@ mod tests {
             /// Hooks the gated fakes into the callees' override slots (once
             /// per process; with the gate off they run what the slots held).
             pub(crate) fn oc428_install_fakes() {
-                $( fakes::hook(ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)), $name, fakes::prev_cell($name)); )*
+                $( fakes::hook(ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)), $name); )*
             }
         };
     }
@@ -378,8 +378,7 @@ mod tests {
     /// `with_player_fields`, which lands in guest memory either way.
     fn player_ctor_released(c: &mut Cpu) {
         let ra = c.g[RA][0] as u32;
-        let prev = fakes::prev_cell(player_ctor_released);
-        fakes::fall_back(c, prev);
+        fakes::fall_back(c);
         if c.bus.read32(OC428_CTRL) != OC428_MAGIC || c.pc != ra {
             return;
         }
@@ -515,11 +514,7 @@ mod tests {
             return;
         }
         oc428_install_fakes();
-        fakes::hook(
-            0x0012_5c70,
-            player_ctor_released,
-            fakes::prev_cell(player_ctor_released),
-        );
+        fakes::hook(0x0012_5c70, player_ctor_released);
         fakes::boundary(ai_create_players_typed, 96, &oc428_create_players_setup);
     }
 }

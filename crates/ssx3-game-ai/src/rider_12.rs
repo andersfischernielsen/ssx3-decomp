@@ -1099,7 +1099,7 @@ mod tests {
     /// The player's input binding (`+0xdf0`) and rumble level (`+0xdfc`).
     const P_BINDING: u32 = 0xdf0;
     const P_RUMBLE: u32 = 0xdfc;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, put_words};
 
     // The offsets of typed fields, to fill the block.
@@ -1191,7 +1191,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     let v: u32 = $body;
                     $c.g[V0][0] = sx(v);
@@ -1200,7 +1200,7 @@ mod tests {
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -1801,7 +1801,7 @@ mod tests {
     /// test applies the push for real instead of recording it).
     fn fake_add_velocity_native(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_add_velocity_native));
+            return fall_back(c);
         }
         a_rider_add_velocity(c);
     }
@@ -1820,11 +1820,7 @@ mod tests {
         fn cell(hz: u32, vx0: f32) -> Vec<f32> {
             let mut c = crate::difftest::fresh();
             let _ = init(&mut c, 7, 0x5e07_0041_0000 ^ 0x125970);
-            hook(
-                0x0012_50a8,
-                fake_add_velocity_native,
-                prev_cell(fake_add_velocity_native),
-            );
+            hook(0x0012_50a8, fake_add_velocity_native);
             // The stock `.lit4` words (the synthetic image holds hash words there): the wind cap
             // 1388.89, the speed per weather unit 27.78, the minimum 277.78, degrees to radians,
             // radians to the 512-entry table, and the share 0.015 (`tick::PER_TICK`'s stock).

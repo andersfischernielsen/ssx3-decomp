@@ -335,7 +335,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -354,7 +354,7 @@ mod tests {
 
     fn fake_init_char_profile(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_init_char_profile));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -362,7 +362,7 @@ mod tests {
 
     fn fake_reset_char_rivalries(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_reset_char_rivalries));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -370,7 +370,7 @@ mod tests {
 
     fn fake_mem_copy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mem_copy));
+            return fall_back(c);
         }
         if c.bus.read32(CFG_MARKER) == MAGIC {
             let dst = c.g[A0][0] as u32;
@@ -383,17 +383,9 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x0015_1600,
-                fake_init_char_profile,
-                prev_cell(fake_init_char_profile),
-            );
-            hook(
-                0x0015_19e0,
-                fake_reset_char_rivalries,
-                prev_cell(fake_reset_char_rivalries),
-            );
-            hook(0x003e_6574, fake_mem_copy, prev_cell(fake_mem_copy));
+            hook(0x0015_1600, fake_init_char_profile);
+            hook(0x0015_19e0, fake_reset_char_rivalries);
+            hook(0x003e_6574, fake_mem_copy);
         });
     }
 

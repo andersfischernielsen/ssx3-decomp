@@ -554,7 +554,7 @@ mod tests {
     use super::*;
     const RIDER_AUDIO_HUMAN: u32 = 0x874;
     const RIDER_AUDIO_LOCAL: u32 = 0x87c;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -606,7 +606,7 @@ mod tests {
 
     fn fake_stop_handle(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_stop_handle));
+            return fall_back(c);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -614,7 +614,7 @@ mod tests {
 
     fn fake_kill_timers(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_kill_timers));
+            return fall_back(c);
         }
         put32(c, CFG + CFG_LOG_KILL_A0, c.g[A0][0] as u32);
         c.bus.write64(CFG + CFG_LOG_KILL_A1, c.g[A1][0]);
@@ -624,7 +624,7 @@ mod tests {
 
     fn fake_is_replay_playing(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_is_replay_playing));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_REPLAY_V0);
         c.pc = c.g[RA][0] as u32;
@@ -632,7 +632,7 @@ mod tests {
 
     fn fake_get_channel_gain(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_channel_gain));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0] as u32;
         let a1 = c.g[A1][0] as u32;
@@ -645,7 +645,7 @@ mod tests {
 
     fn fake_play_pushed(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_play_pushed));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0] as u32;
         let a1 = c.g[A1][0] as u32;
@@ -659,7 +659,7 @@ mod tests {
 
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_memset));
+            return fall_back(c);
         }
         let dst = c.g[A0][0] as u32;
         let val = c.g[A1][0] as u8;
@@ -674,20 +674,12 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x002a_d5f0, fake_stop_handle, prev_cell(fake_stop_handle));
-            hook(0x002a_dde0, fake_kill_timers, prev_cell(fake_kill_timers));
-            hook(
-                0x0028_8ae0,
-                fake_is_replay_playing,
-                prev_cell(fake_is_replay_playing),
-            );
-            hook(
-                0x0028_7968,
-                fake_get_channel_gain,
-                prev_cell(fake_get_channel_gain),
-            );
-            hook(0x0029_06b8, fake_play_pushed, prev_cell(fake_play_pushed));
-            hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
+            hook(0x002a_d5f0, fake_stop_handle);
+            hook(0x002a_dde0, fake_kill_timers);
+            hook(0x0028_8ae0, fake_is_replay_playing);
+            hook(0x0028_7968, fake_get_channel_gain);
+            hook(0x0029_06b8, fake_play_pushed);
+            hook(0x0041_6210, fake_memset);
         });
         put32(c, GATE, MAGIC);
     }

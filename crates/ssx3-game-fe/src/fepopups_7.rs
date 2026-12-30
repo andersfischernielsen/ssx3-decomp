@@ -2995,14 +2995,14 @@ mod tests {
             $(
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($fake));
+                        return fakes::fall_back(c);
                     }
                     fake(c, $address);
                 }
             )*
 
             fn install_fakes() {
-                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, fakes::prev_cell($fake));)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $fake);)*
             }
         };
     }
@@ -4460,7 +4460,7 @@ mod tests {
             ($name:ident, $slot:ident, $addr:expr, $gen:path, |$c:ident| $body:expr) => {
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(T_GATE) != MAGIC {
-                        fakes::fall_back($c, fakes::prev_cell($name));
+                        fakes::fall_back($c);
                         return;
                     }
                     $body;
@@ -4513,12 +4513,12 @@ mod tests {
             ssx3_game_base::difftest::fakes::deleted_body,
             |c| seen(c, 4)
         );
-        fakes::hook(0x0014_dc80, f_slot, fakes::prev_cell(f_slot));
-        fakes::hook(0x0014_dd58, f_field, fakes::prev_cell(f_field));
-        fakes::hook(0x0014_6e98, f_index, fakes::prev_cell(f_index));
-        fakes::hook(0x0020_e900, f_base, fakes::prev_cell(f_base));
-        fakes::hook(0x0039_f840, f_close, fakes::prev_cell(f_close));
-        fakes::hook(0x0023_1320, f_release, fakes::prev_cell(f_release));
+        fakes::hook(0x0014_dc80, f_slot);
+        fakes::hook(0x0014_dd58, f_field);
+        fakes::hook(0x0014_6e98, f_index);
+        fakes::hook(0x0020_e900, f_base);
+        fakes::hook(0x0039_f840, f_close);
+        fakes::hook(0x0023_1320, f_release);
         let mut c = difftest::fresh();
         fakes::machine(&mut c, 0, 0x1e8098, 0);
         c.bus.write32(T_GATE, MAGIC);

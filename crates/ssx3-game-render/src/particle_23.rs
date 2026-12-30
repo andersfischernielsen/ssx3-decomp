@@ -772,7 +772,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -811,21 +811,21 @@ mod tests {
 
     fn fake_update_view_matrices(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_update_view_matrices));
+            return fall_back(c);
         }
         fakes::fake_call(c, UPDATE_VIEW_MATRICES);
     }
 
     fn fake_spr_stream_begin_block(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_spr_stream_begin_block));
+            return fall_back(c);
         }
         fakes::fake_call(c, SPR_STREAM_BEGIN_BLOCK);
     }
 
     fn fake_spr_stream_end_block(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_spr_stream_end_block));
+            return fall_back(c);
         }
         fakes::fake_call(c, SPR_STREAM_END_BLOCK);
     }
@@ -833,21 +833,9 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x0037_d968,
-                fake_update_view_matrices,
-                prev_cell(fake_update_view_matrices),
-            );
-            hook(
-                0x0038_f460,
-                fake_spr_stream_begin_block,
-                prev_cell(fake_spr_stream_begin_block),
-            );
-            hook(
-                0x0038_f668,
-                fake_spr_stream_end_block,
-                prev_cell(fake_spr_stream_end_block),
-            );
+            hook(0x0037_d968, fake_update_view_matrices);
+            hook(0x0038_f460, fake_spr_stream_begin_block);
+            hook(0x0038_f668, fake_spr_stream_end_block);
         });
     }
 

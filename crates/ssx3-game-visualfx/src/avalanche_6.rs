@@ -1140,7 +1140,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::avalanche_3::{GP_PATCH_COLOUR_SCALE2, GP_UPDATE_TIME_STEP, T4VECT_ORIGIN};
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1177,7 +1177,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     let ra = c.g[RA][0] as u32;
                     fakes::fake(c, $addr, ra);
@@ -1208,7 +1208,7 @@ mod tests {
     /// from `READ_SRC` into the lent buffer in `a1`, then logs the call.
     fn fake_00317e50(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_00317e50));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         let buf = c.g[A1][0] as u32;
@@ -1221,7 +1221,7 @@ mod tests {
 
     fn fake_00317d70(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_00317d70));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, OPERATOR_NEW_NAMED, ra);
@@ -1232,7 +1232,7 @@ mod tests {
 
     fn fake_00317e30(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_00317e30));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         let size = c.g[A0][0] as u32;
@@ -1249,7 +1249,7 @@ mod tests {
 
     fn fake_002ee7c8(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_002ee7c8));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, WEATHER_COLOUR_R, ra);
@@ -1258,7 +1258,7 @@ mod tests {
 
     fn fake_002ee810(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_002ee810));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, WEATHER_COLOUR_G, ra);
@@ -1267,7 +1267,7 @@ mod tests {
 
     fn fake_002ee858(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_002ee858));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, WEATHER_COLOUR_B, ra);
@@ -1276,7 +1276,7 @@ mod tests {
 
     fn fake_0028b180(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_0028b180));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, AUDIO_GET_INSTANCE, ra);
@@ -1286,28 +1286,28 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x002d_9a80, fake_002d9a80, prev_cell(fake_002d9a80));
-            hook(0x002d_9660, fake_002d9660, prev_cell(fake_002d9660));
-            hook(0x002d_8258, fake_002d8258, prev_cell(fake_002d8258));
-            hook(0x002d_87d0, fake_002d87d0, prev_cell(fake_002d87d0));
-            hook(0x002d_a028, fake_002da028, prev_cell(fake_002da028));
-            hook(0x002d_7e60, fake_002d7e60, prev_cell(fake_002d7e60));
-            hook(0x002d_7c00, fake_002d7c00, prev_cell(fake_002d7c00));
-            hook(0x0037_1600, fake_00371600, prev_cell(fake_00371600));
-            hook(0x0037_0dc8, fake_00370dc8, prev_cell(fake_00370dc8));
-            hook(0x0029_def0, fake_0029def0, prev_cell(fake_0029def0));
-            hook(0x003d_ec80, fake_003dec80, prev_cell(fake_003dec80));
-            hook(0x0031_7e98, fake_00317e98, prev_cell(fake_00317e98));
-            hook(0x0031_7d70, fake_00317d70, prev_cell(fake_00317d70));
-            hook(0x0031_7e30, fake_00317e30, prev_cell(fake_00317e30));
-            hook(0x002e_e7c8, fake_002ee7c8, prev_cell(fake_002ee7c8));
-            hook(0x002e_e810, fake_002ee810, prev_cell(fake_002ee810));
-            hook(0x002e_e858, fake_002ee858, prev_cell(fake_002ee858));
-            hook(0x0028_b180, fake_0028b180, prev_cell(fake_0028b180));
-            hook(0x0037_17c0, fake_003717c0, prev_cell(fake_003717c0));
-            hook(0x002d_81b0, fake_002d81b0, prev_cell(fake_002d81b0));
-            hook(0x002d_7dd8, fake_002d7dd8, prev_cell(fake_002d7dd8));
-            hook(0x0031_7e50, fake_00317e50, prev_cell(fake_00317e50));
+            hook(0x002d_9a80, fake_002d9a80);
+            hook(0x002d_9660, fake_002d9660);
+            hook(0x002d_8258, fake_002d8258);
+            hook(0x002d_87d0, fake_002d87d0);
+            hook(0x002d_a028, fake_002da028);
+            hook(0x002d_7e60, fake_002d7e60);
+            hook(0x002d_7c00, fake_002d7c00);
+            hook(0x0037_1600, fake_00371600);
+            hook(0x0037_0dc8, fake_00370dc8);
+            hook(0x0029_def0, fake_0029def0);
+            hook(0x003d_ec80, fake_003dec80);
+            hook(0x0031_7e98, fake_00317e98);
+            hook(0x0031_7d70, fake_00317d70);
+            hook(0x0031_7e30, fake_00317e30);
+            hook(0x002e_e7c8, fake_002ee7c8);
+            hook(0x002e_e810, fake_002ee810);
+            hook(0x002e_e858, fake_002ee858);
+            hook(0x0028_b180, fake_0028b180);
+            hook(0x0037_17c0, fake_003717c0);
+            hook(0x002d_81b0, fake_002d81b0);
+            hook(0x002d_7dd8, fake_002d7dd8);
+            hook(0x0031_7e50, fake_00317e50);
         });
         c.bus.write32(GATE, MAGIC);
     }

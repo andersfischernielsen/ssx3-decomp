@@ -992,7 +992,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1114,7 +1114,7 @@ mod tests {
 
     fn fake_get_block_size(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_block_size));
+            return fall_back(c);
         }
         let n = c.bus.read32(CFG + CFG_GETBLOCK_CNT);
         c.bus.write32(CFG + CFG_GETBLOCK_CNT, n.wrapping_add(1));
@@ -1131,7 +1131,7 @@ mod tests {
 
     fn fake_get_bpp(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_bpp));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0] as u32;
         let fmt = c.bus.read8(a0);
@@ -1143,7 +1143,7 @@ mod tests {
 
     fn fake_is_palette_format(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_is_palette_format));
+            return fall_back(c);
         }
         let fmt = c.g[A0][0] as u32;
         let ans = fmt == SHP_FORMAT_PALETTE16 || fmt == SHP_FORMAT_PALETTE32;
@@ -1153,7 +1153,7 @@ mod tests {
 
     fn fake_swizzle_addr(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_swizzle_addr));
+            return fall_back(c);
         }
         let vals = [c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0], c.g[T0][0]];
         for (i, v) in vals.iter().enumerate() {
@@ -1174,7 +1174,7 @@ mod tests {
         ($name:ident, $gen:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let a0 = c.g[A0][0];
                 let a1 = c.g[A1][0];
@@ -1197,7 +1197,7 @@ mod tests {
 
     fn fake_alloc_sprintf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_alloc_sprintf));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -1219,7 +1219,7 @@ mod tests {
     /// `SHP_CalcPixelDataSize` (0x3b3a50): record the five argument lanes, answer the fixture.
     fn fake_pixel_size(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_pixel_size));
+            return fall_back(c);
         }
         for (i, r) in [A0, A1, A2, A3, T0].into_iter().enumerate() {
             let v = c.g[r][0];
@@ -1232,7 +1232,7 @@ mod tests {
     /// `strlen` (0x416810): record `a0`, answer the real length.
     fn fake_strlen(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_strlen));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         put64(c, REC + REC_STRLEN, a0);
@@ -1246,7 +1246,7 @@ mod tests {
 
     fn fake_calc_total_size(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_calc_total_size));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         c.bus.write64(REC + REC_CALC_TOTAL_ARG, a0);
@@ -1256,7 +1256,7 @@ mod tests {
 
     fn fake_relocate(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_relocate));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -1268,7 +1268,7 @@ mod tests {
 
     fn fake_clone(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_clone));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         c.bus.write64(REC + REC_CLONE_ARG, a0);
@@ -1278,7 +1278,7 @@ mod tests {
 
     fn fake_get_pixel_ptr(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_pixel_ptr));
+            return fall_back(c);
         }
         let n = c.bus.read32(CFG + CFG_PIXPTR_CNT);
         c.bus.write32(CFG + CFG_PIXPTR_CNT, n.wrapping_add(1));
@@ -1288,7 +1288,7 @@ mod tests {
 
     fn fake_decode_dxt(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_decode_dxt));
+            return fall_back(c);
         }
         let vals = [c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0], c.g[T0][0]];
         for (i, v) in vals.iter().enumerate() {
@@ -1300,7 +1300,7 @@ mod tests {
 
     fn fake_mem_copy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mem_copy));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -1321,7 +1321,7 @@ mod tests {
 
     fn fake_eac_unpack(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_eac_unpack));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -1333,7 +1333,7 @@ mod tests {
 
     fn fake_mem_move(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mem_move));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -1355,45 +1355,25 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x003b_3bb0,
-                fake_get_block_size,
-                prev_cell(fake_get_block_size),
-            );
-            hook(0x003b_39d8, fake_get_bpp, prev_cell(fake_get_bpp));
-            hook(
-                0x003b_4708,
-                fake_is_palette_format,
-                prev_cell(fake_is_palette_format),
-            );
-            hook(0x003b_4218, fake_swizzle_addr, prev_cell(fake_swizzle_addr));
-            hook(0x003b_42b0, fake_psmt4, prev_cell(fake_psmt4));
-            hook(0x003b_4338, fake_psmt8, prev_cell(fake_psmt8));
-            hook(0x003b_43c0, fake_psmct16, prev_cell(fake_psmct16));
-            hook(0x003b_4448, fake_psmct32, prev_cell(fake_psmct32));
-            hook(
-                0x0041_7828,
-                fake_alloc_sprintf,
-                prev_cell(fake_alloc_sprintf),
-            );
-            hook(
-                0x003b_4478,
-                fake_calc_total_size,
-                prev_cell(fake_calc_total_size),
-            );
-            hook(0x003b_4540, fake_relocate, prev_cell(fake_relocate));
-            hook(0x003b_4690, fake_clone, prev_cell(fake_clone));
-            hook(
-                0x003b_4010,
-                fake_get_pixel_ptr,
-                prev_cell(fake_get_pixel_ptr),
-            );
-            hook(0x003b_33b0, fake_decode_dxt, prev_cell(fake_decode_dxt));
-            hook(0x003e_6574, fake_mem_copy, prev_cell(fake_mem_copy));
-            hook(0x003b_47f8, fake_eac_unpack, prev_cell(fake_eac_unpack));
-            hook(0x003b_3a50, fake_pixel_size, prev_cell(fake_pixel_size));
-            hook(0x0041_6810, fake_strlen, prev_cell(fake_strlen));
-            hook(0x003e_6188, fake_mem_move, prev_cell(fake_mem_move));
+            hook(0x003b_3bb0, fake_get_block_size);
+            hook(0x003b_39d8, fake_get_bpp);
+            hook(0x003b_4708, fake_is_palette_format);
+            hook(0x003b_4218, fake_swizzle_addr);
+            hook(0x003b_42b0, fake_psmt4);
+            hook(0x003b_4338, fake_psmt8);
+            hook(0x003b_43c0, fake_psmct16);
+            hook(0x003b_4448, fake_psmct32);
+            hook(0x0041_7828, fake_alloc_sprintf);
+            hook(0x003b_4478, fake_calc_total_size);
+            hook(0x003b_4540, fake_relocate);
+            hook(0x003b_4690, fake_clone);
+            hook(0x003b_4010, fake_get_pixel_ptr);
+            hook(0x003b_33b0, fake_decode_dxt);
+            hook(0x003e_6574, fake_mem_copy);
+            hook(0x003b_47f8, fake_eac_unpack);
+            hook(0x003b_3a50, fake_pixel_size);
+            hook(0x0041_6810, fake_strlen);
+            hook(0x003e_6188, fake_mem_move);
         });
     }
 

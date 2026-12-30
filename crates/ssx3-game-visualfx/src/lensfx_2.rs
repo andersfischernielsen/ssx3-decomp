@@ -831,7 +831,7 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[];
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
@@ -931,7 +931,7 @@ mod tests {
 
     fn fake_irradiance_ref_get_entry(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_irradiance_ref_get_entry));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0]]);
         c.g[V0][0] = c.bus.read64(CFG + CFG_ENTRY_RET);
@@ -946,28 +946,28 @@ mod tests {
 
     fn fake_world_painter_get_irradiance_name0(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_world_painter_get_irradiance_name0));
+            return fall_back(c);
         }
         fake_name(c, CFG_NAME0_RET);
     }
 
     fn fake_world_painter_get_irradiance_name1(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_world_painter_get_irradiance_name1));
+            return fall_back(c);
         }
         fake_name(c, CFG_NAME1_RET);
     }
 
     fn fake_world_painter_get_irradiance_name2(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_world_painter_get_irradiance_name2));
+            return fall_back(c);
         }
         fake_name(c, CFG_NAME2_RET);
     }
 
     fn fake_irradiance_get_entry(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_irradiance_get_entry));
+            return fall_back(c);
         }
         journal(c, &[c.g[A0][0], c.g[A1][0]]);
         c.g[V0][0] = c.bus.read64(CFG + CFG_ENTRY_RET);
@@ -976,7 +976,7 @@ mod tests {
 
     fn fake_logf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_logf));
+            return fall_back(c);
         }
         c.f[0] = c.f[12] ^ c.bus.read32(CFG + CFG_LOG_XOR);
         c.pc = c.g[RA][0] as u32;
@@ -984,7 +984,7 @@ mod tests {
 
     fn fake_expf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_expf));
+            return fall_back(c);
         }
         c.f[0] = c.f[12] ^ c.bus.read32(CFG + CFG_EXP_XOR);
         c.pc = c.g[RA][0] as u32;
@@ -993,33 +993,13 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x002e_e010,
-                fake_irradiance_ref_get_entry,
-                prev_cell(fake_irradiance_ref_get_entry),
-            );
-            hook(
-                0x002e_f0e8,
-                fake_world_painter_get_irradiance_name0,
-                prev_cell(fake_world_painter_get_irradiance_name0),
-            );
-            hook(
-                0x002e_f140,
-                fake_world_painter_get_irradiance_name1,
-                prev_cell(fake_world_painter_get_irradiance_name1),
-            );
-            hook(
-                0x002e_f198,
-                fake_world_painter_get_irradiance_name2,
-                prev_cell(fake_world_painter_get_irradiance_name2),
-            );
-            hook(
-                0x0038_abf8,
-                fake_irradiance_get_entry,
-                prev_cell(fake_irradiance_get_entry),
-            );
-            hook(0x0040_da10, fake_logf, prev_cell(fake_logf));
-            hook(0x0040_d758, fake_expf, prev_cell(fake_expf));
+            hook(0x002e_e010, fake_irradiance_ref_get_entry);
+            hook(0x002e_f0e8, fake_world_painter_get_irradiance_name0);
+            hook(0x002e_f140, fake_world_painter_get_irradiance_name1);
+            hook(0x002e_f198, fake_world_painter_get_irradiance_name2);
+            hook(0x0038_abf8, fake_irradiance_get_entry);
+            hook(0x0040_da10, fake_logf);
+            hook(0x0040_d758, fake_expf);
         });
         c.bus.write32(GATE, MAGIC);
     }

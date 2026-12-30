@@ -538,7 +538,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill, scramble};
     use ssx3_ee_rt::cpu::sx;
 
@@ -588,21 +588,21 @@ mod tests {
 
     fn fake_sound_manager_ref_ctor(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_sound_manager_ref_ctor));
+            return fall_back(c);
         }
         finish(c, c.g[A0][0] as u32);
     }
 
     fn fake_sound_manager_ref_dtor(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_sound_manager_ref_dtor));
+            return fall_back(c);
         }
         finish(c, 0);
     }
 
     fn fake_operator_new(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_operator_new));
+            return fall_back(c);
         }
         let n = c.bus.read32(ALLOC_N);
         c.bus.write32(ALLOC_N, n.wrapping_add(1));
@@ -612,36 +612,24 @@ mod tests {
 
     fn fake_ea_mem_free(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_ea_mem_free));
+            return fall_back(c);
         }
         finish(c, 0);
     }
 
     fn fake_builtin_delete(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_builtin_delete));
+            return fall_back(c);
         }
         finish(c, 0);
     }
 
     fn arm() {
-        hook(
-            0x002a_de88,
-            fake_sound_manager_ref_ctor,
-            prev_cell(fake_sound_manager_ref_ctor),
-        );
-        hook(
-            0x002a_dee8,
-            fake_sound_manager_ref_dtor,
-            prev_cell(fake_sound_manager_ref_dtor),
-        );
-        hook(0x0031_7e30, fake_operator_new, prev_cell(fake_operator_new));
-        hook(0x0031_7e98, fake_ea_mem_free, prev_cell(fake_ea_mem_free));
-        hook(
-            0x0031_7e50,
-            fake_builtin_delete,
-            prev_cell(fake_builtin_delete),
-        );
+        hook(0x002a_de88, fake_sound_manager_ref_ctor);
+        hook(0x002a_dee8, fake_sound_manager_ref_dtor);
+        hook(0x0031_7e30, fake_operator_new);
+        hook(0x0031_7e98, fake_ea_mem_free);
+        hook(0x0031_7e50, fake_builtin_delete);
     }
 
     /// `SndPlayParams_SetRadiusVanish`: random slot, separate or shared radius/vanish tables,

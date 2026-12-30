@@ -227,7 +227,7 @@ mod tests {
     use super::*;
     // The computer's `to_rail` word the fixtures write raw.
     const AI_NO_LATE_TRICK: u32 = 0xe20;
-    use crate::difftest::fakes::{self, FAKE, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, FAKE, Map, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, RA as CALLER, fill, put_vec, put_words};
     use crate::motion_steps::vu0_controls;
     use std::cell::Cell;
@@ -351,25 +351,23 @@ mod tests {
                 "a guest call for the search"
             );
         }
-        fall_back(c, prev_cell(find_attack_target))
+        fall_back(c)
     }
 
     macro_rules! gated_fakes {
         ($($name:ident $shard:ident $slot:ident $body:ident $target:ident;)*) => {
             $(fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 callee(c, $target)
             })*
 
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 hook(
                     0x0010_dbf0,
-                    find_attack_target,
-                    prev_cell(find_attack_target),
-                );
+                    find_attack_target);
                 c.bus.write32(GATE, MAGIC);
             }
         };

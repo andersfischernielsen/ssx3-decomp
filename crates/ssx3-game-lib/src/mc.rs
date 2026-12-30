@@ -132,7 +132,6 @@ mod tests {
     use crate::difftest::{DATA, Rng};
     use ssx3_ee_rt::cpu::reg::{A1, A2};
     use ssx3_ee_rt::cpu::sx;
-    use std::sync::atomic::AtomicUsize;
 
     /// The gate word of the fakes (the real callees run while it is off) and its magic.
     const GATE: u32 = DATA + 0x7090;
@@ -214,10 +213,9 @@ mod tests {
 
     // The fakes of `strlen` and `memcpy` for the scripted test (gated: the real callees run
     // when the gate is off, here and in the other modules' tests).
-    static PREV_STRLEN: AtomicUsize = AtomicUsize::new(0);
     fn fake_strlen(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, &PREV_STRLEN);
+            return fall_back(c);
         }
         let n = c.bus.read32(COUNTER);
         c.bus.write32(COUNTER, n + 1);
@@ -227,10 +225,9 @@ mod tests {
         c.g[V0][0] = answer;
     }
 
-    static PREV_MEMCPY: AtomicUsize = AtomicUsize::new(0);
     fn fake_memcpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, &PREV_MEMCPY);
+            return fall_back(c);
         }
         for (i, r) in [A0, A1, A2].into_iter().enumerate() {
             c.bus.write64(MEMCPY_ARGS + 8 * i as u32, c.g[r][0]);
@@ -239,8 +236,8 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x0041_6810, fake_strlen, &PREV_STRLEN);
-        hook(0x0041_605c, fake_memcpy, &PREV_MEMCPY);
+        hook(0x0041_6810, fake_strlen);
+        hook(0x0041_605c, fake_memcpy);
         c.bus.write32(GATE, MAGIC);
     }
 

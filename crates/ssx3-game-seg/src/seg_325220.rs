@@ -806,9 +806,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{
-        self, Map, boundary_mapped, fall_back, hook, kernel_map, prev_cell,
-    };
+    use crate::difftest::fakes::{self, Map, boundary_mapped, fall_back, hook, kernel_map};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::sx;
 
@@ -850,7 +848,7 @@ mod tests {
 
     fn fake_send_cmd_inner(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_send_cmd_inner));
+            return fall_back(c);
         }
         let regs = [A0, A1, A2, A3, T0, T1, T2];
         let mut h = 0u32;
@@ -865,7 +863,7 @@ mod tests {
 
     fn fake_path_cmd(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_path_cmd));
+            return fall_back(c);
         }
         let a0 = arg(c, 0);
         let a1 = arg(c, 1);
@@ -880,7 +878,7 @@ mod tests {
 
     fn fake_bind_rpc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_bind_rpc));
+            return fall_back(c);
         }
         let idx = c.bus.read32(SCRIPT_IDX);
         c.bus.write32(SCRIPT_IDX, idx.wrapping_add(1));
@@ -895,7 +893,7 @@ mod tests {
 
     fn fake_call_rpc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_call_rpc));
+            return fall_back(c);
         }
         let regs = [A0, A1, A2, A3, T0, T1, T2, T3];
         for (i, reg) in regs.into_iter().enumerate() {
@@ -912,7 +910,7 @@ mod tests {
 
     fn fake_callback(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_callback));
+            return fall_back(c);
         }
         c.bus.write32(JOURNAL_CB, arg(c, 0));
         let alt = c.bus.read32(CB_ALT);
@@ -926,15 +924,11 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x0042_6078,
-                fake_send_cmd_inner,
-                prev_cell(fake_send_cmd_inner),
-            );
-            hook(0x0042_8e18, fake_path_cmd, prev_cell(fake_path_cmd));
-            hook(0x0042_6b48, fake_bind_rpc, prev_cell(fake_bind_rpc));
-            hook(0x0042_6d18, fake_call_rpc, prev_cell(fake_call_rpc));
-            hook(0x0042_6050, fake_callback, prev_cell(fake_callback));
+            hook(0x0042_6078, fake_send_cmd_inner);
+            hook(0x0042_8e18, fake_path_cmd);
+            hook(0x0042_6b48, fake_bind_rpc);
+            hook(0x0042_6d18, fake_call_rpc);
+            hook(0x0042_6050, fake_callback);
         });
     }
 

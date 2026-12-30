@@ -1067,7 +1067,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
@@ -1122,7 +1122,7 @@ mod tests {
         ($fake:ident, $target:expr, $shard:ident, $slot:ident, $gen:ident, $mut_off:expr) => {
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($fake));
+                    return fall_back(c);
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $target, ra);
@@ -1137,7 +1137,7 @@ mod tests {
     /// velocity calculation (the generic fake-det result has a zero low nibble).
     fn fake_rand(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_rand));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, MESH_RAND, ra);
@@ -1217,31 +1217,15 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0031_77f0, fake_rand, prev_cell(fake_rand));
-            hook(
-                0x0034_fb00,
-                fake_world_obj_ctor,
-                prev_cell(fake_world_obj_ctor),
-            );
-            hook(
-                0x0034_fbf0,
-                fake_world_obj_dtor,
-                prev_cell(fake_world_obj_dtor),
-            );
-            hook(0x0035_13d0, fake_clear, prev_cell(fake_clear));
-            hook(0x0035_1398, fake_set_source, prev_cell(fake_set_source));
-            hook(0x0035_1538, fake_evaluate, prev_cell(fake_evaluate));
-            hook(0x0035_1330, fake_ctor, prev_cell(fake_ctor));
-            hook(
-                0x0035_1800,
-                fake_evaluate_matrix,
-                prev_cell(fake_evaluate_matrix),
-            );
-            hook(
-                0x0035_1a60,
-                fake_evaluate_channels,
-                prev_cell(fake_evaluate_channels),
-            );
+            hook(0x0031_77f0, fake_rand);
+            hook(0x0034_fb00, fake_world_obj_ctor);
+            hook(0x0034_fbf0, fake_world_obj_dtor);
+            hook(0x0035_13d0, fake_clear);
+            hook(0x0035_1398, fake_set_source);
+            hook(0x0035_1538, fake_evaluate);
+            hook(0x0035_1330, fake_ctor);
+            hook(0x0035_1800, fake_evaluate_matrix);
+            hook(0x0035_1a60, fake_evaluate_channels);
         });
         c.bus.write32(GATE, MAGIC);
     }

@@ -690,7 +690,6 @@ mod tests {
     use crate::difftest::fakes::{self, Map, hook};
     use crate::difftest::{self, CYCLE_BUDGET, DATA, Rng, fill};
     use std::cell::RefCell;
-    use std::sync::atomic::AtomicUsize;
 
     /// The manager, its vtable, the forced width/height, the state-block destination.
     const GM: u32 = DATA + 0x5_0000;
@@ -747,10 +746,9 @@ mod tests {
     macro_rules! gate_fakes {
         ($(($fake:ident, $prev:ident, $addr:expr, $slot:path, $generated:path)),* $(,)?) => {
             $(
-                static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     let Some(v0) = record_call(c, $addr) else {
-                        return fakes::fall_back(c, &$prev);
+                        return fakes::fall_back(c);
                     };
                     let ra = c.g[RA][0] as u32;
                     c.g[V0][0] = v0;
@@ -758,7 +756,7 @@ mod tests {
                 }
             )*
             fn install_fakes() {
-                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, &$prev); )*
+                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $fake); )*
             }
         };
     }

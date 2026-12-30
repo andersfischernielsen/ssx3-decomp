@@ -1547,7 +1547,7 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[];
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1630,7 +1630,7 @@ mod tests {
         ($name:ident, $slot:expr, $gen:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let ans = c.bus.read32(CONTROL + 4 * $slot);
                 c.g[V0][0] = sx(ans);
@@ -1671,7 +1671,7 @@ mod tests {
     );
     fn fake_mc_sync(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mc_sync));
+            return fall_back(c);
         }
         let ans = c.bus.read32(CONTROL + 4 * SLOT_MC_SYNC);
         let out = c.g[A2][0] as u32;
@@ -1745,7 +1745,7 @@ mod tests {
 
     fn fake_strlen(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_strlen));
+            return fall_back(c);
         }
         let mut p = c.g[A0][0] as u32;
         let mut n = 0u32;
@@ -1759,7 +1759,7 @@ mod tests {
 
     fn fake_mc_get_dir(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mc_get_dir));
+            return fall_back(c);
         }
         put32(c, JOURNAL, c.g[T0][0] as u32);
         put32(c, JOURNAL + 4, c.g[T1][0] as u32);
@@ -1770,7 +1770,7 @@ mod tests {
 
     fn fake_v67(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_v67));
+            return fall_back(c);
         }
         let idx = (c.g[A1][0] as u32) & 7;
         let ans = c.bus.read32(V67_TABLE + 4 * idx);
@@ -1779,40 +1779,28 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x003e_6448, fake_memset, prev_cell(fake_memset));
-        hook(0x0041_66f4, fake_strcpy, prev_cell(fake_strcpy));
-        hook(0x0041_6810, fake_strlen, prev_cell(fake_strlen));
-        hook(0x002c_48c0, fake_set_state, prev_cell(fake_set_state));
-        hook(
-            0x002c_2540,
-            fake_ustr_from_ascii,
-            prev_cell(fake_ustr_from_ascii),
-        );
-        hook(
-            0x002c_5278,
-            fake_clear_dir_cache,
-            prev_cell(fake_clear_dir_cache),
-        );
-        hook(
-            0x002c_52d8,
-            fake_clear_dir_entry,
-            prev_cell(fake_clear_dir_entry),
-        );
-        hook(0x0040_a360, fake_mc_sync, prev_cell(fake_mc_sync));
-        hook(0x0040_a688, fake_mc_get_dir, prev_cell(fake_mc_get_dir));
-        hook(0x0040_9d10, fake_mc_open, prev_cell(fake_mc_open));
-        hook(0x0040_9e70, fake_mc_close, prev_cell(fake_mc_close));
-        hook(0x0040_9f28, fake_mc_seek, prev_cell(fake_mc_seek));
-        hook(0x0040_ab80, fake_mc_flush, prev_cell(fake_mc_flush));
-        hook(0x0040_a090, fake_mc_read, prev_cell(fake_mc_read));
-        hook(0x0040_a1a8, fake_mc_write, prev_cell(fake_mc_write));
-        hook(0x0040_9e38, fake_mc_mkdir, prev_cell(fake_mc_mkdir));
-        hook(0x0040_aa68, fake_mc_delete, prev_cell(fake_mc_delete));
-        hook(0x0025_23a8, fake_mem_free, prev_cell(fake_mem_free));
-        hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
-        hook(0x002c_5168, fake_v20, prev_cell(fake_v20));
-        hook(0x002c_5300, fake_v22, prev_cell(fake_v22));
-        hook(0x002c_5588, fake_v67, prev_cell(fake_v67));
+        hook(0x003e_6448, fake_memset);
+        hook(0x0041_66f4, fake_strcpy);
+        hook(0x0041_6810, fake_strlen);
+        hook(0x002c_48c0, fake_set_state);
+        hook(0x002c_2540, fake_ustr_from_ascii);
+        hook(0x002c_5278, fake_clear_dir_cache);
+        hook(0x002c_52d8, fake_clear_dir_entry);
+        hook(0x0040_a360, fake_mc_sync);
+        hook(0x0040_a688, fake_mc_get_dir);
+        hook(0x0040_9d10, fake_mc_open);
+        hook(0x0040_9e70, fake_mc_close);
+        hook(0x0040_9f28, fake_mc_seek);
+        hook(0x0040_ab80, fake_mc_flush);
+        hook(0x0040_a090, fake_mc_read);
+        hook(0x0040_a1a8, fake_mc_write);
+        hook(0x0040_9e38, fake_mc_mkdir);
+        hook(0x0040_aa68, fake_mc_delete);
+        hook(0x0025_23a8, fake_mem_free);
+        hook(0x0031_7e50, fake_delete);
+        hook(0x002c_5168, fake_v20);
+        hook(0x002c_5300, fake_v22);
+        hook(0x002c_5588, fake_v67);
         c.bus.write32(GATE, MAGIC);
     }
 
@@ -3576,21 +3564,21 @@ mod tests {
 
     fn sn_from_ascii(c: &mut Cpu) {
         if !sn_on(c) {
-            return fall_back(c, prev_cell(sn_from_ascii));
+            return fall_back(c);
         }
         fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
     }
 
     fn sn_sprintf(c: &mut Cpu) {
         if !sn_on(c) {
-            return fall_back(c, prev_cell(sn_sprintf));
+            return fall_back(c);
         }
         fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
     }
 
     fn sn_hash(c: &mut Cpu) {
         if !sn_on(c) {
-            return fall_back(c, prev_cell(sn_hash));
+            return fall_back(c);
         }
         fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
     }
@@ -3599,7 +3587,7 @@ mod tests {
     /// (with garbage in the high word), or unwinds.
     fn sn_lookup(c: &mut Cpu) {
         if !sn_on(c) {
-            return fall_back(c, prev_cell(sn_lookup));
+            return fall_back(c);
         }
         fakes::fake_call(c, SN_FN);
         let ptr = c.bus.read32(SN_CONTROL + 4) as u64;
@@ -3630,17 +3618,13 @@ mod tests {
             &|c, seed| {
                 let mut r = fakes::machine(c, seed, (SN_MAGIC as u64) << 32 ^ 0x002c_63f8, 0);
                 crate::difftest::elf_image(c);
-                for (slot, f, prev) in [
-                    (
-                        0x002c_2540,
-                        sn_from_ascii as fn(&mut Cpu),
-                        prev_cell(sn_from_ascii),
-                    ),
-                    (0x002c_26d0, sn_sprintf, prev_cell(sn_sprintf)),
-                    (0x0031_7670, sn_hash, prev_cell(sn_hash)),
-                    (0x002c_5168, sn_lookup, prev_cell(sn_lookup)),
+                for (slot, f) in [
+                    (0x002c_2540, sn_from_ascii as fn(&mut Cpu)),
+                    (0x002c_26d0, sn_sprintf),
+                    (0x0031_7670, sn_hash),
+                    (0x002c_5168, sn_lookup),
                 ] {
-                    hook(slot, f, prev);
+                    hook(slot, f);
                 }
                 c.bus.write32(SN_GATE, SN_MAGIC);
                 c.pc = 0x002c_63f8;

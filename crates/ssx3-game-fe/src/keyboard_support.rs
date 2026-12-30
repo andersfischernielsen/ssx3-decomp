@@ -290,7 +290,6 @@ mod tests {
     use crate::difftest::fakes::{Map, fall_back, hook};
     use crate::difftest::{self, DATA, fakes};
     use std::cell::{Cell, RefCell};
-    use std::sync::atomic::AtomicUsize;
 
     const GATE: u32 = DATA + 0x3f050;
     const MAGIC: u32 = 0x6e12_0009;
@@ -465,11 +464,10 @@ mod tests {
     macro_rules! fake_callees {
         ($($fake:ident $previous:ident $shard:ident $slot:ident $old:ident $target:expr;)*) => {
             $(
-                static $previous: AtomicUsize = AtomicUsize::new(0);
 
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$previous);
+                        return fall_back(c);
                     }
                     finish_call(c, $target);
                 }
@@ -477,28 +475,21 @@ mod tests {
 
             fn install_fakes() {
                 $(
-                    hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $fake, &$previous);
+                    hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $fake);
                 )*
                 hook(
                     0x0041_66f4,
-                    fake_strcpy,
-                    &PREVIOUS_STRCPY,
-                );
+                    fake_strcpy);
                 hook(
                     0x0041_62d0,
-                    real_strcat,
-                    &PREVIOUS_STRCAT,
-                );
+                    real_strcat);
             }
         };
     }
 
-    static PREVIOUS_STRCAT: AtomicUsize = AtomicUsize::new(0);
-    static PREVIOUS_STRCPY: AtomicUsize = AtomicUsize::new(0);
-
     fn fake_strcpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, &PREVIOUS_STRCPY);
+            return fall_back(c);
         }
         if NAME_ACTIVE.with(Cell::get) {
             let call = [
@@ -519,7 +510,7 @@ mod tests {
 
     fn real_strcat(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, &PREVIOUS_STRCAT);
+            return fall_back(c);
         }
         // Compose the real old internal producer, not a fake string formatter.
         let _scope = NameProducerScope::enter();

@@ -62,7 +62,7 @@ mod tests {
 
     fn fake_build(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(fake_build));
+            return fakes::fall_back(c);
         }
         assert_eq!((c.pc, abi::r32(c, SP)), (BUILD_WORLD_MATRIX, STACK - FRAME));
         log(c, ENTRY);
@@ -93,7 +93,7 @@ mod tests {
 
     #[test]
     fn rider_static_state_update_boundary() {
-        fakes::hook(0x0011_e098, fake_build, fakes::prev_cell(fake_build));
+        fakes::hook(0x0011_e098, fake_build);
         fakes::boundary(|c| run(c, a_update), 8, &|c, seed| {
             fakes::machine(c, seed, 0x0013_6958, 0);
             c.pc = 0x0013_6958;

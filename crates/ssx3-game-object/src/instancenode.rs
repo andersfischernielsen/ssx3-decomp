@@ -790,7 +790,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -889,7 +889,7 @@ mod tests {
         ($name:ident, $shard:ident, $slot:ident, $gen:ident, $cfg:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let v = c.bus.read64(CFG + $cfg);
                 c.g[V0][0] = v;
@@ -935,27 +935,11 @@ mod tests {
     );
 
     fn arm(c: &mut Cpu) {
-        hook(0x0031_7d70, fake_cmem_alloc, prev_cell(fake_cmem_alloc));
-        hook(
-            0x0035_06d8,
-            fake_dead_node_ctor,
-            prev_cell(fake_dead_node_ctor),
-        );
-        hook(
-            0x002d_19b8,
-            fake_obj_trigger_hook,
-            prev_cell(fake_obj_trigger_hook),
-        );
-        hook(
-            0x002d_1a78,
-            fake_run_obj_script0_hook,
-            prev_cell(fake_run_obj_script0_hook),
-        );
-        hook(
-            0x002d_1a30,
-            fake_run_obj_script3_hook,
-            prev_cell(fake_run_obj_script3_hook),
-        );
+        hook(0x0031_7d70, fake_cmem_alloc);
+        hook(0x0035_06d8, fake_dead_node_ctor);
+        hook(0x002d_19b8, fake_obj_trigger_hook);
+        hook(0x002d_1a78, fake_run_obj_script0_hook);
+        hook(0x002d_1a30, fake_run_obj_script3_hook);
         c.bus.write32(GATE, MAGIC);
     }
 

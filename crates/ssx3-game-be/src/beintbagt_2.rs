@@ -451,7 +451,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -491,7 +491,7 @@ mod tests {
 
     fn fake_alt_character(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_alt_character));
+            return fall_back(c);
         }
         let answer = c.bus.read64(CFG + CFG_ALT);
         clobber(c);
@@ -501,7 +501,7 @@ mod tests {
 
     fn fake_slot_value(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_slot_value));
+            return fall_back(c);
         }
         let answer = c.bus.read64(CFG + CFG_SLOT);
         clobber(c);
@@ -512,12 +512,8 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x0014_a0b0,
-                fake_alt_character,
-                prev_cell(fake_alt_character),
-            );
-            hook(0x0014_fea8, fake_slot_value, prev_cell(fake_slot_value));
+            hook(0x0014_a0b0, fake_alt_character);
+            hook(0x0014_fea8, fake_slot_value);
         });
         put32(c, GATE, MAGIC);
     }

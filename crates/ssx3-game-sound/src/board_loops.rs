@@ -895,10 +895,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, Map, fall_back, hook, mix, prev_cell};
+    use crate::difftest::fakes::{self, Map, fall_back, hook, mix};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill, vectors};
     use std::cell::RefCell;
-    use std::sync::atomic::AtomicUsize;
 
     const SEEDS: u32 = 600;
 
@@ -1022,7 +1021,7 @@ mod tests {
     /// chosen call. The surface-group fake leaves `t0..t3` alone as the real function does: they
     /// pass on to the remote group functions. With the gate off it runs what the slot held; the
     /// group functions do so too while they belong to the function under test (`COMPOSED`).
-    fn fake_common(c: &mut Cpu, generated: fn(&mut Cpu), prev: &'static AtomicUsize, fake: Fake) {
+    fn fake_common(c: &mut Cpu, generated: fn(&mut Cpu), fake: Fake) {
         let composed = c.bus.read32(COMPOSED) != 0;
         if c.bus.read32(GATE) == MAGIC
             && composed
@@ -1037,7 +1036,7 @@ mod tests {
             return generated(c);
         }
         if c.bus.read32(GATE) != MAGIC || (composed && fake.kind == GROUP_FN) {
-            return fall_back(c, prev);
+            return fall_back(c);
         }
         let n = c.bus.read32(FAKE_N);
         assert!(n < MAX_CALLS, "too many calls");
@@ -1162,7 +1161,7 @@ mod tests {
             AT_UNWIND.with(|a| *a.borrow_mut() = s);
         } else if fake.kind == CURVE && c.bus.read32(REAL_CURVES) != 0 {
             // Real curves: the evaluator's port.
-            return fall_back(c, prev);
+            return fall_back(c);
         }
         for (i, r) in [AT, V1, A0, A1, A2, A3, T0, T1, T2, T3]
             .into_iter()
@@ -1203,13 +1202,13 @@ mod tests {
                         floats: $floats,
                         effect: Effect::$effect,
                     };
-                    fake_common(c, ssx3_game_base::difftest::fakes::deleted_body, prev_cell($fake), fake);
+                    fake_common(c, ssx3_game_base::difftest::fakes::deleted_body, fake);
                 }
             )*
             fn arm(c: &mut Cpu) {
                 static ONCE: std::sync::Once = std::sync::Once::new();
                 ONCE.call_once(|| {
-                    $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $fake, prev_cell($fake));)*
+                    $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $fake);)*
                 });
                 c.bus.write32(GATE, MAGIC);
             }

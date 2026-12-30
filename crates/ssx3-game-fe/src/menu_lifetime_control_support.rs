@@ -249,7 +249,6 @@ mod tests {
     use crate::difftest::{self, DATA, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, GP, T0, T1, T2, T3};
     use ssx3_ee_rt::cpu::sx;
-    use std::sync::atomic::AtomicUsize;
 
     const GATE: u32 = DATA + 0x3f230;
     const MAGIC: u32 = 0x6e13_0014;
@@ -401,11 +400,9 @@ mod tests {
 
     macro_rules! fake {
         ($name:ident, $previous:ident, $target:expr, $old:path, $arguments:expr) => {
-            static $previous: AtomicUsize = AtomicUsize::new(0);
-
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back(c, &$previous);
+                    return fakes::fall_back(c);
                 }
                 let (first, index) = record(c, $target, $arguments);
                 answer(c, $target, first, index);
@@ -486,11 +483,9 @@ mod tests {
 
     macro_rules! owned {
         ($name:ident, $previous:ident, $old:path, |$c:ident| $body:expr) => {
-            static $previous: AtomicUsize = AtomicUsize::new(0);
-
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back($c, &$previous);
+                    return fakes::fall_back($c);
                 }
                 let ra = $c.g[RA][0];
                 let result: Result<Option<u64>, Unwound> = $body;
@@ -621,7 +616,6 @@ mod tests {
                 fakes::hook(
                     ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)),
                     $function,
-                    &$previous,
                 );
             };
         }

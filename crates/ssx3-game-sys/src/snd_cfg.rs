@@ -564,7 +564,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng};
     use ssx3_ee_rt::cpu::sx;
 
@@ -682,7 +682,7 @@ mod tests {
     /// `SND_GetConfig(out)`: delivers the record at `SRC`.
     fn fake_get_config(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_config));
+            return fall_back(c);
         }
         let out = c.g[A0][0] as u32;
         log(c, GET_CONFIG, [norm(out), 0, 0]);
@@ -697,7 +697,7 @@ mod tests {
     /// `SND_SetConfig(cfg)`: keeps a copy of the record at `SINK`.
     fn fake_set_config(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_set_config));
+            return fall_back(c);
         }
         let cfg = c.g[A0][0] as u32;
         log(c, SET_CONFIG, [norm(cfg), 0, 0]);
@@ -712,7 +712,7 @@ mod tests {
     /// `SND_Init(heap, size, this)`: logs its arguments.
     fn fake_snd_init(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_snd_init));
+            return fall_back(c);
         }
         let a = [c.g[A0][0] as u32, c.g[A1][0] as u32, c.g[A2][0] as u32];
         log(c, SND_INIT, a);
@@ -723,13 +723,13 @@ mod tests {
     /// Hook the fakes into their override slots (once per process) and gate them on for this
     /// machine.
     fn arm(c: &mut Cpu) {
-        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 3] = [
-            (0x003b_4dd8, fake_get_config, prev_cell(fake_get_config)),
-            (0x003b_4fc0, fake_set_config, prev_cell(fake_set_config)),
-            (0x003b_5158, fake_snd_init, prev_cell(fake_snd_init)),
+        let slots: [(u32, fn(&mut Cpu)); 3] = [
+            (0x003b_4dd8, fake_get_config),
+            (0x003b_4fc0, fake_set_config),
+            (0x003b_5158, fake_snd_init),
         ];
-        for (slot, f, prev) in slots {
-            hook(slot, f, prev);
+        for (slot, f) in slots {
+            hook(slot, f);
         }
         c.bus.write32(GATE, MAGIC);
         c.bus.write32(LOG_N, 0);

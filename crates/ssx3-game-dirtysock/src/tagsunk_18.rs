@@ -544,7 +544,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
@@ -632,7 +632,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_alloc));
+            return fall_back(c);
         }
         let n = c.bus.read32(CFG + CFG_ALLOC_CNT);
         c.bus.write32(CFG + CFG_ALLOC_CNT, n.wrapping_add(1));
@@ -651,14 +651,14 @@ mod tests {
 
     fn fake_query_own_stats(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_query_own_stats));
+            return fall_back(c);
         }
         finish(c, 0);
     }
 
     fn fake_parse_name_suggestions(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_parse_name_suggestions));
+            return fall_back(c);
         }
         finish(c, 0);
     }
@@ -666,17 +666,9 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
-            hook(
-                0x0025_cfe0,
-                fake_query_own_stats,
-                prev_cell(fake_query_own_stats),
-            );
-            hook(
-                0x0025_bc48,
-                fake_parse_name_suggestions,
-                prev_cell(fake_parse_name_suggestions),
-            );
+            hook(0x0031_7d70, fake_alloc);
+            hook(0x0025_cfe0, fake_query_own_stats);
+            hook(0x0025_bc48, fake_parse_name_suggestions);
         });
         c.bus.write32(GATE, MAGIC);
     }

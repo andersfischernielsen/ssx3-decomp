@@ -1220,7 +1220,7 @@ mod tests {
     const MON_TWO_PLAYER_PAN: u32 = 0x80;
     const MON_TWO_PLAYER_SIDE: u32 = 0x84;
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use crate::driver_fakes::{
         self, BIG_ENTRIES, LOCK, OBJECT, OTHER, REQUEST_SHAPES, Row, STREAM_SHAPES, Script, UNLOCK,
@@ -1282,7 +1282,7 @@ mod tests {
 
     fn fake_csound_sys_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_csound_sys_ctor));
+            return fall_back(c);
         }
         let n = next_call(c);
         c.g[V0][0] = 0;
@@ -1291,7 +1291,7 @@ mod tests {
 
     fn fake_bank_manager_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_bank_manager_ctor));
+            return fall_back(c);
         }
         let n = next_call(c);
         c.g[V0][0] = 0;
@@ -1300,7 +1300,7 @@ mod tests {
 
     fn fake_stream_array_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_stream_array_ctor));
+            return fall_back(c);
         }
         let n = next_call(c);
         log_t0(c, n);
@@ -1310,7 +1310,7 @@ mod tests {
 
     fn fake_operator_new(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_operator_new));
+            return fall_back(c);
         }
         let n = next_call(c);
         c.g[V0][0] = ALLOC as u64;
@@ -1319,7 +1319,7 @@ mod tests {
 
     fn fake_mem_man_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mem_man_alloc));
+            return fall_back(c);
         }
         let n = next_call(c);
         c.g[V0][0] = ALLOC as u64;
@@ -1328,7 +1328,7 @@ mod tests {
 
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_memset));
+            return fall_back(c);
         }
         let n = next_call(c);
         let dst = c.g[A0][0] as u32;
@@ -1342,7 +1342,7 @@ mod tests {
 
     fn fake_create_stream(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_create_stream));
+            return fall_back(c);
         }
         let n = next_call(c);
         if c.bus.read32(CREATE_MUTATE) != 0 {
@@ -1359,7 +1359,7 @@ mod tests {
 
     fn fake_crowd_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_crowd_ctor));
+            return fall_back(c);
         }
         let n = next_call(c);
         log_t0(c, n);
@@ -1369,7 +1369,7 @@ mod tests {
 
     fn fake_music_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_music_ctor));
+            return fall_back(c);
         }
         let n = next_call(c);
         log_t0(c, n);
@@ -1379,7 +1379,7 @@ mod tests {
 
     fn fake_speech_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_speech_ctor));
+            return fall_back(c);
         }
         let n = next_call(c);
         log_t0(c, n);
@@ -1389,7 +1389,7 @@ mod tests {
 
     fn fake_sndstrm_create(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_sndstrm_create));
+            return fall_back(c);
         }
         let n = next_call(c);
         log_t0(c, n);
@@ -1400,7 +1400,7 @@ mod tests {
 
     fn fake_ctor_2(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ctor_2));
+            return fall_back(c);
         }
         let n = next_call(c);
         log_t0(c, n);
@@ -1412,7 +1412,7 @@ mod tests {
 
     fn fake_modify_hold(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_modify_hold));
+            return fall_back(c);
         }
         let n = next_call(c);
         c.g[V0][0] = 0;
@@ -1421,7 +1421,7 @@ mod tests {
 
     fn fake_lock(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_lock));
+            return fall_back(c);
         }
         let n = next_call(c);
         let target = c.bus.read32(LOCK_TARGET);
@@ -1435,7 +1435,7 @@ mod tests {
 
     fn fake_unlock(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_unlock));
+            return fall_back(c);
         }
         let n = next_call(c);
         c.g[V0][0] = 0;
@@ -1444,7 +1444,7 @@ mod tests {
 
     fn fake_pitch_mult(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_pitch_mult));
+            return fall_back(c);
         }
         let n = next_call(c);
         c.g[V0][0] = 0;
@@ -1453,7 +1453,7 @@ mod tests {
 
     fn fake_time_mult(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_time_mult));
+            return fall_back(c);
         }
         let n = next_call(c);
         let v = whole_script(c, 0);
@@ -1464,47 +1464,23 @@ mod tests {
     fn install() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x002a_de88,
-                fake_csound_sys_ctor,
-                prev_cell(fake_csound_sys_ctor),
-            );
-            hook(
-                0x0028_b9b8,
-                fake_bank_manager_ctor,
-                prev_cell(fake_bank_manager_ctor),
-            );
-            hook(
-                0x002a_a490,
-                fake_stream_array_ctor,
-                prev_cell(fake_stream_array_ctor),
-            );
-            hook(0x0031_7e30, fake_operator_new, prev_cell(fake_operator_new));
-            hook(
-                0x0031_7d70,
-                fake_mem_man_alloc,
-                prev_cell(fake_mem_man_alloc),
-            );
-            hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
-            hook(
-                0x002a_a7f0,
-                fake_create_stream,
-                prev_cell(fake_create_stream),
-            );
-            hook(0x002a_69a0, fake_crowd_ctor, prev_cell(fake_crowd_ctor));
-            hook(0x002b_28c0, fake_music_ctor, prev_cell(fake_music_ctor));
-            hook(0x002b_07f8, fake_speech_ctor, prev_cell(fake_speech_ctor));
-            hook(
-                0x003b_7818,
-                fake_sndstrm_create,
-                prev_cell(fake_sndstrm_create),
-            );
-            hook(0x002a_9c00, fake_ctor_2, prev_cell(fake_ctor_2));
-            hook(0x003b_7d80, fake_modify_hold, prev_cell(fake_modify_hold));
-            hook(0x003b_58a0, fake_lock, prev_cell(fake_lock));
-            hook(0x003b_58d8, fake_unlock, prev_cell(fake_unlock));
-            hook(0x003b_7fb8, fake_pitch_mult, prev_cell(fake_pitch_mult));
-            hook(0x003b_80e0, fake_time_mult, prev_cell(fake_time_mult));
+            hook(0x002a_de88, fake_csound_sys_ctor);
+            hook(0x0028_b9b8, fake_bank_manager_ctor);
+            hook(0x002a_a490, fake_stream_array_ctor);
+            hook(0x0031_7e30, fake_operator_new);
+            hook(0x0031_7d70, fake_mem_man_alloc);
+            hook(0x0041_6210, fake_memset);
+            hook(0x002a_a7f0, fake_create_stream);
+            hook(0x002a_69a0, fake_crowd_ctor);
+            hook(0x002b_28c0, fake_music_ctor);
+            hook(0x002b_07f8, fake_speech_ctor);
+            hook(0x003b_7818, fake_sndstrm_create);
+            hook(0x002a_9c00, fake_ctor_2);
+            hook(0x003b_7d80, fake_modify_hold);
+            hook(0x003b_58a0, fake_lock);
+            hook(0x003b_58d8, fake_unlock);
+            hook(0x003b_7fb8, fake_pitch_mult);
+            hook(0x003b_80e0, fake_time_mult);
         });
     }
 

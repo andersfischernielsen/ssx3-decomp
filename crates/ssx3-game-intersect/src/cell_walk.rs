@@ -368,7 +368,7 @@ mod tests {
     use crate::aifwddiff::classify_box;
     use crate::difftest::cells::{INSTANCES, put_margins, put_root};
     use crate::difftest::cells::{Reached, Script, Trees, pick, pick_box, pick_point};
-    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::{DATA, elf_image, fill, seed_count};
     use crate::worldsphtree_14;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, V0};
@@ -423,14 +423,14 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     collide(c, $which)
                 }
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::s11::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::s11::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

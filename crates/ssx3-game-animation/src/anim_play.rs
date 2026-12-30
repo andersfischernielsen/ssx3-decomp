@@ -203,7 +203,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
 
     const SEEDS: u32 = 200;
@@ -265,7 +265,7 @@ mod tests {
     /// records `t0` and `t1` (the oracle compares only `a0`..`a3`, `f12` and `f13`).
     fn fake_entry(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_entry));
+            return fall_back(c);
         }
         let n = c.g[A0][0] as u32 & 7;
         answer(c, ENTRIES + 0x40 * n);
@@ -273,7 +273,7 @@ mod tests {
 
     fn fake_impl(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_impl));
+            return fall_back(c);
         }
         let t0 = c.g[T0][0] as u32;
         let t1 = c.g[T1][0] as u32;
@@ -288,8 +288,8 @@ mod tests {
     /// Hook the fakes into the override slots (once per process) and open the gate for this
     /// machine.
     fn arm(c: &mut Cpu) {
-        hook(0x0031_15c8, fake_entry, prev_cell(fake_entry));
-        hook(0x0031_1f00, fake_impl, prev_cell(fake_impl));
+        hook(0x0031_15c8, fake_entry);
+        hook(0x0031_1f00, fake_impl);
         c.bus.write32(GATE, MAGIC);
     }
 

@@ -435,7 +435,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, elf_image, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -476,7 +476,7 @@ mod tests {
         ($fake:ident, $gen:path) => {
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($fake));
+                    return fall_back(c);
                 }
                 answer(c);
             }
@@ -504,22 +504,10 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x002c_a280,
-                fake_menu_item_ctor,
-                prev_cell(fake_menu_item_ctor),
-            );
-            hook(0x002c_aa80, fake_menu_ctor, prev_cell(fake_menu_ctor));
-            hook(
-                0x0025_01e8,
-                fake_avalanche_menu_ctor,
-                prev_cell(fake_avalanche_menu_ctor),
-            );
-            hook(
-                0x0025_0ae0,
-                fake_avalanche_menu_ctor_flags,
-                prev_cell(fake_avalanche_menu_ctor_flags),
-            );
+            hook(0x002c_a280, fake_menu_item_ctor);
+            hook(0x002c_aa80, fake_menu_ctor);
+            hook(0x0025_01e8, fake_avalanche_menu_ctor);
+            hook(0x0025_0ae0, fake_avalanche_menu_ctor_flags);
         });
         c.bus.write32(GATE, MAGIC);
     }

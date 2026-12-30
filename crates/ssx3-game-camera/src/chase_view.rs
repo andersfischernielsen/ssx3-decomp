@@ -745,12 +745,12 @@ pub(crate) mod tests {
         ($($name:ident $shard:ident $slot:ident $body:ident $pc:expr;)*)=>{
             $(fn $name(c:&mut Cpu) {
                 if c.bus.read32(GATE)!=MAGIC {
-                    return fakes::fall_back(c,fakes::prev_cell($name));
+                    return fakes::fall_back(c);
                 }
                 callee(c,$pc);
             })*
             fn hook() {
-                $(fakes::hook(ssx3_game_base::ports::named(stringify!($shard::$slot)),$name,fakes::prev_cell($name));)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!($shard::$slot)),$name);)*
             }
         };
     }
@@ -842,13 +842,12 @@ pub(crate) mod tests {
                     if c.bus.read32(GATE) == MAGIC {
                         body(c)
                     } else {
-                        fakes::fall_back(c, fakes::prev_cell($name))
+                        fakes::fall_back(c)
                     }
                 }
                 fakes::hook(
                     ssx3_game_base::ports::named(stringify!($shard::$slot)),
                     $name,
-                    fakes::prev_cell($name),
                 );
             };
         }

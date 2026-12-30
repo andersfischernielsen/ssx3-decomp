@@ -819,7 +819,7 @@ mod tests {
     const RGO_GRIND_SIDE: u32 = 0x328;
     const RGO_AXIS: u32 = 0x1c0;
     const RGO_ANIM: u32 = 0x784;
-    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, SP as STACK, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -882,7 +882,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
@@ -893,9 +893,7 @@ mod tests {
                     $(
                         hook(
                             ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
-                            $name,
-                            prev_cell($name),
-                        );
+                            $name);
                     )*
                 });
                 c.bus.write32(GATE, MAGIC);
@@ -1601,7 +1599,7 @@ mod natural_air_tests {
     const NA_AIR_STATE: u32 = 0xac;
     use super::*;
     use crate::difftest::fakes::{self, FAKE, Map};
-    use crate::difftest::fakes::{fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{fall_back, hook};
     use crate::difftest::{DATA, Rng, elf_image, fill, put_words};
 
     const RESULT: u32 = DATA + 0x7_0000;
@@ -1612,7 +1610,7 @@ mod natural_air_tests {
     /// call and run the real body (its own callees stay recorded).
     fn fake_get_steer_target(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_steer_target));
+            return fall_back(c);
         }
         let _ = ssx3_ee_rt::prof::trace::pop_last();
         ssx3_game_base::difftest::fakes::deleted_body(c);
@@ -1620,23 +1618,15 @@ mod natural_air_tests {
 
     fn fake_compute_steer(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_compute_steer));
+            return fall_back(c);
         }
         let _ = ssx3_ee_rt::prof::trace::pop_last();
         ssx3_game_base::difftest::fakes::deleted_body(c);
     }
 
     fn arm(c: &mut Cpu) {
-        hook(
-            0x0010_0610,
-            fake_get_steer_target,
-            prev_cell(fake_get_steer_target),
-        );
-        hook(
-            0x0010_0348,
-            fake_compute_steer,
-            prev_cell(fake_compute_steer),
-        );
+        hook(0x0010_0610, fake_get_steer_target);
+        hook(0x0010_0348, fake_compute_steer);
         c.bus.write32(GATE, MAGIC);
     }
 

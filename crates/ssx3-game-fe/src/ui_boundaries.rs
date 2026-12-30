@@ -416,7 +416,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::T3;
 
@@ -491,7 +491,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     let $at = record($c, $target, &[$($argument),*]);
                     let result: Option<u64> = $body;
@@ -502,9 +502,7 @@ mod tests {
             fn arm_fakes(c: &mut Cpu) {
                 $(hook(
                     ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
-                    $name,
-                    prev_cell($name),
-                );)*
+                    $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -637,19 +635,17 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     // The port, on both sides (a replay has no generated code).
-                    fall_back(c, prev_cell($name));
+                    fall_back(c);
                 }
             )*
 
             fn arm_real(c: &mut Cpu) {
                 $(hook(
                     ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
-                    $name,
-                    prev_cell($name),
-                );)*
+                    $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -663,37 +659,37 @@ mod tests {
 
     fn real_delete_all(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(real_delete_all));
+            return fall_back(c);
         }
         let at = record(c, LIST_DELETE_ALL, &[0, 3]);
         let state = (c.g[A0][0] as u32) - STATE_SCREENS;
         snapshot(c, at, state, &[NODE_VTABLE, STATE_SCREENS + LIST_VTABLE]);
-        fall_back(c, prev_cell(real_delete_all));
+        fall_back(c);
     }
 
     fn real_node_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(real_node_dtor));
+            return fall_back(c);
         }
         let at = record(c, NODE_DTOR, &[0]);
         let node = c.g[A0][0] as u32;
         snapshot(c, at, node, &[NODE_PREV, NODE_NEXT, NODE_VTABLE]);
-        fall_back(c, prev_cell(real_node_dtor));
+        fall_back(c);
     }
 
     fn hash_elf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(hash_elf));
+            return fall_back(c);
         }
-        fall_back(c, prev_cell(hash_elf));
+        fall_back(c);
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x0031_7618, hash_elf, prev_cell(hash_elf));
+        hook(0x0031_7618, hash_elf);
         arm_fakes(c);
         arm_real(c);
-        hook(0x0039_7948, real_delete_all, prev_cell(real_delete_all));
-        hook(0x003a_4868, real_node_dtor, prev_cell(real_node_dtor));
+        hook(0x0039_7948, real_delete_all);
+        hook(0x003a_4868, real_node_dtor);
         c.bus.write32(GATE, MAGIC);
     }
 

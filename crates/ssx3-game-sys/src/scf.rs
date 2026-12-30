@@ -569,7 +569,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, SP, put_words};
     use ssx3_ee_rt::cpu::sx;
 
@@ -597,7 +597,7 @@ mod tests {
         ($name:ident, $gen:ident, $v0:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let v0: u32 = $v0(c);
                 c.g[V0][0] = sx(v0);
@@ -613,13 +613,13 @@ mod tests {
     fake_file!(fake_close, f_00427fe8__generated, |_c: &mut Cpu| 0);
 
     fn install_file_fakes() {
-        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 3] = [
-            (0x0042_7d60, fake_open, prev_cell(fake_open)),
-            (0x0042_83a0, fake_read, prev_cell(fake_read)),
-            (0x0042_7fe8, fake_close, prev_cell(fake_close)),
+        let slots: [(u32, fn(&mut Cpu)); 3] = [
+            (0x0042_7d60, fake_open),
+            (0x0042_83a0, fake_read),
+            (0x0042_7fe8, fake_close),
         ];
-        for (slot, f, prev) in slots {
-            hook(slot, f, prev);
+        for (slot, f) in slots {
+            hook(slot, f);
         }
     }
 

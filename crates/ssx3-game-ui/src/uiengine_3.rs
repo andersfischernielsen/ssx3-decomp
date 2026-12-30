@@ -677,7 +677,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
     use ssx3_ee_rt::cpu::sx;
 
@@ -745,7 +745,7 @@ mod tests {
 
     fn fake_ui_object_load(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ui_object_load));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -755,7 +755,7 @@ mod tests {
 
     fn fake_ui_object_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ui_object_ctor));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -772,7 +772,7 @@ mod tests {
 
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_memset));
+            return fall_back(c);
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -785,7 +785,7 @@ mod tests {
 
     fn fake_mem_alloc_named(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mem_alloc_named));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG_ALLOC_RET);
         c.pc = c.g[RA][0] as u32;
@@ -793,7 +793,7 @@ mod tests {
 
     fn fake_font_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_font_ctor));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG_FONT_RET);
         c.pc = c.g[RA][0] as u32;
@@ -801,7 +801,7 @@ mod tests {
 
     fn fake_add_font(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_add_font));
+            return fall_back(c);
         }
         if c.bus.read32(CFG_MUTATE) != 0 {
             let next = c.bus.read32(CFG_NEXT_PACK);
@@ -817,24 +817,12 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(
-            0x0039_fe00,
-            fake_ui_object_load,
-            prev_cell(fake_ui_object_load),
-        );
-        hook(
-            0x0039_fb30,
-            fake_ui_object_ctor,
-            prev_cell(fake_ui_object_ctor),
-        );
-        hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
-        hook(
-            0x0031_7d70,
-            fake_mem_alloc_named,
-            prev_cell(fake_mem_alloc_named),
-        );
-        hook(0x0039_15e8, fake_font_ctor, prev_cell(fake_font_ctor));
-        hook(0x0039_84b0, fake_add_font, prev_cell(fake_add_font));
+        hook(0x0039_fe00, fake_ui_object_load);
+        hook(0x0039_fb30, fake_ui_object_ctor);
+        hook(0x0041_6210, fake_memset);
+        hook(0x0031_7d70, fake_mem_alloc_named);
+        hook(0x0039_15e8, fake_font_ctor);
+        hook(0x0039_84b0, fake_add_font);
         c.bus.write32(GATE, MAGIC);
     }
 
@@ -1004,7 +992,7 @@ mod tests {
         ($name:ident, $target:expr, $shard:ident, $generated:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE_TEX) != MAGIC_TEX {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $target, ra);
@@ -1014,7 +1002,7 @@ mod tests {
 
     fn tex_fake_loadpack(c: &mut Cpu) {
         if c.bus.read32(GATE_TEX) != MAGIC_TEX {
-            return fall_back(c, prev_cell(tex_fake_loadpack));
+            return fall_back(c);
         }
         // The comparison skips the stack. Save the name while FILE_loadpack can see it.
         let name = c.g[A0][0] as u32;
@@ -1036,17 +1024,17 @@ mod tests {
     /// side formats natively.
     fn tex_fold_sprintf(c: &mut Cpu) {
         if c.bus.read32(GATE_TEX) != MAGIC_TEX {
-            return fall_back(c, prev_cell(tex_fold_sprintf));
+            return fall_back(c);
         }
         fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
     }
 
     fn arm_tex() {
-        hook(0x003e_22f0, tex_fake_loadpack, prev_cell(tex_fake_loadpack));
-        hook(0x0031_7e30, tex_fake_new, prev_cell(tex_fake_new));
-        hook(0x0041_6210, tex_fake_memset, prev_cell(tex_fake_memset));
-        hook(0x0025_23a8, tex_fake_free, prev_cell(tex_fake_free));
-        hook(0x0041_7828, tex_fold_sprintf, prev_cell(tex_fold_sprintf));
+        hook(0x003e_22f0, tex_fake_loadpack);
+        hook(0x0031_7e30, tex_fake_new);
+        hook(0x0041_6210, tex_fake_memset);
+        hook(0x0025_23a8, tex_fake_free);
+        hook(0x0041_7828, tex_fold_sprintf);
     }
 
     /// The deterministic fake's answer to call number `n` (see `fakes::fake_det`).
@@ -1126,7 +1114,7 @@ mod tests {
 
     fn lb_fake_mode_entry(c: &mut Cpu) {
         if c.bus.read32(GATE_LB) != MAGIC_LB {
-            return fall_back(c, prev_cell(lb_fake_mode_entry));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, 0x0039_9920, ra);
@@ -1135,7 +1123,7 @@ mod tests {
 
     fn lb_fake_draw_text(c: &mut Cpu) {
         if c.bus.read32(GATE_LB) != MAGIC_LB {
-            return fall_back(c, prev_cell(lb_fake_draw_text));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, 0x0039_1e30, ra);
@@ -1143,27 +1131,23 @@ mod tests {
 
     fn lb_fold_measure(c: &mut Cpu) {
         if c.bus.read32(GATE_LB) != MAGIC_LB {
-            return fall_back(c, prev_cell(lb_fold_measure));
+            return fall_back(c);
         }
         fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
     }
 
     fn lb_fold_align(c: &mut Cpu) {
         if c.bus.read32(GATE_LB) != MAGIC_LB {
-            return fall_back(c, prev_cell(lb_fold_align));
+            return fall_back(c);
         }
         fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
     }
 
     fn arm_lb() {
-        hook(
-            0x0039_9920,
-            lb_fake_mode_entry,
-            prev_cell(lb_fake_mode_entry),
-        );
-        hook(0x0039_1e30, lb_fake_draw_text, prev_cell(lb_fake_draw_text));
-        hook(0x0039_21f0, lb_fold_measure, prev_cell(lb_fold_measure));
-        hook(0x0039_feb8, lb_fold_align, prev_cell(lb_fold_align));
+        hook(0x0039_9920, lb_fake_mode_entry);
+        hook(0x0039_1e30, lb_fake_draw_text);
+        hook(0x0039_21f0, lb_fold_measure);
+        hook(0x0039_feb8, lb_fold_align);
     }
 
     fn lb_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {

@@ -674,7 +674,7 @@ mod tests {
     /// from a bigint's `sign` on is aligned), gated on `CALLOC_MAGIC`.
     fn fake_calloc_r(c: &mut Cpu) {
         if c.bus.read32(CALLOC) != CALLOC_MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(fake_calloc_r));
+            return fakes::fall_back(c);
         }
         let size = (c.g[A1][0] as u32).wrapping_mul(c.g[A2][0] as u32);
         let block = c.bus.read32(CALLOC + 4);
@@ -719,7 +719,7 @@ mod tests {
         for k in 0..CVTBUF_LEN {
             c.bus.write8(CVTBUF + k, 0xbb);
         }
-        fakes::hook(0x0042_24a0, fake_calloc_r, fakes::prev_cell(fake_calloc_r));
+        fakes::hook(0x0042_24a0, fake_calloc_r);
         c.bus.write32(CALLOC, CALLOC_MAGIC);
         c.bus.write32(CALLOC + 4, ARENA);
         c.bus.write32(FATAL_FLAG, 0);

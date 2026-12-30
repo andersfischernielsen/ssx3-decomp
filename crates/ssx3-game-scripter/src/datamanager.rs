@@ -3867,7 +3867,6 @@ mod tests {
     use crate::difftest::{DATA, Rng, adopt_stale, maybe_stale};
     use ssx3_game_base::inseq_state::{NODE_PLAYER, ScriptMainNode};
     use ssx3_game_base::script_engine::{DataManager, ScriptBankInfo, ScriptEngine, VidEngine};
-    use std::sync::atomic::AtomicUsize;
 
     const SEEDS: u32 = 300;
     /// The offsets the fixtures write raw (the typed side reads them through the accessors):
@@ -4118,10 +4117,9 @@ mod tests {
     macro_rules! gate_fakes {
         ($(($fake:ident, $prev:ident, $addr:expr, $slot:path, $generated:path)),* $(,)?) => {
             $(
-                static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$prev);
+                        return fall_back(c);
                     }
                     fake_answer(c, $addr);
                 }
@@ -4129,7 +4127,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and gate them on for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, &$prev); )*
+                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $fake); )*
                 c.bus.write32(GATE, MAGIC);
             }
         };

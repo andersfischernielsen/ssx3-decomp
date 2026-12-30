@@ -1401,7 +1401,7 @@ mod tests {
     const VIEW_HULL_DIST: u32 = 0x284;
     const VIEW_NEAREST: u32 = 0x288;
 
-    use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, FAKE, fall_back, hook};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0, V1};
@@ -1508,7 +1508,7 @@ mod tests {
 
     fn fake_flag_section(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_flag_section));
+            return fall_back(c);
         }
         if c.bus.read32(CFG + CFG_UNWIND) != 0 {
             c.g[V0][0] = 0x1234_5678;
@@ -1521,7 +1521,7 @@ mod tests {
 
     fn fake_is_hull_resident(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_is_hull_resident));
+            return fall_back(c);
         }
         let id = c.g[A1][0] as u32;
         let mask = c.bus.read32(CFG + CFG_RESIDENT);
@@ -1532,7 +1532,7 @@ mod tests {
 
     fn fake_request_hull(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_request_hull));
+            return fall_back(c);
         }
         let moved = c.bus.read32(CFG + CFG_MOVED_VIEW);
         if moved != 0 {
@@ -1548,7 +1548,7 @@ mod tests {
 
     fn fake_world_hook(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_world_hook));
+            return fall_back(c);
         }
         c.f[0] = c.bus.read32(CFG + CFG_HOOK_F0);
         zero_caller_v0(c);
@@ -1557,7 +1557,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_alloc));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_ALLOC_RET);
         zero_caller(c);
@@ -1566,7 +1566,7 @@ mod tests {
 
     fn fake_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ctor));
+            return fall_back(c);
         }
         zero_caller_v0(c);
         c.pc = c.g[RA][0] as u32;
@@ -1574,7 +1574,7 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_delete));
+            return fall_back(c);
         }
         zero_caller_v0(c);
         c.pc = c.g[RA][0] as u32;
@@ -1583,17 +1583,13 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x003a_8f10, fake_flag_section, prev_cell(fake_flag_section));
-            hook(
-                0x003a_8618,
-                fake_is_hull_resident,
-                prev_cell(fake_is_hull_resident),
-            );
-            hook(0x003a_8448, fake_request_hull, prev_cell(fake_request_hull));
-            hook(0x003a_d230, fake_world_hook, prev_cell(fake_world_hook));
-            hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
-            hook(0x003a_a2f0, fake_ctor, prev_cell(fake_ctor));
-            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
+            hook(0x003a_8f10, fake_flag_section);
+            hook(0x003a_8618, fake_is_hull_resident);
+            hook(0x003a_8448, fake_request_hull);
+            hook(0x003a_d230, fake_world_hook);
+            hook(0x0031_7d70, fake_alloc);
+            hook(0x003a_a2f0, fake_ctor);
+            hook(0x0031_7e50, fake_delete);
         });
         c.bus.write32(GATE, MAGIC);
     }

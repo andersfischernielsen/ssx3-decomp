@@ -1116,7 +1116,7 @@ mod tests {
 
     fn fake_vu0_get_state(c: &mut Cpu) {
         if c.bus.read32(STATE_GATE) != STATE_MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(fake_vu0_get_state));
+            return fakes::fall_back(c);
         }
         c.g[V0][0] = c.bus.read32(FORCED_STATE) as u64;
         ret(c);
@@ -1124,23 +1124,15 @@ mod tests {
 
     fn fake_vu1_get_state(c: &mut Cpu) {
         if c.bus.read32(STATE_GATE) != STATE_MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(fake_vu1_get_state));
+            return fakes::fall_back(c);
         }
         c.g[V0][0] = c.bus.read32(FORCED_STATE) as u64;
         ret(c);
     }
 
     fn forced_vu_state(c: &mut Cpu, state: Option<u32>) {
-        fakes::hook(
-            0x003f_e7d8,
-            fake_vu0_get_state,
-            fakes::prev_cell(fake_vu0_get_state),
-        );
-        fakes::hook(
-            0x003f_ed08,
-            fake_vu1_get_state,
-            fakes::prev_cell(fake_vu1_get_state),
-        );
+        fakes::hook(0x003f_e7d8, fake_vu0_get_state);
+        fakes::hook(0x003f_ed08, fake_vu1_get_state);
         if let Some(state) = state {
             c.bus.write32(STATE_GATE, STATE_MAGIC);
             c.bus.write32(FORCED_STATE, state);

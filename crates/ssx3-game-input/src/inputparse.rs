@@ -5047,7 +5047,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::{DATA, Rng, elf_image, store32};
     use crate::vmdata::{InputParser, adopt_opcodes, adopt_parser};
 
@@ -5217,7 +5217,7 @@ mod tests {
 
     fn fake_new(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_new));
+            return fall_back(c);
         }
         let v = c.bus.read32(NEW_ANSWER);
         answer(c, v);
@@ -5225,14 +5225,14 @@ mod tests {
 
     fn fake_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_free));
+            return fall_back(c);
         }
         answer(c, 0);
     }
 
     fn fake_create(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_create));
+            return fall_back(c);
         }
         let v = c.bus.read32(CREATE_ANSWER);
         answer(c, v);
@@ -5240,7 +5240,7 @@ mod tests {
 
     fn fake_error(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_error));
+            return fall_back(c);
         }
         answer(c, 0);
     }
@@ -5248,7 +5248,7 @@ mod tests {
     /// The node emitter: the word counts of the script, by call index.
     fn fake_emit(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_emit));
+            return fall_back(c);
         }
         let n = c.bus.read32(COMPILE_N);
         c.bus.write32(COMPILE_N, n + 1);
@@ -5259,7 +5259,7 @@ mod tests {
     /// `sprintf`: writes the fixture's text into the buffer (`a0`).
     fn fake_sprintf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_sprintf));
+            return fall_back(c);
         }
         let dst = c.g[A0][0] as u32;
         let mut i = 0;
@@ -5277,7 +5277,7 @@ mod tests {
     /// Math fakes: `f0 = f12 ^ constant`.
     fn fake_atan(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_atan));
+            return fall_back(c);
         }
         c.f[0] = c.f[12] ^ 0x11111111;
         c.pc = c.g[RA][0] as u32;
@@ -5285,7 +5285,7 @@ mod tests {
 
     fn fake_sin(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_sin));
+            return fall_back(c);
         }
         c.f[0] = c.f[12] ^ 0x22222222;
         c.pc = c.g[RA][0] as u32;
@@ -5293,7 +5293,7 @@ mod tests {
 
     fn fake_cos(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_cos));
+            return fall_back(c);
         }
         c.f[0] = c.f[12] ^ 0x4444444;
         c.pc = c.g[RA][0] as u32;
@@ -5301,7 +5301,7 @@ mod tests {
 
     fn fake_logf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_logf));
+            return fall_back(c);
         }
         c.f[0] = c.f[12] ^ 0x5555555;
         c.pc = c.g[RA][0] as u32;
@@ -5309,7 +5309,7 @@ mod tests {
 
     fn fake_expf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_expf));
+            return fall_back(c);
         }
         c.f[0] = c.f[12] ^ 0x6666666;
         c.pc = c.g[RA][0] as u32;
@@ -5317,15 +5317,15 @@ mod tests {
 
     /// The maths callees as fakes answering `f0` from `f12` (no nested soft-float calls).
     fn arm_math(c: &mut Cpu) {
-        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 5] = [
-            (0x0031_c228, fake_atan, prev_cell(fake_atan)),
-            (0x0031_bf60, fake_sin, prev_cell(fake_sin)),
-            (0x0031_c040, fake_cos, prev_cell(fake_cos)),
-            (0x0040_da10, fake_logf, prev_cell(fake_logf)),
-            (0x0040_d758, fake_expf, prev_cell(fake_expf)),
+        let slots: [(u32, fn(&mut Cpu)); 5] = [
+            (0x0031_c228, fake_atan),
+            (0x0031_bf60, fake_sin),
+            (0x0031_c040, fake_cos),
+            (0x0040_da10, fake_logf),
+            (0x0040_d758, fake_expf),
         ];
-        for (slot, f, prev) in slots {
-            hook(slot, f, prev);
+        for (slot, f) in slots {
+            hook(slot, f);
         }
         c.bus.write32(GATE, MAGIC);
     }
@@ -5333,16 +5333,16 @@ mod tests {
     /// Hook the fakes into the override slots (once per process) and gate them on for this
     /// machine.
     fn arm(c: &mut Cpu) {
-        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 6] = [
-            (0x0031_7e30, fake_new, prev_cell(fake_new)),
-            (0x0031_7e98, fake_free, prev_cell(fake_free)),
-            (0x0032_6d60, fake_create, prev_cell(fake_create)),
-            (0x0032_1500, fake_error, prev_cell(fake_error)),
-            (0x0032_4678, fake_emit, prev_cell(fake_emit)),
-            (0x0041_7828, fake_sprintf, prev_cell(fake_sprintf)),
+        let slots: [(u32, fn(&mut Cpu)); 6] = [
+            (0x0031_7e30, fake_new),
+            (0x0031_7e98, fake_free),
+            (0x0032_6d60, fake_create),
+            (0x0032_1500, fake_error),
+            (0x0032_4678, fake_emit),
+            (0x0041_7828, fake_sprintf),
         ];
-        for (slot, f, prev) in slots {
-            hook(slot, f, prev);
+        for (slot, f) in slots {
+            hook(slot, f);
         }
         c.bus.write32(GATE, MAGIC);
     }
@@ -5864,7 +5864,7 @@ mod tests {
         ($name:ident, $gen:path, $body:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE2) != MAGIC2 {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 ($body)(c);
             }
@@ -6253,70 +6253,50 @@ mod tests {
     /// Hook the second list's fakes into the override slots (once per process) and gate them on
     /// for this machine.
     fn arm2(c: &mut Cpu) {
-        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 40] = [
-            (0x0031_7d70, f2_alloc_named, prev_cell(f2_alloc_named)),
-            (0x0031_7e98, f2_free, prev_cell(f2_free)),
-            (0x0031_7e50, f2_delete, prev_cell(f2_delete)),
-            (0x0032_6df0, f2_ctor, prev_cell(f2_ctor)),
-            (0x0032_1500, f2_error, prev_cell(f2_error)),
-            (0x0032_16e8, f2_lookup_button, prev_cell(f2_lookup_button)),
-            (
-                0x0032_17d0,
-                f2_lookup_modifier,
-                prev_cell(f2_lookup_modifier),
-            ),
-            (0x0032_1880, f2_lookup_builtin, prev_cell(f2_lookup_builtin)),
-            (
-                0x0032_1a40,
-                f2_find_identifier,
-                prev_cell(f2_find_identifier),
-            ),
-            (
-                0x0032_3268,
-                f2_parse_conditional,
-                prev_cell(f2_parse_conditional),
-            ),
-            (0x0032_3900, f2_parse_additive, prev_cell(f2_parse_additive)),
-            (0x0032_3a68, f2_parse_mult, prev_cell(f2_parse_mult)),
-            (0x0032_3bd8, f2_parse_unary, prev_cell(f2_parse_unary)),
-            (0x0032_4138, f2_parse_func2, prev_cell(f2_parse_func2)),
-            (0x0032_4398, f2_parse_func1, prev_cell(f2_parse_func1)),
-            (0x0032_4ec8, f2_emit_binary, prev_cell(f2_emit_binary)),
-            (0x0032_50d8, f2_emit_unary, prev_cell(f2_emit_unary)),
-            (0x0032_1590, f2_skip_statement, prev_cell(f2_skip_statement)),
-            (0x0032_1638, f2_free_node, prev_cell(f2_free_node)),
-            (0x0032_1af0, f2_next_token, prev_cell(f2_next_token)),
-            (0x0032_15f8, f2_alloc_node, prev_cell(f2_alloc_node)),
-            (0x0032_4678, f2_emit_node, prev_cell(f2_emit_node)),
-            (0x003f_f8f0, f2_port_close, prev_cell(f2_port_close)),
-            (0x0041_66f4, f2_strcpy, prev_cell(f2_strcpy)),
-            (0x0041_78b0, f2_sscanf, prev_cell(f2_sscanf)),
-            (0x0042_c078, f2_dintr, prev_cell(f2_dintr)),
-            (0x0042_c0c0, f2_eintr, prev_cell(f2_eintr)),
-            (0x003f_f9a8, f2_dma_buffer, prev_cell(f2_dma_buffer)),
-            (0x0041_605c, f2_memcpy, prev_cell(f2_memcpy)),
-            (0x003f_f708, f2_port_open, prev_cell(f2_port_open)),
-            (0x003f_fbc0, f2_get_state, prev_cell(f2_get_state)),
-            (0x003f_fcd8, f2_get_req_state, prev_cell(f2_get_req_state)),
-            (0x003f_fd60, f2_info_act, prev_cell(f2_info_act)),
-            (0x003f_ffa0, f2_info_mode, prev_cell(f2_info_mode)),
-            (0x0040_00d8, f2_set_main_mode, prev_cell(f2_set_main_mode)),
-            (0x0040_0190, f2_set_act_direct, prev_cell(f2_set_act_direct)),
-            (0x0040_0250, f2_set_act_align, prev_cell(f2_set_act_align)),
-            (
-                0x0040_0490,
-                f2_info_press_mode,
-                prev_cell(f2_info_press_mode),
-            ),
-            (
-                0x0040_04f0,
-                f2_enter_press_mode,
-                prev_cell(f2_enter_press_mode),
-            ),
-            (0x003f_fa58, f2_pad_read, prev_cell(f2_pad_read)),
+        let slots: [(u32, fn(&mut Cpu)); 40] = [
+            (0x0031_7d70, f2_alloc_named),
+            (0x0031_7e98, f2_free),
+            (0x0031_7e50, f2_delete),
+            (0x0032_6df0, f2_ctor),
+            (0x0032_1500, f2_error),
+            (0x0032_16e8, f2_lookup_button),
+            (0x0032_17d0, f2_lookup_modifier),
+            (0x0032_1880, f2_lookup_builtin),
+            (0x0032_1a40, f2_find_identifier),
+            (0x0032_3268, f2_parse_conditional),
+            (0x0032_3900, f2_parse_additive),
+            (0x0032_3a68, f2_parse_mult),
+            (0x0032_3bd8, f2_parse_unary),
+            (0x0032_4138, f2_parse_func2),
+            (0x0032_4398, f2_parse_func1),
+            (0x0032_4ec8, f2_emit_binary),
+            (0x0032_50d8, f2_emit_unary),
+            (0x0032_1590, f2_skip_statement),
+            (0x0032_1638, f2_free_node),
+            (0x0032_1af0, f2_next_token),
+            (0x0032_15f8, f2_alloc_node),
+            (0x0032_4678, f2_emit_node),
+            (0x003f_f8f0, f2_port_close),
+            (0x0041_66f4, f2_strcpy),
+            (0x0041_78b0, f2_sscanf),
+            (0x0042_c078, f2_dintr),
+            (0x0042_c0c0, f2_eintr),
+            (0x003f_f9a8, f2_dma_buffer),
+            (0x0041_605c, f2_memcpy),
+            (0x003f_f708, f2_port_open),
+            (0x003f_fbc0, f2_get_state),
+            (0x003f_fcd8, f2_get_req_state),
+            (0x003f_fd60, f2_info_act),
+            (0x003f_ffa0, f2_info_mode),
+            (0x0040_00d8, f2_set_main_mode),
+            (0x0040_0190, f2_set_act_direct),
+            (0x0040_0250, f2_set_act_align),
+            (0x0040_0490, f2_info_press_mode),
+            (0x0040_04f0, f2_enter_press_mode),
+            (0x003f_fa58, f2_pad_read),
         ];
-        for (slot, f, prev) in slots {
-            hook(slot, f, prev);
+        for (slot, f) in slots {
+            hook(slot, f);
         }
         c.bus.write32(GATE2, MAGIC2);
     }
@@ -7060,7 +7040,7 @@ mod tests {
         ($name:ident, $gen:path, $body:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE3) != MAGIC3 {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 ($body)(c);
             }
@@ -7341,33 +7321,33 @@ mod tests {
     /// Hook this list's fakes into the override slots (once per process) and gate them on for
     /// this machine.
     fn arm3(c: &mut Cpu) {
-        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 23] = [
-            (0x0032_33b8, f3_or, prev_cell(f3_or)),
-            (0x0032_3540, f3_and, prev_cell(f3_and)),
-            (0x0032_36d8, f3_cmp, prev_cell(f3_cmp)),
-            (0x0032_30e0, f3_statement, prev_cell(f3_statement)),
-            (0x0032_66e8, f3_directive, prev_cell(f3_directive)),
-            (0x0032_6078, f3_process_file, prev_cell(f3_process_file)),
-            (0x0032_6150, f3_process_text, prev_cell(f3_process_text)),
-            (0x0032_6430, f3_marker, prev_cell(f3_marker)),
-            (0x0031_7e30, f3_new, prev_cell(f3_new)),
-            (0x0031_7e98, f3_free, prev_cell(f3_free)),
-            (0x0032_6cf0, f3_stop, prev_cell(f3_stop)),
-            (0x003e_1a10, f3_load, prev_cell(f3_load)),
-            (0x0041_7828, f3_sprintf, prev_cell(f3_sprintf)),
-            (0x0041_65a8, f3_strcmp, prev_cell(f3_strcmp)),
-            (0x0041_acc0, f3_strrchr, prev_cell(f3_strrchr)),
-            (0x0041_6ce0, f3_strncpy, prev_cell(f3_strncpy)),
-            (0x0041_66f4, f3_strcpy, prev_cell(f3_strcpy)),
-            (0x0041_605c, f3_memcpy, prev_cell(f3_memcpy)),
-            (0x0031_c228, f3_atan, prev_cell(f3_atan)),
-            (0x0031_bf60, f3_sin, prev_cell(f3_sin)),
-            (0x0031_c040, f3_cos, prev_cell(f3_cos)),
-            (0x0040_da10, f3_log, prev_cell(f3_log)),
-            (0x0040_d758, f3_exp, prev_cell(f3_exp)),
+        let slots: [(u32, fn(&mut Cpu)); 23] = [
+            (0x0032_33b8, f3_or),
+            (0x0032_3540, f3_and),
+            (0x0032_36d8, f3_cmp),
+            (0x0032_30e0, f3_statement),
+            (0x0032_66e8, f3_directive),
+            (0x0032_6078, f3_process_file),
+            (0x0032_6150, f3_process_text),
+            (0x0032_6430, f3_marker),
+            (0x0031_7e30, f3_new),
+            (0x0031_7e98, f3_free),
+            (0x0032_6cf0, f3_stop),
+            (0x003e_1a10, f3_load),
+            (0x0041_7828, f3_sprintf),
+            (0x0041_65a8, f3_strcmp),
+            (0x0041_acc0, f3_strrchr),
+            (0x0041_6ce0, f3_strncpy),
+            (0x0041_66f4, f3_strcpy),
+            (0x0041_605c, f3_memcpy),
+            (0x0031_c228, f3_atan),
+            (0x0031_bf60, f3_sin),
+            (0x0031_c040, f3_cos),
+            (0x0040_da10, f3_log),
+            (0x0040_d758, f3_exp),
         ];
-        for (slot, f, prev) in slots {
-            hook(slot, f, prev);
+        for (slot, f) in slots {
+            hook(slot, f);
         }
         c.bus.write32(GATE3, MAGIC3);
     }

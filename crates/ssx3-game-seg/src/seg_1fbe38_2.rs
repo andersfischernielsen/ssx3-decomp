@@ -620,7 +620,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
@@ -717,7 +717,7 @@ mod tests {
     /// `isType(type)` queries of WorldObjFactory_Hide (`a1` is 0x10 or 6).
     fn fake_type_query(c: &mut Cpu) {
         if rd32(c, GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_type_query));
+            return fall_back(c);
         }
         if !begin_fake(c) {
             return;
@@ -737,7 +737,7 @@ mod tests {
     /// Unary query (`isMoveNode`) and the Hide destructor slot.
     fn fake_unary_query(c: &mut Cpu) {
         if rd32(c, GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_unary_query));
+            return fall_back(c);
         }
         if !begin_fake(c) {
             return;
@@ -748,7 +748,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if rd32(c, GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_alloc));
+            return fall_back(c);
         }
         if !begin_fake(c) {
             return;
@@ -759,7 +759,7 @@ mod tests {
 
     fn fake_hide_ctor(c: &mut Cpu) {
         if rd32(c, GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_hide_ctor));
+            return fall_back(c);
         }
         if !begin_fake(c) {
             return;
@@ -772,7 +772,7 @@ mod tests {
 
     fn fake_add_spline(c: &mut Cpu) {
         if rd32(c, GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_add_spline));
+            return fall_back(c);
         }
         if !begin_fake(c) {
             return;
@@ -788,7 +788,7 @@ mod tests {
 
     fn fake_add_rail(c: &mut Cpu) {
         if rd32(c, GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_add_rail));
+            return fall_back(c);
         }
         if !begin_fake(c) {
             return;
@@ -804,7 +804,7 @@ mod tests {
 
     fn fake_mission_cmd(c: &mut Cpu) {
         if rd32(c, GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mission_cmd));
+            return fall_back(c);
         }
         if !begin_fake(c) {
             return;
@@ -816,7 +816,7 @@ mod tests {
     /// `LunoVMRegister_AsInt`: returns its whole 64-bit `a0` like the real leaf.
     fn fake_register_as_int(c: &mut Cpu) {
         if rd32(c, GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_register_as_int));
+            return fall_back(c);
         }
         if !begin_fake(c) {
             return;
@@ -828,18 +828,14 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0014_06c0, fake_type_query, prev_cell(fake_type_query));
-            hook(0x0014_06c8, fake_unary_query, prev_cell(fake_unary_query));
-            hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
-            hook(0x0030_a868, fake_mission_cmd, prev_cell(fake_mission_cmd));
-            hook(
-                0x0022_6610,
-                fake_register_as_int,
-                prev_cell(fake_register_as_int),
-            );
-            hook(0x0035_0e90, fake_hide_ctor, prev_cell(fake_hide_ctor));
-            hook(0x0035_5ad0, fake_add_spline, prev_cell(fake_add_spline));
-            hook(0x0035_5e38, fake_add_rail, prev_cell(fake_add_rail));
+            hook(0x0014_06c0, fake_type_query);
+            hook(0x0014_06c8, fake_unary_query);
+            hook(0x0031_7d70, fake_alloc);
+            hook(0x0030_a868, fake_mission_cmd);
+            hook(0x0022_6610, fake_register_as_int);
+            hook(0x0035_0e90, fake_hide_ctor);
+            hook(0x0035_5ad0, fake_add_spline);
+            hook(0x0035_5e38, fake_add_rail);
         });
         put32(c, GATE, MAGIC);
     }

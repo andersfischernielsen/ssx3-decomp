@@ -669,12 +669,12 @@ mod tests {
         ($($name:ident $shard:ident $slot:ident $body:ident $target:literal;)*) => {
             $(fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back(c, fakes::prev_cell($name));
+                    return fakes::fall_back(c);
                 }
                 fake(c, $target);
             })*
             fn hook_fakes() {
-                $(fakes::hook(ssx3_game_base::ports::named(stringify!($shard::$slot)), $name, fakes::prev_cell($name));)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!($shard::$slot)), $name);)*
             }
         };
     }

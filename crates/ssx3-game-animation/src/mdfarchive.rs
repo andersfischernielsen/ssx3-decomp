@@ -581,7 +581,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng};
     use ssx3_ee_rt::cpu::sx;
 
@@ -677,14 +677,14 @@ mod tests {
 
     fn fk_new(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fk_new));
+            return fall_back(c);
         }
         finish(c, NEWMEM);
     }
 
     fn fk_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fk_delete));
+            return fall_back(c);
         }
         finish(c, 0);
     }
@@ -692,7 +692,7 @@ mod tests {
     /// `StrHash`: FNV-1a over the string's bytes (at most 32).
     fn fk_str_hash(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fk_str_hash));
+            return fall_back(c);
         }
         let s = c.g[A0][0] as u32;
         let mut h: u32 = 0x811c_9dc5;
@@ -708,7 +708,7 @@ mod tests {
 
     fn fk_unpack(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fk_unpack));
+            return fall_back(c);
         }
         finish(c, 0);
     }
@@ -716,7 +716,7 @@ mod tests {
     /// `EA_MemCopy`: copies `a2` bytes (at most 0x100).
     fn fk_mem_copy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fk_mem_copy));
+            return fall_back(c);
         }
         let (d, s, n) = (c.g[A0][0] as u32, c.g[A1][0] as u32, c.g[A2][0] as u32);
         for k in 0..n.min(0x100) {
@@ -728,7 +728,7 @@ mod tests {
 
     fn fk_sprintf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fk_sprintf));
+            return fall_back(c);
         }
         finish(c, 0);
     }
@@ -736,7 +736,7 @@ mod tests {
     /// `SetHandle`, for the two bank walkers (its own test leaves the gate off).
     fn fk_set_handle(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fk_set_handle));
+            return fall_back(c);
         }
         finish(c, 0);
     }
@@ -744,17 +744,17 @@ mod tests {
     /// Hook the fakes into the override slots (once per process) and gate them on for this
     /// machine.
     fn arm(c: &mut Cpu) {
-        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 7] = [
-            (0x0031_7e30, fk_new, prev_cell(fk_new)),
-            (0x0031_7e50, fk_delete, prev_cell(fk_delete)),
-            (0x0031_7670, fk_str_hash, prev_cell(fk_str_hash)),
-            (0x003b_47f8, fk_unpack, prev_cell(fk_unpack)),
-            (0x003e_6574, fk_mem_copy, prev_cell(fk_mem_copy)),
-            (0x0041_7828, fk_sprintf, prev_cell(fk_sprintf)),
-            (0x0031_4ef0, fk_set_handle, prev_cell(fk_set_handle)),
+        let slots: [(u32, fn(&mut Cpu)); 7] = [
+            (0x0031_7e30, fk_new),
+            (0x0031_7e50, fk_delete),
+            (0x0031_7670, fk_str_hash),
+            (0x003b_47f8, fk_unpack),
+            (0x003e_6574, fk_mem_copy),
+            (0x0041_7828, fk_sprintf),
+            (0x0031_4ef0, fk_set_handle),
         ];
-        for (slot, f, prev) in slots {
-            hook(slot, f, prev);
+        for (slot, f) in slots {
+            hook(slot, f);
         }
         c.bus.write32(GATE, MAGIC);
     }

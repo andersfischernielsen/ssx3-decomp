@@ -1169,7 +1169,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1215,7 +1215,7 @@ mod tests {
 
     fn fake_mem_alloc_named(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_mem_alloc_named));
+            return fall_back(c);
         }
         let size = c.g[A0][0] as u32;
         let name = c.g[A1][0] as u32;
@@ -1230,7 +1230,7 @@ mod tests {
 
     fn fake_operator_new_named(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_operator_new_named));
+            return fall_back(c);
         }
         c.g[V0][0] = ALLOC_DATA as u64;
         c.pc = c.g[RA][0] as u32;
@@ -1238,7 +1238,7 @@ mod tests {
 
     fn fake_report_stats(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_report_stats));
+            return fall_back(c);
         }
         c.g[V0][0] = 0x2222_3333_4444_5555;
         c.pc = c.g[RA][0] as u32;
@@ -1246,7 +1246,7 @@ mod tests {
 
     fn fake_mutex_lock(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_mutex_lock));
+            return fall_back(c);
         }
         c.g[V0][0] = 0x1111_2222_3333_4444;
         c.pc = c.g[RA][0] as u32;
@@ -1254,7 +1254,7 @@ mod tests {
 
     fn fake_mutex_unlock(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_mutex_unlock));
+            return fall_back(c);
         }
         c.g[V0][0] = 0x5555_6666_7777_8888;
         c.pc = c.g[RA][0] as u32;
@@ -1268,28 +1268,28 @@ mod tests {
         if mode(c, MODE_READERS) {
             return fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
         }
-        fall_back(c, prev_cell(fake_read_u32));
+        fall_back(c);
     }
 
     fn fake_read_u8(c: &mut Cpu) {
         if mode(c, MODE_READERS) {
             return fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
         }
-        fall_back(c, prev_cell(fake_read_u8));
+        fall_back(c);
     }
 
     fn fake_vsprintf(c: &mut Cpu) {
         if mode(c, MODE_MESSAGES) {
             return fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
         }
-        fall_back(c, prev_cell(fake_vsprintf));
+        fall_back(c);
     }
 
     /// `Debug_Printf(2, fmt, message, ..)` and the abort hook `(fmt, message)`: journal the
     /// message text (the buffer both sides lend), answer and return.
     fn fake_debug_printf(c: &mut Cpu) {
         if !mode(c, MODE_MESSAGES) {
-            return fall_back(c, prev_cell(fake_debug_printf));
+            return fall_back(c);
         }
         let text = if c.g[A0][0] == 2 {
             c.g[A2][0]
@@ -1316,23 +1316,15 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x002d_2510, fake_read_u32, prev_cell(fake_read_u32));
-            hook(0x002d_2790, fake_read_u8, prev_cell(fake_read_u8));
-            hook(0x0041_86c8, fake_vsprintf, prev_cell(fake_vsprintf));
-            hook(0x003e_5d30, fake_debug_printf, prev_cell(fake_debug_printf));
-            hook(
-                0x0031_7d70,
-                fake_mem_alloc_named,
-                prev_cell(fake_mem_alloc_named),
-            );
-            hook(
-                0x0031_7e30,
-                fake_operator_new_named,
-                prev_cell(fake_operator_new_named),
-            );
-            hook(0x0031_9cc8, fake_report_stats, prev_cell(fake_report_stats));
-            hook(0x003e_5700, fake_mutex_lock, prev_cell(fake_mutex_lock));
-            hook(0x003e_5760, fake_mutex_unlock, prev_cell(fake_mutex_unlock));
+            hook(0x002d_2510, fake_read_u32);
+            hook(0x002d_2790, fake_read_u8);
+            hook(0x0041_86c8, fake_vsprintf);
+            hook(0x003e_5d30, fake_debug_printf);
+            hook(0x0031_7d70, fake_mem_alloc_named);
+            hook(0x0031_7e30, fake_operator_new_named);
+            hook(0x0031_9cc8, fake_report_stats);
+            hook(0x003e_5700, fake_mutex_lock);
+            hook(0x003e_5760, fake_mutex_unlock);
         });
     }
 

@@ -1149,7 +1149,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, SP};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T1, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1301,7 +1301,7 @@ mod tests {
     /// channel and lane.
     fn fake_sample(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_sample));
+            return fall_back(c);
         }
         let out = c.g[A1][0] as u32;
         let layer = c.g[A2][0] as u32;
@@ -1331,7 +1331,7 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0031_1318, fake_sample, prev_cell(fake_sample));
+            hook(0x0031_1318, fake_sample);
         });
         c.bus.write32(GATE, MAGIC);
     }

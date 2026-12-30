@@ -872,7 +872,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng};
 
     use ssx3_ee_rt::Cpu;
@@ -1010,7 +1010,7 @@ mod tests {
         ($name:ident, $shard:ident, $slot:ident, $gen:ident, $id:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    fall_back(c, prev_cell($name));
+                    fall_back(c);
                     return;
                 }
                 let v = c.bus.read32(ANS + 4 * $id);
@@ -1309,7 +1309,7 @@ mod tests {
 
     fn fake_bmon_create(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            fall_back(c, prev_cell(fake_bmon_create));
+            fall_back(c);
             return;
         }
         journal(c, J_CREATE, &[A0, A1, A2, A3, T0, T1, T2, T3]);
@@ -1319,7 +1319,7 @@ mod tests {
 
     fn fake_bmon_destroy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            fall_back(c, prev_cell(fake_bmon_destroy));
+            fall_back(c);
             return;
         }
         journal(c, J_DESTROY, &[A0, A1]);
@@ -1329,7 +1329,7 @@ mod tests {
 
     fn fake_slot10(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            fall_back(c, prev_cell(fake_slot10));
+            fall_back(c);
             return;
         }
         journal(c, J_SLOT10, &[A0, A1, A2, A3, T0]);
@@ -1339,7 +1339,7 @@ mod tests {
 
     fn fake_slot20(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            fall_back(c, prev_cell(fake_slot20));
+            fall_back(c);
             return;
         }
         journal(c, J_SLOT20, &[A0, A1]);
@@ -1353,7 +1353,6 @@ mod tests {
                 hook(
                     ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                     $fake,
-                    prev_cell($fake),
                 );
             };
         }

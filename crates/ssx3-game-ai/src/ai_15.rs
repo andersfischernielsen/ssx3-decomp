@@ -821,7 +821,7 @@ mod tests {
     const RIDER_ANIM: u32 = 0x784;
 
     const RIDER_METRIX: u32 = 0x790;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, elf_image, fill, hold_live};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::race::rider_owner::PlayerFields;
@@ -962,7 +962,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name));
+                        return fall_back(c);
                     }
                     $body(c)
                 }
@@ -971,7 +971,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -1336,7 +1336,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(OC428_CTRL) != OC428_MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name));
+                        return fakes::fall_back(c);
                     }
                     let ra = c.g[RA][0] as u32;
                     oc428_fake_call(c, $addr, ra);
@@ -1346,7 +1346,7 @@ mod tests {
             /// Hooks the gated fakes into the callees' override slots (once
             /// per process; with the gate off they run what the slots held).
             pub(crate) fn oc428_install_fakes() {
-                $( fakes::hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, fakes::prev_cell($name)); )*
+                $( fakes::hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name); )*
             }
         };
     }
@@ -1503,7 +1503,7 @@ mod tests {
         // installed constructor has adopted it. Publish the fields first.
         fn publish(c: &mut Cpu) {
             let raw = c.bus.read32(OC428_CTRL) == OC428_MAGIC && c.g[RA][0] == 0x0012_99d4;
-            fall_back(c, prev_cell(publish));
+            fall_back(c);
             if raw && c.pc == 0x0012_99d4 && c.g[V0][0] != 0 {
                 let player = c.g[V0][0] as u32;
                 c.release_object(player + OWN_FIELDS);
@@ -1511,7 +1511,7 @@ mod tests {
                 c.release_object(rider);
             }
         }
-        hook(0x0012_5c70, publish, prev_cell(publish));
+        hook(0x0012_5c70, publish);
         oc428_install_fakes();
         fakes::boundary_unwinding(a_ai_create_players, 96, &oc428_create_players_setup);
     }

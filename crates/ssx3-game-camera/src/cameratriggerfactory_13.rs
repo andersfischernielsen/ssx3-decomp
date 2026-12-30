@@ -404,7 +404,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill, put_vec};
 
     const SEEDS: u32 = 64;
@@ -421,7 +421,7 @@ mod tests {
     /// carries nonzero upper 32 bits, so a narrowed or dropped lane shows up in RAM.
     fn fake_chase_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_chase_dtor));
+            return fall_back(c);
         }
         let this = c.g[A0][0];
         let flags = c.g[A1][0];
@@ -473,21 +473,21 @@ mod tests {
 
     fn fake_position(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_position));
+            return fall_back(c);
         }
         write_quad(c, Q_POSITION)
     }
 
     fn fake_direction(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_direction));
+            return fall_back(c);
         }
         write_quad(c, Q_DIRECTION)
     }
 
     fn fake_direction_alt(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_direction_alt));
+            return fall_back(c);
         }
         write_quad(c, Q_DIRECTION_ALT)
     }
@@ -495,7 +495,7 @@ mod tests {
     /// `GatherRiderState`: journal `f12..f19` (the tuning the camera passes).
     fn fake_gather(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_gather));
+            return fall_back(c);
         }
         let n = c.bus.read32(GATHER_N);
         c.bus.write32(GATHER_N, n + 1);
@@ -509,7 +509,7 @@ mod tests {
     /// `ChaseCameraAlgorithm_ctor(this)`: nothing.
     fn fake_base_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_base_ctor));
+            return fall_back(c);
         }
         answer(c)
     }
@@ -519,7 +519,7 @@ mod tests {
     /// bodies then run for real, so the target slot call they make is still compared).
     fn fake_eye_entry(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_eye_entry));
+            return fall_back(c);
         }
         let _ = ssx3_ee_rt::prof::trace::pop_last();
         ssx3_game_base::difftest::fakes::deleted_body(c)
@@ -527,29 +527,21 @@ mod tests {
 
     fn fake_look_at_entry(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_look_at_entry));
+            return fall_back(c);
         }
         let _ = ssx3_ee_rt::prof::trace::pop_last();
         ssx3_game_base::difftest::fakes::deleted_body(c)
     }
 
     fn arm(c: &mut Cpu) {
-        hook(0x0017_85f0, fake_eye_entry, prev_cell(fake_eye_entry));
-        hook(
-            0x0017_8758,
-            fake_look_at_entry,
-            prev_cell(fake_look_at_entry),
-        );
-        hook(0x0016_2458, fake_chase_dtor, prev_cell(fake_chase_dtor));
-        hook(0x0015_f568, fake_position, prev_cell(fake_position));
-        hook(0x0015_f5b0, fake_direction, prev_cell(fake_direction));
-        hook(
-            0x0015_f5f8,
-            fake_direction_alt,
-            prev_cell(fake_direction_alt),
-        );
-        hook(0x0016_2568, fake_gather, prev_cell(fake_gather));
-        hook(0x0016_2318, fake_base_ctor, prev_cell(fake_base_ctor));
+        hook(0x0017_85f0, fake_eye_entry);
+        hook(0x0017_8758, fake_look_at_entry);
+        hook(0x0016_2458, fake_chase_dtor);
+        hook(0x0015_f568, fake_position);
+        hook(0x0015_f5b0, fake_direction);
+        hook(0x0015_f5f8, fake_direction_alt);
+        hook(0x0016_2568, fake_gather);
+        hook(0x0016_2318, fake_base_ctor);
         c.bus.write32(GATE, MAGIC);
     }
 

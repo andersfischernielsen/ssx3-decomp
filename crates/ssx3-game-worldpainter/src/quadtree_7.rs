@@ -490,7 +490,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA};
     use ssx3_ee_rt::cpu::sx as sx_test;
@@ -549,7 +549,7 @@ mod tests {
         ($name:ident, $target:expr, $bit:expr, $generated:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let unwind = c.bus.read32(CFG) & $bit != 0;
                 fakes::fake_call(c, $target);
@@ -607,7 +607,7 @@ mod tests {
     /// never), counting calls in fixture RAM so every `cPS2MemCard_Init` call site can unwind.
     fn fake_mem_set(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mem_set));
+            return fall_back(c);
         }
         let n = c.bus.read32(MEMSET_COUNT);
         c.bus.write32(MEMSET_COUNT, n + 1);
@@ -622,22 +622,14 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x003e_56e0,
-                fake_mutex_destroy,
-                prev_cell(fake_mutex_destroy),
-            );
-            hook(
-                0x002c_28f8,
-                fake_game_link_free,
-                prev_cell(fake_game_link_free),
-            );
-            hook(0x003e_5700, fake_mutex_lock, prev_cell(fake_mutex_lock));
-            hook(0x003e_5760, fake_mutex_unlock, prev_cell(fake_mutex_unlock));
-            hook(0x003e_6448, fake_mem_set, prev_cell(fake_mem_set));
-            hook(0x0041_66f4, fake_strcpy, prev_cell(fake_strcpy));
-            hook(0x0041_7828, fake_sprintf, prev_cell(fake_sprintf));
-            hook(0x002c_48c0, fake_set_state, prev_cell(fake_set_state));
+            hook(0x003e_56e0, fake_mutex_destroy);
+            hook(0x002c_28f8, fake_game_link_free);
+            hook(0x003e_5700, fake_mutex_lock);
+            hook(0x003e_5760, fake_mutex_unlock);
+            hook(0x003e_6448, fake_mem_set);
+            hook(0x0041_66f4, fake_strcpy);
+            hook(0x0041_7828, fake_sprintf);
+            hook(0x002c_48c0, fake_set_state);
         });
         c.bus.write32(GATE, MAGIC);
     }

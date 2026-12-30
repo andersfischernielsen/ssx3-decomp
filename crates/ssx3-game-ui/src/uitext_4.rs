@@ -626,7 +626,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0};
     use ssx3_ee_rt::cpu::sx;
@@ -779,42 +779,42 @@ mod tests {
 
     fn fake_draw_quad(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_draw_quad));
+            return fall_back(c);
         }
         fake_wipe_common(c, 0x0038_e118);
     }
 
     fn fake_draw_quad_rot90(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_draw_quad_rot90));
+            return fall_back(c);
         }
         fake_wipe_common(c, 0x0038_e200);
     }
 
     fn fake_draw_quad_xform(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_draw_quad_xform));
+            return fall_back(c);
         }
         fake_sprite_common(c, 0x0038_e2e8);
     }
 
     fn fake_draw_quad_rot90_xform(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_draw_quad_rot90_xform));
+            return fall_back(c);
         }
         fake_sprite_common(c, 0x0038_e468);
     }
 
     fn fake_draw_uv_xform(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_draw_uv_xform));
+            return fall_back(c);
         }
         fake_tiled_common(c, 0x0038_e880);
     }
 
     fn fake_draw_uv_rot_xform(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_draw_uv_rot_xform));
+            return fall_back(c);
         }
         fake_tiled_common(c, 0x0038_ea60);
     }
@@ -822,32 +822,12 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0038_e118, fake_draw_quad, prev_cell(fake_draw_quad));
-            hook(
-                0x0038_e200,
-                fake_draw_quad_rot90,
-                prev_cell(fake_draw_quad_rot90),
-            );
-            hook(
-                0x0038_e2e8,
-                fake_draw_quad_xform,
-                prev_cell(fake_draw_quad_xform),
-            );
-            hook(
-                0x0038_e468,
-                fake_draw_quad_rot90_xform,
-                prev_cell(fake_draw_quad_rot90_xform),
-            );
-            hook(
-                0x0038_e880,
-                fake_draw_uv_xform,
-                prev_cell(fake_draw_uv_xform),
-            );
-            hook(
-                0x0038_ea60,
-                fake_draw_uv_rot_xform,
-                prev_cell(fake_draw_uv_rot_xform),
-            );
+            hook(0x0038_e118, fake_draw_quad);
+            hook(0x0038_e200, fake_draw_quad_rot90);
+            hook(0x0038_e2e8, fake_draw_quad_xform);
+            hook(0x0038_e468, fake_draw_quad_rot90_xform);
+            hook(0x0038_e880, fake_draw_uv_xform);
+            hook(0x0038_ea60, fake_draw_uv_rot_xform);
         });
         c.bus.write32(GATE, MAGIC);
     }

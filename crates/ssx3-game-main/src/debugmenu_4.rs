@@ -415,7 +415,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, AT, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
@@ -467,7 +467,7 @@ mod tests {
         ($name:ident, $generated:ident, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name));
+                    return fall_back($c);
                 }
                 $body
                 clobber($c);
@@ -495,41 +495,13 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                0x002c_aa58,
-                fake_menu_page_ctor,
-                prev_cell(fake_menu_page_ctor),
-            );
-            hook(
-                0x002c_d2a0,
-                fake_null_menu_item_ctor,
-                prev_cell(fake_null_menu_item_ctor),
-            );
-            hook(
-                0x002c_d350,
-                fake_space_menu_item_ctor,
-                prev_cell(fake_space_menu_item_ctor),
-            );
-            hook(
-                0x002c_d8f8,
-                fake_int_menu_item_ctor,
-                prev_cell(fake_int_menu_item_ctor),
-            );
-            hook(
-                0x002c_dce8,
-                fake_float_menu_item_ctor,
-                prev_cell(fake_float_menu_item_ctor),
-            );
-            hook(
-                0x002d_02b0,
-                fake_argb_menu_item_ctor,
-                prev_cell(fake_argb_menu_item_ctor),
-            );
-            hook(
-                0x002c_bcc8,
-                fake_menu_page_insert_item,
-                prev_cell(fake_menu_page_insert_item),
-            );
+            hook(0x002c_aa58, fake_menu_page_ctor);
+            hook(0x002c_d2a0, fake_null_menu_item_ctor);
+            hook(0x002c_d350, fake_space_menu_item_ctor);
+            hook(0x002c_d8f8, fake_int_menu_item_ctor);
+            hook(0x002c_dce8, fake_float_menu_item_ctor);
+            hook(0x002d_02b0, fake_argb_menu_item_ctor);
+            hook(0x002c_bcc8, fake_menu_page_insert_item);
         });
         c.bus.write32(GATE, MAGIC);
     }

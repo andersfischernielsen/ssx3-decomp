@@ -2553,7 +2553,7 @@ mod record_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, FAKE, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
 
     const SEEDS: u32 = 300;
@@ -2678,7 +2678,7 @@ mod tests {
         ($name:ident, $gen:path, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name));
+                    return fall_back($c);
                 }
                 $body
             }
@@ -2749,21 +2749,17 @@ mod tests {
     /// Hook the fakes into the override slots (once per process) and gate them on for this
     /// machine.
     fn arm(c: &mut Cpu) {
-        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 7] = [
-            (
-                0x0031_1318,
-                fake_sample_channel,
-                prev_cell(fake_sample_channel),
-            ),
-            (0x0031_0f18, fake_alloc, prev_cell(fake_alloc)),
-            (0x0031_30a8, fake_decode, prev_cell(fake_decode)),
-            (0x0031_2c20, fake_eval, prev_cell(fake_eval)),
-            (0x0031_1110, fake_free_caches, prev_cell(fake_free_caches)),
-            (0x0031_7e98, fake_ea_free, prev_cell(fake_ea_free)),
-            (0x0031_7e50, fake_delete, prev_cell(fake_delete)),
+        let slots: [(u32, fn(&mut Cpu)); 7] = [
+            (0x0031_1318, fake_sample_channel),
+            (0x0031_0f18, fake_alloc),
+            (0x0031_30a8, fake_decode),
+            (0x0031_2c20, fake_eval),
+            (0x0031_1110, fake_free_caches),
+            (0x0031_7e98, fake_ea_free),
+            (0x0031_7e50, fake_delete),
         ];
-        for (slot, f, prev) in slots {
-            hook(slot, f, prev);
+        for (slot, f) in slots {
+            hook(slot, f);
         }
         c.bus.write32(GATE, MAGIC);
         c.bus.write32(SC_N, 0);
@@ -3428,13 +3424,13 @@ mod tests {
     /// [`arm`] and the fakes of list 2.
     fn arm2(c: &mut Cpu) {
         arm(c);
-        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 3] = [
-            (0x0031_7e30, fake_new, prev_cell(fake_new)),
-            (0x003e_6448, fake_mem_fill, prev_cell(fake_mem_fill)),
-            (0x003e_22f0, fake_load_pack, prev_cell(fake_load_pack)),
+        let slots: [(u32, fn(&mut Cpu)); 3] = [
+            (0x0031_7e30, fake_new),
+            (0x003e_6448, fake_mem_fill),
+            (0x003e_22f0, fake_load_pack),
         ];
-        for (slot, f, prev) in slots {
-            hook(slot, f, prev);
+        for (slot, f) in slots {
+            hook(slot, f);
         }
         c.bus.write32(NEW_N, 0);
     }

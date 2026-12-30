@@ -879,7 +879,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ps2f::FpuF32;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
@@ -971,7 +971,7 @@ mod tests {
 
     fn fake_quad_init(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_quad_init));
+            return fall_back(c);
         }
         let n = c.bus.read32(CTRL_COUNT);
         c.bus.write32(CTRL_COUNT, n.wrapping_add(1));
@@ -988,12 +988,12 @@ mod tests {
             return;
         }
         // The callee's port (the slot the fake was hooked over), so that a replay runs it too.
-        fall_back(c, prev_cell(fake_quad_init));
+        fall_back(c);
     }
 
     fn fake_wp_data_relocate(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_wp_data_relocate));
+            return fall_back(c);
         }
         let n = c.bus.read32(CTRL_COUNT);
         c.bus.write32(CTRL_COUNT, n.wrapping_add(1));
@@ -1015,7 +1015,7 @@ mod tests {
 
     fn fake_ea_mem_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ea_mem_free));
+            return fall_back(c);
         }
         let n = c.bus.read32(CTRL_COUNT);
         c.bus.write32(CTRL_COUNT, n.wrapping_add(1));
@@ -1036,13 +1036,9 @@ mod tests {
     }
 
     fn arm() {
-        hook(0x002c_17c0, fake_quad_init, prev_cell(fake_quad_init));
-        hook(
-            0x002b_af08,
-            fake_wp_data_relocate,
-            prev_cell(fake_wp_data_relocate),
-        );
-        hook(0x0031_7e98, fake_ea_mem_free, prev_cell(fake_ea_mem_free));
+        hook(0x002c_17c0, fake_quad_init);
+        hook(0x002b_af08, fake_wp_data_relocate);
+        hook(0x0031_7e98, fake_ea_mem_free);
     }
 
     fn prepare(c: &mut Cpu, seed: u32, entry: u32) -> Rng {

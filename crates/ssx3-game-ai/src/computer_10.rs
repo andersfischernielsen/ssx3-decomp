@@ -846,7 +846,7 @@ mod tests {
     const AI_MARKER_DIST: u32 = 0xdf0;
     const AI_LEAN: u32 = 0xe38;
     const AI_SKILL_B: u32 = 0xdfc;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, SP as STACK, elf_image, fill};
 
     /// The gate word of this unit's fakes (the real bodies run when it is off).
@@ -1297,7 +1297,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name));
+                        return fall_back($c);
                     }
                     $body
                 }
@@ -1306,7 +1306,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
                 for k in 0..32 {
                     c.bus.write32(CNT + 4 * k, 0);

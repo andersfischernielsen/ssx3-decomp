@@ -285,7 +285,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes, fill};
-    use fakes::{fall_back, hook, prev_cell};
+    use fakes::{fall_back, hook};
     use ssx3_game_base::bolt_file::{BoltSlot, BoltTotals};
 
     const GATE: u32 = DATA + 0x3f1b0;
@@ -648,7 +648,7 @@ mod tests {
         ($name:ident, $shard:ident, $slot:ident, $old:ident, $target:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 fake_body(c, $target);
             }
@@ -744,7 +744,6 @@ mod tests {
                 hook(
                     ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                     $name,
-                    prev_cell($name),
                 );
             };
         }
@@ -853,7 +852,6 @@ mod tests {
                 hook(
                     ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                     $name,
-                    prev_cell($name),
                 );
             };
         }

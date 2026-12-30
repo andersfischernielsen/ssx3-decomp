@@ -282,7 +282,7 @@ mod tests {
 #[cfg(test)]
 mod boundary {
     use super::*;
-    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, RA as CALLER, Rng, fill};
     use ssx3_ee_rt::cpu::reg::*;
 
@@ -364,14 +364,14 @@ mod boundary {
         ($($name:ident $slot:ident $gen:ident $target:expr;)*) => {
             $(fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 step(c, $target);
             })*
 
             /// Hook the steps into their override slots (once per process) and open the gate.
             fn arm(c: &mut Cpu) {
-                $(hook(ssx3_game_base::ports::named(stringify!(s02::$slot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(s02::$slot)), $name);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

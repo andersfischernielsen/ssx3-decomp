@@ -727,7 +727,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
 
@@ -871,7 +871,7 @@ mod tests {
         ($name:ident, $target:expr, $shard:ident, $generated:ident) => {
             fn $name(c: &mut Cpu) {
                 if !gate_ok(c) {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $target, ra);
@@ -881,7 +881,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if !gate_ok(c) {
-            return fall_back(c, prev_cell(fake_alloc));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, EA_MEM_ALLOC_NAMED, ra);
@@ -897,7 +897,7 @@ mod tests {
 
     fn fake_locale_ctor(c: &mut Cpu) {
         if !gate_ok(c) {
-            return fall_back(c, prev_cell(fake_locale_ctor));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, FE_LOCALE_CTOR, ra);
@@ -906,7 +906,7 @@ mod tests {
 
     fn fake_be_get_instance(c: &mut Cpu) {
         if !gate_ok(c) {
-            return fall_back(c, prev_cell(fake_be_get_instance));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, BE_GET_INSTANCE, ra);
@@ -915,7 +915,7 @@ mod tests {
 
     fn fake_be_get_interface(c: &mut Cpu) {
         if !gate_ok(c) {
-            return fall_back(c, prev_cell(fake_be_get_interface));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, BE_GET_INTERFACE, ra);
@@ -931,7 +931,7 @@ mod tests {
 
     fn fake_crowd_render_ctor(c: &mut Cpu) {
         if !gate_ok(c) {
-            return fall_back(c, prev_cell(fake_crowd_render_ctor));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, CROWD_RENDER_CTOR, ra);
@@ -940,7 +940,7 @@ mod tests {
 
     fn fake_crowd_anim_create(c: &mut Cpu) {
         if !gate_ok(c) {
-            return fall_back(c, prev_cell(fake_crowd_anim_create));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, CROWD_ANIM_CREATE, ra);
@@ -956,7 +956,7 @@ mod tests {
 
     fn fake_app_ctor(c: &mut Cpu) {
         if !gate_ok(c) {
-            return fall_back(c, prev_cell(fake_app_ctor));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, APP_CTOR, ra);
@@ -985,7 +985,7 @@ mod tests {
 
     fn fake_app_v02(c: &mut Cpu) {
         if !gate_ok(c) {
-            return fall_back(c, prev_cell(fake_app_v02));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, APP_V02, ra);
@@ -1013,7 +1013,7 @@ mod tests {
 
     fn fake_script_engine_unload(c: &mut Cpu) {
         if !gate_ok(c) {
-            return fall_back(c, prev_cell(fake_script_engine_unload));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, SCRIPT_ENGINE_UNLOAD, ra);
@@ -1022,7 +1022,7 @@ mod tests {
 
     fn fake_ea_file_unmount_big(c: &mut Cpu) {
         if !gate_ok(c) {
-            return fall_back(c, prev_cell(fake_ea_file_unmount_big));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, EA_FILE_UNMOUNT_BIG, ra);
@@ -1048,7 +1048,7 @@ mod tests {
 
     fn fake_fe_async_manager_dtor(c: &mut Cpu) {
         if !gate_ok(c) {
-            return fall_back(c, prev_cell(fake_fe_async_manager_dtor));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, FE_ASYNC_MANAGER_DTOR, ra);
@@ -1057,7 +1057,7 @@ mod tests {
 
     fn fake_purge_target(c: &mut Cpu) {
         if !gate_ok(c) {
-            return fall_back(c, prev_cell(fake_purge_target));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, SH_PURGE_TARGET, ra);
@@ -1066,7 +1066,7 @@ mod tests {
 
     fn fake_console_config_create(c: &mut Cpu) {
         if !gate_ok(c) {
-            return fall_back(c, prev_cell(fake_console_config_create));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, CONSOLE_CONFIG_CREATE, ra);
@@ -1082,7 +1082,7 @@ mod tests {
 
     fn fake_ps2_graphics_man_create(c: &mut Cpu) {
         if !gate_ok(c) {
-            return fall_back(c, prev_cell(fake_ps2_graphics_man_create));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, PS2_GRAPHICS_MAN_CREATE, ra);
@@ -1104,7 +1104,7 @@ mod tests {
 
     fn fake_parse_command_line(c: &mut Cpu) {
         if !gate_ok(c) {
-            return fall_back(c, prev_cell(fake_parse_command_line));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, SSX_APP_PARSE_COMMAND_LINE, ra);
@@ -1114,7 +1114,7 @@ mod tests {
 
     fn fake_shps_find(c: &mut Cpu) {
         if !gate_ok(c) {
-            return fall_back(c, prev_cell(fake_shps_find));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, SHPS_FIND, ra);
@@ -1130,7 +1130,7 @@ mod tests {
 
     fn fake_game_module_create(c: &mut Cpu) {
         if !gate_ok(c) {
-            return fall_back(c, prev_cell(fake_game_module_create));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, GAME_MODULE_CREATE, ra);
@@ -1146,7 +1146,7 @@ mod tests {
 
     fn fake_game_mode_man_get_instance(c: &mut Cpu) {
         if !gate_ok(c) {
-            return fall_back(c, prev_cell(fake_game_mode_man_get_instance));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, GAME_MODE_MAN_GET_INSTANCE, ra);
@@ -1155,7 +1155,7 @@ mod tests {
 
     fn fake_fe_async_manager_ctor(c: &mut Cpu) {
         if !gate_ok(c) {
-            return fall_back(c, prev_cell(fake_fe_async_manager_ctor));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, FE_ASYNC_MANAGER_CTOR, ra);
@@ -1173,7 +1173,7 @@ mod tests {
     /// oracle (which does not compare `t0`..`t3` in its call log) sees them too.
     fn fake_slot46_target(c: &mut Cpu) {
         if !gate_ok(c) {
-            return fall_back(c, prev_cell(fake_slot46_target));
+            return fall_back(c);
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, INIT_SLOT46_TARGET, ra);
@@ -1183,7 +1183,7 @@ mod tests {
 
     macro_rules! hook_slot {
         ($slot:expr, $fake:ident) => {
-            hook($slot, $fake, prev_cell($fake));
+            hook($slot, $fake);
         };
     }
 

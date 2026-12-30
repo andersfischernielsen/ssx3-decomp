@@ -532,7 +532,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, V0};
@@ -557,7 +557,7 @@ mod tests {
     /// the private fixture range, and unwinds at the fixture's call index when one is set.
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_alloc));
+            return fall_back(c);
         }
         let n = c.bus.read32(CALLS);
         c.bus.write32(CALLS, n.wrapping_add(1));
@@ -579,7 +579,7 @@ mod tests {
     /// (the old body always passes 0), and unwinds at the fixture's call index when set.
     fn fake_mem_fill(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mem_fill));
+            return fall_back(c);
         }
         let n = c.bus.read32(CALLS);
         c.bus.write32(CALLS, n.wrapping_add(1));
@@ -599,8 +599,8 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0031_7e30, fake_alloc, prev_cell(fake_alloc));
-            hook(0x003e_6448, fake_mem_fill, prev_cell(fake_mem_fill));
+            hook(0x0031_7e30, fake_alloc);
+            hook(0x003e_6448, fake_mem_fill);
         });
     }
 

@@ -1236,7 +1236,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1326,7 +1326,7 @@ mod tests {
         ($name:ident, $gen:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name));
+                    return fall_back(c);
                 }
                 c.g[V0][0] = c.bus.read64(CFG_DISPATCH);
                 c.pc = c.g[RA][0] as u32;
@@ -1405,7 +1405,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_alloc));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read32(CFG_ALLOC) as u64;
         c.pc = c.g[RA][0] as u32;
@@ -1413,7 +1413,7 @@ mod tests {
 
     fn fake_is_better_place(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_is_better_place));
+            return fall_back(c);
         }
         let new = c.g[A2][0] as u32;
         let mask = c.bus.read32(CFG_BETTER_MASK);
@@ -1428,7 +1428,7 @@ mod tests {
 
     fn fake_get_event_best_place(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_event_best_place));
+            return fall_back(c);
         }
         let track = c.g[A3][0];
         let kind = c.g[T0][0];
@@ -1440,7 +1440,7 @@ mod tests {
 
     fn fake_collectible(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_collectible));
+            return fall_back(c);
         }
         c.g[V0][0] = sx(c.bus.read32(CFG_COLLECT));
         c.pc = c.g[RA][0] as u32;
@@ -1448,7 +1448,7 @@ mod tests {
 
     fn fake_mission(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mission));
+            return fall_back(c);
         }
         c.g[V0][0] = sx(c.bus.read32(CFG_MISSION));
         c.pc = c.g[RA][0] as u32;
@@ -1456,7 +1456,7 @@ mod tests {
 
     fn fake_earnings(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_earnings));
+            return fall_back(c);
         }
         c.g[V0][0] = sx(c.bus.read32(CFG_EARNINGS));
         c.pc = c.g[RA][0] as u32;
@@ -1464,7 +1464,7 @@ mod tests {
 
     fn fake_is_peak_goal_complete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_is_peak_goal_complete));
+            return fall_back(c);
         }
         let goal = c.g[T0][0];
         journal_pair(c, goal, c.g[A1][0]);
@@ -1476,7 +1476,7 @@ mod tests {
 
     fn fake_is_peak_complete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_is_peak_complete));
+            return fall_back(c);
         }
         let index = c.g[A3][0];
         let mask = c.bus.read32(CFG_PEAK_MASK);
@@ -1487,7 +1487,7 @@ mod tests {
 
     fn fake_get_profile(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_profile));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG_PROFILE);
         c.pc = c.g[RA][0] as u32;
@@ -1495,7 +1495,7 @@ mod tests {
 
     fn fake_get_character(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_character));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG_CHARACTER);
         c.pc = c.g[RA][0] as u32;
@@ -1503,7 +1503,7 @@ mod tests {
 
     fn fake_is_rival_pending_for(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_is_rival_pending_for));
+            return fall_back(c);
         }
         c.g[V0][0] = c.bus.read64(CFG_PENDING);
         c.pc = c.g[RA][0] as u32;
@@ -1512,102 +1512,34 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
-            hook(
-                0x0015_6a60,
-                fake_is_better_place,
-                prev_cell(fake_is_better_place),
-            );
-            hook(
-                0x0015_8910,
-                fake_get_event_best_place,
-                prev_cell(fake_get_event_best_place),
-            );
-            hook(0x0015_89b0, fake_collectible, prev_cell(fake_collectible));
-            hook(0x0015_8a50, fake_mission, prev_cell(fake_mission));
-            hook(0x0015_8af0, fake_earnings, prev_cell(fake_earnings));
-            hook(
-                0x0015_7bf0,
-                fake_is_peak_goal_complete,
-                prev_cell(fake_is_peak_goal_complete),
-            );
-            hook(
-                0x0015_7a78,
-                fake_is_peak_complete,
-                prev_cell(fake_is_peak_complete),
-            );
-            hook(0x0014_a0e0, fake_get_profile, prev_cell(fake_get_profile));
-            hook(
-                0x0014_a080,
-                fake_get_character,
-                prev_cell(fake_get_character),
-            );
-            hook(
-                0x0015_7b70,
-                fake_is_rival_pending_for,
-                prev_cell(fake_is_rival_pending_for),
-            );
-            hook(
-                0x0015_7d60,
-                fake_poster_unlocked,
-                prev_cell(fake_poster_unlocked),
-            );
-            hook(
-                0x0015_7da0,
-                fake_trading_card_unlocked,
-                prev_cell(fake_trading_card_unlocked),
-            );
-            hook(
-                0x0015_7de0,
-                fake_concept_art_unlocked,
-                prev_cell(fake_concept_art_unlocked),
-            );
-            hook(
-                0x0015_7e60,
-                fake_video_unlocked,
-                prev_cell(fake_video_unlocked),
-            );
-            hook(0x0015_7e20, fake_toy_unlocked, prev_cell(fake_toy_unlocked));
-            hook(
-                0x0015_7ee0,
-                fake_rider_item_unlocked,
-                prev_cell(fake_rider_item_unlocked),
-            );
-            hook(
-                0x0015_75c0,
-                fake_count_posters,
-                prev_cell(fake_count_posters),
-            );
-            hook(
-                0x0015_7620,
-                fake_count_trading,
-                prev_cell(fake_count_trading),
-            );
-            hook(
-                0x0015_7680,
-                fake_count_concept,
-                prev_cell(fake_count_concept),
-            );
-            hook(0x0015_7740, fake_count_videos, prev_cell(fake_count_videos));
-            hook(0x0015_76e0, fake_count_toys, prev_cell(fake_count_toys));
-            hook(
-                0x0015_77a0,
-                fake_count_rider_items,
-                prev_cell(fake_count_rider_items),
-            );
-            hook(0x0015_72b0, fake_poster_count, prev_cell(fake_poster_count));
-            hook(
-                0x0015_72d0,
-                fake_trading_count,
-                prev_cell(fake_trading_count),
-            );
-            hook(
-                0x0015_72f0,
-                fake_concept_count,
-                prev_cell(fake_concept_count),
-            );
-            hook(0x0015_7330, fake_video_count, prev_cell(fake_video_count));
-            hook(0x0015_7310, fake_toy_count, prev_cell(fake_toy_count));
+            hook(0x0031_7d70, fake_alloc);
+            hook(0x0015_6a60, fake_is_better_place);
+            hook(0x0015_8910, fake_get_event_best_place);
+            hook(0x0015_89b0, fake_collectible);
+            hook(0x0015_8a50, fake_mission);
+            hook(0x0015_8af0, fake_earnings);
+            hook(0x0015_7bf0, fake_is_peak_goal_complete);
+            hook(0x0015_7a78, fake_is_peak_complete);
+            hook(0x0014_a0e0, fake_get_profile);
+            hook(0x0014_a080, fake_get_character);
+            hook(0x0015_7b70, fake_is_rival_pending_for);
+            hook(0x0015_7d60, fake_poster_unlocked);
+            hook(0x0015_7da0, fake_trading_card_unlocked);
+            hook(0x0015_7de0, fake_concept_art_unlocked);
+            hook(0x0015_7e60, fake_video_unlocked);
+            hook(0x0015_7e20, fake_toy_unlocked);
+            hook(0x0015_7ee0, fake_rider_item_unlocked);
+            hook(0x0015_75c0, fake_count_posters);
+            hook(0x0015_7620, fake_count_trading);
+            hook(0x0015_7680, fake_count_concept);
+            hook(0x0015_7740, fake_count_videos);
+            hook(0x0015_76e0, fake_count_toys);
+            hook(0x0015_77a0, fake_count_rider_items);
+            hook(0x0015_72b0, fake_poster_count);
+            hook(0x0015_72d0, fake_trading_count);
+            hook(0x0015_72f0, fake_concept_count);
+            hook(0x0015_7330, fake_video_count);
+            hook(0x0015_7310, fake_toy_count);
         });
     }
 
