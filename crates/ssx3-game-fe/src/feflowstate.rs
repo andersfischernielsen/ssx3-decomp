@@ -2,10 +2,13 @@
 //! guest layout for the remaining front-end readers; temporary values are native locals.
 
 use crate::abi;
-use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
+use crate::call::{Flow, Unwound};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, RA, V0};
+use ssx3_ee_rt::cpu::reg::RA;
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::{A0, V0};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 
 const NUM_STATES: u32 = 0;
 const MENU_SELECTIONS: u32 = 4;
@@ -19,11 +22,7 @@ const ALLOCATION_NAME: u32 = 0x0046_0b80;
 
 // The allocation result is moved whole into memset's first argument, not truncated to a word.
 fn gcall_wide(c: &mut Cpu, target: u32, args: [u64; 4]) -> Result<u64, Unwound> {
-    for (i, value) in args.into_iter().enumerate() {
-        c.g[A0 + i][0] = value;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(&args))?.v0)
 }
 
 /// Replaces the old selection buffer, recording and allocating the signed-byte state count.

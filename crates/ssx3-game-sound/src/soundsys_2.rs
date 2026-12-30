@@ -18,7 +18,7 @@
 //! leftovers of void functions, and the FPU scratch registers (`f1`/`f20`).
 
 use crate::abi::{arg, arg64, ret, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
@@ -29,6 +29,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
     BANK_MANAGER, SsxAudio, audio_of, audio_vbase, read_audio, with_audio,
 };
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::{Ai, ai_table_word, read_rider};
 use ssx3_game_base::vbase::vbase;
 
@@ -124,11 +125,7 @@ fn gp(c: &Cpu) -> u32 {
 /// Call `f` with full-width values in the eight argument registers a0..a3, t0..t3; its `v0` low
 /// word. Used where an argument is a full 64-bit value or a log lane is forwarded wide.
 fn call_full(c: &mut Cpu, f: u32, regs: [u64; 8]) -> R<u32> {
-    for (i, v) in regs.into_iter().enumerate() {
-        c.g[A0 + i][0] = v;
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0] as u32)
+    Ok(icall(c, f, &Args::whole(&regs))?.word())
 }
 
 /// `cSndPlayOpts::mInst` of the audio system at `a`: the play-option slot being filled.

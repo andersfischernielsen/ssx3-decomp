@@ -1,11 +1,14 @@
 //! FE custom UI construction and actions.
 
 use crate::abi;
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::A0;
+use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 
 mod custom {
     pub const OWNER: u32 = 0;
@@ -45,12 +48,7 @@ const MODULE_NAME: u32 = 0x0045_ce60;
 // Only replace arguments the caller actually assigns. In particular, constructor calls
 // inherit the preceding callee's volatile arguments, and handles/results retain all 64 bits.
 fn call(c: &mut Cpu, target: u32, args: &[u64]) -> Result<u64, Unwound> {
-    assert!(args.len() <= 4);
-    for (i, &value) in args.iter().enumerate() {
-        c.g[A0 + i][0] = value;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(args))?.v0)
 }
 
 pub fn feui_custom_ctor(c: &mut Cpu, this: u64, owner: u64) -> Result<u64, Unwound> {

@@ -22,7 +22,7 @@
 //! `SetPendingOp`'s new op id). Kernel services: none.
 
 use crate::abi::{arg, arg64, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::tags::{
     TagRecord, append_text, find_in_text, strnzcpy_value, tag_field_delete, tag_field_find,
@@ -35,6 +35,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::printf::sprintf_slots;
 
@@ -174,11 +175,7 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 /// Call `f` with eight whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return the
 /// low word of `v0`, for callees that read whole-register lanes.
 fn gcall_full(c: &mut Cpu, f: u32, regs: [u64; 8]) -> R<u32> {
-    for (i, v) in regs.into_iter().enumerate() {
-        c.g[A0 + i][0] = v;
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0] as u32)
+    Ok(icall(c, f, &Args::whole(&regs))?.word())
 }
 
 /// The text at `at`, up to its NUL.

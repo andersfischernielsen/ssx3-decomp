@@ -13,10 +13,11 @@
 //! `a3` the old body passed on (`EA_MemCopy` takes three arguments).
 
 use crate::abi::{arg, arg64, ret};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::replay::{read_frame, with_frame};
 
 type R<T> = Result<T, Unwound>;
@@ -28,10 +29,7 @@ const EA_MEM_COPY: u32 = 0x003e_6574;
 /// as the caller of the stream write left them; it compares `n` as a 64-bit value); `a3` is not
 /// an argument.
 fn mem_copy(c: &mut Cpu, dst: u64, src: u64, n: u64) -> R<()> {
-    for (reg, v) in [A0, A1, A2, A3].into_iter().zip([dst, src, n, 0]) {
-        c.g[reg][0] = v;
-    }
-    call_ptr(c, EA_MEM_COPY, JOB_RA)
+    icall(c, EA_MEM_COPY, &Args::whole(&[dst, src, n, 0])).map(|_| ())
 }
 
 /// `void ReplayStream_Write(ReplayStream* stream, const void* src, int n)` (0x26e9d0): copy `n`

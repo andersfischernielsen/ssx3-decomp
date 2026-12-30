@@ -10,10 +10,11 @@
 //! registers.
 
 use crate::abi::arg64;
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -35,33 +36,34 @@ const POOL_MAX: u64 = 0x200;
 /// The least alignment of a heap block.
 const HEAP_ALIGN: u64 = 0x10;
 
-/// Call `target` with the argument registers as they are; its whole `v0`.
-fn call(c: &mut Cpu, target: u32) -> R<u64> {
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+/// Call `target` with `args`; its whole `v0`.
+fn call(c: &mut Cpu, target: u32, args: &Args) -> R<u64> {
+    Ok(icall(c, target, args)?.v0)
 }
 
 /// `void* MEM_AllocInternal(unsigned size, unsigned align, int flags, unsigned offset)`
 /// (0x319a90): a block of `size` bytes, or null. A block of up to [`POOL_MAX`] bytes with no
 /// `offset` comes from the pools, whatever `align` says. Negative `flags` ask for cleared memory.
 ///
-/// The callee gets the argument registers this does not set as they are, so they must still hold
-/// the four arguments: all of them for the pools, the offset for the heap.
+/// The callees get the four arguments where the original leaves them (it does not move the ones
+/// it passes on): all of them for the pools, the offset in `a3` for the heap.
 fn alloc_internal(c: &mut Cpu, size: u64, align: u64, flags: u64, offset: u64) -> R<u64> {
     let block = if offset == 0 && (1..=POOL_MAX).contains(&size) {
         c.g[V0][0] = HEAP_ALIGN - 1;
-        call(c, MEM_POOL_ALLOC)?
+        call(
+            c,
+            MEM_POOL_ALLOC,
+            &Args::whole(&[size, align, flags, offset]),
+        )?
     } else {
-        c.g[A0][0] = MEM_HEAP;
-        c.g[A1][0] = align.max(HEAP_ALIGN);
-        c.g[A2][0] = size;
         c.g[V0][0] = (align >= HEAP_ALIGN) as u64;
         let allocate = if offset == 0 {
             MEM_HEAP_MEMALIGN
         } else {
             MEM_HEAP_MEMALIGN_OFFSET
         };
-        call(c, allocate)?
+        let args = Args::whole(&[MEM_HEAP, align.max(HEAP_ALIGN), size, offset]);
+        call(c, allocate, &args)?
     };
     // A new block: no typed object lives in it, and typed arrays in it learn their length
     // here, whichever wrapper asked for it.
@@ -69,18 +71,16 @@ fn alloc_internal(c: &mut Cpu, size: u64, align: u64, flags: u64, offset: u64) -
         c.note_block(block as u32, size as u32);
     }
     if block != 0 && (flags as i64) < 0 {
-        c.g[A0][0] = block;
-        c.g[A1][0] = size;
-        call(c, EA_MEM_ZERO)?;
+        call(c, EA_MEM_ZERO, &Args::whole(&[block, size]))?;
     }
     Ok(block)
 }
 
 /// `int MEM_Free(void* block)` (0x2523a8): free a block unless it is null. Returns 1.
-/// `a0` must still hold the block, which goes on in it.
+/// The block goes on in `a0`.
 fn free(c: &mut Cpu, block: u64) -> R<u64> {
     if block != 0 {
-        call(c, EA_MEM_FREE)?;
+        call(c, EA_MEM_FREE, &Args::whole(&[block]))?;
     }
     Ok(1)
 }

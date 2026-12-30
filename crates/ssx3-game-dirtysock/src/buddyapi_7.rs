@@ -30,12 +30,13 @@
 //! `v0` alone. Kernel services: none (the SIF RPC calls are guest calls by address).
 
 use crate::abi::{arg, arg64, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::waits::wait_round;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -105,22 +106,13 @@ fn gp_add(c: &Cpu, off: u32) -> u32 {
 /// Call `f` with eight whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
 /// whole 64-bit `v0`.
 fn gcall_full(c: &mut Cpu, f: u32, a: [u64; 8]) -> R<u64> {
-    const REGS: [usize; 8] = [A0, A1, A2, A3, T0, T1, T2, T3];
-    for (r, v) in REGS.iter().zip(a) {
-        c.g[*r][0] = v;
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, f, &Args::whole(&a))?.v0)
 }
 
 /// Call `f` with whole 64-bit lanes in `a0`..`a3` and `t0`; `t1`..`t3` are left untouched as the
 /// old bodies left them.
 fn gcall5_full(c: &mut Cpu, f: u32, a: [u64; 5]) -> R<()> {
-    const REGS: [usize; 5] = [A0, A1, A2, A3, T0];
-    for (r, v) in REGS.iter().zip(a) {
-        c.g[*r][0] = v;
-    }
-    call_ptr(c, f, JOB_RA)?;
+    icall(c, f, &Args::whole(&a))?;
     Ok(())
 }
 

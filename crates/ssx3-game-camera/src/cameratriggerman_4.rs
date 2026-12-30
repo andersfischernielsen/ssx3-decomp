@@ -39,13 +39,14 @@
 //!
 
 use crate::abi::{arg, arg64, ret};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::cameratriggerfactory::camera_trigger_get_bounds_value;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::GameModule;
 use ssx3_game_base::scratch::lend;
 use ssx3_game_intersect::nash::{self, List};
@@ -248,10 +249,11 @@ fn rotate_axis(c: &mut Cpu, m: &mut [V4; 4], bound: u32, angle_off: u32, axis_ad
 
 /// Call `target` with whole 64-bit argument lanes; unspecified lanes are zeroed.
 fn call_wide(c: &mut Cpu, target: u32, args: &[u64]) -> R<()> {
-    for i in 0..4 {
-        c.g[A0 + i][0] = args.get(i).copied().unwrap_or(0);
-    }
-    call_ptr(c, target, JOB_RA)?;
+    icall(
+        c,
+        target,
+        &Args::whole_zeroed(&args[..args.len().min(4)], 4),
+    )?;
     Ok(())
 }
 

@@ -20,7 +20,7 @@
 
 use crate::abi::{arg, arg64};
 use crate::buddyapi::guest_text;
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
@@ -29,6 +29,7 @@ use crate::tagsunk_2::call_wide;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_bx::bxstring as bx;
 
@@ -135,12 +136,7 @@ fn call(c: &mut Cpu, target: u32, args: &[u32]) -> R<u64> {
 /// Call `target` with whole 64-bit lanes in `a0`..`a3`, `t0`..`t3` (missing lanes zero) and return
 /// the callee's whole 64-bit `v0`.
 fn call_lanes(c: &mut Cpu, target: u32, lanes: &[u64]) -> R<u64> {
-    const REGS: [usize; 8] = [A0, A1, A2, A3, T0, T1, T2, T3];
-    for (i, r) in REGS.into_iter().enumerate() {
-        c.g[r][0] = lanes.get(i).copied().unwrap_or(0);
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole_zeroed(lanes, 8))?.v0)
 }
 
 // --- Shared-login memory-card callbacks and requests. -----------------------------------------

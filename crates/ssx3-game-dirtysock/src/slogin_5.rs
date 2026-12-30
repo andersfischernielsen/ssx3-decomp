@@ -22,12 +22,13 @@
 
 use crate::abi::{arg, arg64, set_ret};
 use crate::buddyapi::guest_text;
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -102,11 +103,7 @@ fn gp(c: &Cpu, off: u32) -> u32 {
 /// Call `f` with all eight integer argument registers (`a0`..`a3`, `t0`..`t3`) set explicitly to
 /// `regs`; return its whole 64-bit `v0`.
 fn call_full(c: &mut Cpu, f: u32, regs: [u64; 8]) -> R<u64> {
-    for (i, v) in regs.into_iter().enumerate() {
-        c.g[A0 + i][0] = v;
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, f, &Args::whole(&regs))?.v0)
 }
 
 /// Copy one `0x20`-byte chunk with aligned `ld`/`sd` (all four loads before the stores, as the

@@ -25,7 +25,7 @@
 //! is used. Kernel services: none (the sound lock and audio work are guest calls).
 
 use crate::abi::{arg, set_fcc};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
 use crate::soundsys_10::{bm, bm_mut, set_position, table_set};
@@ -34,6 +34,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SsxAudio, audio_vbase, read_audio, with_audio};
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::{Ai, GameModule, read_hud_fx, read_metrix, read_rider};
 use ssx3_game_base::vbase::vbase;
 
@@ -148,19 +149,18 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 /// Call `target` with whole 64-bit `a0`..`a3` (unspecified lanes zeroed) and return the whole
 /// 64-bit `v0`.
 fn call_ret(c: &mut Cpu, target: u32, args: &[u64]) -> R<u64> {
-    for i in 0..4 {
-        c.g[A0 + i][0] = args.get(i).copied().unwrap_or(0);
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(
+        c,
+        target,
+        &Args::whole_zeroed(&args[..args.len().min(4)], 4),
+    )?
+    .v0)
 }
 
 /// Call `target` with all eight argument registers (`a0`..`a3`, `t0`..`t3`).
 fn call_words8(c: &mut Cpu, target: u32, args: [u64; 8]) -> R<()> {
-    for (i, v) in args.into_iter().enumerate() {
-        c.g[A0 + i][0] = v;
-    }
-    call_ptr(c, target, JOB_RA)
+    icall(c, target, &Args::whole(&args))?;
+    Ok(())
 }
 
 /// The inlined floor sequence: `cvt.w.s f1, f0; cvt.s.w f1, f1; c.lt.s f0, f1`, and when the

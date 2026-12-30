@@ -33,12 +33,13 @@
 #[cfg(test)]
 const DRAW_RECT: u32 = 0x002e_b938;
 use crate::abi::{arg, arg64};
-use crate::call::{Unwound, call_ptr, gvcall};
+use crate::call::{Unwound, gvcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -94,12 +95,8 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 
 /// Call `target` with whole 64-bit `a0`/`a1`; the other argument lanes are zeroed.
 fn call_args(c: &mut Cpu, target: u32, ret: u32, a0: u64, a1: u64) -> R<u64> {
-    c.g[A0][0] = a0;
-    c.g[A1][0] = a1;
-    c.g[A2][0] = 0;
-    c.g[A3][0] = 0;
-    call_ptr(c, target, ret)?;
-    Ok(c.g[V0][0])
+    let args = Args::whole(&[a0, a1, 0, 0]).returning_to(ret);
+    Ok(icall(c, target, &args)?.v0)
 }
 
 /// Copy `chunks` `0x20`-byte chunks with the old four-loads-then-four-stores order and the event

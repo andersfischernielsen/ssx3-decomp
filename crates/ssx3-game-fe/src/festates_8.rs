@@ -17,15 +17,16 @@
 //! (`OVScreenBEOptions_Init` and `_OnWidgetAction` wait for an owned `cVoipMan_GetStatus` core).
 
 use crate::abi;
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::ps2f::FpuF32;
 use ssx3_core::speakers::{Surround, store as store_surround, surround};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
+use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SsxAudio, read_audio};
 use ssx3_game_base::gamemode::read_game_mode_man;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::{GameCamera, GameModule};
 use ssx3_game_base::replay::{read_replay, replay_state, with_replay};
 use ssx3_game_base::scratch::lend;
@@ -82,15 +83,7 @@ fn gp_word(c: &mut Cpu, offset: i32) -> u64 {
 /// A guest call with whole-register arguments (a0..a3, then t0..t3); unlisted a0..a3 are zero,
 /// unlisted t0..t3 stay as they are. Returns the whole `v0`.
 fn call(c: &mut Cpu, target: u32, args: &[u64]) -> R<u64> {
-    assert!(args.len() <= 8);
-    for i in 0..4 {
-        c.g[A0 + i][0] = args.get(i).copied().unwrap_or(0);
-    }
-    for (i, &value) in args.iter().enumerate().skip(4) {
-        c.g[T0 + i - 4][0] = value;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole_zeroed(args, 4))?.v0)
 }
 
 /// [`call`] that sets only the argument registers it is given and leaves a1..a3 (and t0..t3) it is
@@ -99,16 +92,7 @@ fn call(c: &mut Cpu, target: u32, args: &[u64]) -> R<u64> {
 /// callee may read such a lane and for the calls before it in the same function, so the leftover
 /// chain stays the old one; an argument the old body sets explicitly (also to zero) is listed.
 fn call_keep(c: &mut Cpu, target: u32, args: &[u64]) -> R<u64> {
-    assert!(args.len() <= 8);
-    for (i, &value) in args.iter().enumerate() {
-        if i < 4 {
-            c.g[A0 + i][0] = value;
-        } else {
-            c.g[T0 + i - 4][0] = value;
-        }
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(args))?.v0)
 }
 
 /// [`vcall`] on top of [`call_keep`]: `this` and `rest` are set, the other lanes stay.
@@ -4350,7 +4334,7 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, GAME_GP, Rng, fakes};
-    use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2, T3};
     use ssx3_game_base::gamemode::GameModeMan;
     use ssx3_game_base::replay::Replay;
     use ssx3_game_base::view_man::GameViewMan;

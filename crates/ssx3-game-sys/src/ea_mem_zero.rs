@@ -5,10 +5,11 @@
 //! nothing of the caller's frame).
 
 use crate::abi::arg64;
-use crate::call::{Flow, JOB_RA, call_ptr};
+use crate::call::Flow;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 
 /// `void EA_MemSet(void* block, int value, unsigned size)`.
 const EA_MEM_SET: u32 = 0x003e_6448;
@@ -16,10 +17,7 @@ const EA_MEM_SET: u32 = 0x003e_6448;
 /// `void EA_MemZero(void* block, unsigned size)` (0x3e6220). The block goes on in `a0` as the
 /// whole register it came in.
 fn mem_zero(c: &mut Cpu, block: u64, size: u64) -> Flow {
-    c.g[A0][0] = block;
-    c.g[A1][0] = 0;
-    c.g[A2][0] = size;
-    call_ptr(c, EA_MEM_SET, JOB_RA)
+    icall(c, EA_MEM_SET, &Args::whole(&[block, 0, size])).map(|_| ())
 }
 
 fn a_mem_zero(c: &mut Cpu) {

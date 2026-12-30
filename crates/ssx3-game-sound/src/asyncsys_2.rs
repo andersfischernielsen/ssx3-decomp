@@ -30,7 +30,7 @@ const LOAD_QUEUE_FINISH_CURRENT: u32 = 0x0028_9df0;
 const LOAD_QUEUE_START_NEXT: u32 = 0x0028_a298;
 use crate::abi::{arg, arg64};
 use crate::asyncsys::{Ring, async_busy, peek_queue, ring_set_head, ring_set_tail, ring_state};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -38,6 +38,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
     ASYNC_SYS, BANK_MANAGER, SOUND_SYS, SsxAudio, read_audio_base, with_audio_base,
 };
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::vbase::vbase;
 use ssx3_game_sys::eafile::{LoadedFile, ea_file_load_file_get_size_value};
 
@@ -164,12 +165,7 @@ fn div_rem(n: i32, d: i32) -> i32 {
 
 /// `jal` to an address with whole 64-bit `a0`..`a3`; returns the whole `v0`.
 fn call_words(c: &mut Cpu, target: u32, args: [u64; 4]) -> R<u64> {
-    let regs = [A0, A1, A2, A3];
-    for (i, v) in args.into_iter().enumerate() {
-        c.g[regs[i]][0] = v;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(&args))?.v0)
 }
 
 /// Peek the tail entry of a ring queue (`0xffff_ffff` when the head equals the tail, the old

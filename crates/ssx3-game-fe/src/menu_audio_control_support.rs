@@ -9,16 +9,19 @@ use crate::abi;
 use crate::audio_update_support::{
     player_sequence, player_song, set_player_sequence, set_player_song,
 };
-use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
+use crate::call::{Flow, Unwound};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, A2, GP, RA, V0};
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::A0;
+use ssx3_ee_rt::cpu::reg::{A2, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
     BANK_MANAGER, BANK_MONITOR, SOUND_SYS, SPEECH_SYS, SsxAudio, audio_vbase, read_audio,
     read_audio_base, with_audio, with_audio_base,
 };
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::vbase::vbase;
 
 const BANK_SIZE: u32 = 0x60;
@@ -71,12 +74,7 @@ fn field(object: u64, offset: u32) -> u32 {
 }
 
 fn legacy_call(c: &mut Cpu, target: u32, arguments: &[u64]) -> Result<u64, Unwound> {
-    assert!(arguments.len() <= 8);
-    for (index, &argument) in arguments.iter().enumerate() {
-        c.g[A0 + index][0] = argument;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(arguments))?.v0)
 }
 
 pub fn unload_bank(c: &mut Cpu, manager: u64, bank: u32) -> Flow {

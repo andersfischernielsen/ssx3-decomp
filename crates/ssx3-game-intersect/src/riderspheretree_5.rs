@@ -31,13 +31,14 @@
 //! `Q`, the FPU leftovers and condition bit, and the stale argument, `v1` and `t0` registers.
 
 use crate::abi::{arg, arg64, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::ps2f::{FpuF32, VuF32};
 use crate::riderspheretree::vu0_triangle_intersect_value;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::ps2f::lanes;
 use ssx3_game_base::race::read_sphere_tree;
 use ssx3_game_base::scratch::lend;
@@ -223,14 +224,10 @@ fn touches_triangle(
     let contact = vsub(sphere.centre(c), offset);
     let on_triangle = match p {
         Verts::At(at) => lend(c, 0x10, |c, scratch| -> R<bool> {
-            c.f[12] = lit(c, tolerance).0;
+            let tolerance = lit(c, tolerance).0;
             wrq(c, scratch, contact);
-            c.g[A0][0] = at[0];
-            c.g[A1][0] = at[1];
-            c.g[A2][0] = at[2];
-            c.g[A3][0] = sx(scratch);
-            call_ptr(c, TRIANGLE_INTERSECT, JOB_RA)?;
-            Ok(c.g[V0][0] != 0)
+            let args = Args::whole(&[at[0], at[1], at[2], sx(scratch)]).float(0, tolerance);
+            Ok(icall(c, TRIANGLE_INTERSECT, &args)?.v0 != 0)
         })?,
         Verts::Val(v) => vu0_triangle_intersect_value(v[0], v[1], v[2], contact),
     };

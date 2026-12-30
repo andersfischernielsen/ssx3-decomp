@@ -8,12 +8,13 @@
 //! `OpenChallengePopup`); `CANDIDATES` is the rest, still being qualified (`HandleNetEvent` and
 //! `ShowNetErrorPopup`: the out-word and the download text's `cBXString` scratch).
 
-use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
+use crate::call::{Flow, Unwound};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{read_ps2_sound_manager, with_ps2_sound_manager};
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_bx::bxstring::{
     bx_string_copy_before_write_value, bx_string_ctor_copy_value, bx_string_ctor_cstr_value,
     bx_string_dtor_value,
@@ -37,15 +38,7 @@ fn global(c: &Cpu, offset: i32) -> u32 {
 /// Call guest code at `target`: `args` go to a0..a3 (unlisted a0..a3 are zeroed) and t0..t3
 /// (a fifth to eighth argument; unlisted ones are left alone). Returns the whole `v0`.
 fn call(c: &mut Cpu, target: u32, args: &[u64]) -> Res<u64> {
-    assert!(args.len() <= 8, "more than eight register arguments");
-    for i in 0..4 {
-        c.g[A0 + i][0] = args.get(i).copied().unwrap_or(0);
-    }
-    for (i, &value) in args.iter().enumerate().skip(4) {
-        c.g[T0 + i - 4][0] = value;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole_zeroed(args, 4))?.v0)
 }
 
 /// A gcc 2.9x vtable slot at `table + slot`: `{ i16 delta; i16; u32 function }`.

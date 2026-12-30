@@ -25,13 +25,14 @@
 //! clobbered or ignores. Kernel services: none.
 
 use crate::abi;
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::soundsys_10::bm;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{read_audio, with_audio};
+use ssx3_game_base::icall::{Args, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -81,11 +82,7 @@ fn rd(c: &mut Cpu, a: u32) -> u32 {
 /// Call `f` with eight whole 64-bit argument registers (`a0`..`a3`, `t0`..`t3`) and return `v0`
 /// (low word; these callees return void or an ignored int).
 fn gcall_w(c: &mut Cpu, f: u32, a: [u64; 8]) -> R<u32> {
-    for (i, v) in a.into_iter().enumerate() {
-        c.g[A0 + i][0] = v;
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0] as u32)
+    Ok(icall(c, f, &Args::whole(&a))?.word())
 }
 
 /// The bank monitor object for `self`: `lw(lw(self + 0x118) + 0x1d8)`.

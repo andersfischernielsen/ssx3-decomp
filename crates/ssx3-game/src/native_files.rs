@@ -39,7 +39,8 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 
 use crate::abi;
-use crate::call::{Callee, guest};
+use crate::call::guest;
+use ssx3_game_base::icall::{Args, icall};
 
 /// Device number of a native handle (`handle >> 24`; the game uses 1 = cd,
 /// 2 = host0:).
@@ -49,13 +50,10 @@ const PLATFORM_OPEN: u32 = 0x003e_3208;
 const PLATFORM_READ: u32 = 0x003e_3350;
 const PLATFORM_CLOSE: u32 = 0x003e_32f8;
 const PLATFORM_GET_SIZE: u32 = 0x003e_34e8;
+/// `EAFile_CompleteRequest(ok)`.
 const COMPLETE_REQUEST: u32 = 0x003d_e420;
 const HOST_READ_SERVICE: u32 = 0x003e_33b0;
 
-/// `EAFile_CompleteRequest(ok)`, through its slot (so the read log sees it).
-const CALL_COMPLETE_REQUEST: Callee = Callee {
-    addr: COMPLETE_REQUEST,
-};
 /// Where `EAFile_PlatformRead` returns from its `EAFile_CdRead` call: the
 /// native read's completion call returns to the same address.
 const PLATFORM_READ_RET: u32 = 0x003e_33a0;
@@ -522,8 +520,9 @@ fn complete_loop(c: &mut Cpu, first: (u32, u32, u32, u32)) -> crate::call::Flow 
     let mut next = Some(first);
     while let Some((handle, buf, off, size)) = next.take() {
         let ok = read_into(c, handle, buf, off, size);
-        c.g[A0][0] = ok as u64;
-        let r = CALL_COMPLETE_REQUEST.call(c, PLATFORM_READ_RET);
+        // Through its slot, so the read log sees it.
+        let args = Args::whole(&[ok as u64]).returning_to(PLATFORM_READ_RET);
+        let r = icall(c, COMPLETE_REQUEST, &args).map(drop);
         let mut g = STATE.lock().unwrap();
         let st = g.as_mut().unwrap();
         if r.is_err() {

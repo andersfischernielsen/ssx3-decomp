@@ -1,8 +1,9 @@
 //! Calls from typed bodies to functions that take whole 64-bit registers.
 
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
+use ssx3_game_base::icall::{Args, icall};
 
 pub(crate) type R<T> = Result<T, Unwound>;
 
@@ -10,13 +11,22 @@ pub(crate) type R<T> = Result<T, Unwound>;
 ///
 /// A callee without a result leaves `v0` alone, and the caller then answers what was in it. So the
 /// last call of a body also sets the `v0` and `v1` that the compiled code has there.
+///
+/// The argument registers (a0..a3, t0..t3) become the call's lanes; any other register given
+/// (`v0`, `v1`, `at`, ...) is written as it is before the call.
 pub(crate) fn call(c: &mut Cpu, target: u32, registers: &[(usize, u64)]) -> R<u64> {
+    let mut args = Args::new();
     for &(r, v) in registers {
-        c.g[r][0] = v;
+        match ARG_REGS.iter().position(|&a| a == r) {
+            Some(lane) => args = args.int(lane, v),
+            None => c.g[r][0] = v,
+        }
     }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &args)?.v0)
 }
+
+/// The integer argument registers in lane order.
+const ARG_REGS: [usize; 8] = [A0, A1, A2, A3, T0, T1, T2, T3];
 
 /// Run `body` and return its value to the caller as the whole `v0`. An unwind leaves everything as
 /// it is.

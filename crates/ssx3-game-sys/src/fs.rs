@@ -18,11 +18,12 @@
 //! (`sceSifWriteBackDCache`) are dropped.
 
 use crate::abi::{arg, arg64, ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -123,12 +124,8 @@ fn slot_index(slot: u32) -> u32 {
 fn rpc(c: &mut Cpu, fno: u32, send: u32, ssize: u32, rsize: u32) -> R<bool> {
     lend(c, 0x10, |c, at| -> R<bool> {
         sw(c, at, 0);
-        let args = [CLIENT, fno, 0, send, ssize, RECV, rsize, 0];
-        for (reg, v) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().zip(args) {
-            c.g[reg][0] = sx(v);
-        }
-        call_ptr(c, SIF_CALL_RPC, JOB_RA)?;
-        Ok((c.g[V0][0] as i64) >= 0)
+        let args = Args::words(&[CLIENT, fno, 0, send, ssize, RECV, rsize, 0]);
+        Ok((icall(c, SIF_CALL_RPC, &args)?.v0 as i64) >= 0)
     })
 }
 

@@ -28,12 +28,13 @@
 
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::bankmonitor_17::beat_pos;
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::pathfinder::{read_player, read_request, read_track, with_player, with_track};
 use ssx3_game_base::scratch::lend;
 
@@ -125,18 +126,7 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 
 /// `gcall` with whole 64-bit argument registers and the callee's whole 64-bit `v0` preserved.
 fn gcall_full(c: &mut Cpu, f: u32, a: &[u64]) -> R<u64> {
-    assert!(
-        a.len() <= 8,
-        "gcall_full accepts at most eight register arguments"
-    );
-    for i in 0..4 {
-        c.g[A0 + i][0] = a.get(i).copied().unwrap_or(0);
-    }
-    for (i, v) in a.iter().copied().enumerate().skip(4) {
-        c.g[T0 + i - 4][0] = v;
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, f, &Args::whole_zeroed(a, 4))?.v0)
 }
 
 // --- Music player / song leaves. ---------------------------------------------------------------

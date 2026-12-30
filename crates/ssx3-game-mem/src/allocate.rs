@@ -28,10 +28,13 @@
 //! allocator mutex's own words keep their layout in guest RAM (`game/lib/mutex.rs` reads them).
 
 use crate::abi;
-use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
+use crate::call::{Flow, Unwound};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, RA, V0};
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::A0;
+use ssx3_ee_rt::cpu::reg::{RA, V0};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 
 /// The allocator's `EAMutex` (`cMemMan_m_mutex`).
 const MEM_MUTEX: u64 = 0x0053_8b00;
@@ -52,11 +55,7 @@ const EA_MUTEX_UNLOCK: u32 = 0x003e_5760;
 /// Calls `f(a0, a1, a2, a3)` with whole 64-bit argument registers (`gcall` sign-extends a word)
 /// and returns the whole 64-bit `v0`. `t0`..`t3` are left as they are.
 fn call_wide(c: &mut Cpu, f: u32, a: [u64; 4]) -> Result<u64, Unwound> {
-    for (i, v) in a.into_iter().enumerate() {
-        c.g[A0 + i][0] = v;
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, f, &Args::whole(&a))?.v0)
 }
 
 /// The block alignment `EA_MemAllocNamed` derives from `flags`: `4 << n` when bits 24..27 hold

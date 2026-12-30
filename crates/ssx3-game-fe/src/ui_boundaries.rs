@@ -2,11 +2,12 @@
 //! Compatibility objects remain in guest RAM; temporaries and control flow are native.
 
 use crate::abi;
-use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
+use crate::call::{Flow, Unwound};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, RA, V0};
+use ssx3_ee_rt::cpu::reg::{RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 
 const NODE_PREV: u32 = 0;
 const NODE_NEXT: u32 = 4;
@@ -79,22 +80,18 @@ const NODE_DTOR: u32 = 0x003a_4868;
 const DELETE: u32 = 0x0031_7e50;
 
 fn gcall_wide(c: &mut Cpu, target: u32, arguments: &[u64]) -> Result<u64, Unwound> {
-    assert!(arguments.len() <= 8);
-    for i in 0..arguments.len().max(4) {
-        c.g[A0 + i][0] = arguments.get(i).copied().unwrap_or(0);
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole_zeroed(arguments, 4))?.v0)
 }
 
 /// Cleanup's remaining legacy callees can forward untouched argument registers into
 /// virtual destructors. Leave those live ABI values alone, including callee changes.
 fn cleanup_call(c: &mut Cpu, target: u32, object: u64, context: Option<u64>) -> Flow {
-    c.g[A0][0] = object;
-    if let Some(context) = context {
-        c.g[A0 + 3][0] = context;
-    }
-    call_ptr(c, target, JOB_RA)
+    let args = Args::new().int(0, object);
+    let args = match context {
+        Some(context) => args.int(3, context),
+        None => args,
+    };
+    icall(c, target, &args).map(|_| ())
 }
 
 fn hash_characters(bytes: impl Iterator<Item = u8>) -> u32 {
@@ -418,7 +415,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
-    use ssx3_ee_rt::cpu::reg::T3;
+    use ssx3_ee_rt::cpu::reg::{A0, T3};
 
     const GATE: u32 = DATA + 0x3f028;
     const MAGIC: u32 = 0x6e11_000b;

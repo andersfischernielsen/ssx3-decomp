@@ -28,13 +28,14 @@
 //! counted a register down through 2^32 calls).
 
 use crate::abi;
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{Unwound, gcall};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -120,13 +121,9 @@ pub fn invoke_callback(c: &mut Cpu, man: u32, notify: u64) -> R<u32> {
         return Ok(0);
     }
     let data = rd(c, man.wrapping_add(HALT_DATA));
-    c.g[A0][0] = sx(data);
-    c.g[A1][0] = notify;
-    c.g[A2][0] = 0;
-    c.g[A3][0] = 0;
-    call_ptr(c, func, JOB_RA)?;
+    let r = icall(c, func, &Args::whole(&[sx(data), notify, 0, 0]))?;
     if notify == 0 {
-        return Ok(c.g[V0][0] as u32);
+        return Ok(r.word());
     }
     vcall(c, man, EXEC_VTABLE, SLOT_SIGNAL_HALT)
 }

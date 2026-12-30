@@ -2,10 +2,11 @@
 //! engines, hashes and screen handles are ordinary Rust locals. No guest frames or cycles.
 
 use crate::abi;
-use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
+use crate::call::{Flow, Unwound};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, RA, V0};
+use ssx3_ee_rt::cpu::reg::{RA, V0};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 
 const STATE_VTABLE: u32 = 0x08;
 const STATE_ID: u32 = 0x0c;
@@ -51,11 +52,7 @@ fn store(c: &mut Cpu, object: u64, offset: u32, value: u32) {
 // that ABI at the bridge, rather than narrowing through gcall's 32-bit argument/result API.
 fn call_wide(c: &mut Cpu, target: u32, args: &[u64]) -> Result<u64, Unwound> {
     debug_assert!(args.len() <= 4);
-    for i in 0..4 {
-        c.g[A0 + i][0] = args.get(i).copied().unwrap_or(0);
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole_zeroed(args, 4))?.v0)
 }
 
 pub fn background_init(c: &mut Cpu, this: u64) -> Flow {
@@ -235,7 +232,7 @@ mod tests {
     use super::*;
     use crate::difftest::DATA;
     use crate::difftest::fakes::{self, fall_back, hook};
-    use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2, T3};
     use ssx3_ee_rt::cpu::sx;
 
     const GATE: u32 = DATA + 0x3f014;

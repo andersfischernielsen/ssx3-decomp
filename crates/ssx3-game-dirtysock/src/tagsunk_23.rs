@@ -28,7 +28,7 @@ use crate::abi::{arg64, set_ret};
 use crate::buddyapi::{
     ENTRY_FLAGS, ENTRY_GROUP, ENTRY_PRODUCT_NAME, ROSTER_ENTRY_SIZE, guest_text,
 };
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::tags::{TagRecord, tag_field_find, write_text};
 use crate::tags_2::poll;
@@ -40,6 +40,7 @@ use crate::tagsunk_17::{event_list, post_event};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
@@ -95,11 +96,7 @@ const FIND_LOOP_HEAD: u32 = 0x0026_2540;
 
 /// Call `target` with whole 64-bit register arguments and return its whole 64-bit `v0`.
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
-    for (r, v) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().zip(regs) {
-        c.g[r][0] = v;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(&regs))?.v0)
 }
 
 // --- Shared by the rows below. -----------------------------------------------------------------

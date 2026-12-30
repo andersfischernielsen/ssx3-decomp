@@ -20,7 +20,7 @@
 
 use crate::abi::{arg, arg64, set_ret};
 use crate::buddyapi::{ENTRY_PRODUCT_TEXT, guest_text};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::tags::tag_field_find;
 use crate::tags_3::string_value;
@@ -28,6 +28,7 @@ use crate::tagsunk_2::call_wide;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_bx::bxstring as bx;
 
 type R<T> = Result<T, Unwound>;
@@ -138,11 +139,7 @@ fn gp_sub(c: &Cpu, off: u32) -> u32 {
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
 /// whole 64-bit `v0`.
 fn call_full(c: &mut Cpu, target: u32, lanes: [u64; 8]) -> R<u64> {
-    for (r, v) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().zip(lanes) {
-        c.g[r][0] = v;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(&lanes))?.v0)
 }
 
 // --- BuddyMan connection and update. ----------------------------------------------------------

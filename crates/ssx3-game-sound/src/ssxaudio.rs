@@ -17,7 +17,7 @@
 //! for callees that do not read them. Kernel services: none.
 
 use crate::abi::{arg, arg64, farg, ret, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{Unwound, gcall};
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, VuF32};
 use crate::sound_state::{BankMonitorInstance, instance_source};
@@ -27,6 +27,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SsxAudio, audio_vbase, read_audio, with_audio};
 use ssx3_game_base::gamemode::read_game_mode_man;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::{Ai, GameCamera, GameModule, Rider, read_rider};
 use ssx3_game_base::vbase::vbase;
 use ssx3_game_base::view_man::view_camera;
@@ -212,10 +213,8 @@ pub fn ssx_audio_system_set_output_mode(c: &mut Cpu, sys: u32, mode: u32) -> R<u
     let bank = sound_object(c, sys);
     // `cSndPlayOpts::_vb$9cSoundSys`, the first word of the bank manager's bank monitor.
     let target = vbase(c, bank.wrapping_add(0x1d8));
-    c.g[A0][0] = sx(target);
-    c.g[A1][0] = sx(mode);
-    call_ptr(c, SOUND_MANAGER_REF_STOPALL, JOB_RA)?;
-    let result = c.g[V0][0];
+    let args = Args::whole(&[sx(target), sx(mode)]);
+    let result = icall(c, SOUND_MANAGER_REF_STOPALL, &args)?.v0;
     if result == 2 {
         with_audio(c, sys, |a| a.audio_mode = mode as i32);
     }

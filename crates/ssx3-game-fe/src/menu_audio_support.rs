@@ -7,15 +7,16 @@
 
 use crate::abi;
 use crate::audio_update_support::player_song;
-use crate::call::{Flow, JOB_RA, call_ptr};
+use crate::call::Flow;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA};
+use ssx3_ee_rt::cpu::reg::{GP, RA};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
     BANK_MANAGER, MUSIC_SYS, SPEECH_SYS, SsxAudio, audio_vbase, read_audio, read_audio_base,
     with_audio, with_audio_base,
 };
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::vbase::vbase;
 
 const AUDIO_PLAYER: u32 = 0x118;
@@ -60,11 +61,7 @@ fn field(object: u64, offset: u32) -> u32 {
 }
 
 fn legacy_call(c: &mut Cpu, target: u32, arguments: &[u64]) -> Flow {
-    assert!(arguments.len() <= 8);
-    for (index, &argument) in arguments.iter().enumerate() {
-        c.g[A0 + index][0] = argument;
-    }
-    call_ptr(c, target, JOB_RA)
+    icall(c, target, &Args::whole(arguments)).map(|_| ())
 }
 
 /// The bank manager: `cMusicSys::_vb$10cStreamSys`, then `cStreamSys::_vb$12cBankManager`.
@@ -455,7 +452,7 @@ mod tests {
     const AUDIO_NEXT_MODE: u32 = 0x6090;
     use super::*;
     use crate::difftest::{self, DATA, fakes};
-    use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3, V0};
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2, T3, V0};
 
     const GATE: u32 = DATA + 0x3f1c0;
     const MAGIC: u32 = 0x6e13_000d;

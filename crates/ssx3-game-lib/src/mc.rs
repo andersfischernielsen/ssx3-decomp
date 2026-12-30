@@ -13,10 +13,11 @@
 //! `GetRpcBuffers` still latches whatever the word holds, as the old body did.
 
 use crate::abi;
-use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
+use crate::call::{Flow, Unwound};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, RA, V0};
+use ssx3_ee_rt::cpu::reg::RA;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 
 /// `libmc_client`: the RPC client block every `sceMc*` shares.
 const CLIENT: u32 = 0x0052_71c0;
@@ -63,12 +64,7 @@ pub fn libmc_get_rpc_buffers(c: &mut Cpu, recv_out: u32, pending_out: u32) -> u3
 /// whole 64-bit `v0`. `ChdirCallback` compares and copies the answer of `strlen` as 64 bits, so
 /// the upper half a callee leaves counts, which `gcall`'s 32-bit result would drop.
 fn gcall_wide(c: &mut Cpu, f: u32, a: [u64; 3]) -> Result<u64, Unwound> {
-    for (i, v) in a.into_iter().enumerate() {
-        c.g[A0 + i][0] = v;
-    }
-    c.g[A0 + 3][0] = 0;
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, f, &Args::whole(&[a[0], a[1], a[2], 0]))?.v0)
 }
 
 /// `void libmc_ChdirCallback(char *pwd)` (0x40a7d0): `sceMcChdir`'s RPC end callback. When `pwd`
@@ -130,7 +126,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng};
-    use ssx3_ee_rt::cpu::reg::{A1, A2};
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, V0};
     use ssx3_ee_rt::cpu::sx;
 
     /// The gate word of the fakes (the real callees run while it is off) and its magic.

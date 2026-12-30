@@ -27,12 +27,13 @@
 //! (`a2`, `a3` of the entry are taken as zero). Kernel services: none.
 
 use crate::abi::{arg, farg, ret, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall, gvcall};
+use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::rider_handler::{read_ground_motion, with_ground_motion};
 use ssx3_game_base::race::{Rider, read_rider, with_rider};
 use ssx3_game_base::tick;
@@ -367,12 +368,8 @@ pub fn rider_ground_state_compute_boost_accel(
         ssx3_game_be::rider_attributes::call_attrib1_factor(c, id, slot)?;
         let anim = read_rider(c, rider, |x| x.rider_anim);
         // `a2` still holds the slot word; the answer is compared as a 64-bit value.
-        c.g[A0][0] = sx(anim);
-        c.g[A1][0] = 2;
-        c.g[A2][0] = sx(slot);
-        c.g[A3][0] = 0;
-        call_ptr(c, ANIM_LAYER_ID, JOB_RA)?;
-        let pose = if c.g[V0][0] != 0x16 {
+        let layer = icall(c, ANIM_LAYER_ID, &Args::whole(&[sx(anim), 2, sx(slot), 0]))?;
+        let pose = if layer.v0 != 0x16 {
             zero
         } else {
             lit(c, LIT_BOOST_POSE)

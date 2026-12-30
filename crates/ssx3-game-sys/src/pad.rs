@@ -22,11 +22,11 @@
 //! stack words of the old frames.
 
 use crate::abi;
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -138,15 +138,10 @@ fn dma_buffer(c: &mut Cpu, port: u32, slot: u32) -> R<u32> {
 /// `sceSifCallRpc(libpad_clients, 1, 0, buf, 0x80, buf, 0x80, 0, 0)` on the RPC block: whether it
 /// succeeded (a non-negative result). The ninth argument travels at the callee's `sp[0]`.
 fn call_rpc(c: &mut Cpu) -> R<bool> {
-    let regs = [A0, A1, A2, A3, T0, T1, T2, T3];
-    let vals = [CLIENT, 1, 0, RPC_BUF, 0x80, RPC_BUF, 0x80, 0];
-    for (reg, v) in regs.into_iter().zip(vals) {
-        c.g[reg][0] = sx(v);
-    }
+    let args = Args::words(&[CLIENT, 1, 0, RPC_BUF, 0x80, RPC_BUF, 0x80, 0]);
     lend(c, 0x10, |c, frame| -> R<bool> {
         c.sw(frame, 0);
-        call_ptr(c, CALL_RPC, JOB_RA)?;
-        Ok((c.g[V0][0] as i64) >= 0)
+        Ok((icall(c, CALL_RPC, &args)?.v0 as i64) >= 0)
     })
 }
 
@@ -816,6 +811,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, boundary_mapped, kernel_map};
     use crate::difftest::{DATA, Rng};
+    use ssx3_ee_rt::cpu::sx;
 
     const MB: u32 = DATA + 0x1d_0000;
     const MB_GATE: u32 = MB;

@@ -26,11 +26,12 @@
 //! address).
 
 use crate::abi::{arg, arg64, div};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::events::back_edge_unwinds;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -101,11 +102,7 @@ const PICK_ROOM_HEAD: u32 = 0x003e_9400;
 /// Call a guest function with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and
 /// return its whole 64-bit `v0`.
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
-    for (i, v) in regs.into_iter().enumerate() {
-        c.g[A0 + i][0] = v;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(&regs))?.v0)
 }
 
 // --- LobbyApi_TrimRankList. --------------------------------------------------------------------

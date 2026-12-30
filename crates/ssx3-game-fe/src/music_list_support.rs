@@ -1,12 +1,13 @@
 //! Request-line song ordering, music-mode decisions and their UI leaves.
 
 use crate::abi;
-use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
+use crate::call::{Flow, Unwound};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
+use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{MUSIC_SYS, read_audio, read_audio_base, with_audio};
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::ui::{TextureElement, read_texture_element};
 
 const SONG_ORDER: u32 = 0x4c;
@@ -85,14 +86,9 @@ fn field(object: u64, offset: u32) -> u32 {
 }
 
 fn call(c: &mut Cpu, target: u32, arguments: &[u64]) -> Result<u64, Unwound> {
-    assert!(arguments.len() <= 8);
     // These bridges change only the arguments the old caller prepared. In
     // particular, volume/playlist callees retain their full ABI passthrough.
-    for (i, &argument) in arguments.iter().enumerate() {
-        c.g[A0 + i][0] = argument;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(arguments))?.v0)
 }
 
 pub fn sort_song_list(c: &mut Cpu, this: u64) {
@@ -657,7 +653,7 @@ mod tests {
     use crate::difftest::{self, DATA, fakes};
     const TEXTURE_SIZE: u32 = TextureElement::STRIDE;
     const TEXTURE_HASH: u32 = 0x1c;
-    use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2, T3};
 
     const GATE: u32 = DATA + 0x3f070;
     const MAGIC: u32 = 0x6e12_0011;

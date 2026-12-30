@@ -5,12 +5,13 @@
 //! `TYPED` installs the typed bodies; `CANDIDATES` (test only) lists the ones still held.
 
 use crate::abi;
-use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
+use crate::call::{Flow, Unwound};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, A1, A3, GP, RA, V0};
+use ssx3_ee_rt::cpu::reg::{A3, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 use ssx3_game_sys::wprintf::{WArg, ustr_sprintf_ascii_checked, ustr_sprintf_checked};
 
@@ -53,12 +54,7 @@ fn global(c: &Cpu, offset: i32) -> u32 {
 // Unlike gcall's compact u32 ABI, these UI boundaries carry whole registers.
 // Unspecified lanes stay transparent: no-read is not an all-return kill.
 fn bridge(c: &mut Cpu, target: u32, arguments: &[u64]) -> Result<u64, Unwound> {
-    assert!(arguments.len() <= 8);
-    for (index, &value) in arguments.iter().enumerate() {
-        c.g[A0 + index][0] = value;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(arguments))?.v0)
 }
 
 fn virtual_target(c: &mut Cpu, object: u64, table_field: u32, slot: u32) -> (u64, u32) {
@@ -99,10 +95,11 @@ fn destroy_state(
     }
     // UIState_dtor's installed owner forwards a3 to list destructors. a2 is
     // overwritten by DeleteAll before its first consumed use.
-    c.g[A0][0] = this;
-    c.g[A1][0] = flags;
-    c.g[A3][0] = destructor_context;
-    call_ptr(c, STATE_DTOR, JOB_RA)
+    let args = Args::new()
+        .int(0, this)
+        .int(1, flags)
+        .int(3, destructor_context);
+    icall(c, STATE_DTOR, &args).map(|_| ())
 }
 
 pub fn load_state_dtor(c: &mut Cpu, this: u64, flags: u64, destructor_context: u64) -> Flow {
@@ -1167,7 +1164,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, fakes};
-    use ssx3_ee_rt::cpu::reg::{A2, T0, T1, T2, T3};
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, T0, T1, T2, T3};
 
     const VERIFY_CHANGED: u32 = 0x48;
     const VERIFY_COUNTDOWN: u32 = 0x4c;

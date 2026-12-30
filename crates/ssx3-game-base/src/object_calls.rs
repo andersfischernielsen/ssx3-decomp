@@ -6,27 +6,19 @@
 //! rest. [`crate::call::gcall`] passes words and clears those of `a0` to `a3` it is not given.
 
 use crate::abi::ret;
-use crate::call::{Flow, JOB_RA, Unwound, VSlot, call_ptr};
+use crate::call::{Flow, Unwound, VSlot};
 use crate::events::{deliver_event_here, event_due};
+use crate::icall::{Args, icall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 
 #[cfg(feature = "difftest")]
 pub mod testing;
 
-/// Set the argument registers from `first` on, up to `t3`.
-fn set_args(c: &mut Cpu, first: usize, args: &[u64]) {
-    assert!(first + args.len() <= T3 + 1, "too many register arguments");
-    for (i, &v) in args.iter().enumerate() {
-        c.g[first + i][0] = v;
-    }
-}
-
 /// Call `target` with `args` in `a0` onwards and answer the whole of `v0`.
 pub fn call(c: &mut Cpu, target: u32, args: &[u64]) -> Result<u64, Unwound> {
-    set_args(c, A0, args);
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    assert!(args.len() <= 8, "too many register arguments");
+    Ok(icall(c, target, &Args::whole(args))?.v0)
 }
 
 /// What the original has in `v0` while a method runs. It loads the table into `v0` and the
@@ -47,13 +39,17 @@ pub fn method(
     held: Held,
     args: &[u64],
 ) -> Result<u64, Unwound> {
-    set_args(c, A1, args);
+    assert!(args.len() < 8, "too many register arguments");
     let entry = VSlot::read(c, table as u64, slot);
     c.g[V0][0] = match held {
         Held::Table => sx(table),
         Held::Function => sx(entry.func as u32),
     };
-    call(c, entry.func as u32, &[entry.this(sx(object))])
+    let lanes = args.iter().enumerate().fold(
+        Args::new().int(0, entry.this(sx(object))),
+        |a, (lane, &v)| a.int(lane + 1, v),
+    );
+    Ok(icall(c, entry.func as u32, &lanes)?.v0)
 }
 
 /// Run `body` as a whole function and return to its caller (the calls in it set `ra`). If a

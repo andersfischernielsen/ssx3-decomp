@@ -119,6 +119,45 @@ changes them, and it changes nothing else.
 5. **Indirect calls.** Guest function pointers stay in RAM until #403, so a static
    address-to-function table stays (about 1,300 sites), with an erased typed ABI in place of
    registers; an unwind becomes an error value.
+   - Measured on main after #420 (production code): 513 `gvcall` and 7 `typed_vcall` (virtual
+     methods), 626 `gcall` with a computed target, 701 `call_ptr` with a variable target (536 of
+     them in the local call helpers of about 525 files: `call`, `call_full`, ...), 16
+     `call_indirect`, 7 `Callee`, and the 759 constant calls of stage 4 into crates that are not
+     dependencies.
+   - (a) The erased ABI (`ssx3_game_base::icall`): `Args` (a0..a3, t0..t3 as 64-bit lanes,
+     f12..f15 as bits, and which t and f lanes the call sets, as `gcall` and the helpers set
+     them) and `Ret` (v0, v1, f0). `icall(c, target, &args) -> Result<Ret, Unwound>` calls the
+     function at a guest address, `ivcall` a virtual method (the vtable stays in guest RAM). An
+     unwind is the `Err` the callee returns.
+   - (b) Until stage 6 every table entry is the port's register adapter, reached through one
+     shim inside `icall` that writes the lanes `Args` sets, runs the slot and reads `Ret`: the
+     recorded calls, the RAM and the digests stay as they are. The call sites stop touching
+     registers: they build `Args` and read `Ret`.
+   - (c) The call sites move to `icall`/`ivcall`: scripted where the pattern is regular (`gcall`
+     and `gvcall` with literal argument lists, the local helpers), writers for the rest. The
+     constant calls into crates that are not dependencies become `icall` by address.
+   - **Done** (#425):
+     - (a) `icall`, `ivcall` and `method` with `Args` (eight integer and eight float lanes,
+       f12..f19 as the EABI passes them) and `Ret`. `gcall`, `gvcall` and `typed_vcall` are
+       `icall` with `Args::words`, so every call reaches the slot through the one shim.
+     - (c) 584 of the 660 local call helpers became one-line `icall`s by script (their writes
+       mapped to `Args::whole`, `Args::whole_zeroed` or the first four lanes); writers converted
+       the other register-level call sites. Production code outside `call.rs` and `icall.rs`:
+       803 `call_ptr` before, 29 now; 963 literal argument-register writes (`c.g[A0][0] = ..`)
+       before, 692 now.
+     - `signatures.py` counts the a0..a3 lanes an `icall` leaves unset as handed on (`p`); its
+       old pattern missed a loop form that writes every lane, so 15 rows changed and 162 tests
+       were re-keyed (checked against the old table first).
+   - Left: the 29 `call_ptr`, 8 `call_indirect` and 4 `Callee` sites. They are adapters that hand
+     their own incoming registers on (`CheckDistance` tail calls, `request_state`, the timer and
+     request callbacks, `__throw`), the exception-handling tail jumps and the C runtime's entry
+     jump, a 3x3 determinant call with a ninth float on the stack, a caller that reads `a3` after
+     its call, and a test that registers its own function table (where `Callee::call` reaches the
+     game's table and `icall` the registered one). They are register-level by nature and go with
+     stage 6.
+   - Stage 6 then gives each port a typed erased entry (`fn(&mut Cpu, &Args) -> Result<Ret,
+     Unwound>`, the typed function on the declared lanes) in place of its register adapter,
+     and the shim and the register file go when no adapter is left.
 6. **The register file.** `g`, `hi`, `lo`, `sa`, `f`, `fcr31`, `cop0`, `pc`, `cycles` leave `Cpu`,
    and so do `mmi.rs`, `fpu.rs`, `cop2.rs`, `vu0.rs`, the `abi` helpers and the about 8,700
    adapters (15,450 production `c.g[` sites). Fakes take typed arguments. Writers, many waves.

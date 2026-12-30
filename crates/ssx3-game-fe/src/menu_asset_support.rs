@@ -1,7 +1,7 @@
 //! Menu asset boundaries over the live preview and graphics layouts.
 
 use crate::abi;
-use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
+use crate::call::{Flow, Unwound};
 use crate::waits::{At, MAX_WAIT, pass_to_event};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -10,6 +10,7 @@ use ssx3_game_base::bolt_file::{
     BANKS, SLOTS, read_bolt_slot, read_bolt_totals, slot_addr, totals_addr, with_bolt_slot,
     with_bolt_totals,
 };
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch::lend;
 
 /// The cache's words as the fixtures address them (`tBoltFile` and the totals).
@@ -53,12 +54,9 @@ const MAX_WAIT_POLLS: u32 = 1_000_000;
 // not a proof that a lane dropped by an upstream native caller was unused.
 fn call(c: &mut Cpu, target: u32, arguments: &[u64]) -> Result<u64, Unwound> {
     let ra = c.g[RA][0];
-    for (index, &argument) in arguments.iter().enumerate() {
-        c.g[A0 + index][0] = argument;
-    }
-    call_ptr(c, target, JOB_RA)?;
+    let r = icall(c, target, &Args::whole(arguments))?;
     c.g[RA][0] = ra;
-    Ok(c.g[V0][0])
+    Ok(r.v0)
 }
 
 fn discard_async_result(c: &mut Cpu, handle: u64) -> Flow {

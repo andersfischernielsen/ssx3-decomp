@@ -34,7 +34,7 @@
 
 use crate::abi::{arg, arg64};
 use crate::board_loops::LoopOutput;
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
@@ -44,6 +44,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
     BANK_MANAGER, CROWD_SYS, SsxAudio, audio_vbase, read_audio, read_audio_base, with_audio,
 };
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::{Ai, GameModule, read_air_predictor, read_rider};
 use ssx3_game_base::scratch;
 use ssx3_game_base::vbase::vbase;
@@ -225,11 +226,7 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 /// (`a0..a3`, `t0..t3`) and return its whole 64-bit `v0`. Unspecified lanes are zero, matching
 /// the fresh argument setup of a native call; lanes the callee reads are always passed.
 fn call_words(c: &mut Cpu, target: u32, args: &[u64]) -> R<u64> {
-    for (i, reg) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().enumerate() {
-        c.g[reg][0] = args.get(i).copied().unwrap_or(0);
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole_zeroed(args, 8))?.v0)
 }
 
 /// One unaligned doubleword copy (`ldl`/`ldr` then `sdl`/`sdr`) used for the surface curves.

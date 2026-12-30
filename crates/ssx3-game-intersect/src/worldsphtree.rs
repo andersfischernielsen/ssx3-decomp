@@ -26,12 +26,13 @@
 //! read, the `v0` of the void methods and the event check at the loops' back-edges.
 
 use crate::abi::{arg, arg64, set_fret, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::nash::read_hash;
 use ssx3_game_base::obj_node::read_box;
 use ssx3_game_base::race::{OverlapKind, OverlapList, overlaps};
@@ -211,11 +212,7 @@ fn vdot(a: V4, b: V4) -> VuF32 {
 
 /// A guest call whose argument registers are whole 64-bit words; its `v0`, all 64 bits.
 fn gcall64(c: &mut Cpu, f: u32, a: [u64; 4]) -> R<u64> {
-    for (i, v) in a.into_iter().enumerate() {
-        c.g[A0 + i][0] = v;
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, f, &Args::whole(&a))?.v0)
 }
 
 /// As `gcall64`, with `t0`..`t3` set too (the callee takes the fifth to eighth arguments).

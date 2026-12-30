@@ -1,7 +1,7 @@
 //! The graphics manager's scissor rectangle and viewport, given as floats.
 
 use crate::abi;
-use crate::call::{Flow, VSlot, call_ptr};
+use crate::call::{Flow, Unwound, VSlot};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
 use crate::scratchpad::call_and_return;
@@ -9,6 +9,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, V0, V1};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::view_man::view_rect_at;
 
 const MANAGER_VTABLE: u32 = 0x10d8;
@@ -18,14 +19,21 @@ const SET_VIEWPORT: u32 = 0xb8;
 /// Scissor x, y, width and height as halfwords.
 const SCISSOR: u32 = 0x5900;
 
-/// Ask the manager for a screen dimension. The result is left in v0.
-fn screen_size(c: &mut Cpu, manager: u64, slot: u32, resume: u32) -> Flow {
+/// Ask the manager for a screen dimension, with `lanes` as the call's other arguments. The
+/// result is also left in v0.
+fn screen_size(
+    c: &mut Cpu,
+    manager: u64,
+    slot: u32,
+    resume: u32,
+    lanes: Args,
+) -> Result<u64, Unwound> {
     let table = Addr(manager as u32).off(MANAGER_VTABLE).lw(c);
     let getter = VSlot::read(c, table, slot);
     abi::set_reg(c, V0, getter.func);
     abi::set_reg(c, V1, table);
-    abi::set_reg(c, A0, getter.this(manager));
-    call_ptr(c, getter.func as u32, resume)
+    let args = lanes.int(0, getter.this(manager)).returning_to(resume);
+    Ok(icall(c, getter.func as u32, &args)?.v0)
 }
 
 /// Move a negative origin to zero and take what was cut off the size.
@@ -52,15 +60,15 @@ fn set_scissor(
     width: FpuF32,
     height: FpuF32,
 ) -> Flow {
-    // The rectangle stays in f12..f15 across the getters, as the old body left it.
-    c.f[12] = x.0;
-    c.f[13] = y.0;
-    c.f[14] = width.0;
-    c.f[15] = height.0;
-    screen_size(c, manager, SCREEN_WIDTH, 0x0037_6980)?;
-    let screen_width = c.g[V0][0];
-    screen_size(c, manager, SCREEN_HEIGHT, 0x0037_6998)?;
-    let screen_height = c.g[V0][0];
+    // The rectangle goes to the first getter in f12..f15 and stays there across the second, as
+    // the old body left it.
+    let rect = Args::new()
+        .float(0, x.0)
+        .float(1, y.0)
+        .float(2, width.0)
+        .float(3, height.0);
+    let screen_width = screen_size(c, manager, SCREEN_WIDTH, 0x0037_6980, rect)?;
+    let screen_height = screen_size(c, manager, SCREEN_HEIGHT, 0x0037_6998, Args::new())?;
 
     let (x, width) = clip_origin(c, x, width);
     let (y, height) = clip_origin(c, y, height);
@@ -114,16 +122,19 @@ fn a_set_scissor(c: &mut Cpu) {
 fn set_viewport(c: &mut Cpu, manager: u64, rect: u64, extra: u64) -> Flow {
     let table = Addr(manager as u32).off(MANAGER_VTABLE).lw(c);
     let method = VSlot::read(c, table, SET_VIEWPORT);
-    for (i, bits) in view_rect_at(c, rect as u32).into_iter().enumerate() {
-        abi::set_fpr(c, 12 + i, FpuF32(bits));
-    }
+    let floats = view_rect_at(c, rect as u32);
     abi::set_reg(c, V0, rect);
     abi::set_reg(c, V1, table);
-    abi::set_reg(c, A0, method.this(manager));
-    abi::set_reg(c, A1, extra);
-    abi::set_reg(c, A2, method.delta);
-    abi::set_reg(c, A3, method.func);
-    call_ptr(c, method.func as u32, 0x0039_53a4)
+    let args = floats
+        .into_iter()
+        .enumerate()
+        .fold(
+            Args::whole(&[method.this(manager), extra, method.delta, method.func]),
+            |a, (lane, bits)| a.float(lane, bits),
+        )
+        .returning_to(0x0039_53a4);
+    icall(c, method.func as u32, &args)?;
+    Ok(())
 }
 
 fn a_set_viewport(c: &mut Cpu) {

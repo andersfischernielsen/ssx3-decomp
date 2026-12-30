@@ -19,7 +19,7 @@
 //! register residue. Kernel services: none.
 
 use crate::abi::{arg, arg64, farg};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::guest::Addr;
 use crate::guest_call;
 use crate::ps2f::FpuF32;
@@ -34,6 +34,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
     BANK_MANAGER, SsxAudio, audio_vbase, read_audio, read_audio_base, with_audio, with_audio_base,
 };
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::{Ai, read_rider};
 use ssx3_game_base::vbase::vbase;
 
@@ -144,14 +145,7 @@ fn gp(c: &Cpu) -> u32 {
 /// Call `target` with whole 64-bit register arguments (a0..a3, t0..t3; unspecified lanes zero),
 /// returning the whole 64-bit `v0`.
 fn call_full(c: &mut Cpu, target: u32, regs: &[u64]) -> R<u64> {
-    for (i, r) in [A0, A1, A2, A3].into_iter().enumerate() {
-        c.g[r][0] = regs.get(i).copied().unwrap_or(0);
-    }
-    for (i, r) in [T0, T1, T2, T3].into_iter().enumerate() {
-        c.g[r][0] = regs.get(4 + i).copied().unwrap_or(0);
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole_zeroed(regs, 8))?.v0)
 }
 
 /// The audio system around the bank manager at `man` (its play-option stack), read.

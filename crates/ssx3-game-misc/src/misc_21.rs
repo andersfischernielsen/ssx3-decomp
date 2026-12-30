@@ -30,12 +30,13 @@
 //! the global buffer `0x004d49b8`, which `strcpy` reads.
 
 use crate::abi::{arg, arg64};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{Unwound, gcall};
 use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::printf::sprintf_slots;
 
@@ -143,11 +144,7 @@ fn gcall64(c: &mut Cpu, target: u32, args: &[u32]) -> R<u64> {
 /// Call `target` with whole 64-bit argument lanes (a0..a3, t0..t3) through the function
 /// table, returning the whole 64-bit `v0`.
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
-    for (r, v) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().zip(regs) {
-        c.g[r][0] = v;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(&regs))?.v0)
 }
 
 // --- EA_MemAllocDefault (0x00317d20) and EA_MemAllocTagged (0x00317d48). ----------------------

@@ -20,13 +20,14 @@
 //! Kernel services: none.
 
 use crate::abi::arg64;
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::slogin_3::card::*;
 use crate::tagsunk_2::call_wide;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -89,11 +90,7 @@ const CRC32_ERR_NOT_INIT: u64 = 6;
 /// Call `f` by address with the four whole 64-bit argument lanes the old bodies leave in
 /// `a0`..`a3`; returns the callee's whole 64-bit `v0`.
 fn call_regs(c: &mut Cpu, f: u32, regs: [u64; 4]) -> R<u64> {
-    for (i, v) in regs.into_iter().enumerate() {
-        c.g[A0 + i][0] = v;
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, f, &Args::whole(&regs))?.v0)
 }
 
 #[inline]

@@ -21,10 +21,11 @@
 //! functions' `v0` (the v-table word, or the delete's).
 
 use crate::abi::arg64;
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA};
+use ssx3_ee_rt::cpu::reg::RA;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -38,11 +39,7 @@ const ANIM_FRAME_VTABLE: u32 = 0x0049_0af0;
 
 /// Call `__builtin_delete(block)`.
 fn delete_block(c: &mut Cpu, block: u64) -> R<()> {
-    c.g[A0][0] = block;
-    for reg in [A1, A2, A3] {
-        c.g[reg][0] = 0;
-    }
-    call_ptr(c, BUILTIN_DELETE, JOB_RA)
+    icall(c, BUILTIN_DELETE, &Args::whole_zeroed(&[block], 4)).map(|_| ())
 }
 
 /// The destructor body both variants share: leave the base class's v-table in the item, then
@@ -105,7 +102,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, fill};
-    use ssx3_ee_rt::cpu::reg::SP;
+    use ssx3_ee_rt::cpu::reg::{A0, A1, SP};
     use ssx3_ee_rt::cpu::sx;
     use std::cell::Cell;
 

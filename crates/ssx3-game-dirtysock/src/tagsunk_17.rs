@@ -4,13 +4,14 @@
 //! in guest RAM for the other lobby routines.
 
 use crate::abi::{arg64, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::tags::{TagRecord, tag_field_find, write_text};
 use crate::tags_3::{FieldString, string_value, tag_field_get_number};
 use crate::tags_4::{binary_words, text_words};
 use ssx3_ee_rt::cpu::{Cpu, reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
@@ -58,11 +59,7 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 
 /// Call `target` with whole 64-bit register arguments and return its whole 64-bit `v0`.
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
-    for (r, v) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().zip(regs) {
-        c.g[r][0] = v;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(&regs))?.v0)
 }
 
 // --- LobbyMan_OnConnectReply. ------------------------------------------------------------------
@@ -485,13 +482,15 @@ fn account_request(
     lend(c, frame, |c, base| {
         record.lend(c, base);
         c.g[V0][0] = last_set;
-        c.f[12] = 20.0f32.to_bits();
-        c.g[A0][0] = this;
-        c.g[A1][0] = request.state;
-        c.g[A2][0] = sx(u32::from_be_bytes(request.command));
-        c.g[A3][0] = sx(base);
-        c.g[T0][0] = request.callback;
-        call_ptr(c, LOBBY_MAN_SEND_REQUEST, JOB_RA)
+        let args = Args::whole(&[
+            this,
+            request.state,
+            sx(u32::from_be_bytes(request.command)),
+            sx(base),
+            request.callback,
+        ])
+        .float(0, 20.0f32.to_bits());
+        icall(c, LOBBY_MAN_SEND_REQUEST, &args)
     })?;
 
     let head = if request.vtable_first {

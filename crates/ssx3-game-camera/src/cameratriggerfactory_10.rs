@@ -12,7 +12,7 @@
 //!
 //! Calls into code that is still register-level (the virtual target/bound queries, the rider's
 //! index query, `BoundedCameraAlgorithmBase_ResetForRider` and `Math_Atan`) stay `gcall`s /
-//! `call_ptr`s by address, so the call logs match the old bodies'. The quadwords the vector
+//! `icall`s by address, so the call logs match the old bodies'. The quadwords the vector
 //! queries fill are lent guest memory (`scratch::lend`), read back at once.
 //!
 //! Floats: FPU arithmetic and comparisons go through [`FpuF32`] in the old operation order (the
@@ -26,13 +26,14 @@
 //! old bodies leave for callees that do not read them. Kernel services: none.
 
 use crate::abi::{arg, arg64};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::camera_target::target_rider;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -189,21 +190,17 @@ fn slot(c: &mut Cpu, obj: u32, vptr_off: u32, slot: u32) -> (u32, u32) {
 /// Call `target(a0)` with zeroed `a1`..`a3` and keep all 64 bits of `v0` (the reset's slot-7
 /// query returns the rider index, which the old body compares as a whole 64-bit value).
 fn call_one_full(c: &mut Cpu, target: u32, a0: u32) -> R<u64> {
-    c.g[A0][0] = sx(a0);
-    c.g[A1][0] = 0;
-    c.g[A2][0] = 0;
-    c.g[A3][0] = 0;
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(&[sx(a0), 0, 0, 0]))?.v0)
 }
 
 /// Call `BoundedCameraAlgorithmBase_ResetForRider(this, rider)` with the rider id in all 64 bits.
 fn call_base_reset(c: &mut Cpu, this: u32, rider: u64) -> R<()> {
-    c.g[A0][0] = sx(this);
-    c.g[A1][0] = rider;
-    c.g[A2][0] = 0;
-    c.g[A3][0] = 0;
-    call_ptr(c, BASE_RESET_FOR_RIDER, JOB_RA)
+    icall(
+        c,
+        BASE_RESET_FOR_RIDER,
+        &Args::whole(&[sx(this), rider, 0, 0]),
+    )?;
+    Ok(())
 }
 
 /// Copy the action's five tuning floats into the algorithm in the old bodies' order:

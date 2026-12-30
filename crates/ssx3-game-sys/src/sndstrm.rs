@@ -29,11 +29,12 @@ const SND_SET_AUX_SEND: u32 = 0x003b_88c8;
 #[cfg(test)]
 const STREAM_SET_LOW_WATER: u32 = 0x003e_0b28;
 use crate::abi::{arg, divu, ret, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch::lend;
 
 /// The replacements of this unit: (address, register adapter, name).
@@ -1677,12 +1678,7 @@ fn guest_ret(c: &mut Cpu, body: impl FnOnce(&mut Cpu) -> Result<Option<u32>, Unw
 /// Call `f(a0, a1)` with two full 64-bit arguments (`SND_UMul32x32`'s product goes to
 /// `SND_UDiv64by32` whole); its 64-bit `v0`.
 fn call64(c: &mut Cpu, f: u32, a0: u64, a1: u64) -> Result<u64, Unwound> {
-    c.g[A0][0] = a0;
-    c.g[A1][0] = a1;
-    c.g[A2][0] = 0;
-    c.g[A3][0] = 0;
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, f, &Args::whole(&[a0, a1, 0, 0]))?.v0)
 }
 
 /// Copy `len` bytes (the ranges do not overlap).

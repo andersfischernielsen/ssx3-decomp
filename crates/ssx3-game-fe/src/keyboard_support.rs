@@ -1,8 +1,9 @@
 use crate::abi;
-use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
+use crate::call::{Flow, Unwound};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 
 const PLAYER_PAD_MASKS: u32 = 0x08;
 const INPUT_BINDING: u32 = 0x18;
@@ -25,11 +26,12 @@ const CURSOR_PREFIX: &[u8] = b"cursor_";
 
 // Keep whole-register results and the untouched ABI arguments of these forwarding calls.
 fn call_wide(c: &mut Cpu, target: u32, arguments: &[u64]) -> Result<u64, Unwound> {
-    for (register, value) in [A0, A1, A2, A3].into_iter().zip(arguments) {
-        c.g[register][0] = *value;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(
+        c,
+        target,
+        &Args::whole(&arguments[..arguments.len().min(4)]),
+    )?
+    .v0)
 }
 
 pub fn fe_module_get_player_pad_mask(c: &mut Cpu, module: u32, player: u64) -> u8 {

@@ -43,13 +43,14 @@
 //! the fakes' gate is the word at `DATA + 0x8340` (magic `0x5e0a_0034`).
 
 use crate::abi::{arg, arg64, farg, ret, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::ps2f::FpuF32;
 use crate::transform_modifiers::with_spline_modifier;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::obj_node::{node_flags, node_instance, read_anim_node};
 
 type R<T> = Result<T, Unwound>;
@@ -111,11 +112,7 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 
 /// Call the guest function at `f` with the whole 64-bit registers `a0`..`a3`; its whole `v0`.
 fn call64(c: &mut Cpu, f: u32, args: [u64; 4]) -> R<u64> {
-    for (reg, v) in [A0, A1, A2, A3].into_iter().zip(args) {
-        c.g[reg][0] = v;
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, f, &Args::whole(&args))?.v0)
 }
 
 // --- Spline modifier. --------------------------------------------------------------------------

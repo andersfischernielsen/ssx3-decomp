@@ -38,7 +38,7 @@
 //! none.
 
 use crate::abi::{arg, arg64, ret};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::ps2f::{FpuF32, VuF32};
 use crate::worldlightman::world_light_man_evict_oldest_instance;
 use crate::worldlightman_4::add_point_lights_at;
@@ -46,6 +46,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{MODEL_SKEL, skel_matrix};
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::lighting::{
     ENTRIES, NODES, RT_LIGHT_IN_ENTRY, entry_addr, hash_slot, node_addr, read_light_entry,
     read_overlap_node, read_world_light_man, with_irradiance, with_light_entry, with_overlap_node,
@@ -141,11 +142,7 @@ const POINT_LIGHT_COUNT: i64 = 4;
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
 /// whole 64-bit `v0`.
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
-    for (r, v) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().zip(regs) {
-        c.g[r][0] = v;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(&regs))?.v0)
 }
 
 #[inline]

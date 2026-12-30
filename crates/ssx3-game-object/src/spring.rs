@@ -5,7 +5,7 @@
 //! The spring object, its `0x50`-byte chain nodes, the replay stream vtable and the global process
 //! list stay in guest RAM at their addresses and layout because other areas are still
 //! register-level; fields are accessed through the named offsets below. Calls into code that is
-//! still register-level stay `call_full`/`call_ptr` by address with whole 64-bit argument lanes,
+//! still register-level stay `call_full`/`icall` by address with whole 64-bit argument lanes,
 //! so the call logs match the generated bodies' (same-unit calls included).
 //!
 //! Floats: `FlexBridge_SpringsStep` reproduces the old FPU/VU0 operation order through
@@ -24,11 +24,12 @@
 //! than overrunning them silently; the old body would write past its stack frame.
 
 use crate::abi::{addu, arg, arg64};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -153,11 +154,7 @@ fn vdiv_scalar(v: V4, q: VuF32) -> V4 {
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
 /// whole 64-bit `v0`.
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
-    for (r, v) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().zip(regs) {
-        c.g[r][0] = v;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(&regs))?.v0)
 }
 
 // --- FlexBridge_SpringsStep (0x353fc0). --------------------------------------------------------
@@ -382,10 +379,8 @@ pub fn flex_bridge_springs_save(c: &mut Cpu, this: u64, stream: u64) -> R<()> {
     let vt = c.lw(stream_lo) as u32;
     let delta = c.lh(vt.wrapping_add(STREAM_VSLOT_OFFSET));
     let func = c.lw(vt.wrapping_add(STREAM_VSLOT_FN)) as u32;
-    c.g[A0][0] = addu(stream, delta);
-    c.g[A1][0] = this;
-    c.g[A2][0] = 0x24;
-    call_ptr(c, func, 0x0035_460c)?;
+    let args = Args::whole(&[addu(stream, delta), this, 0x24]).returning_to(0x0035_460c);
+    icall(c, func, &args)?;
 
     let n = c.lw(this_lo) as u32;
     let vt = c.lw(stream_lo) as u32;
@@ -393,10 +388,8 @@ pub fn flex_bridge_springs_save(c: &mut Cpu, this: u64, stream: u64) -> R<()> {
     let nodes = c.lw(this_lo.wrapping_add(SP_NODES));
     let delta = c.lh(vt.wrapping_add(STREAM_VSLOT_OFFSET));
     let func = c.lw(vt.wrapping_add(STREAM_VSLOT_FN)) as u32;
-    c.g[A0][0] = addu(stream, delta);
-    c.g[A1][0] = nodes;
-    c.g[A2][0] = bytes;
-    call_ptr(c, func, 0x0035_4634)
+    let args = Args::whole(&[addu(stream, delta), nodes, bytes]).returning_to(0x0035_4634);
+    icall(c, func, &args).map(|_| ())
 }
 
 // --- GameProcess_ctor (0x354648). --------------------------------------------------------------

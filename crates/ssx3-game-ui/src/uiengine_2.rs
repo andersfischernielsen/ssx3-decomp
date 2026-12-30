@@ -25,13 +25,14 @@
 //! timing, incidental `v0`/FPU leftovers. Kernel services: none.
 
 use crate::abi::{arg64, farg};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, VuF32};
 use crate::uistatestack::uiobject_apply_alignment_value;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::ui::read_texture_element;
 use ssx3_game_util::math_sincos::sin_cos;
@@ -94,11 +95,7 @@ fn render_ctx(c: &mut Cpu) -> u32 {
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`, unset lanes zeroed)
 /// and return its whole 64-bit `v0`.
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
-    for (r, v) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().zip(regs) {
-        c.g[r][0] = v;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(&regs))?.v0)
 }
 
 /// `m = r * m` for a rotation of `angle` about unit axis `axis` (`Rotate_8A78`): the rotation

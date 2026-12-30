@@ -36,13 +36,14 @@
 //! descendants 0x3d3030/0x2adfb0, and AttachLoopBank's incoming a2/a3.
 
 use crate::abi;
-use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
+use crate::call::{Flow, Unwound};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
+use ssx3_ee_rt::cpu::reg::{GP, RA};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::read_volume_at;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch::lend;
 
 const SONG_CONFIG: u32 = 0;
@@ -95,14 +96,9 @@ fn global(c: &Cpu, offset: i32) -> u32 {
 }
 
 fn legacy_call(c: &mut Cpu, target: u32, arguments: &[u64]) -> Result<u64, Unwound> {
-    assert!(arguments.len() <= 8);
     // Only instructions which explicitly prepare a call argument replace a
     // lane. Unknown descendant inputs retain the preceding call's clobbers.
-    for (index, &argument) in arguments.iter().enumerate() {
-        c.g[A0 + index][0] = argument;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(arguments))?.v0)
 }
 
 pub fn post_event(c: &mut Cpu, song: u64, event: u64, force: u64) -> Flow {
@@ -284,7 +280,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
-    use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2, T3, V0};
 
     const GATE: u32 = DATA + 0x3f090;
     const MAGIC: u32 = 0x6e12_0017;

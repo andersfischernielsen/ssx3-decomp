@@ -13,13 +13,16 @@
 //! cores, the owned printf for the formatted texts): nothing register-level writes their scratch.
 
 use crate::abi;
-use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
+use crate::call::{Flow, Unwound};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::A0;
+use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_bx::bxstring::{
     bx_string_alloc_buffer_value, bx_string_append_cstr_value, bx_string_ctor_cstr_value,
@@ -426,12 +429,7 @@ fn app(c: &mut Cpu) -> u64 {
 /// A call into code that is still register-level: whole-register arguments in a0..a3 then
 /// t0..t3 (a0..a3 not given are zeroed, t0..t3 not given stay as they are), the whole `v0` back.
 fn call(c: &mut Cpu, target: u32, arguments: &[u64]) -> Result<u64, Unwound> {
-    assert!(arguments.len() <= 8);
-    for index in 0..arguments.len().max(4) {
-        c.g[A0 + index][0] = arguments.get(index).copied().unwrap_or(0);
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole_zeroed(arguments, 4))?.v0)
 }
 
 /// [`call`] for callees whose answer the caller drops.

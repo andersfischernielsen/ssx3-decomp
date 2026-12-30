@@ -2,13 +2,16 @@
 //! names, positions and pulse colours are native values.
 
 use crate::abi;
-use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
+use crate::call::{Flow, Unwound};
 use crate::ps2f::FpuF32;
 use crate::ui_boundaries::{str_hash, str_hash_bytes};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::A0;
+use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::GameModule;
 
 const VTABLE: u32 = 8;
@@ -110,12 +113,7 @@ fn global(globals: u32, offset: i32) -> u32 {
 }
 
 fn call(c: &mut Cpu, target: u32, arguments: &[u64]) -> Result<u64, Unwound> {
-    assert!(arguments.len() <= 8);
-    for i in 0..arguments.len().max(4) {
-        c.g[A0 + i][0] = arguments.get(i).copied().unwrap_or(0);
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole_zeroed(arguments, 4))?.v0)
 }
 
 fn virtual_call(

@@ -21,7 +21,7 @@
 //! machine). Kernel services: none.
 
 use crate::abi::{arg, arg64, c_lt_s, farg, ret, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
@@ -32,6 +32,7 @@ use ssx3_game_base::audio::{
     BANK_MANAGER, SND_PLAY_OPTS, SsxAudio, audio_vbase, read_audio, read_audio_base, with_audio,
     with_audio_base,
 };
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::{GameCamera, Rider, read_rider};
 use ssx3_game_base::vbase::vbase;
 
@@ -58,11 +59,7 @@ fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
 /// Call `target` with whole 64-bit words in `a0`..`a3`, `t0`..`t3` (unlisted registers zeroed),
 /// returning the whole 64-bit `v0`. Guest calls stay by address so the call logs match.
 fn call_args(c: &mut Cpu, target: u32, args: &[u64]) -> R<u64> {
-    for (i, reg) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().enumerate() {
-        c.g[reg][0] = args.get(i).copied().unwrap_or(0);
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole_zeroed(args, 8))?.v0)
 }
 
 /// The music system's `cStreamSys` of the audio system at `sys` (`cMusicSys::_vb$10cStreamSys`,

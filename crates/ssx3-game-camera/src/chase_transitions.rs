@@ -1,7 +1,7 @@
 //! Chase camera state at handplants, takeoff and landing.
 
 use crate::abi;
-use crate::call::{Flow, VSlot, call_ptr};
+use crate::call::{Flow, VSlot};
 use crate::chase_view::{Vu0Left, gp_float, per_tick_step, returning};
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, Vec4};
@@ -9,6 +9,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, AT, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::camera_target::target_rider;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::{read_chase, read_rider, with_chase};
 use ssx3_game_base::tick;
 
@@ -224,14 +225,14 @@ fn takeoff(c: &mut Cpu, camera: Addr, speed: FpuF32, velocity: Vec4) -> Flow {
     }
     with_chase(c, camera.0, |a| a.airborne_last_frame = 1);
     abi::set_reg(c, V0, 1);
-    call_ptr(c, FRAME_COUNTER, 0x0016_2b0c)?;
+    let now = icall(c, FRAME_COUNTER, &Args::new().returning_to(0x0016_2b0c))?.word();
     let (last, curve) = read_chase(c, camera.0, |a| {
         (
             a.last_air_frame as i64 as u64,
             a.applying_air_func as i64 as u64,
         )
     });
-    let grounded = (c.g[V0][0] as u32).wrapping_sub(last as u32) as i32;
+    let grounded = now.wrapping_sub(last as u32) as i32;
     let minimum = tick::ticks_from_frames60(c, 31);
     if curve == 0 && i64::from(grounded) >= i64::from(minimum) {
         with_chase(c, camera.0, |a| a.air_cam_setup_countdown = 15);
@@ -264,8 +265,7 @@ fn update_air_transitions(c: &mut Cpu, camera: Addr, state: Addr) -> Flow {
     };
     abi::set_reg(c, V0, stamp);
     if stamp != 0 {
-        call_ptr(c, FRAME_COUNTER, 0x0016_2b60)?;
-        let frame = c.g[V0][0] as u32;
+        let frame = icall(c, FRAME_COUNTER, &Args::new().returning_to(0x0016_2b60))?.word();
         with_chase(c, camera.0, |a| a.last_air_frame = frame as i32);
     }
     Ok(())

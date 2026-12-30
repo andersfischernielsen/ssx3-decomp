@@ -44,6 +44,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -161,11 +162,7 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
 /// whole 64-bit `v0`.
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
-    for (r, v) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().zip(regs) {
-        c.g[r][0] = v;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(&regs))?.v0)
 }
 
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
@@ -178,9 +175,7 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 /// Call `Math_Asin`/`Math_Sin`/`Math_Asin`-shaped float functions: the argument in `f12`, the
 /// result in `f0`.
 fn call_float1(c: &mut Cpu, target: u32, x: FpuF32) -> R<FpuF32> {
-    c.f[12] = x.0;
-    call_ptr(c, target, JOB_RA)?;
-    Ok(FpuF32(c.f[0]))
+    Ok(FpuF32(icall(c, target, &Args::new().float(0, x.0))?.f0))
 }
 
 /// Call `Math_Det3x3(a..i)` with `a..h` in `f12..f19` and `i` on the caller's stack (`sp + 0`),

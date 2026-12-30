@@ -4,13 +4,16 @@
 //! results are Rust values; no local guest scratch or guest frames remain.
 
 use crate::abi;
-use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
+use crate::call::{Flow, Unwound};
 use crate::preview_support::{self, PreviewTransform};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::A0;
+use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_util::math_sincos::{quarter_turns, sin_cos};
 
 const STATE_VTABLE: u32 = 0x08;
@@ -116,12 +119,12 @@ fn front_end(c: &mut Cpu) -> u64 {
 
 // Keep whole-register results: null tests and forwarded constructor results are 64-bit.
 fn call(c: &mut Cpu, target: u32, args: &[u64]) -> Result<u64, Unwound> {
-    assert!(args.len() <= 4);
-    for i in 0..4 {
-        c.g[A0 + i][0] = args.get(i).copied().unwrap_or(0);
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(
+        c,
+        target,
+        &Args::whole_zeroed(&args[..args.len().min(4)], 4),
+    )?
+    .v0)
 }
 
 fn virtual_target(c: &mut Cpu, object: u64, vtable: u32, slot: u32) -> (u64, u32) {

@@ -5,12 +5,15 @@
 //! Locals and iteration are native; no guest frames or cycle accounting remain here.
 
 use crate::abi;
-use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
+use crate::call::{Flow, Unwound};
 use crate::feasyncfile_3::{FeAsyncEntry, FeAsyncManager};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, RA, V0};
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::A0;
+use ssx3_ee_rt::cpu::reg::{RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -69,12 +72,12 @@ fn read_field(c: &mut Cpu, object: u64, offset: u32) -> u64 {
 /// Whole-register moves and null/sentinel tests in these hooks must not narrow a
 /// callee's answer. Only this legacy-call boundary touches its argument registers.
 fn gcall_wide(c: &mut Cpu, target: u32, args: &[u64]) -> R<u64> {
-    assert!(args.len() <= 4);
-    for i in 0..4 {
-        c.g[A0 + i][0] = args.get(i).copied().unwrap_or(0);
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(
+        c,
+        target,
+        &Args::whole_zeroed(&args[..args.len().min(4)], 4),
+    )?
+    .v0)
 }
 
 pub fn cfe_state_mp_circuit_on_create_screen(c: &mut Cpu, state: u64) -> Flow {

@@ -19,10 +19,11 @@
 //! which no caller reads).
 
 use crate::abi::{arg, arg64, ret, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 
 // --- Guest functions still called by address. --------------------------------------------------
 
@@ -428,13 +429,15 @@ impl VramHeap {
         keep_b: i64,
         level: i64,
     ) -> Result<(), Unwound> {
-        c.g[A0][0] = self.0;
-        c.g[A1][0] = size as u64;
-        c.g[A2][0] = keep_a as u64;
-        c.g[A3][0] = keep_b as u64;
-        c.g[T0][0] = level as u64;
         c.g[V0][0] = 0;
-        call_ptr(c, EVICT_RANGE, JOB_RA)
+        let args = Args::whole(&[
+            self.0,
+            size as u64,
+            keep_a as u64,
+            keep_b as u64,
+            level as u64,
+        ]);
+        icall(c, EVICT_RANGE, &args).map(|_| ())
     }
 }
 

@@ -5,7 +5,7 @@
 //! The `LobbyMan` and `BuddyMan` objects and the event-list nodes stay in guest RAM at
 //! their addresses and layouts because other areas and register-level code read them;
 //! fields are reached through the named offsets below. Calls into code that is still
-//! register-level stay `call_full` calls by address (`call_ptr` with `JOB_RA`), passing
+//! register-level stay `call_full` calls by address (`icall`, returning to `JOB_RA`), passing
 //! every register lane the old body leaves for the callee (whole 64-bit lanes for the
 //! forwarded pointers/indexes/values).
 //!
@@ -28,12 +28,13 @@
 //! argument registers for callees that ignore them. Kernel services: none.
 
 use crate::abi::{arg, arg64};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::tags::TagRecord;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
@@ -167,24 +168,13 @@ fn gp(c: &Cpu, off: u32) -> u32 {
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return
 /// its whole 64-bit `v0`.
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
-    for (r, v) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().zip(regs) {
-        c.g[r][0] = v;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(&regs))?.v0)
 }
 
 /// `gcall` with whole registers: the unused ones of `a0`..`a3` are cleared, `t0` and up are left
 /// alone unless given.
 pub(crate) fn call_wide<const N: usize>(c: &mut Cpu, target: u32, args: [u64; N]) -> R<u64> {
-    for r in [A0, A1, A2, A3] {
-        c.g[r][0] = 0;
-    }
-    for (r, value) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().zip(args) {
-        c.g[r][0] = value;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole_zeroed(&args, 4))?.v0)
 }
 
 /// [`call_wide`] through a function pointer. The original loads it into `v0`, where a callee
@@ -230,14 +220,9 @@ pub(crate) fn send_request(
     callback: u32,
 ) -> R<u64> {
     record.lend(c, sp);
-    c.f[12] = 20.0f32.to_bits();
-    c.g[A0][0] = this;
-    c.g[A1][0] = sx(state);
-    c.g[A2][0] = sx(tag);
-    c.g[A3][0] = sx(sp);
-    c.g[T0][0] = sx(callback);
-    call_ptr(c, LOBBY_MAN_SEND_REQUEST, JOB_RA)?;
-    Ok(c.g[V0][0])
+    let args =
+        Args::whole(&[this, sx(state), sx(tag), sx(sp), sx(callback)]).float(0, 20.0f32.to_bits());
+    Ok(icall(c, LOBBY_MAN_SEND_REQUEST, &args)?.v0)
 }
 
 /// Send `record` straight to the lobby API, with `user` for its callback.
@@ -251,13 +236,9 @@ pub(crate) fn send_direct(
     user: u64,
 ) -> R<u64> {
     record.lend(c, sp);
-    c.g[A0][0] = c.lw((this as u32).wrapping_add(LOBBY_LOBBY_API));
-    c.g[A1][0] = sx(tag);
-    c.g[A2][0] = sx(sp);
-    c.g[A3][0] = sx(callback);
-    c.g[T0][0] = user;
-    call_ptr(c, LOBBY_API_SEND, JOB_RA)?;
-    Ok(c.g[V0][0])
+    let api = c.lw((this as u32).wrapping_add(LOBBY_LOBBY_API));
+    let args = Args::whole(&[api, sx(tag), sx(sp), sx(callback), user]);
+    Ok(icall(c, LOBBY_API_SEND, &args)?.v0)
 }
 
 /// `int LobbyMan_QueryOwnStats(LobbyMan* self)` (0x25cfe0).

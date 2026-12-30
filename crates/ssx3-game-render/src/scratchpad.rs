@@ -5,12 +5,13 @@
 //! for a channel to go idle has nothing to wait for.
 
 use crate::abi::{self, arg, arg64};
-use crate::call::{Flow, Unwound, call_ptr};
+use crate::call::{Flow, Unwound};
 use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0, V1};
+use ssx3_ee_rt::cpu::reg::{GP, RA, V0, V1};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::spr;
 
 const TO_SPR: u32 = 0x0037_1d10;
@@ -367,11 +368,7 @@ pub(crate) fn call_and_return(c: &mut Cpu, run: impl FnOnce(&mut Cpu) -> Flow) {
 /// The stream forwards whole pointers and flags. Leave unlisted arguments
 /// as the preceding call left them.
 fn call(c: &mut Cpu, target: u32, ret: u32, args: &[u64]) -> Result<u64, Unwound> {
-    for (i, &value) in args.iter().enumerate() {
-        abi::set_reg(c, A0 + i, value);
-    }
-    call_ptr(c, target, ret)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(args).returning_to(ret))?.v0)
 }
 
 fn qwords(bytes: u32) -> u64 {
@@ -543,7 +540,7 @@ fn a_upload(c: &mut Cpu) {
 mod tests {
     use super::*;
     use crate::difftest::{DATA, GAME_GP, Rng, SP as STACK, fakes, fill, fresh};
-    use ssx3_ee_rt::cpu::reg::{A1, A2, A3, SP};
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, SP};
 
     const WAIT_FROM_SPR: u32 = 0x0038_f768;
     const GATE: u32 = DATA + 0x65_1000;

@@ -41,12 +41,13 @@
 //! forever on a cell its levels can never contain). No kernel service is used.
 
 use crate::abi::{arg, arg64, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::nash::{NashCell, NashHash, read_hash, with_cell, with_hash};
 use ssx3_game_base::race::{FwdDiff, read_fwd_diff_cache, with_fwd_diff, with_fwd_diff_cache};
 use ssx3_game_base::scratch::lend;
@@ -230,11 +231,7 @@ fn read_key(c: &mut Cpu, at: u32) -> Key {
 /// Call the guest function at `f` with the argument registers as given (doublewords the old body
 /// hands on unchanged); its whole `v0`.
 fn call_raw(c: &mut Cpu, f: u32, a: [u64; 4]) -> R<u64> {
-    for (i, v) in a.into_iter().enumerate() {
-        c.g[A0 + i][0] = v;
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, f, &Args::whole(&a))?.v0)
 }
 
 // --- SpatialHash_Insert. ----------------------------------------------------------------------

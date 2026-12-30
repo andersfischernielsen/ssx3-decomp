@@ -16,10 +16,11 @@
 //! allocator mutex's own words keep their layout in guest RAM (`game/lib/mutex.rs` reads them).
 
 use crate::abi;
-use crate::call::{Flow, JOB_RA, call_ptr};
+use crate::call::Flow;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA};
+use ssx3_ee_rt::cpu::reg::RA;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 
 /// The allocator's `EAMutex` (`cMemMan_m_mutex`).
 const MEM_MUTEX: u32 = 0x0053_8b00;
@@ -31,11 +32,7 @@ const MEM_FREE_INTERNAL: u32 = 0x0031_9b48;
 /// Calls `f(a0)` with a whole 64-bit `a0` (`gcall` sign-extends a word); `a1`..`a3` are zeroed
 /// and the callee's `v0` is left where it is (the callees are `void`).
 fn gcall_wide(c: &mut Cpu, f: u32, a0: u64) -> Flow {
-    c.g[A0][0] = a0;
-    for r in [A1, A2, A3] {
-        c.g[r][0] = 0;
-    }
-    call_ptr(c, f, JOB_RA)
+    icall(c, f, &Args::whole_zeroed(&[a0], 4)).map(|_| ())
 }
 
 /// `MEM_FreeInternal(block)` under the allocator mutex. A callee that unwound ends the
@@ -149,7 +146,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, RA as FIXTURE_RA, fresh};
-    use ssx3_ee_rt::cpu::reg::{S0, S1, SP as SP_REG};
+    use ssx3_ee_rt::cpu::reg::{A0, S0, S1, SP as SP_REG};
 
     /// The gate word of the fakes (the real callees run while it is off) and its magic.
     const GATE: u32 = DATA + 0x8290;

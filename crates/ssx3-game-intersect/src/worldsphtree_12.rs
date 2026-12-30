@@ -44,12 +44,13 @@
 //! and the definition's fields are 32-bit words.
 
 use crate::abi::{arg, arg64};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::obj_node::{
     AnimObjectPart, is_typed_node, node_flags, node_type, read_anim_node, read_anim_object,
     set_node_flags, with_anim_node, with_anim_object,
@@ -221,11 +222,7 @@ fn ticks_per_second(c: &mut Cpu, rate: u32) -> FpuF32 {
 
 /// Call the guest function at `f` with the whole 64-bit registers `a0`..`a3`; its whole `v0`.
 fn call64(c: &mut Cpu, f: u32, args: [u64; 4]) -> R<u64> {
-    for (reg, v) in [A0, A1, A2, A3].into_iter().zip(args) {
-        c.g[reg][0] = v;
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, f, &Args::whole(&args))?.v0)
 }
 
 /// A call that takes two floats (`f12`, `f13`) and answers in `f0`.

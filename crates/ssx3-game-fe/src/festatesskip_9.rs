@@ -23,14 +23,17 @@
 //! are listed in the test-only `CANDIDATES`.
 
 use crate::abi;
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::festatesmisc_5::{meter, meter_f, meter_last_rider, set_meter_last_rider, tex_rect};
 use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::A0;
+use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::gamemode::read_game_mode_man;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::{Ai, GameCamera, GameModule};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::splash::{
@@ -94,15 +97,7 @@ fn gpf(c: &mut Cpu, offset: i32) -> FpuF32 {
 /// A guest call with whole-register arguments (a0..a3, then t0..t3); unlisted a0..a3 are zero,
 /// unlisted t0..t3 stay as they are. Returns the whole `v0`.
 fn call(c: &mut Cpu, target: u32, args: &[u64]) -> R<u64> {
-    assert!(args.len() <= 8);
-    for i in 0..4 {
-        c.g[A0 + i][0] = args.get(i).copied().unwrap_or(0);
-    }
-    for (i, &value) in args.iter().enumerate().skip(4) {
-        c.g[T0 + i - 4][0] = value;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole_zeroed(args, 4))?.v0)
 }
 
 /// Eight bytes at `address` as `ldl`/`ldr` (an unaligned doubleword) read them.

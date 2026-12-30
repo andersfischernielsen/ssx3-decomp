@@ -63,12 +63,13 @@
 //! None of the four bodies touches VU0 (VF, ACC, I, Q, VI) or kernel services.
 
 use crate::abi::{arg64, farg};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::obj_node::{read_frame, with_frame, with_frame_matrix};
 use ssx3_game_util::math_sincos::sin_cos;
 
@@ -159,11 +160,7 @@ fn at(base: u32, off: u32) -> u32 {
 /// Call the guest function at `f` with the whole registers `a` (`a0`..`a3`; the registers `a`
 /// does not reach are zeroed, so nothing stale gets through); its whole `v0`.
 fn call_regs(c: &mut Cpu, f: u32, a: &[u64]) -> R<u64> {
-    for (i, reg) in [A0, A1, A2, A3].into_iter().enumerate() {
-        c.g[reg][0] = a.get(i).copied().unwrap_or(0);
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, f, &Args::whole_zeroed(&a[..a.len().min(4)], 4))?.v0)
 }
 
 /// Finish a function with a result: the whole 64-bit `v0` and the caller's return address back

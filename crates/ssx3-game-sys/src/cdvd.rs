@@ -27,12 +27,13 @@
 //! bodies, and an installed typed peer is reached through the override table).
 
 use crate::abi;
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{Unwound, gcall};
 use crate::waits::pass_scanlines;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -240,18 +241,14 @@ struct Rpc {
 
 /// `sceSifCallRpc(...)`: eight register arguments and the ninth at the callee's `sp[0]`.
 fn call_rpc(c: &mut Cpu, r: Rpc) -> R<i32> {
-    let regs = [A0, A1, A2, A3, T0, T1, T2, T3];
-    let vals = [
+    let args = Args::words(&[
         r.client, r.fno, r.mode, r.send, r.ssize, r.recv, r.rsize, r.end,
-    ];
-    for (reg, v) in regs.into_iter().zip(vals) {
-        c.g[reg][0] = sx(v);
-    }
-    lend(c, 0x10, |c, at| {
+    ]);
+    let ret = lend(c, 0x10, |c, at| {
         c.sw(at, r.end_param as u64);
-        call_ptr(c, CALL_RPC, JOB_RA)
+        icall(c, CALL_RPC, &args)
     })?;
-    Ok(c.g[V0][0] as u32 as i32)
+    Ok(ret.word() as i32)
 }
 
 /// `sceSifBindRpc(client, id, 0)` until the server answered (`client+0x24` nonzero); a failed

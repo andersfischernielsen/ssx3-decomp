@@ -28,12 +28,13 @@
 //! ignore them, and the unreachable negative-size clamp arms. Kernel services: none.
 
 use crate::abi::arg64;
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -122,11 +123,7 @@ const DIRECT_FLAG: u64 = 0x0000_0000_0000_8000;
 
 /// Call `target` with whole 64-bit `a0`..`a3`, `t0`..`t3` lanes and return its whole `v0`.
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
-    for (r, v) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().zip(regs) {
-        c.g[r][0] = v;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(&regs))?.v0)
 }
 
 /// Read eight bytes without alignment requirements (the old `ldl`/`ldr` pair).
@@ -379,12 +376,7 @@ pub fn draw_shadow_volume(c: &mut Cpu, self_full: u64, strips_full: u64, n_full:
     let delta = c.lh(vt.wrapping_add(VT_SLOT_WIDTH));
     let func = c.lw(vt.wrapping_add(VT_SLOT_WIDTH + 4)) as u32;
     let this_full = sx(self_lo.wrapping_add(delta as u32));
-    c.g[A0][0] = this_full;
-    c.g[A1][0] = 0;
-    c.g[A2][0] = 0;
-    c.g[A3][0] = 0;
-    call_ptr(c, func, JOB_RA)?;
-    let width = c.g[V0][0];
+    let width = icall(c, func, &Args::whole_zeroed(&[this_full], 4))?.v0;
 
     let pkt_lane = c.lw(gp.wrapping_add(GP_PACKET_SCRATCH));
     let pkt = pkt_lane as u32;

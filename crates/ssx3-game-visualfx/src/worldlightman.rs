@@ -22,7 +22,7 @@
 #[cfg(test)]
 const OPERATOR_NEW: u32 = 0x0031_7d70;
 use crate::abi::{arg, arg64, ret};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::ps2f::{FpuF32, Vec4};
 use crate::worldlightman_2::light_contribution_at;
 use ssx3_ee_rt::Cpu;
@@ -30,6 +30,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::guest_struct::GuestField;
 use ssx3_game_base::fog::with_fog_man;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::lighting::{
     ENTRIES, NODES, entry_addr, hash_slot, node_addr, read_light_entry, read_overlap_node,
     read_world_light_man, with_light_entry, with_overlap_node, with_world_light_man,
@@ -104,10 +105,8 @@ fn done_u64(c: &mut Cpu, ra: u64, v: u64) {
 
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`).
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<()> {
-    for (r, v) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().zip(regs) {
-        c.g[r][0] = v;
-    }
-    call_ptr(c, target, JOB_RA)
+    icall(c, target, &Args::whole(&regs))?;
+    Ok(())
 }
 
 // --- Rider state names. ------------------------------------------------------------------------

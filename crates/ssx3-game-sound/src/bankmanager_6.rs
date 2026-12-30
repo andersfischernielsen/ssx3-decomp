@@ -15,13 +15,14 @@
 //! scratch registers and stale caller-saved arguments of callees that do not read them.
 
 use crate::abi::{arg, arg64, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SsxAudio, read_audio, with_audio};
 use ssx3_game_base::gamemode::read_game_mode_man;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::Ai;
 use ssx3_game_base::vbase::vbase;
 
@@ -132,11 +133,7 @@ fn gp_word(c: &mut Cpu, off: i32) -> u32 {
 /// Call `f` with eight whole 64-bit argument registers (`a0`..`a3`, `t0`..`t3`) and return
 /// `v0`'s low word (the callers that need this take full 64-bit timer words).
 fn gcall_w(c: &mut Cpu, f: u32, a: [u64; 8]) -> R<u32> {
-    for (i, v) in a.into_iter().enumerate() {
-        c.g[A0 + i][0] = v;
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0] as u32)
+    Ok(icall(c, f, &Args::whole(&a))?.word())
 }
 
 /// A word of the audio system `audio` (`field`, an int).

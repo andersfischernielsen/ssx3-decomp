@@ -37,12 +37,13 @@
 //! as the low words callers always pass sign-extended.
 
 use crate::abi::{arg, arg64, farg, ret, set_fret, set_reg, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -174,11 +175,7 @@ fn vdot(a: V4, b: V4) -> VuF32 {
 /// `gcall` with whole 64-bit argument registers (the tree node hands `this`, `other` and its
 /// extras on as it got them) and the whole `v0`.
 fn gcall64(c: &mut Cpu, f: u32, a: [u64; 4]) -> R<u64> {
-    for (i, v) in a.into_iter().enumerate() {
-        c.g[A0 + i][0] = v;
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, f, &Args::whole(&a))?.v0)
 }
 
 // --- The functions. ----------------------------------------------------------------------------

@@ -1,11 +1,11 @@
 //! Update of a rider that is standing still: only its world matrix is rebuilt.
 
 use crate::abi;
-use crate::call::call_ptr;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, RA, SP};
+use ssx3_ee_rt::cpu::reg::{RA, SP};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::vbase::vbase;
 
 const BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
@@ -21,8 +21,8 @@ fn a_update(c: &mut Cpu) {
     abi::set_word(c, SP, sp.wrapping_sub(FRAME));
     let state = abi::arg(c, 0);
     let rider = sx(vbase(c, state));
-    abi::set_reg(c, A0, rider);
-    if call_ptr(c, BUILD_WORLD_MATRIX, AFTER_BUILD).is_ok() {
+    let args = Args::whole(&[rider]).returning_to(AFTER_BUILD);
+    if icall(c, BUILD_WORLD_MATRIX, &args).is_ok() {
         abi::set_word(c, SP, sp);
         abi::set_reg(c, RA, ra);
         abi::ret(c);
@@ -36,7 +36,7 @@ mod tests {
     use super::*;
     use crate::difftest::{DATA, SP as STACK, adopt_stale, fakes};
 
-    use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3, V0, V1};
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2, T3, V0, V1};
     use ssx3_game_base::vbase::VbPtr;
 
     const GATE: u32 = DATA + 0x6b_0000;

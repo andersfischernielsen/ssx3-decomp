@@ -2,12 +2,14 @@
 //! `VU0_SaveContext` stores VU0 state in memory, including the arithmetic flags.
 
 use crate::abi;
-use crate::call::{Flow, Unwound, call_ptr};
+use crate::call::{Flow, Unwound};
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, Vec4, VuF32, add4, mul4, vu0_scratch};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0, V1};
+use ssx3_ee_rt::cpu::reg::{RA, V0, V1};
+use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::lighting::{read_irradiance, with_irradiance};
 
 const ADD_DIRECTIONAL_SCALED: u32 = 0x0038_9308;
@@ -33,10 +35,14 @@ fn add_directional(c: &mut Cpu, sample: u64, direction: u64, rgb: u64) -> Flow {
     // The scaled routine may return without setting a result.
     abi::set_reg(c, V0, direction);
     // The sample pointer passes through unchanged in a0.
-    abi::set_reg(c, A0, sample);
-    abi::set_reg(c, A1, rgb);
-    c.f[12..16].copy_from_slice(&[FpuF32::ONE.0, x.0, y.0, z.0]);
-    call_ptr(c, ADD_DIRECTIONAL_SCALED, AFTER_DIRECTIONAL)
+    let args = Args::whole(&[sample, rgb])
+        .float(0, FpuF32::ONE.0)
+        .float(1, x.0)
+        .float(2, y.0)
+        .float(3, z.0)
+        .returning_to(AFTER_DIRECTIONAL);
+    icall(c, ADD_DIRECTIONAL_SCALED, &args)?;
+    Ok(())
 }
 
 /// Run a body that calls out (each call sets `ra`), then return to the caller unless a callee
@@ -186,10 +192,8 @@ fn find_index(c: &mut Cpu, database: Addr, name: u64) -> Result<u32, Unwound> {
         let names = database.off(DB_NAMES).read_u32(c);
         let candidate = names.wrapping_add(index.wrapping_mul(NAME_SIZE));
         abi::set_ret(c, names);
-        abi::set_reg(c, A0, name);
-        abi::set_word(c, A1, candidate);
-        call_ptr(c, STRCMP, AFTER_COMPARE)?;
-        if abi::reg(c, V0) == 0 {
+        let args = Args::whole(&[name, sx(candidate)]).returning_to(AFTER_COMPARE);
+        if icall(c, STRCMP, &args)?.v0 == 0 {
             return Ok(index);
         }
         index += 1;
@@ -335,7 +339,7 @@ mod tests {
     use super::*;
     use crate::difftest::{DATA, Rng, SP as STACK, fakes, fill, put_vec};
 
-    use ssx3_ee_rt::cpu::reg::{A2, SP};
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, SP};
     use ssx3_ee_rt::vu0::Src;
 
     const GATE: u32 = DATA + 0x69_1000;

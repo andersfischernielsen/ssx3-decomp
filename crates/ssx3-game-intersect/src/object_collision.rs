@@ -60,13 +60,14 @@
 //! register down from there and runs away over RAM): the machine stops with a message.
 
 use crate::abi::{arg64, ret, set_ret};
-use crate::call::{JOB_RA, Unwound, VSlot, call_ptr};
+use crate::call::{Unwound, VSlot};
 use crate::mod_state::{block_of, transform_of};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::obj_node::node_instance;
 use ssx3_game_base::scratch::lend;
 
@@ -236,14 +237,7 @@ fn halt(c: &mut Cpu, msg: &str) -> Unwound {
 /// Call the guest function at `f` with the whole registers `a` (`a0`..`a3`, then `t0`; the
 /// registers `a` does not reach are zeroed, so nothing stale gets through); its whole `v0`.
 fn call_regs(c: &mut Cpu, f: u32, a: &[u64]) -> R<u64> {
-    for (i, reg) in [A0, A1, A2, A3].into_iter().enumerate() {
-        c.g[reg][0] = a.get(i).copied().unwrap_or(0);
-    }
-    if let Some(&t0) = a.get(4) {
-        c.g[T0][0] = t0;
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, f, &Args::whole_zeroed(a, 4))?.v0)
 }
 
 /// Call the virtual method at `off` of the v-table `vtable` for `object` (`this` adjusted by
@@ -386,15 +380,11 @@ pub fn flex_bridge_intersect(
 
         let instance = node_instance(c, node);
         let scale = rdf(c, instance.wrapping_add(INST_SCALE));
-        c.f[12] = FpuF32::ONE.div(scale).0;
         let query_vtable = c.lw((query as u32).wrapping_add(VOLUME_VTABLE));
-        call_virtual(
-            c,
-            query_vtable,
-            VOLUME_VT_TRANSFORM,
-            query,
-            &[sx(inverse_at)],
-        )?;
+        let transform = VSlot::read(c, query_vtable, VOLUME_VT_TRANSFORM);
+        let args = Args::whole_zeroed(&[transform.this(query), sx(inverse_at)], 4)
+            .float(0, FpuF32::ONE.div(scale).0);
+        icall(c, transform.func as u32, &args)?;
         let found = call_regs(c, MESH_LEAF_TRIANGLES, &[query, sx(mesh), 1, hits, num])?;
         let query_vtable = c.lw((query as u32).wrapping_add(VOLUME_VTABLE));
         call_virtual(c, query_vtable, VOLUME_VT_UNTRANSFORM, query, &[])?;

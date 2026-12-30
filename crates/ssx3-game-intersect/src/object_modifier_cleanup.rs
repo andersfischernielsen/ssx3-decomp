@@ -47,12 +47,13 @@
 //! continues with a non-null link) and the stale argument registers above.
 
 use crate::abi::{arg, arg64};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::mod_state::{ModifierBlock, boost_of, transform_of};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::obj_node::{BLOCK_EFFECTS, BLOCK_RAILS, mod_link_next};
 
 type R<T> = Result<T, Unwound>;
@@ -105,11 +106,7 @@ fn method(c: &mut Cpu, object: u32, vtable: u32, slot: u32) -> Method {
 
 /// Call `m` as `(this, a1)`: `this` sign-extended, `a1` a whole register, nothing else passed.
 fn call_method(c: &mut Cpu, m: Method, a1: u64) -> R<()> {
-    c.g[A0][0] = sx(m.this);
-    c.g[A1][0] = a1;
-    c.g[A2][0] = 0;
-    c.g[A3][0] = 0;
-    call_ptr(c, m.entry, JOB_RA)
+    icall(c, m.entry, &Args::whole_zeroed(&[sx(m.this), a1], 4)).map(|_| ())
 }
 
 /// `object->~T(3)`: the deleting destructor of the object whose v-table word is at

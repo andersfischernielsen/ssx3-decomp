@@ -4,12 +4,13 @@
 //! virtual methods are called through the vtables (`vcall`), and the frame wait is the one
 //! `.await`. Native code charges no cycles.
 
-use crate::call::{Flow, call_ptr};
+use crate::call::{Flow, Unwound};
 use crate::game::bx::mainjob::acall;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::exec::Ctx;
+use ssx3_game_base::icall::{Args, icall, ivcall};
 
 mod view;
 
@@ -50,30 +51,14 @@ const MEM_FRAME_END: u32 = 0x0031_9d10;
 
 /// Call virtual method `slot` of the vtable at `obj + vtoff` (`{ short delta; short; fn }`
 /// entries of 8 bytes) with `this = obj + delta` and the arguments `a1`, `a2`.
-fn vcall(
-    c: &mut Cpu,
-    obj: u32,
-    vtoff: u32,
-    slot: u32,
-    a1: u32,
-    a2: u32,
-) -> Result<u32, crate::call::Unwound> {
-    let vt = c.lw(obj.wrapping_add(vtoff)) as u32;
-    let at = vt.wrapping_add(slot * 8);
-    let delta = c.lh(at) as u32;
-    let f = c.lw(at.wrapping_add(4)) as u32;
-    c.g[A0][0] = sx(obj.wrapping_add(delta));
-    c.g[A1][0] = sx(a1);
-    c.g[A2][0] = sx(a2);
-    call_ptr(c, f, RET)?;
-    Ok(c.g[V0][0] as u32)
+fn vcall(c: &mut Cpu, obj: u32, vtoff: u32, slot: u32, a1: u32, a2: u32) -> Result<u32, Unwound> {
+    let args = Args::whole(&[sx(a1), sx(a2)]).returning_to(RET);
+    Ok(ivcall(c, obj, vtoff, slot, &args)?.word())
 }
 
-fn guest(c: &mut Cpu, f: u32, a0: u32, a1: u32) -> Result<u32, crate::call::Unwound> {
-    c.g[A0][0] = sx(a0);
-    c.g[A1][0] = sx(a1);
-    call_ptr(c, f, RET)?;
-    Ok(c.g[V0][0] as u32)
+fn guest(c: &mut Cpu, f: u32, a0: u32, a1: u32) -> Result<u32, Unwound> {
+    let args = Args::whole(&[sx(a0), sx(a1)]).returning_to(RET);
+    Ok(icall(c, f, &args)?.word())
 }
 
 fn check_halt(c: &mut Cpu, this: u32) -> Flow {

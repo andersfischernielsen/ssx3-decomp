@@ -11,6 +11,7 @@ use crate::ps2f::{FpuF32, Vec4, VuF32, madd4, mul4, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A1, A2, A3, AT, GP, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::{camera_base, read_camera_base};
 
 const VTABLE: u32 = 0x0045_b8b0;
@@ -111,9 +112,10 @@ fn yaw(c: &mut Cpu, camera: Addr) -> Result<FpuF32, Unwound> {
     }
 
     abi::set_fcc(c, false);
-    c.f[12] = cosine.div(sine).0;
-    call_ptr(c, ATAN, 0x0015_d834)?;
-    let mut yaw = FpuF32(c.f[0]);
+    let atan = Args::new()
+        .float(0, cosine.div(sine).0)
+        .returning_to(0x0015_d834);
+    let mut yaw = FpuF32(icall(c, ATAN, &atan)?.f0);
     if abi::c_lt_s(c, sine, FpuF32::ZERO) {
         yaw = if abi::c_lt_s(c, FpuF32::ZERO, cosine) {
             yaw + gp_float(c, GP_TURN_POSITIVE)

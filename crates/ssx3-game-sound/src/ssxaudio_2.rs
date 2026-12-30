@@ -21,7 +21,7 @@
 //! charged). Kernel services: none.
 
 use crate::abi::{arg, arg64, farg, ret, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use crate::soundsys_7::IniParser;
@@ -32,6 +32,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
     ASYNC_SYS, SsxAudio, read_audio, read_audio_base, with_audio, with_audio_base,
 };
+use ssx3_game_base::icall::{Args, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -158,11 +159,7 @@ fn with_async<R>(c: &mut Cpu, this: u32, f: impl FnOnce(&mut SsxAudio) -> R) -> 
 /// and returns the whole 64-bit `v0`. Used where the old body forwards whole registers (pointers
 /// whose sign-extension or upper garbage matters) or checks the whole return.
 fn call_wide(c: &mut Cpu, f: u32, args: &[u64]) -> R<u64> {
-    for i in 0..4 {
-        c.g[A0 + i][0] = args.get(i).copied().unwrap_or(0);
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, f, &Args::whole_zeroed(&args[..args.len().min(4)], 4))?.v0)
 }
 
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {

@@ -41,6 +41,7 @@ pub mod font;
 pub mod gamemode;
 pub mod guest;
 pub mod hud;
+pub mod icall;
 pub mod input;
 pub mod inseq_state;
 pub mod lens;

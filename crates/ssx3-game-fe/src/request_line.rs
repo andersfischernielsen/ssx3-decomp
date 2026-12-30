@@ -1,11 +1,14 @@
 //! Request-line labels over the live front-end and music-player layouts.
 
 use crate::abi;
-use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
+use crate::call::{Flow, Unwound};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::V0;
+use ssx3_ee_rt::cpu::reg::{GP, RA};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 
 const WIDGET_VTABLE: u32 = 8;
 const WIDGET_SHOW: u32 = 0x48;
@@ -42,12 +45,12 @@ fn field(object: u64, offset: u32) -> u32 {
 }
 
 fn call(c: &mut Cpu, target: u32, arguments: &[u64]) -> Result<u64, Unwound> {
-    assert!(arguments.len() <= 4);
-    for i in 0..4 {
-        c.g[A0 + i][0] = arguments.get(i).copied().unwrap_or(0);
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(
+        c,
+        target,
+        &Args::whole_zeroed(&arguments[..arguments.len().min(4)], 4),
+    )?
+    .v0)
 }
 
 fn show(c: &mut Cpu, widget: u64, visible: bool) -> Flow {
@@ -85,10 +88,7 @@ pub fn update_song_names(c: &mut Cpu, this: u64) -> Flow {
 // UStr_Sprintf is still a variadic guest boundary. Preserve the remaining
 // argument registers prepared/clobbered by the allocator, as the caller did.
 fn format_label(c: &mut Cpu, buffer: u64, format: u64, text: u64) -> Flow {
-    c.g[A0][0] = buffer;
-    c.g[A0 + 1][0] = format;
-    c.g[A0 + 2][0] = text;
-    call_ptr(c, FORMAT, JOB_RA)
+    icall(c, FORMAT, &Args::whole(&[buffer, format, text])).map(|_| ())
 }
 
 fn update_current_label(
@@ -210,7 +210,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
-    use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2, T3};
 
     const GATE: u32 = DATA + 0x3f064;
     const MAGIC: u32 = 0x6e12_000e;

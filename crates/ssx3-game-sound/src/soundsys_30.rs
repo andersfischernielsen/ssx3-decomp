@@ -17,7 +17,7 @@
 //! the dropped-argument audit). Kernel services: none (all calls are game functions).
 
 use crate::abi::{arg, arg64, ret, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gvcall};
+use crate::call::{Unwound, gvcall};
 use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -25,6 +25,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
     BANK_MONITOR, SsxAudio, audio_vbase, read_audio, read_audio_base, with_audio,
 };
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::{Ai, read_rider};
 use ssx3_game_base::vbase::vbase;
 
@@ -102,11 +103,7 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 /// the whole 64-bit `v0`. Used where the old body passes an 8-byte pointer-to-member value in
 /// `a1` or forwards a whole 64-bit register (the `gcall` slice truncates each word to 32 bits).
 fn call_wide(c: &mut Cpu, f: u32, args: &[u64]) -> R<u64> {
-    for i in 0..4 {
-        c.g[A0 + i][0] = args.get(i).copied().unwrap_or(0);
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, f, &Args::whole_zeroed(&args[..args.len().min(4)], 4))?.v0)
 }
 
 /// A word of the audio system around the play-option queue at `queue` (`monitor + 0x1d8`).

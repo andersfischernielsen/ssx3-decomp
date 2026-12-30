@@ -12,7 +12,7 @@
 //! loads `argc`/`argv` from the argument block at `0x004a_5c00`, calls `ssx_main` (`0x0031_af80`),
 //! and tail-calls `exit` (`0x0042_c6e8`) with the whole 64-bit `v0` in `a0`.
 //!
-//! Calls to guest code stay calls by address (`call_ptr` with whole 64-bit `a0`..`a3` lanes),
+//! Calls to guest code stay calls by address (`icall` with whole 64-bit `a0`..`a3` lanes),
 //! so the call logs match the old bodies'. The two boot syscalls are firmware calls
 //! (`Cpu::firmware`): the machine owns the main thread stack and heap. Floats: the entry only clears
 //! the FPU state (no arithmetic). Not reproduced on purpose: cycle charges, stale argument
@@ -21,12 +21,13 @@
 //! resume-head entries (`entry` is entered only at its start through the override slot; a
 //! resumed `pc` runs the generated entries). No function is held out of `TYPED`.
 
-use crate::call::{Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::{GuestFn, call_indirect};
 use ssx3_ee_rt::{Cpu, Firmware};
+use ssx3_game_base::icall::{Args, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -66,11 +67,7 @@ const HEAP_SIZE_UNBOUNDED: u32 = 0xffff_ffff;
 /// Call `target` with whole 64-bit `a0`..`a3` (leaving `t0`..`t3` as the old body did), returning
 /// to `ret`, and answer its whole 64-bit `v0`. Ends the function on an unwind.
 fn call4(c: &mut Cpu, target: u32, ret: u32, a: [u64; 4]) -> R<u64> {
-    for (i, v) in a.into_iter().enumerate() {
-        c.g[A0 + i][0] = v;
-    }
-    call_ptr(c, target, ret)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(&a).returning_to(ret))?.v0)
 }
 
 /// The entry's architectural reset: zero GPRs 1..25 and 28..31 (both 64-bit halves), HI/LO, SA,

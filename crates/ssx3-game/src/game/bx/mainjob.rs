@@ -3,11 +3,12 @@
 //! this chain go through [`acall`], which runs the typed functions for their addresses and the
 //! guest function otherwise; the frame wait is the await.
 
-use crate::call::{Flow, call_ptr, returned};
+use crate::call::{Flow, Unwound, call_ptr, returned};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::exec::Ctx;
 use ssx3_ee_rt::{Cpu, Firmware};
+use ssx3_game_base::icall::{Args, Ret, icall};
 
 /// `entry` (0x100008), the program entry, as a job: clear the BSS, set up the main thread
 /// (`InitMainThread`: gp, stack, argument block) and the heap (`InitHeap`), run the two
@@ -87,20 +88,18 @@ pub fn main_native(mut cx: Ctx) -> std::pin::Pin<Box<dyn std::future::Future<Out
 pub(crate) async fn ssx_main(cx: &mut Ctx, ac: u32, av: u32) -> Flow {
     use crate::game::bx::appmain::app_run;
     let c = cx.cpu();
-    let call = |c: &mut Cpu, f: u32, a: [u32; 4]| -> Flow {
-        for (i, v) in a.iter().enumerate() {
-            c.g[A0 + i][0] = sx(*v);
-        }
-        call_ptr(c, f, 0x0031_afa0)
+    let call = |c: &mut Cpu, f: u32, a: [u32; 4]| -> Result<Ret, Unwound> {
+        let args = Args::whole(&a.map(sx)).returning_to(0x0031_afa0);
+        icall(c, f, &args)
     };
     call(c, 0x0040_fc90, [ac, av, 0, 0])?;
     call(c, 0x0031_adb0, [0; 4])?; // ssx_SystemInit
-    call(
+    let exec = call(
         c,
         0x0031_7d70,
         [0x1_42c0, 0x0049_0000u32.wrapping_sub(0x2518), 0, 0],
-    )?; // EA_MemAllocNamed
-    let exec = c.g[V0][0] as u32;
+    )?
+    .word(); // EA_MemAllocNamed
     call(c, 0x0031_7458, [exec, 0, 0, 0])?; // PS2ExecMan_ctor
     c.sw(exec + 8, sx(0x0049_0000u32.wrapping_sub(0x2498)));
     let app = c.lw((c.g[GP][0] as u32).wrapping_add(0x2a74)) as u32;

@@ -5,7 +5,7 @@
 //! Guest memory and the game's constant records stay in guest RAM at their real layouts,
 //! reached through the named offsets below. Calls into code that is still register-level
 //! (`EA_MemAllocNamed`, `memset`, `qsort`'s comparator and its recursive self-call) stay
-//! `gcall`/`call_ptr` calls by address so the call logs match the generated bodies'. `qsort`
+//! `gcall`/`icall` calls by address so the call logs match the generated bodies'. `qsort`
 //! reproduces BSD 4.4's partition byte for byte: insertion sort under 7 elements, median of
 //! three (of three medians of three above 40), the equal-element gather at both ends, the
 //! no-swap insertion fallback, the two vecswaps and the left-recursion / right-loop tail.
@@ -18,11 +18,12 @@
 //! ignore them. Kernel services: none. No function is held out of `TYPED`.
 
 use crate::abi::{arg, ret, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -86,12 +87,7 @@ fn sub_sx(a: u32, b: u32) -> u64 {
 /// compares. Only `a0` and `a1` are passed; `a2`/`a3` are zeroed so the call log keeps the
 /// comparator's real two-argument contract.
 fn qsort_cmp(c: &mut Cpu, cmp: u32, a: u32, b: u32) -> R<i64> {
-    c.g[A0][0] = sx(a);
-    c.g[A1][0] = sx(b);
-    c.g[A2][0] = 0;
-    c.g[A3][0] = 0;
-    call_ptr(c, cmp, JOB_RA)?;
-    Ok(c.g[V0][0] as i64)
+    Ok(icall(c, cmp, &Args::words(&[a, b]))?.v0 as i64)
 }
 
 /// The inlined `swapfunc` in one unit: exchange `n` 8-byte dwords or bytes at `p` and `q`,

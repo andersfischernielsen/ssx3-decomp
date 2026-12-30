@@ -47,7 +47,7 @@
 //! `peek_at` windows.
 
 use crate::abi::{arg, arg64, farg, ret};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::lensfx_state::{FlareElement, FlareSet, LensFx, element_addr, list_count, set_addr};
 use crate::ps2f::{FpuF32, Vec4, VuF32, lanes, mul4, sub4, vu0_scratch};
@@ -55,6 +55,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{MODEL_SKEL, skel_matrix};
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::lens::lens_vptr;
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::{
@@ -200,11 +201,7 @@ fn bone_position(c: &mut Cpu, model: u32, bone: u32) -> u128 {
 }
 
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
-    for (r, v) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().zip(regs) {
-        c.g[r][0] = v;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(&regs))?.v0)
 }
 
 /// VU lanes as a [`Vec4`] (the residue writers' type).

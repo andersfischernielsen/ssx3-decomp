@@ -5,10 +5,11 @@
 //! and cycle charges are not reproduced.
 
 use crate::abi;
-use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
+use crate::call::{Flow, Unwound};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
+use ssx3_ee_rt::cpu::reg::{RA, V0};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 
 const UI_STATE_CTOR: u32 = 0x0039_e2a0;
 const UI_STATE_DTOR: u32 = 0x0039_e390;
@@ -40,9 +41,7 @@ const RECORD_WORD5: u32 = 0x14;
 /// Forward their whole registers, and leave the other incoming argument words
 /// alone, as these one-call constructors and destructors do.
 fn call_ui_state(c: &mut Cpu, target: u32, this: u64, owner_or_flags: u64) -> Flow {
-    c.g[A0][0] = this;
-    c.g[A1][0] = owner_or_flags;
-    call_ptr(c, target, JOB_RA)
+    icall(c, target, &Args::whole(&[this, owner_or_flags])).map(|_| ())
 }
 
 pub fn ui_icon_flags_ctor(c: &mut Cpu, flags: u64) -> u64 {
@@ -326,7 +325,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{self, DATA, Rng};
-    use ssx3_ee_rt::cpu::reg::{A2, A3, T0, T1, T2, T3};
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2, T3};
 
     const GATE: u32 = DATA + 0x3f000;
     const MAGIC: u32 = 0x6e11_0001;

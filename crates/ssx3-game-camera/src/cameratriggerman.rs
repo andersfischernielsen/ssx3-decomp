@@ -20,11 +20,12 @@
 #[cfg(test)]
 const ACTIVE_TRIGGER_LIST_CLEAR: u32 = 0x0016_c628;
 use crate::abi::{arg, arg64, ret, set_reg, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -72,10 +73,7 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 /// Call `target(a0..a3)` with whole 64-bit lanes (the old bodies copy whole registers); the
 /// callee's result stays in `v0`.
 fn call_regs(c: &mut Cpu, target: u32, args: [u64; 4]) -> R<()> {
-    for (i, v) in args.into_iter().enumerate() {
-        c.g[A0 + i][0] = v;
-    }
-    call_ptr(c, target, JOB_RA)?;
+    icall(c, target, &Args::whole(&args))?;
     Ok(())
 }
 

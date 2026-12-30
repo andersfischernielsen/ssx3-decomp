@@ -6,7 +6,7 @@
 //! The chase update bodies gather rider state into lent guest memory (`scratch::lend`, the 0x68
 //! bytes of `cChaseSetup`) and hand it to the chase passes, because the callees write and read
 //! through the pointer. Calls into code that is still register-level (the gather and
-//! chase passes, the base destructor, the static initialiser) stay `gcall`s / `call_ptr`s by
+//! chase passes, the base destructor, the static initialiser) stay `gcall`s / `icall`s by
 //! address, so the call logs match the old bodies'. The `f12`..`f19` tuning lanes are set where the
 //! old bodies set them and left alone where they did not (the boundary fakes record all eight lanes
 //! into RAM, since the oracle only compares `f12`/`f13`).
@@ -19,12 +19,13 @@
 //! Kernel services: none.
 
 use crate::abi::{arg, arg64, ret, set_reg};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -368,12 +369,12 @@ pub fn direction_ne_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<(
 fn chase_algorithm_dtor_leaf(c: &mut Cpu, this: u32, flags: u64, vtable: u32) -> R<u64> {
     set_reg(c, V0, sx(vtable));
     wr32(c, this.wrapping_add(ALGORITHM_VTABLE), vtable);
-    c.g[A0][0] = sx(this);
-    c.g[A1][0] = flags;
-    c.g[A2][0] = 0;
-    c.g[A3][0] = 0;
-    call_ptr(c, CHASE_CAMERA_ALGORITHM_DTOR, JOB_RA)?;
-    Ok(c.g[V0][0])
+    let r = icall(
+        c,
+        CHASE_CAMERA_ALGORITHM_DTOR,
+        &Args::whole(&[sx(this), flags, 0, 0]),
+    )?;
+    Ok(r.v0)
 }
 
 /// `void DirectionNeChaseCameraAlgorithm_dtor(this, flags)` (0x177520): vtable `D_0045CB28` at
@@ -407,12 +408,12 @@ pub fn direction_ne_chase_static_init(c: &mut Cpu, initialize: u64, priority: u6
 /// `void DirectionNeChaseCameraAlgorithm_GlobalCtor(void)` (0x177e30): call the static
 /// initialiser with `(1, 0xffff)` and return its full 64-bit `v0`.
 pub fn direction_ne_chase_camera_algorithm_global_ctor(c: &mut Cpu) -> R<u64> {
-    c.g[A0][0] = sx(1);
-    c.g[A1][0] = sx(0xffff);
-    c.g[A2][0] = 0;
-    c.g[A3][0] = 0;
-    call_ptr(c, DIRECTION_NE_STATIC_INIT, JOB_RA)?;
-    Ok(c.g[V0][0])
+    let r = icall(
+        c,
+        DIRECTION_NE_STATIC_INIT,
+        &Args::whole(&[sx(1), sx(0xffff), 0, 0]),
+    )?;
+    Ok(r.v0)
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------

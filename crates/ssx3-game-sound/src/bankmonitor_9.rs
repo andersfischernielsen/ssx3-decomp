@@ -18,7 +18,7 @@
 //! functions. Kernel services: none.
 
 use crate::abi::{arg, arg64, ret};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::guest_call::{call_words, put_text};
@@ -31,6 +31,7 @@ use ssx3_game_base::audio::{
     BANK_MANAGER, GP_SSX_AUDIO, MUSIC_SYS, SND_PLAY_OPTS, SPEECH_SYS, SsxAudio, read_audio_base,
     read_volume_at, with_audio_base,
 };
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::pathfinder::{read_track, with_track};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::vbase;
@@ -188,11 +189,7 @@ fn gp_addr(c: &Cpu, off: u32) -> u32 {
 /// Call `target` with whole 64-bit words in `a0`..`a3`, `t0`..`t3` (unlisted registers zeroed),
 /// returning the whole 64-bit `v0`. Guest calls stay by address so the call logs match.
 fn call_args(c: &mut Cpu, target: u32, args: &[u64]) -> R<u64> {
-    for (i, reg) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().enumerate() {
-        c.g[reg][0] = args.get(i).copied().unwrap_or(0);
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole_zeroed(args, 8))?.v0)
 }
 
 /// The play-option level of the `cSndPlayOpts` at `play_opts`, `mInst` (a word of the bank

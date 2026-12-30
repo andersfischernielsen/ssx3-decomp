@@ -5,11 +5,12 @@
 //! `sp` that the method sees.
 
 use crate::abi::arg64;
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -34,10 +35,8 @@ pub fn be_library_get_interface(c: &mut Cpu, kind: u64) -> R<()> {
     let table = rd32(c, lib.wrapping_add(4));
     let delta = c.lh(table.wrapping_add(8)) as u32;
     let method = rd32(c, table.wrapping_add(0xc));
-    c.g[A0][0] = sx(lib.wrapping_add(delta));
-    c.g[A1][0] = kind;
-    c.g[A2][0] = sx(lib);
-    call_ptr(c, method, JOB_RA)
+    let args = Args::whole(&[sx(lib.wrapping_add(delta)), kind, sx(lib)]);
+    icall(c, method, &args).map(|_| ())
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------

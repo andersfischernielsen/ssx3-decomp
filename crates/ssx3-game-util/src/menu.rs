@@ -41,6 +41,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::input::read_input;
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::scratch::lend;
@@ -1672,11 +1673,8 @@ fn extend_double(c: &mut Cpu, bits: u32) -> R<u64> {
 
 /// A call whose argument registers (`a0`..`a3`, `t0`) are full 64-bit words (soft doubles).
 fn call64(c: &mut Cpu, f: u32, a: &[u64]) -> R<u32> {
-    for (i, r) in [A0, A1, A2, A3, T0].into_iter().enumerate() {
-        c.g[r][0] = a.get(i).copied().unwrap_or(0);
-    }
-    crate::call::call_ptr(c, f, crate::call::JOB_RA)?;
-    Ok(c.g[V0][0] as u32)
+    assert!(a.len() <= 5);
+    Ok(icall(c, f, &Args::whole_zeroed(a, 5))?.word())
 }
 
 /// `TheWScriptMan` (`gp + 0xce8`).

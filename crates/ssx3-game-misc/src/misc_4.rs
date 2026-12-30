@@ -30,7 +30,7 @@
 //! Kernel services: none.
 
 use crate::abi::{arg, arg64, farg, ret, set_ret};
-use crate::call::{JOB_RA, Unwound, VSlot, call_ptr};
+use crate::call::{Unwound, VSlot};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, Vec4, VuF32, floats, lanes, vu0_scratch};
 use ssx3_ee_rt::Cpu;
@@ -38,6 +38,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::call::typed_vcall;
 use ssx3_game_base::fog::{MAX_SPRITES, read_fog_man, sort_fog_keys, with_fog_keys, with_fog_man};
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::rider_handler::SPIN_CONTROL;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_computer_fields};
 use ssx3_game_base::race::{GameModule, read_path, read_rider, with_rider};
@@ -212,11 +213,7 @@ fn vu_qmul_state(a: V4, b: V4) -> (V4, V4, V4, V4) {
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
 /// whole 64-bit `v0`.
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
-    for (r, v) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().zip(regs) {
-        c.g[r][0] = v;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(&regs))?.v0)
 }
 
 /// `r2d_ctx`: the 2D graphics manager pointer at `gp-0x854`.

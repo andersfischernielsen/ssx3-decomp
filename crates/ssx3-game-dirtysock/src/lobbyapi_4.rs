@@ -22,7 +22,7 @@
 
 use crate::abi::{arg, arg64, set_ret};
 use crate::buddyapi::guest_text;
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::lobbyutil_5::lobby_encrypt_string;
 use crate::tags::{TagRecord, strnzcpy_value, tag_field_find, write_text};
@@ -32,6 +32,7 @@ use crate::tagsunk_2::call_wide;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -160,11 +161,7 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 
 /// Call `target` with all eight whole 64-bit register arguments and return the whole `v0`.
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
-    for (r, v) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().zip(regs) {
-        c.g[r][0] = v;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(&regs))?.v0)
 }
 
 /// Call `target` with up to eight sign-extended 32-bit arguments and return the whole `v0`.

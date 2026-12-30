@@ -4,11 +4,12 @@
 //! untyped screen/update/activation continuations still have open contracts.
 
 use crate::abi;
-use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
+use crate::call::{Flow, Unwound};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, A1, GP, RA, V0};
+use ssx3_ee_rt::cpu::reg::{GP, RA};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 
 mod graphics {
     pub const SINGLETON_GP: u32 = 0x2a90;
@@ -27,12 +28,10 @@ mod transition {
 }
 
 fn parameter_pointer(c: &mut Cpu, graphics: u32, delta: u32, target: u32) -> Result<u32, Unwound> {
-    c.g[A0][0] = sx(graphics.wrapping_add(delta));
-    c.g[A1][0] = sx(graphics);
     // The concrete getter ignores a2/a3 but returns them live. Do not clear
     // them on behalf of the still-unproved continuation in ForceOn.
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0] as u32)
+    let args = Args::whole(&[sx(graphics.wrapping_add(delta)), sx(graphics)]);
+    Ok(icall(c, target, &args)?.word())
 }
 
 pub fn cut_scene_transition_man_find_tv_parameters(
@@ -104,7 +103,7 @@ mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
     use fakes::{fall_back, hook};
-    use ssx3_ee_rt::cpu::reg::{A2, A3, T0, T1, T2, T3};
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2, T3, V0};
 
     const GATE: u32 = DATA + 0x3f240;
     const MAGIC: u32 = 0x6e13_0015;

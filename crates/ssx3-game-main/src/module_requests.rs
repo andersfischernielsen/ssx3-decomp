@@ -10,6 +10,7 @@ use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::GameModule;
 
 /// `void GameModule_ProcessStateChange(GameModule* module)`.
@@ -56,12 +57,9 @@ fn is_overlay_state_done(c: &mut Cpu, module: Addr) -> Result<u64, Unwound> {
     let entry = Addr(Addr(state).off(STATE_METHODS).read_u32(c)).off(IS_DONE);
     let this = state.wrapping_add(entry.lh(c) as u32);
     let method = entry.off(4).read_u32(c);
-    c.g[A0][0] = sx(this);
-    c.g[A1][0] = sx(state);
     c.g[V0][0] = sx(method);
     c.release_object(module.0);
-    call_ptr(c, method, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, method, &Args::whole(&[sx(this), sx(state)]))?.v0)
 }
 
 fn a_request_state(c: &mut Cpu) {

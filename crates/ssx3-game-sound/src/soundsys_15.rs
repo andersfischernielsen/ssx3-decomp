@@ -22,7 +22,7 @@
 //! functions. Kernel services: none (the SND lock/unlock calls remain guest calls by address).
 
 use crate::abi::{arg, arg64, ret, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{Unwound, gcall};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
 use crate::soundsys_10::{bm, bm_mut};
@@ -31,6 +31,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{GP_SSX_AUDIO, SsxAudio, audio_vbase, read_audio, read_volume_at};
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::{Ai, read_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -142,11 +143,7 @@ fn clamp_volume(word: u32) -> u8 {
 
 /// Call a guest function with eight whole 64-bit argument registers (`a0`..`a3`, `t0`..`t3`).
 fn gcall_words(c: &mut Cpu, f: u32, a: [u64; 8]) -> R<u32> {
-    for (i, v) in a.into_iter().enumerate() {
-        c.g[A0 + i][0] = v;
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0] as u32)
+    Ok(icall(c, f, &Args::whole(&a))?.word())
 }
 
 /// Whether a rider is a human and local (both flags nonzero; the old body's `lw`/`sltu` check).

@@ -16,8 +16,8 @@
 //! (`0x18`) and `a3` (`0x64`). No kernel services are used (the sound calls are guest calls).
 
 use crate::abi::{arg, arg64, div};
+use crate::call::Unwound;
 use crate::call::gcall;
-use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
@@ -27,6 +27,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
     BANK_MANAGER, SsxAudio, read_audio, read_audio_base, with_audio, with_audio_base,
 };
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::vbase::vbase;
 
@@ -126,11 +127,12 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 /// Call `target` with whole 64-bit `a0`..`a3` (unspecified lanes zeroed), returning the whole
 /// 64-bit `v0`.
 fn call_wide(c: &mut Cpu, target: u32, args: &[u64]) -> R<u64> {
-    for i in 0..4 {
-        c.g[A0 + i][0] = args.get(i).copied().unwrap_or(0);
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(
+        c,
+        target,
+        &Args::whole_zeroed(&args[..args.len().min(4)], 4),
+    )?
+    .v0)
 }
 
 /// A word of the audio system around the bank manager at `man` (its play-option stack).

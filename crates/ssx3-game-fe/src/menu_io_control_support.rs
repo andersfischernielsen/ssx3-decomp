@@ -1,11 +1,12 @@
 //! Menu file loading and the movie player's live runtime bookkeeping.
 
 use crate::abi;
-use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
+use crate::call::{Flow, Unwound};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::bolt_file::{self, slot_addr, totals_addr, with_bolt_slot, with_bolt_totals};
+use ssx3_game_base::icall::{Args, icall};
 
 /// The cache's words as the fixtures address them (`tBoltFile` and the totals).
 #[cfg(test)]
@@ -52,12 +53,7 @@ const UNLINKED: u64 = 11;
 // any possible error return. Later untyped budget/eviction callees retain the
 // actual preceding callee's residue; it is not an extra input to LoadSlot.
 fn legacy_call(c: &mut Cpu, target: u32, arguments: &[u64]) -> Result<u64, Unwound> {
-    assert!(arguments.len() <= 8);
-    for (index, &argument) in arguments.iter().enumerate() {
-        c.g[A0 + index][0] = argument;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(arguments))?.v0)
 }
 
 /// `BoltFile_LoadSlot(cache, bank, index)` (0x19d8b8): starts loading the slot's file (its name,

@@ -23,10 +23,11 @@
 //! unaligned copy. Kernel services: none.
 
 use crate::abi::arg;
-use crate::call::{JOB_RA, Unwound, call_ptr, gvcall};
+use crate::call::{Unwound, gvcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -97,11 +98,7 @@ const IFACE_DISCARD_SLOT: u32 = 2;
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return
 /// its whole 64-bit `v0`.
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
-    for (r, v) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().zip(regs) {
-        c.g[r][0] = v;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(&regs))?.v0)
 }
 
 /// The 8 bytes at unaligned `a` (the old `ldl a+7` / `ldr a` pair).

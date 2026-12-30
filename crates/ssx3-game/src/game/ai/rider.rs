@@ -4,18 +4,15 @@
 use ssx3_ee_rt::funcs::GuestFn;
 
 #[cfg(test)]
-use crate::{
-    abi,
-    call::{Callee, call_ptr},
-    guest::Addr,
-    ps2f::FpuF32,
-};
+use crate::{abi, call::Unwound, guest::Addr, ps2f::FpuF32};
 #[cfg(test)]
 use ssx3_ee_rt::{
     Cpu,
     cpu::{reg::*, sx},
     vu0::{Src, W, X, Y, Z},
 };
+#[cfg(test)]
+use ssx3_game_base::icall::{Args, Ret, icall};
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
@@ -24,16 +21,13 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 // Direct-call targets (the generated body's `c.pc = addr; Name(c)` calls).
 
 pub(crate) mod callee {
-    #[cfg(test)]
-    use super::Callee;
-
     // Cross-shard direct calls the generator emitted as `call_indirect`.
 
     #[cfg(test)]
-    pub const AI_GET_FRAME_COUNTER_2: Callee = Callee { addr: 0x0012_98c8 };
+    pub const AI_GET_FRAME_COUNTER_2: u32 = 0x0012_98c8;
 
     #[cfg(test)]
-    pub const RESOLVE_RIDER_COLLISION: Callee = Callee { addr: 0x0010_7e70 };
+    pub const RESOLVE_RIDER_COLLISION: u32 = 0x0010_7e70;
 
     // Cross-shard direct calls the generator emitted as `call_indirect`.
 
@@ -228,14 +222,10 @@ pub(crate) fn slt(c: &Cpu, a: usize, b: usize) -> u64 {
 /// compiled code does.
 #[cfg(test)]
 pub(crate) trait Ops {
-    /// `reg = sx(v)`.
-    fn set_r(&mut self, reg: usize, v: u32);
     /// `reg += n` (`addiu`).
     fn inc_r(&mut self, reg: usize, n: u32);
     /// `lw reg, a`.
     fn lw_r(&mut self, reg: usize, a: u32);
-    /// `sw reg, a`.
-    fn sw_r(&mut self, a: u32, reg: usize);
     #[cfg(test)]
     /// `lq reg, from; sq reg, to`.
     fn qcopy(&mut self, reg: usize, from: u32, to: u32);
@@ -270,10 +260,6 @@ pub(crate) trait Ops {
 #[cfg(test)]
 impl Ops for Cpu {
     #[inline(always)]
-    fn set_r(&mut self, reg: usize, v: u32) {
-        self.g[reg][0] = sx(v);
-    }
-    #[inline(always)]
     fn inc_r(&mut self, reg: usize, n: u32) {
         let v = r(self, reg).wrapping_add(n);
         self.g[reg][0] = sx(v);
@@ -282,11 +268,6 @@ impl Ops for Cpu {
     fn lw_r(&mut self, reg: usize, a: u32) {
         let v = self.lw(a);
         self.g[reg][0] = v;
-    }
-    #[inline(always)]
-    fn sw_r(&mut self, a: u32, reg: usize) {
-        let v = self.g[reg][0];
-        self.sw(a, v);
     }
     #[cfg(test)]
     #[inline(always)]
@@ -384,13 +365,19 @@ pub(crate) fn anim_layer_is(
     which: u64,
     ret_layer: u32,
     ret_is: u32,
-) -> crate::call::Flow {
-    c.lw_r(A0, at(c, rider_reg, 0x784));
-    c.g[A1][0] = 1;
-    call_ptr(c, callee::ANIM_LAYER_SEQUENCE, ret_layer)?;
-    c.set_r(A0, p(r(c, V0), 0xb0));
-    c.g[A1][0] = which;
-    call_ptr(c, callee::FLAGS64_TEST, ret_is)
+) -> Result<Ret, Unwound> {
+    let anim = c.lw(at(c, rider_reg, 0x784));
+    let layer = icall(
+        c,
+        callee::ANIM_LAYER_SEQUENCE,
+        &Args::whole(&[anim, 1]).returning_to(ret_layer),
+    )?;
+    let flags = sx(p(layer.word(), 0xb0));
+    icall(
+        c,
+        callee::FLAGS64_TEST,
+        &Args::whole(&[flags, which]).returning_to(ret_is),
+    )
 }
 
 #[cfg(test)]
@@ -398,7 +385,11 @@ pub(crate) fn anim_layer_is(
 /// is not tumbling, is within range and in front.
 pub(crate) fn rider_pair_knock_down(c: &mut Cpu) -> crate::call::Flow {
     c.cycles += 7;
-    callee::AI_GET_FRAME_COUNTER_2.call(c, 0x0010_7bec)?;
+    icall(
+        c,
+        callee::AI_GET_FRAME_COUNTER_2,
+        &Args::new().returning_to(0x0010_7bec),
+    )?;
     c.lw_r(V1, at(c, S5, 0x18));
     // Stock knock-down requires age > 3: the first allowed age is 4 frames.
     // Scale that interval, then subtract one for the strict comparison.
@@ -411,17 +402,18 @@ pub(crate) fn rider_pair_knock_down(c: &mut Cpu) -> crate::call::Flow {
     }
     // Not while tumbling (layer-1 anim entry 3 with flag 0 set and flag 1 clear).
     c.cycles += 6;
-    c.lw_r(A0, at(c, S0, 0x784));
-    c.g[A1][0] = 1;
-    call_ptr(c, callee::ANIM_LAYER_ANIM_ENTRY, 0x0010_7c0c)?;
+    let anim = c.lw(at(c, S0, 0x784));
+    let entry = icall(
+        c,
+        callee::ANIM_LAYER_ANIM_ENTRY,
+        &Args::whole(&[anim, 1]).returning_to(0x0010_7c0c),
+    )?;
     c.g[V1][0] = 3;
-    if c.g[V0][0] == c.g[V1][0] {
+    if entry.v0 == 3 {
         c.cycles += 8;
-        anim_layer_is(c, S0, 0, 0x0010_7c24, 0x0010_7c30)?;
-        if c.g[V0][0] != 0 {
+        if anim_layer_is(c, S0, 0, 0x0010_7c24, 0x0010_7c30)?.v0 != 0 {
             c.cycles += 8;
-            anim_layer_is(c, S0, 1, 0x0010_7c44, 0x0010_7c50)?;
-            if c.g[V0][0] == 0 {
+            if anim_layer_is(c, S0, 1, 0x0010_7c44, 0x0010_7c50)?.v0 == 0 {
                 c.inc_r(S7, 1);
                 return Ok(());
             }
@@ -466,14 +458,23 @@ pub(crate) fn rider_pair_knock_down(c: &mut Cpu) -> crate::call::Flow {
     // The rider's attribute factor (behaviour library); the knock-down
     // impulse along the direction (plus the velocity when fast).
     c.cycles += 33;
-    call_ptr(c, callee::BE_LIBRARY_GET_INSTANCE, 0x0010_7d28)?;
-    c.g[A0][0] = c.g[V0][0];
-    c.g[A1][0] = 3;
-    call_ptr(c, callee::BE_LIBRARY_GET_INTERFACE, 0x0010_7d34)?;
-    c.lw_r(A1, at(c, S1, 0x86c));
-    c.g[A0][0] = c.g[V0][0];
-    c.lw_r(A2, at(c, S1, 0xb34));
-    call_ptr(c, callee::BE_CHAR_ATTRIB5_FACTOR, 0x0010_7d44)?;
+    let lib = icall(
+        c,
+        callee::BE_LIBRARY_GET_INSTANCE,
+        &Args::new().returning_to(0x0010_7d28),
+    )?;
+    let iface = icall(
+        c,
+        callee::BE_LIBRARY_GET_INTERFACE,
+        &Args::whole(&[lib.v0, 3]).returning_to(0x0010_7d34),
+    )?;
+    let character = c.lw(at(c, S1, 0x86c));
+    let rating = c.lw(at(c, S1, 0xb34));
+    icall(
+        c,
+        callee::BE_CHAR_ATTRIB5_FACTOR,
+        &Args::whole(&[iface.v0, character, rating]).returning_to(0x0010_7d44),
+    )?;
     let rd = r(c, S1);
     c.lwc1(2, gp_2(c, -0x7e74));
     c.vlen(p(rd, rider::VEL), V0, 5);
@@ -506,13 +507,18 @@ pub(crate) fn rider_pair_knock_down(c: &mut Cpu) -> crate::call::Flow {
     }
     // Rider_ResolveRiderCollision(other, r, &dir, 1)
     c.cycles += 8;
-    c.g[A0][0] = c.g[S0][0];
-    c.g[A1][0] = c.g[S1][0];
-    c.set_r(A2, p(s, 0x10));
-    c.g[A3][0] = 1;
-    callee::RESOLVE_RIDER_COLLISION.call(c, 0x0010_7e10)?;
-    callee::AI_GET_FRAME_COUNTER_2.call(c, 0x0010_7e18)?;
-    c.sw_r(at(c, S5, 0x18), V0);
+    let (other, me) = (c.g[S0][0], c.g[S1][0]);
+    icall(
+        c,
+        callee::RESOLVE_RIDER_COLLISION,
+        &Args::whole(&[other, me, sx(p(s, 0x10)), 1]).returning_to(0x0010_7e10),
+    )?;
+    let frame = icall(
+        c,
+        callee::AI_GET_FRAME_COUNTER_2,
+        &Args::new().returning_to(0x0010_7e18),
+    )?;
+    c.sw(at(c, S5, 0x18), frame.v0);
     c.cycles += 1;
     c.inc_r(S7, 1);
     Ok(())

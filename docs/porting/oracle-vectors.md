@@ -99,8 +99,10 @@ longer forwards a register because its callee stopped reading it): another step 
 A digest misses what no fixture observes, so a passing re-key does not show that a dropped
 argument was unread. An adapter that hands a0..a3 on unwritten to a register-level call
 (`call_ptr`: `Replay_FindSnapshot` passes the frame on in a1) has that lane as `p` in the table:
-digested whole, never a parameter of its wrapper, and `direct_calls.py` drops only a 0 there. The
-game gates catch the rest (a call into address 0, a race that ends early).
+digested whole, never a parameter of its wrapper, and `direct_calls.py` drops only a 0 there. A
+call through `icall` hands on the a0..a3 lanes its `Args` do not set in the same way
+(`signatures.py` reads the lanes from the `Args` expression; a length it cannot see counts as all
+four set). The game gates catch the rest (a call into address 0, a race that ends early).
 
 A test fake that writes an argument register into guest RAM (a journal of its calls) records that
 argument whether the real callee reads it or not, and so does a fixture's stand-in virtual target

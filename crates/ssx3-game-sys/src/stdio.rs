@@ -36,6 +36,7 @@ use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -2581,12 +2582,7 @@ const FA_OTHER: u32 = 0x0041_bf28;
 /// Call `f` with full-width register arguments (`a0..a3`, `t0..t3`; the rest zeroed): its whole
 /// `v0` (a `double` result or a compare's sign).
 fn callx(c: &mut Cpu, f: u32, a: &[u64]) -> R<u64> {
-    const REGS: [usize; 8] = [A0, A1, A2, A3, T0, T1, T2, T3];
-    for (i, &r) in REGS.iter().enumerate() {
-        c.g[r][0] = a.get(i).copied().unwrap_or(0);
-    }
-    crate::call::call_ptr(c, f, crate::call::JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, f, &Args::whole_zeroed(a, 8))?.v0)
 }
 
 /// `vfprintf_BufferedWrite`-backed twin of [`emit`] (see there).

@@ -26,13 +26,14 @@
 //! and the `v0` of the void functions.
 
 use crate::abi::{arg, arg64, ret, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::Unwound;
 use crate::cell_walk::collide_column;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::nash::read_hash;
 use ssx3_game_base::scratch::lend;
 
@@ -102,10 +103,8 @@ fn plus(a: u32, o: u32) -> u32 {
 /// Call the guest function at `f` with the argument registers as given (doublewords the old body
 /// hands on unchanged).
 fn call_raw(c: &mut Cpu, f: u32, a: [u64; 4]) -> R<()> {
-    for (i, v) in a.into_iter().enumerate() {
-        c.g[A0 + i][0] = v;
-    }
-    call_ptr(c, f, JOB_RA)
+    icall(c, f, &Args::whole(&a))?;
+    Ok(())
 }
 
 // --- Nash_ProbeVertical. ---------------------------------------------------------------------

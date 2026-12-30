@@ -151,7 +151,87 @@ def forwards(body: str) -> set:
             else:
                 written |= {r.split("::")[-1].strip() for r in w.group(1).split(",")} & A_ALL
         out |= {int(r[1]) for r in A_ALL - written}
+    for m in ICALL.finditer(body):
+        written = set()
+        for w in A_WRITE.finditer(body, 0, m.start()):
+            written.add(w.group(1) or w.group(2))
+        for w in A_LIST.finditer(body, 0, m.start()):
+            if w.group(1) is None:
+                written |= A_ALL
+            else:
+                written |= {r.split("::")[-1].strip() for r in w.group(1).split(",")} & A_ALL
+        sets = args_lanes(body, m)
+        out |= {int(r[1]) for r in A_ALL - written if int(r[1]) not in sets}
     return out
+
+
+# A call through the erased ABI (`ssx3_game_base::icall`): it writes only the lanes its `Args`
+# set, and hands the other argument registers on as they are, as `call_ptr` does.
+ICALL = re.compile(r"(?<!fn )(?<![\w.])(icall|ivcall|icall::method)\s*\(\s*c\s*,")
+
+
+def top_level(text: str) -> list:
+    """`text` split at its top-level commas."""
+    out, depth, cur = [], 0, ""
+    for ch in text:
+        depth += ch in "([{"
+        depth -= ch in ")]}"
+        if ch == "," and depth == 0:
+            out.append(cur)
+            cur = ""
+        else:
+            cur += ch
+    return out + [cur]
+
+
+def balanced(text: str, open_at: int) -> str:
+    """The text inside the parentheses that open at `open_at`."""
+    depth = 0
+    for i in range(open_at, len(text)):
+        if text[i] in "([{":
+            depth += 1
+        elif text[i] in ")]}":
+            depth -= 1
+            if depth == 0:
+                return text[open_at + 1 : i]
+    return text[open_at + 1 :]
+
+
+def args_lanes(body: str, m) -> set:
+    """The a0..a3 lanes (0..3) the call at `m` sets: from its `Args` expression (`words` sets all
+    four; `whole(&[..])` and `whole_zeroed` as many as they name; `.int(k, ..)` lane k; `Args` in a
+    variable, from its `let`). A method call (`ivcall`, `method`) sets a0 (`this`) and shifts the
+    rest up a lane. A length the expression does not show counts as all four set."""
+    inner = balanced(body, body.index("(", m.start()))
+    parts = top_level(inner)
+    expr = ",".join(parts[2 if m.group(1) == "icall" else 4 :]).strip().lstrip("&")
+    if re.fullmatch(r"\w+", expr):
+        let = re.search(r"\blet (?:mut )?%s\s*=(.*?);" % expr, body[: m.start()], re.S)
+        if not let:
+            return {0, 1, 2, 3}
+        expr = let.group(1)
+    lanes = set()
+    if "Args::words(" in expr:
+        lanes |= {0, 1, 2, 3}
+    for w in re.finditer(r"Args::whole(_zeroed)?\(", expr):
+        arg = balanced(expr, w.end() - 1)
+        lit = re.match(r"\s*&?\[(.*)\]\s*(,\s*(\d+))?\s*$", arg, re.S)
+        if lit:
+            n = len([x for x in top_level(lit.group(1)) if x.strip()])
+            lanes |= set(range(min(n, 4)))
+            if lit.group(3):
+                lanes |= set(range(min(int(lit.group(3)), 4)))
+        else:
+            lanes |= {0, 1, 2, 3}
+    for k in re.finditer(r"\.int\(\s*(\d+)\s*,", expr):
+        lanes.add(int(k.group(1)))
+    if re.search(r"\.int\(\s*[^\d\s]", expr) or "fold(" in expr:
+        lanes |= {0, 1, 2, 3}
+    if m.group(1) != "icall":
+        lanes = {0} | {k + 1 for k in lanes}
+        if "Args::words(" in expr:
+            lanes |= {0, 1, 2, 3}
+    return {k for k in lanes if k < 4}
 
 
 def reads(body: str) -> bool:

@@ -1,12 +1,15 @@
 //! Front-end module lifecycle and menu callbacks.
 
 use crate::abi;
-use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
+use crate::call::{Flow, Unwound};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::A0;
+use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::{read_database, with_database};
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::input::read_input;
 use ssx3_game_base::scratch::lend;
 
@@ -296,12 +299,12 @@ fn global(c: &Cpu, offset: i32) -> u32 {
 }
 
 fn call(c: &mut Cpu, target: u32, arguments: &[u64]) -> Result<u64, Unwound> {
-    assert!(arguments.len() <= 4);
-    for i in 0..4 {
-        c.g[A0 + i][0] = arguments.get(i).copied().unwrap_or(0);
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(
+        c,
+        target,
+        &Args::whole_zeroed(&arguments[..arguments.len().min(4)], 4),
+    )?
+    .v0)
 }
 
 pub fn feuicustom_v03(c: &mut Cpu, this: u64, event: u64) -> Result<u64, Unwound> {

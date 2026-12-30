@@ -28,7 +28,7 @@
 //! velocity (`+0x20`) back as the `ComputeDesiredEye` input.
 
 use crate::abi::{arg, arg64, ret, set_fret, set_gpr128, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall, gvcall};
+use crate::call::{Unwound, gcall, gvcall};
 use crate::chase_post::{ChaseTuning, store_tuning};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
@@ -36,6 +36,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::camera_target::target_rider;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::{read_chase, with_chase};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::tick;
@@ -311,11 +312,11 @@ fn rider_matches(c: &mut Cpu, this: u32, id: u64) -> R<bool> {
 
 /// `ChaseCameraAlgorithm_ResetForRider(this, id)` with the id forwarded in all 64 bits.
 fn algorithm_reset_for_rider(c: &mut Cpu, this: u32, id: u64) -> R<()> {
-    c.g[A0][0] = sx(this);
-    c.g[A1][0] = id;
-    c.g[A2][0] = 0;
-    c.g[A3][0] = 0;
-    call_ptr(c, CHASE_RESET_FOR_RIDER, JOB_RA)?;
+    icall(
+        c,
+        CHASE_RESET_FOR_RIDER,
+        &Args::whole(&[sx(this), id, 0, 0]),
+    )?;
     Ok(())
 }
 

@@ -4,13 +4,14 @@
 //! installed until their boundaries and remaining dynamic ABI edges are qualified.
 
 use crate::abi;
-use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
+use crate::call::{Flow, Unwound};
 use crate::text_support::{set_string, set_string_bytes};
 use crate::ui_boundaries::str_hash_bytes;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::GameModule;
 use ssx3_game_base::wscript_state::{
     MissionMenuQueue, WScriptMan, read_menu_queue, read_wscript_man,
@@ -80,12 +81,7 @@ fn global(globals: u32, offset: i32) -> u32 {
 // Several legacy continuations forward untouched lanes, notably GetInterface.
 // Write only genuine preparations; neither zero missing arguments nor snapshot GPRs.
 fn call(c: &mut Cpu, target: u32, arguments: &[u64]) -> R<u64> {
-    assert!(arguments.len() <= 8);
-    for (index, &argument) in arguments.iter().enumerate() {
-        c.g[A0 + index][0] = argument;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole(arguments))?.v0)
 }
 
 fn call_destructor(c: &mut Cpu, this: u64, flags: u64, context: u64) -> Flow {
@@ -340,12 +336,7 @@ fn hash_of(bytes: &[u8]) -> u64 {
 /// `call` with every unpassed argument lane (a0..a3, t0..t3) written as zero: for callees that
 /// read only the lanes passed (the old leftovers came from register-level code no longer run).
 fn call_zeroed(c: &mut Cpu, target: u32, arguments: &[u64]) -> R<u64> {
-    assert!(arguments.len() <= 8);
-    for index in 0..8 {
-        c.g[A0 + index][0] = arguments.get(index).copied().unwrap_or(0);
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
+    Ok(icall(c, target, &Args::whole_zeroed(arguments, 8))?.v0)
 }
 
 fn localized_caption(c: &mut Cpu, globals: u32, key: u32) -> R<u64> {
