@@ -193,7 +193,20 @@ fn take_gap(c: &mut Cpu, slot: i32, start: u32, want: u32) -> u32 {
     if (tail as i32) < low_water as i32 {
         wr32(c, heap.wrapping_add(HP_LOW_WATER), tail);
     }
-    base.wrapping_add(start)
+    let p = base.wrapping_add(start);
+    c.forget_objects(p, want);
+    p
+}
+
+/// Only arena buffers follow the SND allocator's lifetime. The mixer's fast RAM
+/// and external buffers supplied by a replacement allocator stay guest bytes.
+pub(super) fn in_heap(c: &mut Cpu, p: u32, bytes: u32) -> bool {
+    let heap = rd32(c, HEAP_PTR);
+    heap != 0
+        && p >= heap
+        && (p - heap)
+            .checked_add(bytes)
+            .is_some_and(|end| end <= rd32(c, heap.wrapping_add(8)))
 }
 
 /// `void SND_MemFree(void* p)` (0x3b5e98): give back the block at `p`: the used slots below its
@@ -210,6 +223,10 @@ pub fn mem_free(c: &mut Cpu, p: u32) -> u32 {
     loop {
         let at = slot_addr(heap_word(c, HP_TABLE), slot);
         if rd32(c, at) == start {
+            // The aligned working pointer can be inside this slot. Use its
+            // extent before compaction replaces it with the next slot.
+            let size = rd32(c, at.wrapping_add(SLOT_SIZE_WORD));
+            c.release_range(p, size);
             break;
         }
         slot = slot.wrapping_sub(1);

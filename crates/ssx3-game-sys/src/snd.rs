@@ -300,6 +300,7 @@ fn clamped_size(addr: u32, size: u32, limit: u32) -> Option<u32> {
 /// (`+0`, 16-byte aligned after the 0x18 byte header), the free end (`+0xc`) and the low-water
 /// mark (`+0x10`); `base + 8` keeps the size.
 pub fn mem_init_heap(c: &mut Cpu, base: u32, size: u32) {
+    c.release_range(base, size);
     wr32(c, HEAP_PTR, base);
     wr32(c, base.wrapping_add(8), size);
     wr32(
@@ -3710,6 +3711,9 @@ pub fn init(c: &mut Cpu, heap: u32, size: u32) -> R<u32> {
         return Ok(0);
     }
     snd_state::adopt(c);
+    // Drop the previous mixer before the arena is cleared, so no later
+    // write-back can resurrect its samples.
+    c.release_range(heap, size);
     ssx3_game_libc::mem::call_memset(c, heap, 0, size)?;
     call_mem_init_heap(c, heap, size)?;
     if rds16(c, STATE + ST_CHANNEL_COUNT) == 0 {

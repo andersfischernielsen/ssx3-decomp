@@ -1,8 +1,9 @@
 //! The SND library's DSP, mixing, SPU-memory and effects helpers, native
 //! (`docs/plans/single-loop.md`, cluster n5, list `list-n5-snd_dsp-1`).
 //!
-//! Every function is a typed Rust function over guest memory; the `a_*` functions are the thin
-//! register adapters of [`TYPED`]. The sound state block (`0x50ad00`: the SPU memory segment
+//! DSP kernels use live Rust buffers when available and guest memory otherwise.
+//! The `a_*` functions are the thin register adapters of [`TYPED`].
+//! The sound state block (`0x50ad00`: the SPU memory segment
 //! list and its limits; `0x50a8e8`: the event handler table) stays in guest RAM at its address,
 //! read through named offsets. Calls into code that is still register-level (the sound lock,
 //! `SNDI_SpuMemSetBase`/`GetFree`, `sceSifFreeSysMemory`, the handler and upstream-stage
@@ -19,16 +20,42 @@
 use crate::abi::{arg, div, farg, mult, ret, set_fret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, madd4, mul4, sub4};
+use crate::snd_ee::{DryBus, RAMP_BYTES, Words, native_port, with_plane};
 use crate::snd_state::max_banks;
-use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::float;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::{Bus, Cpu};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
 const NO_ARGS: [u32; 0] = [];
+
+/// A native filter uses its arguments. Only a replacement of the stage
+/// itself gets the mixer set. Replacing an internal helper (FIR, resonator
+/// or stretch loop) gives access only to the stage's arguments.
+/// Unknown methods take the full loan.
+pub(super) fn native_filter(method: u32) -> bool {
+    match method {
+        CLIP16_PROCESS => native_port!(CLIP16_PROCESS, a_dsp_clip16_process),
+        RESAMPLE_PROCESS => native_port!(RESAMPLE_PROCESS, a_dsp_resample_process),
+        DISTORTION_PROCESS => native_port!(DISTORTION_PROCESS, a_dsp_distortion_process),
+        LOWPASS_PROCESS => native_port!(LOWPASS_PROCESS, a_dsp_lowpass_process),
+        FIR_HIGHPASS_PROCESS => native_port!(FIR_HIGHPASS_PROCESS, a_dsp_fir_highpass_process),
+        STRETCH_PROCESS => native_port!(STRETCH_PROCESS, a_dsp_stretch_process),
+        FIR_PROCESS => native_port!(FIR_PROCESS, a_fir_process),
+        FIR_LOWPASS_PROCESS => native_port!(FIR_LOWPASS_PROCESS, a_dsp_fir_lowpass_process),
+        FIR_BANDPASS_PROCESS => native_port!(FIR_BANDPASS_PROCESS, a_dsp_fir_bandpass_process),
+        GAIN_PROCESS => native_port!(GAIN_PROCESS, a_dsp_gain_process),
+        SUM_PROCESS => native_port!(SUM_PROCESS, a_dsp_sum_process),
+        RESONATOR_PROCESS => native_port!(RESONATOR_PROCESS, a_dsp_resonator_process),
+        BLOCK_DELAY_PROCESS => native_port!(BLOCK_DELAY_PROCESS, a_dsp_block_delay_process),
+        BUFFER_SOURCE_PROCESS => native_port!(BUFFER_SOURCE_PROCESS, a_dsp_buffer_source_process),
+        ALLPASS_PROCESS => native_port!(ALLPASS_PROCESS, a_dsp_allpass_process),
+        _ => false,
+    }
+}
 
 // --- Guest functions still called by address. ---------------------------------------------------
 
@@ -73,8 +100,8 @@ const DIST_C: u32 = 0x40;
 const PAN_TABLE: u32 = 0x0044_dd78;
 
 /// Entry points written into the DSP stage objects as their process method.
-const CLIP16_PROCESS: u32 = 0x003c_a6a8;
-const RESAMPLE_PROCESS: u32 = 0x003c_b540;
+pub(super) const CLIP16_PROCESS: u32 = 0x003c_a6a8;
+pub(super) const RESAMPLE_PROCESS: u32 = 0x003c_b540;
 const DISTORTION_PROCESS: u32 = 0x003c_b328;
 
 /// `1/17` (0x3d70f0f1): the ramp step over a 16-sample block.
@@ -454,7 +481,7 @@ fn resample_upstream(c: &mut Cpu, o: u32, a1: u32, a2: u32, a3: u32) -> R<Option
     }
     let method = lw(c, stage);
     c.g[T0][0] = c.lbu(o.wrapping_add(DSP_CHANNEL));
-    Ok(Some(gcall(c, method, [stage, a1, a2, a3])? as i32))
+    Ok(Some(call_stage(c, method, [stage, a1, a2, a3])? as i32))
 }
 
 /// The end of the input (an upstream result `<= 0`): the stage counts as started, its frame is
@@ -642,6 +669,16 @@ pub fn dsp_distortion_init(c: &mut Cpu, f: u32) {
     sw(c, f, DISTORTION_PROCESS);
 }
 
+/// A replacement can reach every mixer buffer through the mixer globals.
+fn call_stage(c: &mut Cpu, method: u32, args: [u32; 4]) -> R<u32> {
+    let run = |c: &mut Cpu| gcall(c, method, args);
+    if native_filter(method) {
+        c.lend_whole(&args[2..], run)
+    } else {
+        crate::snd_ee::lend_mix_buffers(c, &args[2..], run)
+    }
+}
+
 /// Call the upstream stage of the DSP stage object `o` if it has one, as the stages do:
 /// `(stage, count, out, in)` with the channel byte in `t0`. `Some(result)` when the result is not
 /// positive (the caller returns it as is); `None` when the stage should go on.
@@ -653,7 +690,7 @@ fn call_upstream(c: &mut Cpu, o: u32, count: u32, out: u32, input: u32) -> R<Opt
     let channel = c.lbu(o.wrapping_add(DSP_CHANNEL));
     c.g[T0][0] = channel;
     let method = lw(c, stage);
-    let r = gcall(c, method, [stage, count, out, input])?;
+    let r = call_stage(c, method, [stage, count, out, input])?;
     Ok(if (r as i32) <= 0 { Some(r) } else { None })
 }
 
@@ -669,30 +706,38 @@ pub fn dsp_clip16_process(c: &mut Cpu, o: u32, count: u32, input: u32, out: u32)
     }
     let mut left = count as i32;
     let (mut src, mut dst) = (input, out);
-    loop {
-        let mut half = [0u16; 16];
-        for q in 0..4u32 {
-            let lanes = c.bus.read128(src.wrapping_add(0x10 * q));
-            for l in 0..4u32 {
-                let x = (lanes >> (32 * l)) as u32;
-                let m = float::min(float::max(x, CLIP_LO), CLIP_HI);
-                half[(4 * q + l) as usize] = float::to_fixed(m, 0) as u16;
+    c.with_live::<DryBus, _>(input, |bus, dry| {
+        loop {
+            let mut half = [0u16; 16];
+            for q in 0..4u32 {
+                let at = src.wrapping_add(0x10 * q);
+                let lanes: [u32; 4] = if let Some(plane) = &dry {
+                    let start = (at.wrapping_sub(input) / 4) as usize;
+                    std::array::from_fn(|i| plane.samples[start + i])
+                } else {
+                    let v = bus.read128(at);
+                    std::array::from_fn(|i| (v >> (32 * i)) as u32)
+                };
+                for (l, x) in lanes.into_iter().enumerate() {
+                    let m = float::min(float::max(x, CLIP_LO), CLIP_HI);
+                    half[4 * q as usize + l] = float::to_fixed(m, 0) as u16;
+                }
             }
-        }
-        for q in 0..2usize {
-            let mut v = 0u128;
-            for l in 0..8usize {
-                v |= (half[8 * q + l] as u128) << (16 * l);
+            for q in 0..2usize {
+                let mut v = 0u128;
+                for l in 0..8usize {
+                    v |= (half[8 * q + l] as u128) << (16 * l);
+                }
+                bus.write128(dst.wrapping_add(0x10 * q as u32), v);
             }
-            c.bus.write128(dst.wrapping_add(0x10 * q as u32), v);
+            left = left.wrapping_sub(16);
+            if left <= 0 {
+                break;
+            }
+            src = src.wrapping_add(0x40);
+            dst = dst.wrapping_add(0x20);
         }
-        left = left.wrapping_sub(16);
-        if left <= 0 {
-            break;
-        }
-        src = src.wrapping_add(0x40);
-        dst = dst.wrapping_add(0x20);
-    }
+    });
     Ok(count)
 }
 
@@ -850,48 +895,62 @@ pub fn mix_add_ramp16(c: &mut Cpu, src: u32, dst: u32, g0: FpuF32, g1: FpuF32) {
     for n in 3..=16usize {
         gain[n] = g0 + step * k(n as u32);
     }
-    let at = |base: u32, i: u32| base.wrapping_add(4 * i);
-    // dst[i] = d + src[i] * gain[i + 1], reading src[i] now.
-    let mix = |c: &mut Cpu, d: FpuF32, i: u32| {
-        let product = rf(c, at(src, i)) * gain[i as usize + 1];
-        wf(c, at(dst, i), d + product);
-    };
-    let mut d = [FpuF32::ZERO; 16];
-    let s0 = rf(c, src);
-    for i in 0..4u32 {
-        d[i as usize] = rf(c, at(dst, i));
-    }
-    wf(c, dst, d[0] + s0 * gain[1]);
-    for i in 4..8u32 {
-        d[i as usize] = rf(c, at(dst, i));
-    }
-    mix(c, d[1], 1);
-    for i in 8..12u32 {
-        d[i as usize] = rf(c, at(dst, i));
-    }
-    for i in 2..12u32 {
-        mix(c, d[i as usize], i);
-    }
-    let s12 = rf(c, at(src, 12));
-    for i in 12..16u32 {
-        d[i as usize] = rf(c, at(dst, i));
-    }
-    wf(c, at(dst, 12), d[12] + s12 * gain[13]);
-    for i in 13..16u32 {
-        mix(c, d[i as usize], i);
-    }
+    with_plane(c, src, dst, RAMP_BYTES, |c, dry| {
+        let mut dest = Words {
+            base: dst,
+            samples: dry,
+        };
+        let mix = |c: &mut Bus, dest: &mut Words<'_>, d: FpuF32, i: u32| {
+            let sample = FpuF32(c.read32(src.wrapping_add(4 * i)));
+            dest.write(
+                c,
+                dst.wrapping_add(4 * i),
+                (d + sample * gain[i as usize + 1]).0,
+            );
+        };
+        let mut d = [FpuF32::ZERO; 16];
+        let s0 = FpuF32(c.read32(src));
+        for i in 0..4u32 {
+            d[i as usize] = FpuF32(dest.get(c, dst.wrapping_add(4 * i)));
+        }
+        dest.write(c, dst, (d[0] + s0 * gain[1]).0);
+        for i in 4..8u32 {
+            d[i as usize] = FpuF32(dest.get(c, dst.wrapping_add(4 * i)));
+        }
+        mix(c, &mut dest, d[1], 1);
+        for i in 8..12u32 {
+            d[i as usize] = FpuF32(dest.get(c, dst.wrapping_add(4 * i)));
+        }
+        for i in 2..12u32 {
+            mix(c, &mut dest, d[i as usize], i);
+        }
+        let s12 = FpuF32(c.read32(src.wrapping_add(48)));
+        for i in 12..16u32 {
+            d[i as usize] = FpuF32(dest.get(c, dst.wrapping_add(4 * i)));
+        }
+        dest.write(c, dst.wrapping_add(48), (d[12] + s12 * gain[13]).0);
+        for i in 13..16u32 {
+            mix(c, &mut dest, d[i as usize], i);
+        }
+    });
 }
 
 /// `void SND_MixDeclick16(float* ramp, float* samples)` (0x3c7600): fade 16 samples in:
 /// `samples[i] += *ramp * (16 - i) / 17` (the weights are the game's float constants; product,
 /// then sum, both truncating), then consume the ramp (`*ramp = 0`).
 pub fn mix_declick16(c: &mut Cpu, ramp: u32, samples: u32) {
-    for (i, k) in DECLICK_K.iter().enumerate() {
-        let at = samples.wrapping_add(4 * i as u32);
-        let weighted = rf(c, ramp) * FpuF32(*k);
-        let v = rf(c, at) + weighted;
-        wf(c, at, v);
-    }
+    c.with_live::<DryBus, _>(samples, |bus, dry| {
+        let mut dest = Words {
+            base: samples,
+            samples: dry.map(|plane| &mut plane.samples[..]),
+        };
+        for (i, k) in DECLICK_K.iter().enumerate() {
+            let weighted = FpuF32(bus.read32(ramp)) * FpuF32(*k);
+            let at = samples.wrapping_add(4 * i as u32);
+            let value = FpuF32(dest.get(bus, at)) + weighted;
+            dest.write(bus, at, value.0);
+        }
+    });
     sw(c, ramp, 0);
 }
 
@@ -907,13 +966,13 @@ fn a_dsp_resample_set_rate(c: &mut Cpu) {
     ret(c);
 }
 
-fn a_dsp_clip16_process(c: &mut Cpu) {
+pub(super) fn a_dsp_clip16_process(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = dsp_clip16_process(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
     done(c, ra, r);
 }
 
-fn a_dsp_resample_process(c: &mut Cpu) {
+pub(super) fn a_dsp_resample_process(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = dsp_resample_process(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
     done(c, ra, r);
@@ -1024,6 +1083,7 @@ const SIF_ALLOC_IOP_HEAP: u32 = 0x0042_aba0;
 /// The soft-float `fptodp` (float in `f12`, double in `v0`) and `dpcmp(a, b)` (sign of `a - b`).
 const FPTODP: u32 = 0x0041_3af8;
 const DPCMP: u32 = 0x0041_2500;
+const FIR_PROCESS: u32 = 0x003c_ebe8;
 const STRETCH_CROSSFADE: u32 = 0x003c_aa28;
 /// Entry points written into the DSP stage objects as their process method.
 const LOWPASS_PROCESS: u32 = 0x003c_a7b8;
@@ -1390,7 +1450,7 @@ pub fn dsp_fir_highpass_process(c: &mut Cpu, this: u32, n: u32, a2: u32, a3: u32
         let channel = c.lbu(this.wrapping_add(DSP_CHANNEL));
         c.g[T0][0] = channel;
         let method = lw(c, stage);
-        let r = gcall(c, method, [stage, n, a3, a2])?;
+        let r = call_stage(c, method, [stage, n, a3, a2])?;
         if (r as i32) <= 0 {
             return Ok(r);
         }
@@ -2399,7 +2459,7 @@ pub fn dsp_sum_process(c: &mut Cpu, this: u32, n: u32, a2: u32, a3: u32) -> R<u3
     let first = lw(c, this.wrapping_add(NODE_NEXT));
     let method = lw(c, first);
     c.g[T0][0] = 1;
-    let r = gcall(c, method, [first, n, a2, a3])?;
+    let r = call_stage(c, method, [first, n, a2, a3])?;
     if (r as i32) <= 0 {
         return Ok(r);
     }
@@ -2407,7 +2467,7 @@ pub fn dsp_sum_process(c: &mut Cpu, this: u32, n: u32, a2: u32, a3: u32) -> R<u3
     let temp = lw(c, this.wrapping_add(SUM_BUFFER));
     let method = lw(c, second);
     c.g[T0][0] = 2;
-    let r = gcall(c, method, [second, n, a2, temp])?;
+    let r = call_stage(c, method, [second, n, a2, temp])?;
     if (r as i32) <= 0 {
         return Ok(r);
     }
@@ -2478,7 +2538,7 @@ pub fn dsp_resonator_process(c: &mut Cpu, this: u32, n: u32, a2: u32, a3: u32) -
         let channel = c.lbu(this.wrapping_add(DSP_CHANNEL));
         c.g[T0][0] = channel;
         let method = lw(c, stage);
-        let r = gcall(c, method, [stage, n, a3, a2])?;
+        let r = call_stage(c, method, [stage, n, a3, a2])?;
         if (r as i32) <= 0 {
             return Ok(r);
         }
@@ -2733,7 +2793,7 @@ pub fn dsp_block_delay_process(c: &mut Cpu, node: u32, n: u32, a2: u32, a3: u32)
         let stage = lw(c, node.wrapping_add(DSP_UPSTREAM));
         let method = lw(c, stage);
         c.g[T0][0] = 1;
-        let r = gcall(c, method, [stage, n, a3, a2])?;
+        let r = call_stage(c, method, [stage, n, a3, a2])?;
         if (r as i32) <= 0 {
             return Ok(r);
         }
@@ -2816,7 +2876,7 @@ pub fn dsp_allpass_process(c: &mut Cpu, e: u32, n: u32, src: u32, dst: u32) -> R
         let channel = c.lbu(e.wrapping_add(DSP_CHANNEL));
         let method = lw(c, stage);
         c.g[T0][0] = channel;
-        let r = gcall(c, method, [stage, n, dst, src])?;
+        let r = call_stage(c, method, [stage, n, dst, src])?;
         if (r as i32) <= 0 {
             return Ok(r);
         }
@@ -3321,7 +3381,10 @@ pub fn call_mix_declick16(
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
         .rehooked(a_mix_declick16)
     {
-        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+        // Added by hand so a replacement sees the live planes.
+        return crate::snd_ee::lend_mix_buffers(c, &[x1], |c| {
+            ssx3_game_base::call::gcall(c, AT, [x0, x1])
+        });
     }
     let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
     // The argument registers `gcall` leaves, for register-level code below the callee.
@@ -4502,7 +4565,10 @@ pub fn call_mix_add_ramp16(
     {
         c.f[12] = f0;
         c.f[13] = f1;
-        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+        // Added by hand so a replacement sees the live planes.
+        return crate::snd_ee::lend_mix_buffers(c, &[x0, x1], |c| {
+            ssx3_game_base::call::gcall(c, AT, [x0, x1])
+        });
     }
     let _call = ssx3_game_base::ports::Direct::enter_f(
         AT,

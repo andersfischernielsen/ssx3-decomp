@@ -526,6 +526,28 @@ impl Cpu {
             .map(|v| &mut v.0)
     }
 
+    /// Borrow a live object alongside the bus without adopting the address.
+    /// A guest-only buffer yields None. Keep enclosing windows coherent as in
+    /// `with_view`. The closure cannot call guest code while the borrow is live.
+    pub fn with_live<T: GuestObject, R>(
+        &mut self,
+        addr: u32,
+        f: impl FnOnce(&mut Bus, Option<&mut T>) -> R,
+    ) -> R {
+        let id = TypeId::of::<Obj<T>>();
+        self.sync_in(id, addr);
+        let object = self
+            .state
+            .objects
+            .get_mut(&id)
+            .and_then(|t| t.as_any_mut().downcast_mut::<Objects<Obj<T>>>())
+            .and_then(|t| t.0.get_mut(&addr))
+            .map(|v| &mut v.0);
+        let result = f(&mut self.bus, object);
+        self.sync_out(id, addr);
+        result
+    }
+
     /// Change the guest object of type `T` at `addr` without adopting its block: the typed
     /// object when one lives there, else a value loaded from the block and written back at
     /// once (a view of an object whose other users still read the block).
@@ -1023,6 +1045,24 @@ mod tests {
             "and it loads again afterwards"
         );
         assert_eq!(c.object::<Word>(0x10_0020).0, 12);
+    }
+
+    #[test]
+    fn single_live_buffer_respects_windows_without_adopting() {
+        let mut c = Cpu::detached();
+        let at = 0x10_0000;
+        c.with_live::<Pair, _>(at, |bus, w| {
+            assert!(w.is_none());
+            bus.write32(at, 3);
+        });
+        assert!(c.live_object::<Pair>(at).is_none());
+        assert_eq!(c.object::<Pair>(at).0[0], 3);
+        c.lend_span(at, 4, |c| {
+            c.bus.write32(at, 7);
+            c.with_live::<Pair, _>(at, |_, w| w.unwrap().0[0] += 2);
+            assert_eq!(c.bus.read32(at), 9);
+        });
+        assert_eq!(c.object::<Pair>(at).0[0], 9);
     }
 
     /// Two words, both owned while the object is live.

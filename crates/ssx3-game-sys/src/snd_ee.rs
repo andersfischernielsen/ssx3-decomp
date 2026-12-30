@@ -2,6 +2,7 @@
 //! mixer for the EE voices and the driver thread's pass, native (`docs/plans/single-loop.md`,
 //! cluster n5, list `list-n5-snd_ee-1.txt`).
 //!
+//! The mixer keeps the dry output planes in Rust.
 //! The mixer state (`sndmix`, 0x515b40, `SNDMIXSTATE`) and its voices (`SNDMIXVOICE`, 0x60 bytes
 //! each, `sndmix.smv`) stay in guest RAM where the rest of the sound library (still register
 //! level) reads and writes them; every function here reaches them through the named offsets
@@ -27,13 +28,24 @@ use crate::ps2f::{FpuF32, VuF32, madd4};
 use crate::snd_state::{
     output_channels, output_rate, read_hooks, read_set, spdif_mode, voices_iop, voices_spu,
 };
-use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::{Bus, Cpu};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
+// Cache slot addresses, never the result of the replacement check.
+macro_rules! native_port {
+    ($at:expr, $port:expr) => {{
+        static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+        !SLOT
+            .get_or_init(|| ssx3_game_base::ports::slot($at))
+            .rehooked($port)
+    }};
+}
+
+pub(super) use native_port;
 const NO_ARGS: [u32; 0] = [];
 
 // --- Guest functions still register-level (called by address). --------------------------------
@@ -45,6 +57,10 @@ const SND_UNLOCK: u32 = 0x003b_58d8;
 const LOWPASS_SET_PARAMS: u32 = 0x003c_a8a0;
 #[cfg(test)]
 const HIGHPASS_SET_CUTOFF: u32 = 0x003c_a9d8;
+#[cfg(test)]
+const MIX_DECLICK16: u32 = 0x003c_7600;
+#[cfg(test)]
+const MIX_ADD_RAMP16: u32 = 0x003c_7828;
 /// The EE mixer's own entries (called by address from each other).
 const VOICE_MIX_RAMP: u32 = 0x003c_7ab0;
 const VOICE_FINISH: u32 = 0x003c_8430;
@@ -60,7 +76,6 @@ const DEC_FREE_FN: u32 = 0x003c_7ce0;
 const REGISTER_PCM16: u32 = 0x003c_9268;
 const REGISTER_EAXA: u32 = 0x003c_92b0;
 const REGISTER_UTK: u32 = 0x003c_92f8;
-#[cfg(test)]
 const MEMSET: u32 = 0x0041_6210;
 const RUN_CHANGE_CALLBACKS: u32 = 0x003b_54e0;
 const MEM_COPY: u32 = 0x003c_51e8;
@@ -733,13 +748,152 @@ pub fn mixer_init(c: &mut Cpu, cfg: u32) -> R<()> {
             wr8(c, ft + 0x1a, 0);
             crate::snd_memory::call_dsp_insert_sorted(c, head, ft)?;
             let buf = rd32(c, MIXER + MIXBUF + 4 * i);
-            ssx3_game_libc::mem::call_memset(c, buf, 0, 0x800)?;
+            ssx3_game_libc::mem::call_memset(c, buf, 0, DryBus::SIZE)?;
+            if crate::snd_memory::in_heap(c, buf, DryBus::SIZE) {
+                c.object::<DryBus>(buf);
+            }
             i += 1;
             if (i as i32) >= buses(c) {
                 break;
             }
         }
     }
+    Ok(())
+}
+
+ssx3_ee_rt::guest_struct! {
+    /// One aligned output plane. The allocation's alignment slop stays in RAM.
+    pub(super) struct DryBus: 0x800 {
+        0 => pub(super) samples: [u32; 512],
+    }
+    partial: true
+}
+
+/// A contiguous word buffer with a guest cursor. Resolve its backing
+/// once, before entering the kernel. The caller checks the entire range.
+pub(super) struct Words<'a> {
+    pub(super) base: u32,
+    pub(super) samples: Option<&'a mut [u32]>,
+}
+impl Words<'_> {
+    #[inline]
+    pub(super) fn get(&self, bus: &mut Bus, at: u32) -> u32 {
+        match &self.samples {
+            Some(s) => s[(at.wrapping_sub(self.base) >> 2) as usize],
+            None => bus.read32(at),
+        }
+    }
+
+    #[inline]
+    pub(super) fn write(&mut self, bus: &mut Bus, at: u32, v: u32) {
+        match &mut self.samples {
+            Some(s) => s[(at.wrapping_sub(self.base) >> 2) as usize] = v,
+            None => bus.write32(at, v),
+        }
+    }
+}
+
+pub(super) const RAMP_BYTES: u32 = 16 * 4;
+
+/// Fast sends start at a plane boundary or just after the 16-sample ramp.
+/// Foreign senders may use other offsets or cross an allocation boundary.
+/// Overlapping guest buffers need the original load and store order.
+pub(super) fn with_plane(
+    c: &mut Cpu,
+    src: u32,
+    dst: u32,
+    bytes: u32,
+    f: impl FnOnce(&mut Bus, Option<&mut [u32]>),
+) {
+    c.lend_span(src, bytes, |c| {
+        if src.abs_diff(dst) >= bytes {
+            for offset in [0, RAMP_BYTES] {
+                if bytes > DryBus::SIZE - offset {
+                    break;
+                }
+                let base = dst.wrapping_sub(offset);
+                if c.live_object::<DryBus>(base).is_some() {
+                    return c.with_live::<DryBus, _>(base, |bus, plane| {
+                        f(bus, plane.map(|p| &mut p.samples[(offset / 4) as usize..]))
+                    });
+                }
+            }
+        }
+        c.lend_span(dst, bytes, |c| f(&mut c.bus, None))
+    });
+}
+
+/// Publish the mixer buffers at replaceable audio processing entries.
+/// This is not a blanket loan around control calls such as voice stop,
+/// restore or the channel-over callback. Include any extra stage arguments.
+pub(super) fn lend_mix_buffers<T>(
+    c: &mut Cpu,
+    extra: &[u32],
+    call: impl FnOnce(&mut Cpu) -> T,
+) -> T {
+    let mut buffers = extra.to_vec();
+    for i in 0..buses(c) as u32 {
+        buffers.push(rd32(c, MIXER + MIXBUF + 4 * i));
+    }
+    c.lend_whole(&buffers, call)
+}
+
+fn bus_call<T>(c: &mut Cpu, buffers: &[u32], native: bool, call: impl FnOnce(&mut Cpu) -> T) -> T {
+    if native {
+        call(c)
+    } else {
+        lend_mix_buffers(c, buffers, call)
+    }
+}
+
+fn send(c: &mut Cpu, mix: u32, n: u32, src: u32, dst: u32) -> R<()> {
+    bus_call(
+        c,
+        &[src, dst],
+        mix == MIX_SCALED && native_port!(MIX_SCALED, a_mix_scaled),
+        |c| gcall(c, mix, [n, src, dst]),
+    )?;
+    Ok(())
+}
+
+/// Publish the planes for a replaced head. Native filters check their
+/// upstream calls separately.
+fn render_block(c: &mut Cpu, render: u32, node: u32, n: u32, scratch: u32, block: u32) -> R<i32> {
+    let run = |c: &mut Cpu| gcall(c, render, [node, n, scratch, block]).map(|v| v as i32);
+    if crate::snd_dsp::native_filter(render) {
+        run(c)
+    } else {
+        lend_mix_buffers(c, &[], run)
+    }
+}
+
+fn clear_bus(c: &mut Cpu, buf: u32, count: u32) -> R<()> {
+    let bytes = count << 2;
+    if count <= DryBus::SIZE / 4
+        && let Some(&(_, port, _)) = ssx3_game_libc::mem::TYPED.iter().find(|e| e.0 == MEMSET)
+        && let Some(native) = c.with_live::<DryBus, _>(buf, |_, plane| {
+            let plane = plane?;
+            let native = native_port!(MEMSET, port);
+            if native {
+                plane.samples[..count as usize].fill(0);
+            }
+            Some(native)
+        })
+    {
+        if !native {
+            lend_mix_buffers(c, &[buf], |c| {
+                // Stays on `gcall`: the slot check above found a replacement.
+                gcall(c, MEMSET, [buf, 0, bytes])
+            })?;
+        }
+        return Ok(());
+    }
+    // A guest pointer or oversized clear can overlap a live plane.
+    lend_mix_buffers(c, &[buf], |c| {
+        c.lend_span(buf, bytes, |c| {
+            ssx3_game_libc::mem::call_memset(c, buf, 0, bytes)
+        })
+    })?;
     Ok(())
 }
 
@@ -765,7 +919,7 @@ fn ramp_send(c: &mut Cpu, cur_at: u32, want_at: u32, buffer: u32) -> R<()> {
     let mix = rd32(c, MIXER + MIX);
     c.f[12] = want;
     let block = rd32(c, MIXER + TEMPBUF + 4);
-    gcall(c, mix, [0x10, block, buffer])?;
+    send(c, mix, 0x10, block, buffer)?;
     Ok(())
 }
 
@@ -779,7 +933,7 @@ pub fn voice_mix_ramp(c: &mut Cpu, voice: u32) -> R<u32> {
     let scratch = rd32(c, MIXER + TEMPBUF);
     let render = rd32(c, source);
     let block = rd32(c, MIXER + TEMPBUF + 4);
-    let got = gcall(c, render, [source, 0x10, scratch, block])? as i32;
+    let got = render_block(c, render, source, 16, scratch, block)?;
     if got > 0 {
         let block = rd32(c, MIXER + TEMPBUF + 4);
         let last = rd32(c, block + 0x3c);
@@ -838,7 +992,7 @@ fn mix_voice(c: &mut Cpu, j: u32, voice: u32, n: u32) -> R<()> {
     let scratch = rd32(c, MIXER + TEMPBUF);
     let render = rd32(c, node);
     let block = rd32(c, MIXER + TEMPBUF + 4);
-    let got = gcall(c, render, [node, left, scratch, block])? as i32;
+    let got = render_block(c, render, node, left, scratch, block)?;
     if got < 0 {
         call_voice_finish(c, j)?;
         return Ok(());
@@ -862,7 +1016,7 @@ fn mix_voice(c: &mut Cpu, j: u32, voice: u32, n: u32) -> R<()> {
                 let dst = rd32(c, MIXER + MIXBUF + 4 * i).wrapping_add(offset);
                 let mix = rd32(c, MIXER + MIX);
                 let block = rd32(c, MIXER + TEMPBUF + 4);
-                gcall(c, mix, [got, block, dst])?;
+                send(c, mix, got, block, dst)?;
             }
             i += 1;
             if (i as i32) >= buses(c) {
@@ -877,7 +1031,7 @@ fn mix_voice(c: &mut Cpu, j: u32, voice: u32, n: u32) -> R<()> {
         if !is_zero(gain) {
             let mix = rd32(c, MIXER + MIX);
             let block = rd32(c, MIXER + TEMPBUF + 4);
-            gcall(c, mix, [got, block, FX_SEND_BUFFER.wrapping_add(offset)])?;
+            send(c, mix, got, block, FX_SEND_BUFFER.wrapping_add(offset))?;
             wr32(c, FX_SEND_FLAG, 0);
         }
     }
@@ -903,7 +1057,7 @@ pub fn mix_block(c: &mut Cpu, outs: u32, count: u32) -> R<()> {
         loop {
             let level_at = MIXER + STOPPED_DRY + 4 * i;
             let buf = rd32(c, MIXER + MIXBUF + 4 * i);
-            ssx3_game_libc::mem::call_memset(c, buf, 0, count << 2)?;
+            clear_bus(c, buf, count)?;
             let level = rd32(c, level_at);
             if !is_zero(level) {
                 let buf = rd32(c, MIXER + MIXBUF + 4 * i);
@@ -932,7 +1086,13 @@ pub fn mix_block(c: &mut Cpu, outs: u32, count: u32) -> R<()> {
     // The post-mix hook.
     let hook = rd32(c, MIXER + POST_MIX);
     if hook != 0 {
-        gcall(c, hook, [count])?;
+        let post = |c: &mut Cpu| gcall(c, hook, [count]);
+        bus_call(
+            c,
+            &[],
+            hook == FX_PROCESS && native_port!(FX_PROCESS, a_fx_process),
+            post,
+        )?;
     }
     // Every output through its effect and output stage.
     if buses(c) != 0 {
@@ -944,7 +1104,12 @@ pub fn mix_block(c: &mut Cpu, outs: u32, count: u32) -> R<()> {
                 let src = rd32(c, bus);
                 let scratch = rd32(c, MIXER + TEMPBUF);
                 let render = rd32(c, fx);
-                gcall(c, render, [fx, count, src, scratch])?;
+                let effect = |c: &mut Cpu| gcall(c, render, [fx, count, src, scratch]);
+                if crate::snd_dsp::native_filter(render) {
+                    c.lend_whole(&[src], effect)?;
+                } else {
+                    lend_mix_buffers(c, &[], effect)?;
+                }
                 let out = rd32(c, bus + BUS_OUT);
                 (out, rd32(c, MIXER + TEMPBUF))
             } else {
@@ -953,7 +1118,16 @@ pub fn mix_block(c: &mut Cpu, outs: u32, count: u32) -> R<()> {
             };
             let render = rd32(c, out);
             let dst = rd32(c, outs.wrapping_add(4 * i));
-            gcall(c, render, [out, count, src, dst])?;
+            bus_call(
+                c,
+                &[src],
+                render == crate::snd_dsp::CLIP16_PROCESS
+                    && native_port!(
+                        crate::snd_dsp::CLIP16_PROCESS,
+                        crate::snd_dsp::a_dsp_clip16_process
+                    ),
+                |c| gcall(c, render, [out, count, src, dst]),
+            )?;
             i += 1;
             if (i as i32) >= buses(c) {
                 break;
@@ -1302,25 +1476,33 @@ pub fn mix_scaled(c: &mut Cpu, words: u32, src: u32, dst: u32, scale: u32) {
         return;
     }
     let k = [VuF32(scale); 4];
-    let (mut s, mut d) = (src & !0xf, dst & !0xf);
-    for _ in 0..bytes / 0x40 {
-        let mut sv = [0u32; 16];
-        let mut dv = [0u32; 16];
-        for i in 0..16u32 {
-            sv[i as usize] = rd32(c, s.wrapping_add(4 * i));
-        }
-        for i in 0..16u32 {
-            dv[i as usize] = rd32(c, d.wrapping_add(4 * i));
-        }
-        let (sv, dv) = (sv.as_chunks::<4>().0, dv.as_chunks::<4>().0);
-        for (i, (sv, dv)) in (0..).zip(sv.iter().zip(dv)) {
-            for (l, v) in (0..).zip(madd4(dv.map(VuF32), sv.map(VuF32), k)) {
-                wr32(c, d.wrapping_add(16 * i + 4 * l), v.0);
+    let (s, d) = (src & !0xf, dst & !0xf);
+    with_plane(c, s, d, bytes, |bus, dry| {
+        // Read both groups before the first store. This also covers
+        // aliases, where a later pass must see this pass's writes.
+        let mut dst = dry.map(|b| b.as_chunks_mut::<4>().0.as_chunks_mut::<4>().0);
+        let mix = |x: [u32; 4], y: [u32; 4]| madd4(y.map(VuF32), x.map(VuF32), k).map(|v| v.0);
+        for i in 0..(bytes / 64) as usize {
+            let offset = 64 * i as u32;
+            let mut read = |base: u32| {
+                std::array::from_fn(|q| {
+                    std::array::from_fn(|l| {
+                        bus.read32(base.wrapping_add(offset + 16 * q as u32 + 4 * l as u32))
+                    })
+                })
+            };
+            let [a, b, c, e] = read(s);
+            let [w, x, y, z] = dst.as_ref().map_or_else(|| read(d), |v| v[i]);
+            let out = [mix(a, w), mix(b, x), mix(c, y), mix(e, z)];
+            if let Some(v) = &mut dst {
+                v[i] = out;
+            } else {
+                for (j, word) in out.into_iter().flatten().enumerate() {
+                    bus.write32(d.wrapping_add(offset + 4 * j as u32), word);
+                }
             }
         }
-        s = s.wrapping_add(0x40);
-        d = d.wrapping_add(0x40);
-    }
+    });
 }
 
 /// `void SND_EeSetOutputBuffer(u32 buf)` (0x3cbc00): the effect send's destination (`wetbusactive`).
@@ -1453,11 +1635,11 @@ pub fn fx_process(c: &mut Cpu, n: u32) -> R<()> {
                     if obj != 0 {
                         let render = rd32(c, obj);
                         c.g[T0][0] = sx(i + 1);
-                        gcall(c, render, [obj, n, scratch, wet_buffer])?;
+                        render_block(c, render, obj, n, scratch, wet_buffer)?;
                         let mix = rd32(c, MIXER + MIX);
                         let dst = rd32(c, MIXER + MIXBUF + (i << 2));
                         c.f[12] = 0x3f80_0000;
-                        gcall(c, mix, [n, wet_buffer, dst])?;
+                        send(c, mix, n, wet_buffer, dst)?;
                         let layout = rd32(c, FX_CHANNELS);
                         let outs = rd8(c, MIXER + OUT_CHANNELS);
                         let mut route = FX_ROUTES
@@ -1473,7 +1655,7 @@ pub fn fx_process(c: &mut Cpu, n: u32) -> R<()> {
                                     let mix = rd32(c, MIXER + MIX);
                                     let dst = rd32(c, MIXER + MIXBUF + ((target as u32) << 2));
                                     c.f[12] = 0x3f80_0000;
-                                    gcall(c, mix, [n, wet_buffer, dst])?;
+                                    send(c, mix, n, wet_buffer, dst)?;
                                     let target = rd8s(c, route);
                                     done[target as usize] = true;
                                 }
@@ -1778,6 +1960,12 @@ pub fn mixer_shutdown(c: &mut Cpu) -> R<()> {
     if rd8(c, MIXER + OUT_CHANNELS) != 0 {
         let mut i = 0u32;
         loop {
+            // Even a replacement free that bypasses SND_MemFree must see the
+            // final samples and leave no live object behind.
+            let buf = rd32(c, MIXER + MIXBUF + 4 * i);
+            if c.live_object::<DryBus>(buf).is_some() {
+                c.release_object(buf);
+            }
             release_buffer(c, MIXER + UNALIGNED_MIXBUF + 4 * i)?;
             i += 1;
             if (i as i32) >= rd8(c, MIXER + OUT_CHANNELS) as i32 {
@@ -2276,7 +2464,8 @@ pub fn call_voice_mix_ramp(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
         .rehooked(a_voice_mix_ramp)
     {
-        return ssx3_game_base::call::gcall(c, AT, [x0]);
+        // Added by hand so a replacement sees the live planes.
+        return lend_mix_buffers(c, &[], |c| ssx3_game_base::call::gcall(c, AT, [x0]));
     }
     let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
     // The argument registers `gcall` leaves, for register-level code below the callee.
@@ -2402,7 +2591,8 @@ pub fn call_voice_finish(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::ca
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
         .rehooked(a_voice_finish)
     {
-        return ssx3_game_base::call::gcall(c, AT, [x0]);
+        // Added by hand so a replacement sees the live planes.
+        return lend_mix_buffers(c, &[], |c| ssx3_game_base::call::gcall(c, AT, [x0]));
     }
     let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
     // The argument registers `gcall` leaves, for register-level code below the callee.
@@ -2462,7 +2652,8 @@ pub fn call_mix_block(c: &mut Cpu, x0: u32, x1: u32) -> Result<u32, ssx3_game_ba
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
         .rehooked(a_mix_block)
     {
-        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+        // Added by hand so a replacement sees the live planes.
+        return lend_mix_buffers(c, &[], |c| ssx3_game_base::call::gcall(c, AT, [x0, x1]));
     }
     let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
     // The argument registers `gcall` leaves, for register-level code below the callee.
@@ -2492,7 +2683,8 @@ pub fn call_mix(c: &mut Cpu, x0: u32, x1: u32) -> Result<u32, ssx3_game_base::ca
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
         .rehooked(a_mix)
     {
-        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+        // Added by hand so a replacement sees the live planes.
+        return lend_mix_buffers(c, &[], |c| ssx3_game_base::call::gcall(c, AT, [x0, x1]));
     }
     let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
     // The argument registers `gcall` leaves, for register-level code below the callee.
@@ -2730,6 +2922,567 @@ pub(crate) mod tests {
     const SCRATCH: u32 = BASE + 0x6000;
     const BLOCK: u32 = BASE + 0x7000;
     const BUS_BUFFERS: u32 = BASE + 0x8000;
+
+    #[test]
+    fn replaced_voice_ramp_reaches_clip() {
+        fakes::in_child(module_path!(), "replaced_voice_ramp_reaches_clip", || {
+            let mut c = crate::difftest::fresh();
+            for &(at, port, _) in TYPED.iter().chain(crate::snd_dsp::TYPED) {
+                assert!(ssx3_game_base::ports::set(at, port));
+            }
+            wr8(&mut c, MIXER + OUT_CHANNELS, 1);
+            wr8(&mut c, MIXER + IN_CHANNELS, 1);
+            wr32(&mut c, MIXER + SMV, VOICES);
+            wr8(&mut c, VOICES + V_STATUS, 2);
+            wr8(&mut c, VOICES + V_GAIN_CHANGED, 1);
+            wr32(&mut c, MIXER + MIXBUF, BUS_BUFFERS);
+            wr32(&mut c, MIXER + OUTPUT_FILTER_HEAD, NODES);
+            wr32(&mut c, NODES, crate::snd_dsp::CLIP16_PROCESS);
+            wr32(&mut c, NODES + 8, 0);
+            wr32(&mut c, OUTS, BLOCK);
+            c.object::<DryBus>(BUS_BUFFERS);
+            assert!(native_port!(VOICE_MIX_RAMP, a_voice_mix_ramp));
+            fakes::hook(VOICE_MIX_RAMP, |c| {
+                let plane = rd32(c, MIXER + MIXBUF);
+                wr32(c, plane, 5.0f32.to_bits());
+                set_ret(c, 16);
+                ret(c);
+            });
+            // The interception leaves the native slot in place.
+            assert!(!native_port!(VOICE_MIX_RAMP, a_voice_mix_ramp));
+            mix_block(&mut c, OUTS, 16).unwrap();
+            let got = rd16(&mut c, BLOCK);
+            assert_eq!(got, 5);
+        });
+    }
+
+    #[test]
+    fn oversized_filter_result() {
+        fakes::in_child(module_path!(), "oversized_filter_result", || {
+            for &(at, port, _) in TYPED.iter().chain(crate::snd_dsp::TYPED) {
+                assert!(ssx3_game_base::ports::set(at, port));
+            }
+            let mut c = crate::difftest::fresh();
+            wr32(&mut c, MIXER + TEMPBUF, BASE + 0xa000);
+            wr32(&mut c, MIXER + TEMPBUF + 4, BLOCK);
+            wr32(&mut c, MIXER + MIX, MIX_SCALED);
+            wr8(&mut c, MIXER + OUT_CHANNELS, 1);
+            wr32(&mut c, MIXER + MIXBUF, BUS_BUFFERS);
+            wr32(&mut c, VOICES + V_DRY_GAIN, 1.0f32.to_bits());
+            wr32(&mut c, VOICES + V_FILTER_HEAD, NODES);
+            wr32(&mut c, NODES, fake_target(10));
+            c.object::<DryBus>(BUS_BUFFERS);
+            assert!(ssx3_game_base::ports::set(MIX_SCALED, a_mix_scaled));
+            wr32(&mut c, BLOCK + 0x7fc, 2.0f32.to_bits());
+            wr32(&mut c, BLOCK + 0x800, 3.0f32.to_bits());
+            c.hooks.miss = |c, _| {
+                set_ret(c, 1024);
+                ret(c);
+            };
+            mix_voice(&mut c, 0, VOICES, 512).unwrap();
+            assert_eq!(
+                c.object::<DryBus>(BUS_BUFFERS).samples[511],
+                2.0f32.to_bits()
+            );
+            assert_eq!(rd32(&mut c, BUS_BUFFERS + 0x800), 3.0f32.to_bits());
+        });
+    }
+
+    #[test]
+    fn interior_mix_destination() {
+        let mut c = crate::difftest::fresh();
+        wr32(&mut c, BLOCK, 3.0f32.to_bits());
+        c.object::<DryBus>(BUS_BUFFERS);
+        mix_scaled(&mut c, 16, BLOCK, BUS_BUFFERS + 128, 1.0f32.to_bits());
+        c.flush_objects();
+        assert_eq!(rd32(&mut c, BUS_BUFFERS + 128), 3.0f32.to_bits());
+    }
+
+    #[test]
+    fn init_clears_old_planes() {
+        fakes::in_child(module_path!(), "init_clears_old_planes", || {
+            let c = &mut *crate::difftest::fresh();
+            crate::snd::mem_init_heap(c, BASE, 0x4000);
+            c.object::<DryBus>(BASE + 0x40).samples[3] = 9;
+            // Return just after clearing and rebuilding the arena.
+            fakes::hook(0x003b_4dd8, |c| {
+                set_ret(c, u32::MAX);
+                ret(c);
+            });
+            assert_eq!(crate::snd::init(c, BASE, 0x4000).unwrap(), u32::MAX);
+            assert_eq!(rd32(c, BASE + 0x4c), 0);
+            assert!(c.live_object::<DryBus>(BASE + 0x40).is_none());
+            assert!(crate::snd_memory::in_heap(c, BASE + 0x3800, DryBus::SIZE));
+            assert!(!crate::snd_memory::in_heap(c, BASE + 0x3804, DryBus::SIZE));
+        });
+    }
+
+    // Keep the sentinel outside the 16 samples cleared by mix_block.
+    macro_rules! plane_hook {
+        ($name:ident, $entry:expr, $c:ident, $body:block) => {
+            #[test]
+            fn $name() {
+                fakes::in_child(module_path!(), stringify!($name), || {
+                    let $c = &mut *crate::difftest::fresh();
+                    wr8($c, MIXER + OUT_CHANNELS, 1);
+                    wr32($c, MIXER + MIXBUF, BUS_BUFFERS);
+                    wr32($c, MIXER + OUTPUT_FILTER_HEAD, NODES);
+                    wr32($c, NODES, crate::snd_dsp::CLIP16_PROCESS);
+                    wr32($c, OUTS, BLOCK);
+                    $c.object::<DryBus>(BUS_BUFFERS).samples[16] = 27;
+                    fakes::hook($entry, |c| {
+                        assert_eq!(rd32(c, BUS_BUFFERS + 64), 27);
+                        wr32(c, BUS_BUFFERS + 64, 28);
+                        ret(c);
+                    });
+                    $body
+                    assert_eq!($c.object::<DryBus>(BUS_BUFFERS).samples[16], 28);
+                });
+            }
+        };
+    }
+
+    plane_hook!(replaced_scaled_mix, MIX_SCALED, c, {
+        send(c, MIX_SCALED, 16, BLOCK, BUS_BUFFERS).unwrap();
+    });
+    plane_hook!(replaced_wet_declick, MIX_DECLICK16, c, {
+        wr8(c, MIXER + WET_ACTIVE, 1);
+        wr32(c, MIXER + STOPPED_WET, 1.0f32.to_bits());
+        mix_block(c, OUTS, 16).unwrap();
+    });
+    plane_hook!(replaced_effect, FX_PROCESS, c, {
+        wr32(c, MIXER + POST_MIX, FX_PROCESS);
+        mix_block(c, OUTS, 16).unwrap();
+    });
+
+    plane_hook!(replaced_ramp_send, MIX_ADD_RAMP16, c, {
+        wr32(c, VOICES + V_DRY_GAIN, 1.0f32.to_bits());
+        ramp_send(c, VOICES + V_DRY_PREV, VOICES + V_DRY_GAIN, BUS_BUFFERS).unwrap();
+    });
+    plane_hook!(replaced_voice_finish, VOICE_FINISH, c, {
+        wr32(c, VOICES + V_FILTER_HEAD, NODES);
+        wr32(c, NODES, fake_target(9));
+        c.hooks.miss = |c, _| {
+            set_ret(c, u32::MAX);
+            ret(c);
+        };
+        mix_voice(c, 0, VOICES, 16).unwrap();
+    });
+    plane_hook!(replaced_declick, MIX_DECLICK16, c, {
+        wr32(c, MIXER + STOPPED_DRY, 1.0f32.to_bits());
+        mix_block(c, OUTS, 16).unwrap();
+    });
+    plane_hook!(replaced_clip, crate::snd_dsp::CLIP16_PROCESS, c, {
+        mix_block(c, OUTS, 16).unwrap();
+    });
+
+    #[test]
+    fn full_plane_after_ramp() {
+        let c = &mut *crate::difftest::fresh();
+        c.object::<DryBus>(BUS_BUFFERS).samples[511] = 1.0f32.to_bits();
+        wr32(c, BLOCK + 495 * 4, 2.0f32.to_bits());
+        wr32(c, BLOCK + 496 * 4, 4.0f32.to_bits());
+        mix_scaled(c, 512, BLOCK, BUS_BUFFERS + RAMP_BYTES, 1.0f32.to_bits());
+        assert_eq!(
+            c.object::<DryBus>(BUS_BUFFERS).samples[511],
+            3.0f32.to_bits()
+        );
+        assert_eq!(rd32(c, BUS_BUFFERS + DryBus::SIZE), 4.0f32.to_bits());
+    }
+
+    #[test]
+    fn intercepted_filters_see_the_planes() {
+        fakes::in_child(module_path!(), "intercepted_filters_see_the_planes", || {
+            for &(at, port, name) in crate::snd_dsp::TYPED {
+                if !name.ends_with("Process") {
+                    continue;
+                }
+                let c = &mut *crate::difftest::fresh();
+                assert!(ssx3_game_base::ports::set(at, port));
+                assert!(crate::snd_dsp::native_filter(at), "{name}");
+                wr8(c, MIXER + OUT_CHANNELS, 1);
+                wr32(c, MIXER + MIXBUF, BUS_BUFFERS);
+                c.object::<DryBus>(BUS_BUFFERS).samples[0] = 17;
+                fakes::hook(at, replace_plane);
+                render_block(c, at, NODES, 16, SCRATCH, BLOCK).unwrap();
+                assert_eq!(c.object::<DryBus>(BUS_BUFFERS).samples[0], 19, "{name}");
+            }
+        });
+    }
+
+    #[test]
+    fn replaced_upstream_sees_the_plane() {
+        fakes::in_child(module_path!(), "replaced_upstream_sees_the_plane", || {
+            // Sum has two independent upstream calls. Let the first finish
+            // on the second pass so the replacement gets the second input.
+            for (name, second) in [
+                ("SND_DspLowpass_Process", false),
+                ("SND_DspDistortion_Process", false),
+                ("SND_DspFirHighpass_Process", false),
+                ("SND_DspFirBandpass_Process", false),
+                ("SND_DspSum_Process", false),
+                ("SND_DspSum_Process", true),
+                ("SND_DspResonator_Process", false),
+                ("SND_DspBlockDelay_Process", false),
+                ("SND_DspAllpass_Process", false),
+            ] {
+                let c = &mut *crate::difftest::fresh();
+                install_mixer_ports();
+                let &(at, _, _) = crate::snd_dsp::TYPED.iter().find(|e| e.2 == name).unwrap();
+                assert!(crate::snd_dsp::native_filter(at), "{name}");
+                wr8(c, MIXER + OUT_CHANNELS, 1);
+                wr32(c, MIXER + MIXBUF, BUS_BUFFERS);
+                c.object::<DryBus>(BUS_BUFFERS).samples[0] = 17;
+                let up = NODES + 0x400;
+                wr32(c, NODES, at);
+                wr32(c, NODES + 8, up);
+                wr32(c, up, fake_target(9));
+                if second {
+                    wr32(c, NODES + 8, up + 0x40);
+                    wr32(c, up + 0x40, fake_target(10));
+                    wr32(c, NODES + 12, up);
+                }
+                // Preallocate 16 frames for sum and delay. Mark delay pending.
+                if name == "SND_DspSum_Process" || name == "SND_DspBlockDelay_Process" {
+                    wr32(c, NODES + 0x1c, NODES + 0x800);
+                    wr32(c, NODES + 0x20, 16);
+                    wr16(c, NODES + 0x26, 1);
+                }
+                c.hooks.miss = |c, target| {
+                    if target == fake_target(10) {
+                        set_ret(c, 16);
+                    } else {
+                        assert_eq!(target, fake_target(9));
+                        assert_eq!(rd32(c, BUS_BUFFERS), 17);
+                        wr32(c, BUS_BUFFERS, 19);
+                        set_ret(c, 0);
+                    }
+                    ret(c);
+                };
+                render_block(c, at, NODES, 16, SCRATCH, BLOCK).unwrap();
+                assert_eq!(
+                    c.object::<DryBus>(BUS_BUFFERS).samples[0],
+                    19,
+                    "{name} second={second}"
+                );
+            }
+        });
+    }
+
+    fn install_mixer_ports() {
+        for &(at, port, _) in TYPED
+            .iter()
+            .chain(crate::snd_dsp::TYPED)
+            .chain(crate::snd_dec::TYPED)
+            .chain(crate::snd_memory::TYPED)
+        {
+            assert!(ssx3_game_base::ports::set(at, port));
+        }
+        for &(at, port, _) in ssx3_game_libc::mem::TYPED {
+            assert!(ssx3_game_base::ports::set(at, port));
+        }
+    }
+
+    fn replace_plane(c: &mut Cpu) {
+        assert_eq!(rd32(c, BUS_BUFFERS), 17);
+        wr32(c, BUS_BUFFERS, 19);
+        ret(c);
+    }
+
+    #[test]
+    fn replaced_block_sees_planes() {
+        fakes::in_child(module_path!(), "replaced_block_sees_planes", || {
+            let c = &mut *crate::difftest::fresh();
+            wr8(c, MIXER + OUT_CHANNELS, 1);
+            wr32(c, MIXER + MIXBUF, BUS_BUFFERS);
+            c.object::<DryBus>(BUS_BUFFERS).samples[0] = 17;
+            fakes::hook(MIX_BLOCK_FN, replace_plane);
+            mix(c, OUTS, 16).unwrap();
+            assert_eq!(c.object::<DryBus>(BUS_BUFFERS).samples[0], 19);
+        });
+    }
+
+    #[test]
+    fn replaced_mixer_returns_planes_on_unwind() {
+        fakes::in_child(
+            module_path!(),
+            "replaced_mixer_returns_planes_on_unwind",
+            || {
+                let c = &mut *crate::difftest::fresh();
+                wr8(c, MIXER + OUT_CHANNELS, 1);
+                wr32(c, MIXER + MIXBUF, BUS_BUFFERS);
+                c.object::<DryBus>(BUS_BUFFERS).samples[0] = 17;
+                wr8(c, SND_SYNC + Y_MIX_FLAG, 1);
+                wr32(c, PRE_MIX_HOOK, MIXER_SHUTDOWN_STUB);
+                for at in [
+                    MIXER_SHUTDOWN_STUB,
+                    0x003b_5540,
+                    RUN_CHANGE_CALLBACKS,
+                    MEM_COPY,
+                    RELEASE_FINISHED_VOICES,
+                ] {
+                    fakes::hook(at, ret);
+                }
+                fakes::hook(MIX_FN, |c| {
+                    replace_plane(c);
+                    c.pc = 0xdead_0000;
+                });
+                assert!(ee_thread_pass(c).is_err());
+                assert_eq!(c.object::<DryBus>(BUS_BUFFERS).samples[0], 19);
+            },
+        );
+    }
+
+    #[test]
+    fn shutdown_publishes_before_replaced_free() {
+        fakes::in_child(
+            module_path!(),
+            "shutdown_publishes_before_replaced_free",
+            || {
+                let c = &mut *crate::difftest::fresh();
+                wr32(c, PRE_MIX_HOOK, MIXER_SHUTDOWN_STUB);
+                wr32(c, 0x0044_c470, MIXER_SHUTDOWN_STUB);
+                crate::snd::mem_init_heap(c, BASE, 0x10000);
+                wr8(c, DATA + OUT_CHANNELS, 2);
+                mixer_init(c, DATA).unwrap();
+                let plane = rd32(c, MIXER + MIXBUF);
+                c.object::<DryBus>(plane).samples[0] = 23;
+
+                fakes::hook(0x003b_5e98, ret);
+                mixer_shutdown(c).unwrap();
+                assert!(c.live_object::<DryBus>(plane).is_none());
+                assert_eq!(rd32(c, plane), 23);
+            },
+        );
+    }
+
+    #[test]
+    fn second_effect_route_lends_its_destination() {
+        fakes::in_child(
+            module_path!(),
+            "second_effect_route_lends_its_destination",
+            || {
+                let c = &mut *crate::difftest::fresh();
+                let second = BUS_BUFFERS + 0x800;
+                wr8(c, MIXER + OUT_CHANNELS, 2);
+                wr32(c, MIXER + MIXBUF, BUS_BUFFERS);
+                wr32(c, MIXER + MIXBUF + 4, second);
+                wr32(c, MIXER + MIX, fake_target(5));
+                wr32(c, MIXER + TEMPBUF + 4, BLOCK);
+                wr32(c, FX_DESC_PTR, BASE);
+                wr32(c, BASE + 4, 1);
+                wr32(c, FX_ENTRIES, BASE + 0x100);
+                wr32(c, BASE + 0x100, NODES);
+                wr32(c, FX_SLOTS, BASE + 0x200);
+                wr32(c, BASE + 0x204, NODES + 0x100);
+                wr32(c, NODES + 0x100, fake_target(4));
+                // Layout zero, two outputs. Channel zero also routes to one.
+                wr8(c, FX_ROUTES + 0x48, 1);
+                wr8(c, FX_ROUTES + 0x49, 0xff);
+                c.object::<DryBus>(second).samples[0] = 11;
+                c.hooks.miss = |c, target| {
+                    if target == fake_target(5) {
+                        let p = arg(c, 2);
+                        let value = rd32(c, p);
+                        wr32(c, p, value + 1);
+                    }
+                    set_ret(c, 16);
+                    ret(c);
+                };
+                fx_process(c, 16).unwrap();
+                assert_eq!(rd32(c, BUS_BUFFERS), 1);
+                assert_eq!(c.object::<DryBus>(second).samples[0], 12);
+            },
+        );
+    }
+
+    #[test]
+    fn dry_samples_survive_the_ramp_and_clip() {
+        use crate::snd_dsp::{dsp_clip16_process, mix_add_ramp16, mix_declick16};
+
+        let mut c = crate::difftest::fresh();
+        let one = 1.0f32.to_bits();
+        let two = 2.0f32.to_bits();
+        // RAM starts at zero. Every result depends on the plane's existing value.
+        c.object::<DryBus>(BUS_BUFFERS).samples.fill(two);
+        for i in 0..32 {
+            wr32(&mut c, BLOCK + 4 * i, one);
+        }
+        mix_add_ramp16(&mut c, BLOCK, BUS_BUFFERS, FpuF32(one), FpuF32(one));
+        assert_eq!(
+            c.object::<DryBus>(BUS_BUFFERS).samples[..16],
+            [3.0f32.to_bits(); 16]
+        );
+        mix_scaled(&mut c, 32, BLOCK, BUS_BUFFERS + 64, two);
+        assert_eq!(
+            c.object::<DryBus>(BUS_BUFFERS).samples[16..48],
+            [4.0f32.to_bits(); 32]
+        );
+        mix_scaled(&mut c, 16, BLOCK, BUS_BUFFERS, one);
+        assert_eq!(
+            c.object::<DryBus>(BUS_BUFFERS).samples[..16],
+            [4.0f32.to_bits(); 16]
+        );
+
+        wr32(&mut c, BASE, 17.0f32.to_bits());
+        mix_declick16(&mut c, BASE, BUS_BUFFERS);
+        let plane = c.object::<DryBus>(BUS_BUFFERS);
+        assert_eq!(plane.samples[0], 20.0f32.to_bits());
+        assert_eq!(plane.samples[15], 5.0f32.to_bits());
+        assert_eq!(rd32(&mut c, BASE), 0);
+        assert_eq!(
+            dsp_clip16_process(&mut c, NODES, 32, BUS_BUFFERS, OUTS).unwrap(),
+            32
+        );
+        assert_eq!(rd16(&mut c, OUTS), 20);
+        assert_eq!(rd16(&mut c, OUTS + 30), 5);
+        assert_eq!(rd16(&mut c, OUTS + 62), 4);
+
+        clear_bus(&mut c, BUS_BUFFERS, 16).unwrap();
+        let plane = c.object::<DryBus>(BUS_BUFFERS);
+        assert_eq!(plane.samples[..16], [0; 16]);
+        assert_eq!(plane.samples[16], 4.0f32.to_bits());
+        assert_eq!(plane.samples[511], two);
+        assert_eq!(
+            c.peek_span(BUS_BUFFERS + 64, 4, |c| rd32(c, BUS_BUFFERS + 64)),
+            4.0f32.to_bits()
+        );
+    }
+
+    #[test]
+    fn dry_clear_live_and_hook() {
+        fakes::in_child(module_path!(), "dry_clear_live_and_hook", || {
+            let mut c = crate::difftest::fresh();
+            let &(_, native, _) = ssx3_game_libc::mem::TYPED
+                .iter()
+                .find(|e| e.0 == MEMSET)
+                .unwrap();
+            assert!(ssx3_game_base::ports::set(MEMSET, native));
+            c.object::<DryBus>(BUS_BUFFERS).samples.fill(19);
+            clear_bus(&mut c, BUS_BUFFERS, 16).unwrap();
+            let plane = c.object::<DryBus>(BUS_BUFFERS);
+            assert_eq!(plane.samples[..16], [0; 16]);
+            assert_eq!(plane.samples[16], 19);
+            plane.samples[0] = 21;
+
+            fakes::hook(MEMSET, |c| {
+                let dst = arg(c, 0);
+                assert_eq!([dst, arg(c, 1), arg(c, 2)], [BUS_BUFFERS, 0, 64]);
+                assert_eq!(rd32(c, dst), 21);
+                wr32(c, dst, 23);
+                set_ret(c, dst);
+                ret(c);
+            });
+            clear_bus(&mut c, BUS_BUFFERS, 16).unwrap();
+            let plane = c.object::<DryBus>(BUS_BUFFERS);
+            assert_eq!(plane.samples[0], 23);
+            assert_eq!(plane.samples[16], 19);
+        });
+    }
+
+    #[test]
+    fn dry_foreign_stages_see_the_live_plane() {
+        let mut c = crate::difftest::fresh();
+        c.object::<DryBus>(BUS_BUFFERS).samples[16] = 7;
+        c.hooks.miss = |c, target| {
+            let p = match target {
+                // Interior destination of a replacement mixer.
+                t if t == fake_target(1) => arg(c, 2),
+                // Output of the stage upstream of clip.
+                t if t == fake_target(2) => arg(c, 3) + 64,
+                // The post-mix hook and the per-plane effect.
+                t if t == fake_target(3) => rd32(c, MIXER + MIXBUF) + 64,
+                t if t == fake_target(4) => arg(c, 2) + 64,
+                _ => panic!("unexpected stage {target:#x}"),
+            };
+            let word = rd32(c, p);
+            wr32(c, p, word + 1);
+            set_ret(c, 16);
+            ret(c);
+        };
+        send(&mut c, fake_target(1), 16, BLOCK, BUS_BUFFERS + 64).unwrap();
+        assert_eq!(c.object::<DryBus>(BUS_BUFFERS).samples[16], 8);
+        wr32(&mut c, NODES + 8, NODES + 32);
+        wr32(&mut c, NODES + 32, fake_target(2));
+        c.object::<DryBus>(BUS_BUFFERS).samples[16] = 10;
+        crate::snd_dsp::dsp_clip16_process(&mut c, NODES, 32, BUS_BUFFERS, OUTS).unwrap();
+        assert_eq!(c.object::<DryBus>(BUS_BUFFERS).samples[16], 11);
+
+        wr8(&mut c, MIXER + OUT_CHANNELS, 1);
+        wr32(&mut c, MIXER + MIXBUF, BUS_BUFFERS);
+        wr32(&mut c, MIXER + POST_MIX, fake_target(3));
+        wr32(&mut c, MIXER + MIXBUF + BUS_FX, NODES + 32);
+        wr32(&mut c, NODES + 32, fake_target(4));
+        wr32(&mut c, MIXER + TEMPBUF, SCRATCH);
+        wr32(&mut c, MIXER + OUTPUT_FILTER_HEAD, NODES);
+        wr32(&mut c, NODES, crate::snd_dsp::CLIP16_PROCESS);
+        wr32(&mut c, NODES + 8, 0);
+        wr32(&mut c, OUTS, BLOCK);
+        c.object::<DryBus>(BUS_BUFFERS).samples[16] = 20;
+        mix_block(&mut c, OUTS, 16).unwrap();
+        assert_eq!(c.object::<DryBus>(BUS_BUFFERS).samples[16], 22);
+    }
+
+    #[test]
+    fn dry_free_compacts_and_reuses_the_slot() {
+        use crate::snd_memory::{mem_alloc, mem_free};
+
+        let mut c = crate::difftest::fresh();
+        crate::snd::mem_init_heap(&mut c, BASE, 0x4000);
+        let raw = mem_alloc(&mut c, 0x840);
+        let next = mem_alloc(&mut c, 0x840);
+        assert_eq!((raw, next), (BASE + 0x20, BASE + 0x860));
+        let (a, b) = (raw + 32, next + 32);
+        wr32(&mut c, raw, 55);
+        c.object::<DryBus>(a).samples[511] = 11;
+        c.object::<DryBus>(b).samples[0] = 22;
+        mem_free(&mut c, a);
+        assert!(c.live_object::<DryBus>(a).is_some());
+        mem_free(&mut c, raw);
+        assert!(c.live_object::<DryBus>(a).is_none());
+        assert_eq!(rd32(&mut c, raw), 55);
+        assert_eq!(rd32(&mut c, a + 0x7fc), 11);
+        assert_eq!(rd32(&mut c, BASE + 0x3ff8), 0x840);
+        assert_eq!(c.live_object::<DryBus>(b).unwrap().samples[0], 22);
+
+        // A leftover view of the free gap must be discarded without writing it.
+        c.object::<DryBus>(a).samples[511] = 99;
+        assert_eq!(mem_alloc(&mut c, 0x840), raw);
+        assert!(c.live_object::<DryBus>(a).is_none());
+        assert_eq!(rd32(&mut c, a + 0x7fc), 11);
+        crate::snd::mem_init_heap(&mut c, BASE, 0x4000);
+        assert!(c.live_object::<DryBus>(b).is_none());
+        assert_eq!(rd32(&mut c, b), 22);
+    }
+
+    #[test]
+    fn dry_mixer_rebuilds_all_planes() {
+        let mut c = crate::difftest::fresh();
+        // Empty critical-section callbacks, no fast RAM or input voices.
+        wr32(&mut c, 0x0044_c46c, MIXER_SHUTDOWN_STUB);
+        wr32(&mut c, 0x0044_c470, MIXER_SHUTDOWN_STUB);
+        crate::snd::mem_init_heap(&mut c, BASE, 0x10000);
+        for planes in [2, 4, 6, 2] {
+            wr8(&mut c, DATA + OUT_CHANNELS, planes);
+            mixer_init(&mut c, DATA).unwrap();
+            for i in 0..planes {
+                // Header 0x20 + two rounded 0x2060 temporaries, then align to 64.
+                let p = BASE + 0x4100 + 0x840 * i;
+                assert_eq!(rd32(&mut c, MIXER + MIXBUF + 4 * i), p);
+                let plane = c.live_object::<DryBus>(p).unwrap();
+                assert_eq!(plane.samples, [0; 512]);
+                plane.samples[511] = planes + i;
+            }
+            mixer_shutdown(&mut c).unwrap();
+            for i in 0..planes {
+                let p = BASE + 0x4100 + 0x840 * i;
+                assert!(c.live_object::<DryBus>(p).is_none());
+                assert_eq!(rd32(&mut c, p + 0x7fc), planes + i);
+            }
+            assert_eq!(rd32(&mut c, BASE + 0x14), 0);
+        }
+    }
+
     /// While `GATE` holds `MAGIC` the callees (reached through their override slots, or through
     /// the `miss` hook for addresses with no function) are fakes: they log the call, answer, and
     /// keep what they were given a pointer to.
