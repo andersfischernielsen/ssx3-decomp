@@ -41,6 +41,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::call_indirect;
 
 use crate::guest::Addr;
+use crate::icall::{Args, icall, ivcall, method};
 
 /// A callee did not return to the expected address: the caller must return
 /// immediately (host-thread unwind).
@@ -126,32 +127,16 @@ pub const JOB_RA: u32 = 0x0010_0004;
 
 /// Call `f` with up to eight word arguments in a0..a3, then t0..t3; its `v0`.
 /// Unspecified a0..a3 are zeroed. Unspecified t0..t3 retain explicitly prepared ABI arguments.
+/// ([`icall`](crate::icall::icall) with [`Args::words`].)
 pub fn gcall(c: &mut Cpu, f: u32, a: impl AsRef<[u32]>) -> Result<u32, Unwound> {
-    let a = a.as_ref();
-    assert!(
-        a.len() <= 8,
-        "gcall accepts at most eight register arguments"
-    );
-    for i in 0..4 {
-        c.g[A0 + i][0] = sx(a.get(i).copied().unwrap_or(0));
-    }
-    for (i, v) in a.iter().copied().enumerate().skip(4) {
-        c.g[T0 + i - 4][0] = sx(v);
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0] as u32)
+    Ok(icall(c, f, &Args::words(a.as_ref()))?.word())
 }
 
 /// Call a virtual method of the object `obj` whose vtable pointer is at `obj + vtoff`:
 /// slot `slot` is `{ short delta; short; fn }`, called with `this = obj + delta`.
+/// ([`ivcall`](crate::icall::ivcall) with [`Args::words`].)
 pub fn gvcall(c: &mut Cpu, obj: u32, vtoff: u32, slot: u32, a: &[u32]) -> Result<u32, Unwound> {
-    let vt = c.lw(obj.wrapping_add(vtoff)) as u32;
-    let at = vt.wrapping_add(slot * 8);
-    let delta = c.lh(at) as u32;
-    let f = c.lw(at.wrapping_add(4)) as u32;
-    let mut args = vec![obj.wrapping_add(delta)];
-    args.extend_from_slice(a);
-    gcall(c, f, args)
+    Ok(ivcall(c, obj, vtoff, slot, &Args::words(a))?.word())
 }
 
 /// [`gvcall`] for an object whose vtable word the caller read typed (`vtable`): slot `slot` of
@@ -164,12 +149,7 @@ pub fn typed_vcall(
     slot: u32,
     a: &[u32],
 ) -> Result<u32, Unwound> {
-    let at = vtable.wrapping_add(slot * 8);
-    let delta = c.lh(at) as u32;
-    let f = c.lw(at.wrapping_add(4)) as u32;
-    let mut args = vec![obj.wrapping_add(delta)];
-    args.extend_from_slice(a);
-    gcall(c, f, args)
+    Ok(method(c, obj, vtable, slot, &Args::words(a))?.word())
 }
 
 #[cfg(test)]
@@ -267,7 +247,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "gcall accepts at most eight register arguments")]
+    #[should_panic(expected = "at most eight register arguments")]
     fn gcall_rejects_arguments_without_a_register() {
         gcall(&mut machine(), TARGET, [0; 9]).unwrap();
     }
