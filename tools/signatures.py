@@ -96,6 +96,29 @@ def bodies(src: str):
 
 
 FREAD = re.compile(r"c\.f\[\s*(1[2-9])\s*\]")
+DIRECT = re.compile(r"\bcall_\w+\(\s*c\s*,")
+PASS_F = re.compile(r"(?<=[(,])\s*c\.f\[\s*1[2-5]\s*\]\s*(?=[,)])")
+
+
+def passed_floats(body: str) -> str:
+    """`body` without the float registers handed whole to a direct call (`call_x(c, .., c.f[12])`,
+    what `direct_calls.py` writes for a lane the site does not set): the register goes on as it
+    is, as it does through `gcall`, which counts as no read."""
+    out, last = [], 0
+    for m in DIRECT.finditer(body):
+        if m.start() < last:
+            continue
+        depth, k = 0, body.index("(", m.start())
+        while k < len(body):
+            depth += {"(": 1, ")": -1}.get(body[k], 0)
+            if depth == 0:
+                break
+            k += 1
+        out.append(body[last : m.start()])
+        out.append(PASS_F.sub(" 0", body[m.start() : k + 1]))
+        last = k + 1
+    out.append(body[last:])
+    return "".join(out)
 # A register-level call (`call_ptr`) hands the callee every argument register as it is: a0..a3
 # that the body did not write before it are read. (Undeclared t and float lanes keep their value
 # on every call path, so only a0..a3 can be lost.)
@@ -135,6 +158,7 @@ def reads(body: str) -> bool:
     """Whether `body` reads an argument register other than through literal `arg` calls. A float
     register read after the body wrote it is its own value (no call path writes undeclared float
     lanes, so a miss here changes no behaviour, only what a digest covers)."""
+    body = passed_floats(body)
     written, kept, last = set(), [], 0
     for m in re.finditer(
         r"c\.f\[\s*(1[2-9])\s*\]\s*=(?!=)|\bset_f(1[2-9])\(\s*c\s*,|" + FREAD.pattern, body
