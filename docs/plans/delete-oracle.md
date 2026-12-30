@@ -79,7 +79,7 @@ changes them, and it changes nothing else.
      register-level call (`call_ptr`) has those lanes as `p`: digested whole, never a
      parameter of the direct call, which may drop only a 0 there.
    - (b, c) **Done for the calls a script can convert.** `tools/direct_calls.py` writes
-     `call_<name>` beside the adapter of each callee with a signature (3,036 wrappers; float
+     `call_<name>` beside the adapter of each callee with a signature (3,040 wrappers; float
      lanes are parameters, folded from the `c.f[12..15] = value;` lines above a site): the
      adapter's body on the arguments, run as `gcall` runs it, recorded through `ports::Direct`
      with the declared lanes. It still writes the argument registers `gcall` wrote, for
@@ -89,7 +89,7 @@ changes them, and it changes nothing else.
      `SSX3_DIRECT=0` (or a list of hex addresses) turns direct calls off, to compare or bisect.
      A site drops the arguments its callee does not declare when they are 0 or have no effect.
      Constant-target `gcall` sites outside the wrappers: 4,030 before the last two rounds,
-     1,673 now. A site under a `// Stays on `gcall`: reason` line is left alone.
+     1,643 now. A site under a `// Stays on `gcall`: reason` line is left alone.
      - The audit modules (`ssx3-game/src/game/native_audit_*`) moved to the crates that own
        their functions, and the C library helpers to a new `ssx3-game-libc`, so their callers
        can depend on them.
@@ -109,12 +109,13 @@ changes them, and it changes nothing else.
        they would drop into guest RAM: the recorded outcome would change with nothing in the
        game changed, and there is no oracle to record it again.
      - Left (#412): 759 calls into a crate that is not a dependency (cycles: `sys` to `misc`
-       and `seg`, `util` to `fe`, `ai` to `misc`, `animation` to `ai`, ...), 742 into callees
+       and `seg`, `util` to `fe`, `ai` to `misc`, `animation` to `ai`, ...), 712 into callees
        with no signature (they read argument registers themselves: variadics, floats past f15,
-       forwarding fixtures), the 111 held sites, 107 that pass a `t` lane the signature leaves out, 22 that pass a
-       nonzero value in a `p` lane, 22 with a computed argument list, and the four
-       `cLunoTable` functions of `direct_calls.py`'s `DENY` (an unexplained difference in a
-       typed view's refcount).
+       forwarding fixtures), the 111 held sites, 107 that pass a `t` lane the signature leaves
+       out, 22 that pass a nonzero value in a `p` lane and 22 with a computed argument list.
+     - The four `cLunoTable` functions that `direct_calls.py` kept on `gcall` (a typed view's
+       refcount differed in `lunovm::tests::vm_execute_boundary`) call directly now: the
+       difference no longer shows, in the tests or the game runs.
 5. **Indirect calls.** Guest function pointers stay in RAM until #403, so a static
    address-to-function table stays (about 1,300 sites), with an erased typed ABI in place of
    registers; an unwind becomes an error value.
