@@ -16,6 +16,24 @@
 //! callee-saved spills, the scratch registers (`f1`..`f19`, VU0 `vf` registers, `at`, `v1`, ...)
 //! the old bodies left behind, and the `FCC` bit the compares left.
 
+/// `SND_Sinf(x)` and `SND_Cosf(x)` (argument in `f12`, result in `f0`).
+const SND_SINF: u32 = 0x003b_c770;
+const SND_COSF: u32 = 0x003b_c840;
+/// `SND_MemAlloc(bytes)` and `SND_MemFree(block)`.
+const SND_MEM_ALLOC: u32 = 0x003b_5c60;
+const SND_MEM_FREE: u32 = 0x003b_5e98;
+/// `SND_ReadBigEndian(bytes, count)`.
+const SND_READ_BIG_ENDIAN: u32 = 0x003c_72f8;
+/// `SNDSTRM_GetBufferedBytes(handle)`, `SNDSTRM_FindByChannel(channel)` and
+/// `SND_EeVoiceGetMasterChannel(voice)`.
+const SNDSTRM_GET_BUFFERED_BYTES: u32 = 0x003c_6c98;
+const SNDSTRM_FIND_BY_CHANNEL: u32 = 0x003c_e378;
+const EE_VOICE_GET_MASTER_CHANNEL: u32 = 0x003c_e0e0;
+/// `memset(dst, value, bytes)`.
+const MEMSET: u32 = 0x0041_6210;
+/// `SND_DspStretch_CalcInput(self, n)` and `SND_DspStretch_Run(self, cnt, buf, dst)`.
+const STRETCH_CALC_INPUT: u32 = 0x003c_aea0;
+const SQRT1P_SERIES: u32 = 0x003c_fa98;
 use crate::abi::{arg, div, farg, mult, ret, set_fret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, madd4, mul4, sub4};
@@ -1917,25 +1935,6 @@ fn a_stretch_set_ratio(c: &mut Cpu) {
 
 // --- List 3: the time stretcher's entry points, the FIR kernels and the FIR, gain, sum and
 // resonator stages. ---------------------------------------------------------------------------------
-
-/// `SND_Sinf(x)` and `SND_Cosf(x)` (argument in `f12`, result in `f0`).
-const SND_SINF: u32 = 0x003b_c770;
-const SND_COSF: u32 = 0x003b_c840;
-/// `SND_MemAlloc(bytes)` and `SND_MemFree(block)`.
-const SND_MEM_ALLOC: u32 = 0x003b_5c60;
-const SND_MEM_FREE: u32 = 0x003b_5e98;
-/// `SND_ReadBigEndian(bytes, count)`.
-const SND_READ_BIG_ENDIAN: u32 = 0x003c_72f8;
-/// `SNDSTRM_GetBufferedBytes(handle)`, `SNDSTRM_FindByChannel(channel)` and
-/// `SND_EeVoiceGetMasterChannel(voice)`.
-const SNDSTRM_GET_BUFFERED_BYTES: u32 = 0x003c_6c98;
-const SNDSTRM_FIND_BY_CHANNEL: u32 = 0x003c_e378;
-const EE_VOICE_GET_MASTER_CHANNEL: u32 = 0x003c_e0e0;
-/// `memset(dst, value, bytes)`.
-const MEMSET: u32 = 0x0041_6210;
-/// `SND_DspStretch_CalcInput(self, n)` and `SND_DspStretch_Run(self, cnt, buf, dst)`.
-const STRETCH_CALC_INPUT: u32 = 0x003c_aea0;
-const SQRT1P_SERIES: u32 = 0x003c_fa98;
 
 /// Entry points written into the stage objects as their process (and free) method.
 const STRETCH_PROCESS: u32 = 0x003c_b1a8;
@@ -4406,6 +4405,432 @@ pub fn call_dsp_resonator_set_params(
     (|c: &mut Cpu| {
         let ra = c.g[RA][0];
         let r = dsp_resonator_set_params(c, x0, x1);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_Sinf called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_sinf(c: &mut Cpu, f0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003bc770;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_sinf)
+    {
+        c.f[12] = f0;
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter_f(AT, [0, 0, 0, 0, 0, 0, 0, 0], [f0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.f[12] = f0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        if let Ok(v) = sinf(c, ssx3_game_base::ps2f::FpuF32(f0)) {
+            set_fret(c, v);
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_Cosf called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_cosf(c: &mut Cpu, f0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003bc840;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_cosf)
+    {
+        c.f[12] = f0;
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter_f(AT, [0, 0, 0, 0, 0, 0, 0, 0], [f0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.f[12] = f0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        if let Ok(v) = cosf(c, ssx3_game_base::ps2f::FpuF32(f0)) {
+            set_fret(c, v);
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_PanFixQuadrant called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_pan_fix_quadrant(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+    x4: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003c3780;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_pan_fix_quadrant)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3, x4]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            x0 as u64, x1 as u64, x2 as u64, x3 as u64, x4 as u64, 0, 0, 0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::T0][0] = ssx3_ee_rt::cpu::sx(x4);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        pan_fix_quadrant(c, x0, x1, x2, x3 as i32, x4 as i32);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_MixAddRamp16 called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_mix_add_ramp16(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    f0: u32,
+    f1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003c7828;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_mix_add_ramp16)
+    {
+        c.f[12] = f0;
+        c.f[13] = f1;
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter_f(
+        AT,
+        [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0],
+        [f0, f1, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.f[12] = f0;
+    c.f[13] = f1;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        mix_add_ramp16(
+            c,
+            x0,
+            x1,
+            ssx3_game_base::ps2f::FpuF32(f0),
+            ssx3_game_base::ps2f::FpuF32(f1),
+        );
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_DspStretch_Crossfade called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_stretch_crossfade(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+    x4: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003caa28;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_stretch_crossfade)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3, x4]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            x0 as u64, x1 as u64, x2 as u64, x3 as u64, x4 as u64, 0, 0, 0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::T0][0] = ssx3_ee_rt::cpu::sx(x4);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        stretch_crossfade(c, x0, x1, x2, x3, x4 as i32);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_DspStretch_ChooseSplice called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_stretch_choose_splice(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    f0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003cab28;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_stretch_choose_splice)
+    {
+        c.f[12] = f0;
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter_f(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0],
+        [f0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.f[12] = f0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = stretch_choose_splice(c, x0, x1, x2, ssx3_game_base::ps2f::FpuF32(f0));
+        set_ret(c, v);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_DspStretch_CalcInput called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_stretch_calc_input(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003caea0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_stretch_calc_input)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = stretch_calc_input(c, x0, x1);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_DspResample_Init called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_dsp_resample_init(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003cbb28;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_dsp_resample_init)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        dsp_resample_init(c, x0);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_FirDesign called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_fir_design(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003ce7c0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_fir_design)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = fir_design(c, x0, x1);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_DspAllpass_Free called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_dsp_allpass_free(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003cf958;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_dsp_allpass_free)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = dsp_allpass_free(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_Sqrt1pSeries called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_sqrt_1p_series(c: &mut Cpu, f0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003cfa98;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_sqrt_1p_series)
+    {
+        c.f[12] = f0;
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter_f(AT, [0, 0, 0, 0, 0, 0, 0, 0], [f0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.f[12] = f0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = sqrt_1p_series(ssx3_game_base::ps2f::FpuF32(f0));
+        set_fret(c, v);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_DspAllpass_SetParams called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_dsp_allpass_set_params(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003cf9d8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_dsp_allpass_set_params)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = dsp_allpass_set_params(c, x0, x1);
         done_void(c, ra, r);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;

@@ -16,6 +16,7 @@
 //! to `sceSifSetDma` in the old frame size (`0x150`). Kernel services: none. No function is
 //! held out of `TYPED`.
 
+const STREAM_FILE_PARSE_CHUNKS: u32 = 0x003d_fed0;
 #[cfg(test)]
 const EA_MUTEX_LOCK: u32 = 0x003e_5700;
 #[cfg(test)]
@@ -33,7 +34,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-const STREAM_FILE_PARSE_CHUNKS: u32 = 0x003d_fed0;
 #[cfg(test)]
 const STREAM_FILE_ISSUE_READ: u32 = 0x003e_03d0;
 #[cfg(test)]
@@ -437,15 +437,16 @@ fn sfpc_process_chunk(
 /// byte count (clearing the "needs refill" flag when that crosses the low-water mark), and the
 /// cursor moves past it. The end-of-stream chunk (or one whose length already carries a class
 /// tag) is padded to 64-byte alignment and ends the walk with 1; a shutdown or an incomplete
-/// chunk ends it with 0. Dispatcher-shaped: resumes at [`SFPC_HEAD`].
-pub fn stream_file_parse_chunks(c: &mut Cpu) -> R<Option<u32>> {
+/// chunk ends it with 0. Dispatcher-shaped: resumes at [`SFPC_HEAD`]. `stream` (the incoming
+/// `self`) counts only at the entry; a resume takes its own from the saved state.
+pub fn stream_file_parse_chunks(c: &mut Cpu, stream: u32) -> R<Option<u32>> {
     let entry = c.pc;
     let this;
     let header;
     let mut resume = None;
     match entry {
         SFPC_ENTRY => {
-            this = arg(c, 0);
+            this = stream;
             header = rd32(c, this.wrapping_add(SFPC_HEADER));
         }
         SFPC_HEAD => {
@@ -511,7 +512,8 @@ pub fn stream_file_parse_chunks(c: &mut Cpu) -> R<Option<u32>> {
 
 fn a_stream_file_parse_chunks(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    if let Ok(Some(v)) = stream_file_parse_chunks(c) {
+    let stream = arg(c, 0);
+    if let Ok(Some(v)) = stream_file_parse_chunks(c, stream) {
         set_ret(c, v);
         c.g[RA][0] = ra;
         c.pc = ra as u32;
@@ -910,6 +912,42 @@ pub fn call_libpad_send_act_dma(
         let port = x0;
         let slot = x1;
         if let Ok(v) = libpad_send_act_dma(c, port, slot) {
+            set_ret(c, v);
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// StreamFile_ParseChunks called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_stream_file_parse_chunks(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003dfed0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_stream_file_parse_chunks)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let stream = x0;
+        if let Ok(Some(v)) = stream_file_parse_chunks(c, stream) {
             set_ret(c, v);
             c.g[RA][0] = ra;
             c.pc = ra as u32;

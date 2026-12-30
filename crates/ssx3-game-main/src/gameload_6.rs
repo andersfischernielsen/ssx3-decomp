@@ -26,6 +26,8 @@
 //! generated body; the typed adapter is the entry body. Kernel services: none. No function is
 //! held out of `TYPED`.
 
+const PROCESS_LIST_MERGE_PENDING: u32 = 0x0035_4c98;
+const WORLD_RESET_SECTIONS: u32 = 0x003a_6800;
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall, gvcall};
 use ssx3_ee_rt::Cpu;
@@ -38,8 +40,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const PROCESS_LIST_MERGE_PENDING: u32 = 0x0035_4c98;
-const WORLD_RESET_SECTIONS: u32 = 0x003a_6800;
 const SCRIPT_ENGINE_STOP_LISTS: u32 = 0x0027_89e0;
 const STR_HASH: u32 = 0x0031_7670;
 const UI_STATE_MGR_FIND_STATE: u32 = 0x0039_f9d8;

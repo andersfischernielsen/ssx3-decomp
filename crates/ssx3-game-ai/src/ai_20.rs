@@ -34,6 +34,16 @@
 //! Uncertain: that the metrix calls `RiderMetrix_SetPressSpin`, `_FinishBoardPress` and
 //! `_StartBoardPress` really answer in `f0`; the typed bodies copy `f0` after them either way.
 
+/// `AnimController_SampleAnimPose(out, anim, id, word, f12 = 0.0)`.
+const ANIM_SAMPLE_POSE: u32 = 0x0031_2660;
+/// `RiderModel_SamplePartTransform(pose_out, model, sample, 0)`.
+const MODEL_SAMPLE_PART: u32 = 0x0030_ecd8;
+/// `Rider_BuildWorldMatrix(rider)`.
+const RIDER_BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
+/// `AnimController_TransformRoots(anim, &pose, rider)`.
+const ANIM_TRANSFORM_ROOTS: u32 = 0x0031_1bf0;
+/// `AnimController_PlayAnim(anim, id, 0, f12 = -1.0)`.
+const ANIM_PLAY_ANIM: u32 = 0x0031_28e8;
 use crate::abi::{arg, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
@@ -51,16 +61,6 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `AnimController_SampleAnimPose(out, anim, id, word, f12 = 0.0)`.
-const ANIM_SAMPLE_POSE: u32 = 0x0031_2660;
-/// `RiderModel_SamplePartTransform(pose_out, model, sample, 0)`.
-const MODEL_SAMPLE_PART: u32 = 0x0030_ecd8;
-/// `Rider_BuildWorldMatrix(rider)`.
-const RIDER_BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
-/// `AnimController_TransformRoots(anim, &pose, rider)`.
-const ANIM_TRANSFORM_ROOTS: u32 = 0x0031_1bf0;
-/// `AnimController_PlayAnim(anim, id, 0, f12 = -1.0)`.
-const ANIM_PLAY_ANIM: u32 = 0x0031_28e8;
 /// `Rider_GetMainState(rider)`, `Rider_SetSubState(rider, state)`.
 const RIDER_GET_MAIN_STATE: u32 = 0x0011_fe98;
 /// `Rider_AddBoost(rider, 1, f12)`.

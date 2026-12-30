@@ -23,8 +23,12 @@
 //! registers/stack frames (apart from the callee out-buffer frame), VU0/FPU register leftovers,
 //! and stale argument registers of callees that ignore them. Kernel services: none.
 
+/// `AnimDataBase_SampleChannel(db, out, anim, channel, first, max)` (`0x0031_1318`,
+/// `cAdfDataSource_getFramePartData`).
+const SAMPLE_CHANNEL: u32 = 0x0031_1318;
 use crate::abi::arg;
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
+use crate::call::gcall;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -40,9 +44,6 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions called by address. --------------------------------------------------------
 
-/// `AnimDataBase_SampleChannel(db, out, anim, channel, first, max)` (`0x0031_1318`,
-/// `cAdfDataSource_getFramePartData`).
-const SAMPLE_CHANNEL: u32 = 0x0031_1318;
 /// `EA_MemSet` (`0x003e_6448`) and `EA_MemCopy` (`0x003e_6574`), folded natively; the boundary
 /// fixture maps their old call records out.
 #[cfg(test)]

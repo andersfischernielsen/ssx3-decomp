@@ -23,8 +23,10 @@
 //! the `v0` leftovers of void functions, and stale argument registers left for callees that
 //! do not read them. Kernel services: none (all calls are guest calls).
 
+const MEMSET: u32 = 0x0041_6210;
 use crate::abi::arg;
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
+use crate::call::gcall;
 use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::RA;
@@ -37,7 +39,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const MEMSET: u32 = 0x0041_6210;
 #[cfg(test)]
 const AUDIO_PLAY_PUSHED_SOUND: u32 = 0x0029_06b8;
 

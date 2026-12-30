@@ -41,6 +41,12 @@
 //! saved registers, FPU condition bits and the scratch values the old bodies left in registers
 //! (and `v0` of the void functions).
 
+/// `InSeq_FindChannelData(self, entity)`.
+const FIND_CHANNEL_DATA: u32 = 0x0027_4d90;
+/// `InSeq_GetBlockPayload(channel, variation)`.
+const GET_BLOCK_PAYLOAD: u32 = 0x0027_4318;
+/// `InSeq_ChannelGetBlockPayload(self)`.
+const CHANNEL_GET_BLOCK_PAYLOAD: u32 = 0x0027_42e0;
 /// `ScriptEngine_ListGetEntryType(list, 1, 0)`.
 #[cfg(test)]
 const LIST_GET_ENTRY_TYPE: u32 = 0x0027_9148;
@@ -100,12 +106,6 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `InSeq_FindChannelData(self, entity)`.
-const FIND_CHANNEL_DATA: u32 = 0x0027_4d90;
-/// `InSeq_GetBlockPayload(channel, variation)`.
-const GET_BLOCK_PAYLOAD: u32 = 0x0027_4318;
-/// `InSeq_ChannelGetBlockPayload(self)`.
-const CHANNEL_GET_BLOCK_PAYLOAD: u32 = 0x0027_42e0;
 /// `Math_Atan(x)` (`f12` in, `f0` out).
 const MATH_ATAN: u32 = 0x0031_c228;
 /// `ScriptAudio_ReadFields(self, out)`.
@@ -1049,6 +1049,80 @@ pub fn call_get_key_block_27c960(
         let ra = c.g[RA][0];
         let r = script_get_key_block(c, x0, x1, x2, x3);
         done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ScriptObjCam_SetWeight called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_obj_cam_set_weight(
+    c: &mut Cpu,
+    x0: u32,
+    f0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0027d788;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_obj_cam_set_weight)
+    {
+        c.f[12] = f0;
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter_f(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0], [f0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.f[12] = f0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let weight = ssx3_game_base::ps2f::FpuF32(f0);
+        script_obj_cam_set_weight(c, x0, weight);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ScriptAudioObj_GetSoundBankEntry called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_audio_sound_bank_entry(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00281000;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_audio_sound_bank_entry)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let entry = read_obj_event(c, x0, |e| e.sound_bank_info);
+        script_get_sound_bank_entry(c, entry, x1, x2, x3);
+        ret(c);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)

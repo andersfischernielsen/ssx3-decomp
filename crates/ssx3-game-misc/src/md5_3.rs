@@ -16,8 +16,11 @@
 //! event back-edge delivery timing (native code charges no cycles, so the 60 Hz boundary fixtures
 //! never make an event due). Kernel services: none. No function is held out of `TYPED`.
 
+/// `memcpy` (`0x0041_605c`).
+const MEMCPY: u32 = 0x0041_605c;
 use crate::abi::arg;
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
+use crate::call::gcall;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{RA, V0};
 use ssx3_ee_rt::cpu::sx;
@@ -28,8 +31,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-/// `memcpy` (`0x0041_605c`).
-const MEMCPY: u32 = 0x0041_605c;
 /// `md5_finish_pad` (`0x0048daf8`), the 64-byte padding block.
 const MD5_FINISH_PAD: u32 = 0x0048_daf8;
 

@@ -32,6 +32,12 @@
 //! one block in `SNDENC_CopyBlock`/`SNDENC_PcmToFloat` (the old do-while would run four billion
 //! rounds) halts with a message.
 
+/// `SNDENC_DmaToSpr`/`FromSpr` flag: wait for the transfer. The copies are complete when they
+/// return, so only the callers that still pass it to the register-level ABI use it.
+const WAIT: u32 = 0x1_0000;
+const LFE_DECIMATE: u32 = 0x003c_06b0;
+const DMA_TO_SPR: u32 = 0x003b_c968;
+const DMA_FROM_SPR: u32 = 0x003b_ca28;
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
@@ -52,8 +58,6 @@ const NO_ARGS: [u32; 0] = [];
 
 // --- Guest functions called by address. ------------------------------------------------------
 
-const DMA_TO_SPR: u32 = 0x003b_c968;
-const DMA_FROM_SPR: u32 = 0x003b_ca28;
 const WRITE_HEADER: u32 = 0x003b_cba0;
 const ENCODE_MODE1: u32 = 0x003b_d5b8;
 const PACK_MODE1: u32 = 0x003b_d9c0;
@@ -124,9 +128,6 @@ const SCALE_TAB: u32 = 0x0044_c760;
 const FOUR: FpuF32 = FpuF32(0x4080_0000);
 const BITS_TO_LOG: FpuF32 = FpuF32(0x352f_2507);
 
-/// `SNDENC_DmaToSpr`/`FromSpr` flag: wait for the transfer. The copies are complete when they
-/// return, so only the callers that still pass it to the register-level ABI use it.
-const WAIT: u32 = 0x1_0000;
 /// The width of a channel's quadword count register (`Dn_QWC`): the old bodies stored the whole
 /// count there and the controller kept the low 16 bits.
 const QWC_MASK: u32 = 0xffff;
@@ -1285,7 +1286,6 @@ fn a_filter_stage5(c: &mut Cpu) {
 
 // --- Filter stages 6 to 10, the peak search, the quantizers (list `list-n5-sndenc-2`). -------
 
-const LFE_DECIMATE: u32 = 0x003c_06b0;
 /// The coefficient table of the LFE decimating filter (13 floats).
 const LFE_COEF: u32 = 0x0044_dd00;
 /// The scale applied to the LFE samples before they are truncated to bytes (about 28.57).
@@ -2322,6 +2322,77 @@ pub fn call_find_subband_peaks(
     #[allow(clippy::redundant_closure_call)]
     (|c: &mut Cpu| {
         sndenc_find_subband_peaks(c, x0, x1);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SNDENC_DmaFromSpr called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_dma_from_spr(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003bca28;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_dma_from_spr)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        sndenc_dma_from_spr(c, x0, x1, x2);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SNDENC_LfeDecimate called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_lfe_decimate(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003c06b0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_lfe_decimate)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        sndenc_lfe_decimate(c, x0, x1, x2, x3);
         ret(c);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;

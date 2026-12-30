@@ -34,7 +34,9 @@
 //!
 //! Tick rate: nothing here depends on the game rate.
 
-use crate::abi::{arg, ret, set_fret, set_ret};
+/// `EA_MemSet(dst, value, size)`.
+const EA_MEMSET: u32 = 0x003e_6448;
+use crate::abi::{arg, farg, ret, set_fret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
@@ -85,15 +87,11 @@ const GAME_SETTINGS: u32 = 0x0053_5bc8;
 
 // --- Guest functions called by address. ---------------------------------------------------------
 
-/// `EA_MemSet(dst, value, size)`.
-const EA_MEMSET: u32 = 0x003e_6448;
 /// `RiderMetrix_ShowHUDNumber(m, id, int value, int a3)` with the scale in `f12`.
 const SHOW_HUD_NUMBER: u32 = 0x0011_7b88;
 /// `BELibrary_GetInstance()` and `BELibrary_GetInterface(be, kind)`.
 const BE_GET_INSTANCE: u32 = 0x0014_dc80;
 const BE_GET_INTERFACE: u32 = 0x0014_dd58;
-/// `RiderMetrix_SetSpinAmount(m, o)`.
-const SET_SPIN_AMOUNT: u32 = 0x0011_9898;
 
 // --- Memory and float helpers. ------------------------------------------------------------------
 
@@ -610,13 +608,20 @@ fn a_show_hud_msg_2b(c: &mut Cpu) {
 /// then `SetSpinAmount(m, o)`; its answer is the function's (`v0`, `f0` as the callee left
 /// them).
 pub fn set_grind_orientation(c: &mut Cpu, m: u32, o: u32) -> R<u32> {
+    let spin = FpuF32(c.f[12]);
+    set_grind_orientation_args(c, m, o, spin)
+}
+
+/// [`set_grind_orientation`] with the incoming `f12` (`spin`) as a parameter: it goes on to
+/// `SetSpinAmount` as it came in.
+fn set_grind_orientation_args(c: &mut Cpu, m: u32, o: u32, spin: FpuF32) -> R<u32> {
     with_metrix(c, m, |x| x.cur_trick_railslide_mode = o as i32);
-    gcall(c, SET_SPIN_AMOUNT, [m, o])
+    crate::ridermetrix_3::call_set_spin_amount(c, m, spin.0)
 }
 
 fn a_set_grind_orientation(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    match set_grind_orientation(c, arg(c, 0), arg(c, 1)) {
+    match set_grind_orientation_args(c, arg(c, 0), arg(c, 1), farg(c, 0)) {
         Ok(v) => {
             set_ret(c, v);
             done_void(c, ra, Ok(()));
@@ -721,6 +726,7 @@ pub fn call_set_grind_orientation(
     c: &mut Cpu,
     x0: u32,
     x1: u32,
+    f0: u32,
 ) -> Result<u32, ssx3_game_base::call::Unwound> {
     const AT: u32 = 0x00119918;
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
@@ -728,20 +734,26 @@ pub fn call_set_grind_orientation(
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
         .rehooked(a_set_grind_orientation)
     {
+        c.f[12] = f0;
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
-    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    let _call = ssx3_game_base::ports::Direct::enter_f(
+        AT,
+        [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0],
+        [f0, 0, 0, 0],
+    );
     // The argument registers `gcall` leaves, for register-level code below the callee.
     c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
     c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
     c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
     c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.f[12] = f0;
     c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
     c.pc = AT;
     #[allow(clippy::redundant_closure_call)]
     (|c: &mut Cpu| {
         let ra = c.g[RA][0];
-        match set_grind_orientation(c, x0, x1) {
+        match set_grind_orientation_args(c, x0, x1, ssx3_game_base::ps2f::FpuF32(f0)) {
             Ok(v) => {
                 set_ret(c, v);
                 done_void(c, ra, Ok(()));
@@ -781,6 +793,50 @@ pub fn call_award_bonus_points(
         let ra = c.g[RA][0];
         let r = award_bonus_points(c, x0, x1 as i32);
         done_f(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// RiderMetrix_BuildTrickDesc called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_build_trick_desc(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+    x4: u32,
+    x5: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0011a8c8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_build_trick_desc)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3, x4, x5]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            x0 as u64, x1 as u64, x2 as u64, x3 as u64, x4 as u64, x5 as u64, 0, 0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::T0][0] = ssx3_ee_rt::cpu::sx(x4);
+    c.g[ssx3_ee_rt::cpu::reg::T1][0] = ssx3_ee_rt::cpu::sx(x5);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = build_trick_desc(c, x0, x1, x2, x3, x4, x5);
+        done_i(c, ra, r);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)

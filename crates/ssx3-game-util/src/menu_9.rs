@@ -27,6 +27,11 @@
 //! registers, and the dead count-down loop of the graph's draw (it did nothing).
 //! The unwritten words of the vertices (`+0xc` of each) are left as the frame had them.
 
+/// `cMenuItem::getLeft` / `getRight` / `getUp` / `getDown` (answer a float in `f0`).
+const ITEM_LEFT_AXIS: u32 = 0x002c_a408;
+const ITEM_RIGHT_AXIS: u32 = 0x002c_a428;
+const ITEM_UP_AXIS: u32 = 0x002c_a448;
+const ITEM_DOWN_AXIS: u32 = 0x002c_a468;
 /// `cMenuItem::getKey` (`MenuSysItem_GetInputCode`).
 #[cfg(test)]
 const ITEM_GET_INPUT_CODE: u32 = 0x002c_a3e8;
@@ -44,17 +49,10 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-/// `cMenuItem::getLeft` / `getRight` / `getUp` / `getDown` (answer a float in `f0`).
-const ITEM_LEFT_AXIS: u32 = 0x002c_a408;
-const ITEM_RIGHT_AXIS: u32 = 0x002c_a428;
-const ITEM_UP_AXIS: u32 = 0x002c_a448;
-const ITEM_DOWN_AXIS: u32 = 0x002c_a468;
 /// `MenuSysItem_DrawRow` (the row's label draw).
 const ITEM_DRAW_ROW: u32 = 0x002c_a988;
 /// `cFloatMenuItem::cFloatMenuItem` (`MenuSysFloatItem_ctor_2`).
 const FLOAT_ITEM_CTOR_2: u32 = 0x002c_dce8;
-/// Formats a float into a string object (`a0`, the value in `f12`).
-const FORMAT_VALUE: u32 = 0x002c_dfd8;
 /// `MenuSysGroupItem_ctor_2`, `MenuSysGroupItem_AddItem`, `MenuSysGroupItem_HandleInput`.
 const GROUP_CTOR_2: u32 = 0x002c_f860;
 /// `WorldObjFactory_DeadNode`.
@@ -827,12 +825,12 @@ fn point2d_draw(c: &mut Cpu, item: u32, rect: u32, b: u32) -> R<u32> {
         // The readout "x<sep>y" of the selected point.
         let (s6, s1, s2, s0) = (b, at(b, 0x10), at(b, 0x20), at(b, 0x30));
         let p = selected_point(c, item);
-        c.f[12] = rdf(c, p).0;
-        gcall(c, FORMAT_VALUE, [s2])?;
+        let x = rdf(c, p).0;
+        crate::menu_8::call_format_float(c, s2, x)?;
         gcall(c, STR_CONCAT_LIT, [s1, s2, SEPARATOR])?;
         let p = selected_point(c, item);
-        c.f[12] = rdf(c, at(p, 4)).0;
-        gcall(c, FORMAT_VALUE, [s0])?;
+        let y = rdf(c, at(p, 4)).0;
+        crate::menu_8::call_format_float(c, s0, y)?;
         gcall(c, STR_CONCAT, [s6, s1, s0])?;
         gcall(c, STR_DESTROY, [s0, 2])?;
         gcall(c, STR_DESTROY, [s1, 2])?;

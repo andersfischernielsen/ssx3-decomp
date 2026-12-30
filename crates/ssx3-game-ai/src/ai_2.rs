@@ -28,6 +28,17 @@
 //! registers the old bodies leave behind, and the scratch copies of the velocity vectors the old
 //! bodies bounce through their stack frames.
 
+/// `AIrand()` (`Rand_NextGame`).
+const AI_RAND: u32 = 0x0031_7810;
+/// `Rider_ResetBoostMeter(rider)`, `Rider_SetBoostEnabled(rider, on)`,
+/// `BEOptionInt_GetComputerHandicap()`.
+const RIDER_RESET_BOOST_METER: u32 = 0x0012_0d58;
+/// The animation controller: `PlayAnim(ctrl, anim, flag, f12 = blend)`, `GetLayerAnimId(ctrl,
+/// layer)`, `GetLayerProgress(ctrl, layer)` (result in `f0`), `IsLayerAnimFinished(ctrl, layer)`,
+/// `GetLayerAnimEntry(ctrl, layer)`.
+const ANIM_PLAY_ANIM: u32 = 0x0031_28e8;
+/// `Rider_SetSlew3And4Targets(rider, f12, f13)`, `Rider_SetSlew0Target(rider, f12)`.
+const RIDER_SET_SLEW3_AND4_TARGETS: u32 = 0x0011_3f88;
 use crate::abi::{arg, ret, set_ret};
 use crate::ai::{RiderList, list_count, list_get};
 use crate::call::{Unwound, gcall, gvcall};
@@ -49,17 +60,6 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `AIrand()` (`Rand_NextGame`).
-const AI_RAND: u32 = 0x0031_7810;
-/// `Rider_ResetBoostMeter(rider)`, `Rider_SetBoostEnabled(rider, on)`,
-/// `BEOptionInt_GetComputerHandicap()`.
-const RIDER_RESET_BOOST_METER: u32 = 0x0012_0d58;
-/// The animation controller: `PlayAnim(ctrl, anim, flag, f12 = blend)`, `GetLayerAnimId(ctrl,
-/// layer)`, `GetLayerProgress(ctrl, layer)` (result in `f0`), `IsLayerAnimFinished(ctrl, layer)`,
-/// `GetLayerAnimEntry(ctrl, layer)`.
-const ANIM_PLAY_ANIM: u32 = 0x0031_28e8;
-/// `Rider_SetSlew3And4Targets(rider, f12, f13)`, `Rider_SetSlew0Target(rider, f12)`.
-const RIDER_SET_SLEW3_AND4_TARGETS: u32 = 0x0011_3f88;
 const RIDER_SET_SLEW0_TARGET: u32 = 0x0011_3e80;
 const RIDER_TURN_AROUND_IF_BACKWARD: u32 = 0x0011_4cc0;
 const RIDER_SET_TIMED_EVENT: u32 = 0x0010_e028;

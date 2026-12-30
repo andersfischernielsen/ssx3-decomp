@@ -654,8 +654,15 @@ fn ground_ray(c: &mut Cpu, state: u32, hit: u32, dir: Dir) -> R<FpuF32> {
     lend(c, 0xe0, |c, buf| {
         wrq(c, buf + FROM, from);
         wrq(c, buf + TO, to);
-        c.f[12] = lit(c, LIT_RAY_RADIUS).0;
-        gcall(c, SEGMENT_CTOR, [buf, buf + FROM, buf + TO, 2])?;
+        let arg2 = lit(c, LIT_RAY_RADIUS).0;
+        ssx3_game_intersect::riderspheretree_3::call_coll_segment_ctor(
+            c,
+            buf,
+            buf + FROM,
+            buf + TO,
+            2,
+            arg2,
+        )?;
         let rider = vbase(c, state + WS_RIDER);
         let (world, hint) = read_rider(c, rider, |r| (r.overlap_list, r.line_hint));
         ssx3_game_intersect::worldsphtree_8::call_overlap_list_find_closest_contact(
@@ -935,11 +942,13 @@ fn air_relaunch(c: &mut Cpu, state: u32, buf: u32, depth: FpuF32, found: FpuF32)
 
     let rider = vbase(c, state + WS_RIDER);
     let predictor = read_rider(c, rider, |r| r.air_predictor);
-    c.f[12] = lit(c, LIT_LAUNCH_GRAVITY).0;
-    gcall(
+    let arg1 = lit(c, LIT_LAUNCH_GRAVITY).0;
+    crate::airpredictor::call_air_predictor_prime(
         c,
-        AIR_LAUNCH,
-        [predictor, rider + R_POSITION, rider + R_VELOCITY],
+        predictor,
+        rider + R_POSITION,
+        rider + R_VELOCITY,
+        arg1,
     )?;
     Ok(())
 }

@@ -19,6 +19,7 @@
 //! whatever the last call returned there): `StreamFile_OnClose`, `IssueRead`, `CancelRequest`,
 //! `CancelAll`, `EATimer_AddCallback`, `EAFile_FreeRequest`.
 
+const EA_THREAD_DESTROY: u32 = 0x003e_51a0;
 /// Register-level callees of the timer, thread and debug functions.
 #[cfg(test)]
 const EA_TIMER_GET_TICKS: u32 = 0x003e_4e98;
@@ -1099,6 +1100,120 @@ pub fn call_adapt_timer_delay(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_bas
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
 }
 
+/// SNDMIDI_NoteOff called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_midi_note_off(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003b9140;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_midi_note_off)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let (slot, channel, key) = (x0, x1, x2);
+        guest_ret(c, |c| midi_note_off(c, slot, channel, key).map(|_| None));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAFile_BigFindEntry called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_big_find_entry(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+    x4: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003e2768;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_big_find_entry)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3, x4]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            x0 as u64, x1 as u64, x2 as u64, x3 as u64, x4 as u64, 0, 0, 0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::T0][0] = ssx3_ee_rt::cpu::sx(x4);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let (big, name, index, out_offset, out_size) = (x0, x1, x2, x3, x4);
+        guest_ret(c, |c| {
+            big_find_entry(c, big, name, index, out_offset, out_size).map(Some)
+        });
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAC_Unpack called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_eac_unpack(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003b47f8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_eac_unpack)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let (dst, src, a2, a3) = (x0, x1, x2, x3);
+        guest_ret(c, |c| eac_unpack(c, dst, src, a2, a3).map(Some));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x003e_5928,
@@ -1421,7 +1536,6 @@ const TIMER_HBLANK_RATE: u32 = 0x0045_0da0;
 const TIMER_TICK_RATE: u32 = 0x0045_0dc8;
 const TIMER_HANDLER_ID: u32 = 0x0045_0ddc;
 
-const EA_THREAD_DESTROY: u32 = 0x003e_51a0;
 #[cfg(test)]
 const VSPRINTF: u32 = 0x0041_86c8;
 const PRINTF: u32 = 0x0041_75c8;
@@ -3360,8 +3474,8 @@ fn scaled_volume(volume: u32, scale: i32) -> u32 {
 
 /// `void* EAC_Unpack(dst, src, ...)` (0x3b47f8): `RefPack_Unpack` with the same arguments;
 /// its result.
-pub fn eac_unpack(c: &mut Cpu, a: [u32; 4]) -> Result<u32, Unwound> {
-    gcall(c, REFPACK_UNPACK, a)
+pub fn eac_unpack(c: &mut Cpu, dst: u32, src: u32, a2: u32, a3: u32) -> Result<u32, Unwound> {
+    gcall(c, REFPACK_UNPACK, [dst, src, a2, a3])
 }
 
 /// `int SNDI_midiupdatefade(int slot)` (0x3b8de8): step the volume fade of a sequence; stop the
@@ -3912,8 +4026,8 @@ pub fn pending_item_flag(c: &mut Cpu, event: u32, item_type: u32) -> u32 {
 }
 
 fn adapt_eac_unpack(c: &mut Cpu) {
-    let a = [arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3)];
-    guest_ret(c, |c| eac_unpack(c, a).map(Some));
+    let (dst, src, a2, a3) = (arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+    guest_ret(c, |c| eac_unpack(c, dst, src, a2, a3).map(Some));
 }
 
 fn adapt_midi_update_fade(c: &mut Cpu) {

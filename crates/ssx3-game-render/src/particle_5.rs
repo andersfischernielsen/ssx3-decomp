@@ -32,7 +32,8 @@ const OPERATOR_DELETE: u32 = 0x0031_7e50;
 #[cfg(test)]
 const LINE_STRIP_CLOSE: u32 = 0x0038_4dc0;
 use crate::abi::{arg, arg64, ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::gcall;
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, Vec4, vu0_scratch};
 use ssx3_ee_rt::Cpu;

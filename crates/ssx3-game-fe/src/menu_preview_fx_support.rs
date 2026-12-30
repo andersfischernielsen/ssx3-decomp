@@ -194,7 +194,7 @@ fn anim_controller_update_a(c: &mut Cpu) {
     let return_address = c.g[RA][0];
     let this = abi::arg64(c, 0);
     let output = abi::arg64(c, 1);
-    let delta = FpuF32(c.f[12]);
+    let delta = abi::farg(c, 0);
     if anim_controller_update(c, this, output, delta).is_ok() {
         c.g[RA][0] = return_address;
         abi::ret(c);

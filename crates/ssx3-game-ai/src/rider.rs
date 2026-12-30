@@ -21,6 +21,8 @@
 //! read them. The three words of the impact record (`+0x34..+0x3f`) that the old body never wrote
 //! (stack garbage) are zeroed. Kernel services: none.
 
+/// `Rider_Place(Rider*, Vec4* pos, Vec4* dir, int type)`, the snap radius in `f12`.
+const PLACE: u32 = 0x0011_d660;
 use crate::abi::{arg, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
@@ -40,8 +42,6 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `Rider_Place(Rider*, Vec4* pos, Vec4* dir, int type)`, the snap radius in `f12`.
-const PLACE: u32 = 0x0011_d660;
 /// `int OverlapList_FindNearestRail(list, bone, Contact* out, int mask)`, the reach in `f12`:
 /// called through its value core (the board bone by value); the tests drop the old body's call.
 #[cfg(test)]

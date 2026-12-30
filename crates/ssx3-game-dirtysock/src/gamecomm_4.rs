@@ -19,6 +19,9 @@
 //! (apart from the lent packet records and popup text), event back-edge delivery, stale argument lanes of
 //! callees that ignore them, and the `v0` leftovers of void functions. Kernel services: none.
 
+const BUDDYMAN_CREATE: u32 = 0x0026_0f80;
+const BUDDY_MAN_SET_PRESENCE: u32 = 0x0026_2768;
+const C_GAME_COMM_SEND_PACKET: u32 = 0x0025_7e98;
 use crate::abi::arg;
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
@@ -32,9 +35,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const BUDDYMAN_CREATE: u32 = 0x0026_0f80;
-const BUDDY_MAN_SET_PRESENCE: u32 = 0x0026_2768;
-const C_GAME_COMM_SEND_PACKET: u32 = 0x0025_7e98;
 const BE_LIBRARY_GET_INTERFACE: u32 = 0x0014_dd58;
 const BE_COPY_PROFILE: u32 = 0x0014_e9c0;
 const BE_LIBRARY_GET_INSTANCE: u32 = 0x0014_dc80;

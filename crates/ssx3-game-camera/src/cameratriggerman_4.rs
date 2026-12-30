@@ -38,8 +38,11 @@
 //! registers.
 //!
 
+/// `Math_SinCos(float* sin, float* cos, float angle)` (angle in `f12`).
+const MATH_SIN_COS: u32 = 0x0031_be50;
 use crate::abi::{arg, arg64, ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::gcall;
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::cameratriggerfactory::camera_trigger_get_bounds_value;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
@@ -57,8 +60,6 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `Math_SinCos(float* sin, float* cos, float angle)` (angle in `f12`).
-const MATH_SIN_COS: u32 = 0x0031_be50;
 /// `CameraTriggerMan_Unload(man)`, `CameraTriggerMan_Parse(man, stream)`.
 const CTM_UNLOAD: u32 = 0x0016_c9b0;
 const CTM_PARSE: u32 = 0x0016_c228;
@@ -753,6 +754,36 @@ pub fn call_camera_bound_obj_get_world_point(
         let ra = c.g[RA][0];
         let r = camera_bound_obj_get_world_point(c, ssx3_ee_rt::cpu::sx(x0), x1, x2);
         done_u64(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// CameraTriggerMan_EmptyHook called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_camera_trigger_man_empty_hook(
+    c: &mut Cpu,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0016ca10;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_camera_trigger_man_empty_hook)
+    {
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        camera_trigger_man_empty_hook();
+        ret(c);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)

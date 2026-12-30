@@ -24,6 +24,18 @@
 //! leftovers of void functions, and stale argument registers left for callees that do not read
 //! them. No kernel services are used (all calls are guest calls).
 
+const SSX_AUDIO_IS_REPLAY_PLAYING: u32 = 0x0028_8ae0;
+const SSX_AUDIO_GET_GRUNT_BANK_ID: u32 = 0x0029_f620;
+const AUDIO_RAND: u32 = 0x002a_df60;
+const SSX_AUDIO_GET_GRUNT_VOICE: u32 = 0x0029_f378;
+const CBE_GET_BE: u32 = 0x0014_dc80;
+const BE_GET_INTERFACE: u32 = 0x0014_dd58;
+const SSX_AUDIO_GET_RIDER_SPEED_VOLUME: u32 = 0x0029_0c40;
+const FIND_RIDER: u32 = 0x0028_5d98;
+const SSX_AUDIO_GET_BE_LIBRARY: u32 = 0x0028_b1e8;
+const GET_TRACK_INFO: u32 = 0x0014_4bc0;
+const SSX_AUDIO_TRACK_TO_CATEGORY: u32 = 0x002a_1e20;
+const SPEECH_SET_EVENT_CONTEXT: u32 = 0x002b_1458;
 use crate::abi::divu;
 use crate::call::{Unwound, gcall};
 use crate::guest::Addr;
@@ -40,21 +52,6 @@ use ssx3_game_base::vbase::vbase;
 type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
-
-const SSX_AUDIO_IS_REPLAY_PLAYING: u32 = 0x0028_8ae0;
-const SSX_AUDIO_GET_GRUNT_BANK_ID: u32 = 0x0029_f620;
-const AUDIO_RAND: u32 = 0x002a_df60;
-const SSX_AUDIO_GET_GRUNT_VOICE: u32 = 0x0029_f378;
-const CBE_GET_BE: u32 = 0x0014_dc80;
-const BE_GET_INTERFACE: u32 = 0x0014_dd58;
-const SSX_AUDIO_GET_RIDER_SPEED_VOLUME: u32 = 0x0029_0c40;
-const SND_PLAY_PARAMS_SET_RADIUS_VANISH: u32 = 0x002a_9988;
-const FIND_RIDER: u32 = 0x0028_5d98;
-const SSX_AUDIO_FIND_VIEW_IN_RANGE: u32 = 0x0028_8b40;
-const SSX_AUDIO_GET_BE_LIBRARY: u32 = 0x0028_b1e8;
-const GET_TRACK_INFO: u32 = 0x0014_4bc0;
-const SSX_AUDIO_TRACK_TO_CATEGORY: u32 = 0x002a_1e20;
-const SPEECH_SET_EVENT_CONTEXT: u32 = 0x002b_1458;
 
 // --- Guest state and offsets. ------------------------------------------------------------------
 
@@ -338,20 +335,16 @@ pub fn ssx_audio_system_play_rider_grunt(
     // Radius and vanish: short (gp-0x4574) for a local human, 100 otherwise; vanish -1.
     let local3 = read_rider(c, rider, |x| x.is_human != 0 && x.is_local != 0);
     let holder_r = audio_vbase(c, self_, SsxAudio::MUSIC_SYS_VBASE);
-    if local3 {
+    let radius = if local3 {
         let gp = c.g[GP][0] as u32;
-        c.lwc1(12, gp.wrapping_add(GP_GRUNT_RADIUS as u32));
-        let mgr_r = vbase(c, holder_r);
-        c.f[13] = MINUS_ONE_F32;
-        let sub3 = mgr_r.wrapping_add(MGR_SUB);
-        let _ = gcall(c, SND_PLAY_PARAMS_SET_RADIUS_VANISH, [sub3])?;
+        c.bus.read32(gp.wrapping_add(GP_GRUNT_RADIUS as u32))
     } else {
-        c.f[12] = RADIUS_100_F32;
-        let mgr_r = vbase(c, holder_r);
-        c.f[13] = MINUS_ONE_F32;
-        let sub3 = mgr_r.wrapping_add(MGR_SUB);
-        let _ = gcall(c, SND_PLAY_PARAMS_SET_RADIUS_VANISH, [sub3])?;
-    }
+        RADIUS_100_F32
+    };
+    let mgr_r = vbase(c, holder_r);
+    let sub3 = mgr_r.wrapping_add(MGR_SUB);
+    let _ =
+        crate::ps2soundman::call_snd_play_params_set_radius_vanish(c, sub3, radius, MINUS_ONE_F32)?;
 
     // Rider position from the embedded view's virtual getter.
     let view = rider.wrapping_add(RIDER_VIEW_OBJ);
@@ -461,8 +454,8 @@ pub fn ssxaudio_rider_say_2083(c: &mut Cpu, self_: u32, rider: u32) -> R<()> {
     let view_pos = gcall(c, method, [this])?;
 
     let gp = c.g[GP][0] as u32;
-    c.lwc1(12, gp.wrapping_add(GP_VIEW_RADIUS));
-    let _ = gcall(c, SSX_AUDIO_FIND_VIEW_IN_RANGE, [self_, view_pos])?;
+    let view_radius = c.bus.read32(gp.wrapping_add(GP_VIEW_RADIUS));
+    let _ = crate::ssxaudio_3::call_ssx_audio_find_view_in_range(c, self_, view_pos, view_radius)?;
     if (c.g[V0][0] as i64) < 0 {
         return Ok(());
     }

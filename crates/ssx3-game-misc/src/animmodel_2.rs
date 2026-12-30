@@ -29,6 +29,8 @@
 //! ignore them, and the old dead decrement loops after the local-pos/local-rot allocations (no
 //! observable effect). Kernel services: none.
 
+const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
+const QSORT: u32 = 0x0041_8ef8;
 use crate::abi::{arg, arg64};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::VuF32;
@@ -88,8 +90,6 @@ macro_rules! lref_mut {
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
-const QSORT: u32 = 0x0041_8ef8;
 #[cfg(test)]
 const MEM_SET: u32 = 0x003e_6448;
 #[cfg(test)]

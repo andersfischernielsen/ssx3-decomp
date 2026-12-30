@@ -15,8 +15,13 @@
 //! register leftovers (the masked `flags` word, the stale `a1`..`a3` lanes, `v1`) and the
 //! callee-unwind bookkeeping `ra` (typed calls use `JOB_RA`). Kernel services: none.
 
+/// `str_group_of_pictures_header` passed to `MPEG2_marker_bit` (`0x490000 + 0x5468`).
+const STR_GROUP_OF_PICTURES_HEADER: u32 = 0x0049_5468;
+const RCMP_STATIC_INIT_DESTROY: u32 = 0x003b_0770;
+const MPEG2_MARKER_BIT: u32 = 0x003b_2360;
 use crate::abi::{arg, arg64, ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::gcall;
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -25,8 +30,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const RCMP_STATIC_INIT_DESTROY: u32 = 0x003b_0770;
-const MPEG2_MARKER_BIT: u32 = 0x003b_2360;
 const RCMP_OPERATOR_DELETE: u32 = 0x0031_7e50;
 
 /// `D_00509434[0]`: the RCMP free hook pointer (called with the object pointer).
@@ -69,9 +72,6 @@ const GROUP_SECOND: u32 = 0x0050_9634;
 const GROUP_FRAME: u32 = 0x0050_9638;
 const GROUP_CLOSED_GOP: u32 = 0x0050_963c;
 const GROUP_BROKEN_LINK: u32 = 0x0050_9640;
-
-/// `str_group_of_pictures_header` passed to `MPEG2_marker_bit` (`0x490000 + 0x5468`).
-const STR_GROUP_OF_PICTURES_HEADER: u32 = 0x0049_5468;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 

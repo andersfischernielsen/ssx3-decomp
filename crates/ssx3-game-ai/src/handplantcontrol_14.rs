@@ -23,6 +23,8 @@
 //! spills (`sp+0x200..0x21c`), stale `a2`/`a3`/`t*` for callees that read only `(this, in_chrg)`.
 //! Kernel services: none.
 
+/// `RiderWipeoutState_dtor(void* this, int)`.
+const WIPEOUT_STATE_DTOR: u32 = 0x0013_6ad0;
 use crate::abi::{arg, arg64};
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
@@ -35,9 +37,6 @@ use ssx3_game_base::vbase::vbase;
 type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ------------------------------------------------
-
-/// `RiderWipeoutState_dtor(void* this, int)`.
-const WIPEOUT_STATE_DTOR: u32 = 0x0013_6ad0;
 
 /// The part destructors called right after the first rewiring, in order: (function, offset of
 /// the part from `this`); each is called as `dtor(this + offset, 0)`.

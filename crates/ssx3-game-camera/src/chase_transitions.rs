@@ -50,6 +50,39 @@ pub fn call_update_handplant_fade(
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
 }
 
+/// ChaseCameraAlgorithm_UpdateAirTransitions called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_update_air_transitions(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00162a20;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_update_air_transitions)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let camera = Addr(x0);
+        let state = Addr(x1);
+        returning(c, |c| update_air_transitions(c, camera, state));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0016_2998,
@@ -198,7 +231,7 @@ fn takeoff(c: &mut Cpu, camera: Addr, speed: FpuF32, velocity: Vec4) -> Flow {
             a.applying_air_func as i64 as u64,
         )
     });
-    let grounded = abi::r32(c, V0).wrapping_sub(last as u32) as i32;
+    let grounded = (c.g[V0][0] as u32).wrapping_sub(last as u32) as i32;
     let minimum = tick::ticks_from_frames60(c, 31);
     if curve == 0 && i64::from(grounded) >= i64::from(minimum) {
         with_chase(c, camera.0, |a| a.air_cam_setup_countdown = 15);
@@ -232,7 +265,7 @@ fn update_air_transitions(c: &mut Cpu, camera: Addr, state: Addr) -> Flow {
     abi::set_reg(c, V0, stamp);
     if stamp != 0 {
         call_ptr(c, FRAME_COUNTER, 0x0016_2b60)?;
-        let frame = abi::r32(c, V0);
+        let frame = c.g[V0][0] as u32;
         with_chase(c, camera.0, |a| a.last_air_frame = frame as i32);
     }
     Ok(())

@@ -54,7 +54,7 @@ fn det2([a, b, c, d]: [Float; 4]) -> Float {
 }
 
 fn a_det2(c: &mut Cpu) {
-    let value = det2(std::array::from_fn(|i| farg(c, i)));
+    let value = det2([farg(c, 0), farg(c, 1), farg(c, 2), farg(c, 3)]);
     abi::set_fret(c, value);
     abi::ret(c);
 }

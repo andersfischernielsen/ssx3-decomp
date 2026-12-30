@@ -23,8 +23,15 @@
 //! index multiplies. `Alloc` on an empty free list runs on instance 0 (low memory), as the old
 //! body does; nothing guards it there either.
 
+/// `operator new[]` with a name tag (`operator_new_named(size, name, flags, 0)`).
+const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
+/// `__builtin_delete(ptr)`.
+const BUILTIN_DELETE: u32 = 0x0031_7e50;
+/// The array delete (`__builtin_vec_delete(ptr)`, the engine's free).
+const BUILTIN_VEC_DELETE: u32 = 0x0031_7e98;
 use crate::abi::{arg, ret, set_ret};
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
+use crate::call::gcall;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -32,13 +39,6 @@ use ssx3_ee_rt::funcs::GuestFn;
 type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ------------------------------------------------
-
-/// `operator new[]` with a name tag (`operator_new_named(size, name, flags, 0)`).
-const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
-/// `__builtin_delete(ptr)`.
-const BUILTIN_DELETE: u32 = 0x0031_7e50;
-/// The array delete (`__builtin_vec_delete(ptr)`, the engine's free).
-const BUILTIN_VEC_DELETE: u32 = 0x0031_7e98;
 
 // --- Guest data. -------------------------------------------------------------------------------
 

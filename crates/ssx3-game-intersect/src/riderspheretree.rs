@@ -231,15 +231,16 @@ fn set_sphere_pos(c: &mut Cpu, tree: u32, i: u32, p: V4) {
 // --- RiderSphereTree_dtor. ---------------------------------------------------------------------
 
 /// `RiderSphereTree::~RiderSphereTree(flags)`: the tree owns nothing; bit 0 of `flags` asks for
-/// the memory to be freed. `regs` are `a0..a3` as the caller left them: the old body hands
-/// `__builtin_delete` the whole of `a0`, `a2` and `a3` unchanged, and `a1` masked to bit 0.
-fn rider_sphere_tree_dtor(c: &mut Cpu, regs: [u64; 4]) -> R<()> {
-    let free = regs[1] & 1;
+/// the memory to be freed. `this`, `flags`, `a2` and `a3` are `a0..a3` as the caller left them:
+/// the old body hands `__builtin_delete` the whole of `a0`, `a2` and `a3` unchanged, and `a1`
+/// masked to bit 0.
+fn rider_sphere_tree_dtor(c: &mut Cpu, this: u64, flags: u64, a2: u64, a3: u64) -> R<()> {
+    let free = flags & 1;
     c.g[A1][0] = free;
     if free != 0 {
-        c.g[A0][0] = regs[0];
-        c.g[A2][0] = regs[2];
-        c.g[A3][0] = regs[3];
+        c.g[A0][0] = this;
+        c.g[A2][0] = a2;
+        c.g[A3][0] = a3;
         call_ptr(c, BUILTIN_DELETE, JOB_RA)?;
     }
     Ok(())
@@ -571,8 +572,9 @@ fn done(c: &mut Cpu, ra: u64, r: R<()>) {
 
 fn a_rider_sphere_tree_dtor(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let regs = [arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3)];
-    let r = rider_sphere_tree_dtor(c, regs);
+    let (this, flags) = (arg64(c, 0), arg64(c, 1));
+    let (a2, a3) = (arg64(c, 2), arg64(c, 3));
+    let r = rider_sphere_tree_dtor(c, this, flags, a2, a3);
     done(c, ra, r);
 }
 
@@ -654,6 +656,156 @@ pub fn call_vu0_triangle_intersect(
         let hit = vu0_triangle_intersect(c, x0, x1, x2, x3);
         set_ret(c, hit as u32);
         ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// RiderSphereTree_Init called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_sphere_tree_init(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+    x4: u32,
+    x5: u32,
+    f0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003299c8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_sphere_tree_init)
+    {
+        c.f[12] = f0;
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3, x4, x5]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter_f(
+        AT,
+        [
+            x0 as u64,
+            x1 as u64,
+            ssx3_ee_rt::cpu::sx(x2),
+            x3 as u64,
+            x4 as u64,
+            x5 as u64,
+            0,
+            0,
+        ],
+        [f0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::T0][0] = ssx3_ee_rt::cpu::sx(x4);
+    c.g[ssx3_ee_rt::cpu::reg::T1][0] = ssx3_ee_rt::cpu::sx(x5);
+    c.f[12] = f0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        rider_sphere_tree_init(
+            c,
+            x0,
+            x1,
+            ssx3_ee_rt::cpu::sx(x2) as i64,
+            x3,
+            x4,
+            x5,
+            ssx3_game_base::ps2f::FpuF32(f0),
+        );
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// RiderSphereTree_Intersect called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_sphere_tree_intersect(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00329f98;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_sphere_tree_intersect)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let hit = rider_sphere_tree_intersect(c, x0, x1, x2, x3);
+        set_ret(c, hit as u32);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// RiderSphereTree_dtor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_sphere_tree_dtor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00329970;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_sphere_tree_dtor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            ssx3_ee_rt::cpu::sx(x2),
+            ssx3_ee_rt::cpu::sx(x3),
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let (this, flags) = (ssx3_ee_rt::cpu::sx(x0), ssx3_ee_rt::cpu::sx(x1));
+        let (a2, a3) = (ssx3_ee_rt::cpu::sx(x2), ssx3_ee_rt::cpu::sx(x3));
+        let r = rider_sphere_tree_dtor(c, this, flags, a2, a3);
+        done(c, ra, r);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)

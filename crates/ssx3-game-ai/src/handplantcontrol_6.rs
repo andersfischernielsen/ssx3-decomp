@@ -26,6 +26,16 @@
 //! leftovers, FPU scratch leftovers and the stale argument registers the callees do not read
 //! (`a2`, `a3` of the entry are taken as zero). Kernel services: none.
 
+/// `AI_GetFrameCounter()`.
+const AI_GET_FRAME_COUNTER: u32 = 0x0012_98c8;
+/// `BELibrary_GetInstance()` / `BELibrary_GetInterface(be, index)`.
+const BE_INSTANCE: u32 = 0x0014_dc80;
+const BE_INTERFACE: u32 = 0x0014_dd58;
+/// `BECharInt_GetAttrib0Factor` / `Attrib1Factor` / `Attrib3Factor(iface, id, slot)` (a float in
+/// `f0`).
+const ATTRIB0_FACTOR: u32 = 0x0014_94c0;
+const ATTRIB1_FACTOR: u32 = 0x0014_93d8;
+const ATTRIB3_FACTOR: u32 = 0x0014_8d80;
 use crate::abi::{arg, farg, ret, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, lanes};
@@ -42,16 +52,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `AI_GetFrameCounter()`.
-const AI_GET_FRAME_COUNTER: u32 = 0x0012_98c8;
-/// `BELibrary_GetInstance()` / `BELibrary_GetInterface(be, index)`.
-const BE_INSTANCE: u32 = 0x0014_dc80;
-const BE_INTERFACE: u32 = 0x0014_dd58;
-/// `BECharInt_GetAttrib0Factor` / `Attrib1Factor` / `Attrib3Factor(iface, id, slot)` (a float in
-/// `f0`).
-const ATTRIB0_FACTOR: u32 = 0x0014_94c0;
-const ATTRIB1_FACTOR: u32 = 0x0014_93d8;
-const ATTRIB3_FACTOR: u32 = 0x0014_8d80;
 /// `Math_Atan(x)` (`x` in `f12`, the result in `f0`).
 const MATH_ATAN: u32 = 0x0031_c228;
 /// `AnimController_GetLayerAnimId(ctrl, layer)` (a 64-bit result).
@@ -264,7 +264,12 @@ pub fn flags64_test_second(c: &mut Cpu, f: u32, bit: u32) -> bool {
 ///   is not used), the pose bonus (layer 2 anim id 0x16) and, on materials 11..13, the vertical
 ///   speed scale `f20`.
 /// - Result: `f25 * (p[+0x24] * f22 * f26 + rider[+0x220] * k)`.
-pub fn rider_ground_state_compute_boost_accel(c: &mut Cpu, this: u32, p: u32) -> R<FpuF32> {
+pub fn rider_ground_state_compute_boost_accel(
+    c: &mut Cpu,
+    this: u32,
+    p: u32,
+    f12_in: FpuF32,
+) -> R<FpuF32> {
     let zero = FpuF32::ZERO;
     let one = FpuF32::ONE;
     let rider = vbase(c, this + GS_RIDER);
@@ -287,7 +292,7 @@ pub fn rider_ground_state_compute_boost_accel(c: &mut Cpu, this: u32, p: u32) ->
     }
 
     // The slope factor.
-    let mut f12 = FpuF32(c.f[12]);
+    let mut f12 = f12_in;
     let mut f24 = zero;
     if read_rider(c, rider, |x| x.surface_flags) & 0x10 != 0 {
         f24 = one;
@@ -598,7 +603,7 @@ fn a_rider_is_control_mode3(c: &mut Cpu) {
 
 fn a_rider_ground_state_compute_boost_accel(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = rider_ground_state_compute_boost_accel(c, arg(c, 0), arg(c, 1));
+    let r = rider_ground_state_compute_boost_accel(c, arg(c, 0), arg(c, 1), farg(c, 0));
     done_float(c, ra, r);
 }
 
@@ -797,6 +802,47 @@ pub fn call_rider_is_control_mode3(
         let v = rider_is_control_mode3(c, x0);
         set_ret(c, v as u32);
         ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// RiderGroundState_ComputeDrag called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_ground_state_compute_drag(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    f0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0013ccf0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_ground_state_compute_drag)
+    {
+        c.f[12] = f0;
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter_f(
+        AT,
+        [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0],
+        [f0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.f[12] = f0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let a = ssx3_game_base::ps2f::FpuF32(f0);
+        let r = rider_ground_state_compute_drag(c, x0, x1, a);
+        done_float(c, ra, r);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)

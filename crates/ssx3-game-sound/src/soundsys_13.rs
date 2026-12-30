@@ -29,6 +29,16 @@
 //! functions and the stack-local key copy of `StartAmbienceLoop` (the same unaligned 8-byte copy
 //! goes straight from `.data` to the queue slot). Kernel services: none (all calls are game functions).
 
+const CROWD_UPDATE_PITCH_BEND: u32 = 0x002a_68b0;
+const GET_VIEW_POS: u32 = 0x0028_8ac0;
+const IS_REPLAY_PLAYING: u32 = 0x0028_8ae0;
+const FIND_RIDER: u32 = 0x0028_5d98;
+const IS_EVENT_MODE4: u32 = 0x002a_4040;
+#[cfg(test)]
+const FIND_VIEW_IN_RANGE: u32 = 0x0028_8b40;
+const BE_GET_INTERFACE: u32 = 0x0014_dd58;
+const RACE_GET_TRACK: u32 = 0x0014_4bc0;
+const TRACK_TO_CATEGORY: u32 = 0x002a_1e20;
 use crate::abi::{arg, arg64, mult, ret, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::guest::Addr;
@@ -48,15 +58,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const CROWD_UPDATE_PITCH_BEND: u32 = 0x002a_68b0;
-const GET_VIEW_POS: u32 = 0x0028_8ac0;
-const IS_REPLAY_PLAYING: u32 = 0x0028_8ae0;
-const FIND_RIDER: u32 = 0x0028_5d98;
-const IS_EVENT_MODE4: u32 = 0x002a_4040;
-const FIND_VIEW_IN_RANGE: u32 = 0x0028_8b40;
-const BE_GET_INTERFACE: u32 = 0x0014_dd58;
-const RACE_GET_TRACK: u32 = 0x0014_4bc0;
-const TRACK_TO_CATEGORY: u32 = 0x002a_1e20;
 const SET_EVENT_CONTEXT: u32 = 0x002b_1458;
 const GET_RACE_CLOCK_OWNER: u32 = 0x0028_b1c8;
 
@@ -489,8 +490,8 @@ pub fn ssx_audio_speech_wipeout_recover(c: &mut Cpu, sys: u32, rider: u32) -> R<
     let target = rd32(c, vt.wrapping_add(VT_POSITION).wrapping_add(4));
     let _ = gcall(c, target, [obj.wrapping_add(delta)])?;
     let pos = c.g[V0][0] as u32;
-    c.lwc1(12, gp(c).wrapping_add(GP_LISTENER_RADIUS));
-    let _ = gcall(c, FIND_VIEW_IN_RANGE, [sys, pos])?;
+    let radius = c.bus.read32(gp(c).wrapping_add(GP_LISTENER_RADIUS));
+    let _ = crate::ssxaudio_3::call_ssx_audio_find_view_in_range(c, sys, pos, radius)?;
     if (c.g[V0][0] as i64) < 0 {
         return Ok(());
     }
@@ -651,15 +652,15 @@ pub fn ssx_audio_system_rider_say_207d(c: &mut Cpu, sys: u32, a: u32, b: u32) ->
     }
     // Both riders must be heard by the same listener view.
     let pos_a = script_vcall(c, a, VT_POSITION)? as u32;
-    c.lwc1(12, gp(c).wrapping_add(GP_LISTENER_RADIUS));
-    let _ = gcall(c, FIND_VIEW_IN_RANGE, [sys, pos_a])?;
+    let radius = c.bus.read32(gp(c).wrapping_add(GP_LISTENER_RADIUS));
+    let _ = crate::ssxaudio_3::call_ssx_audio_find_view_in_range(c, sys, pos_a, radius)?;
     let view_a = c.g[V0][0];
     if (view_a as i64) < 0 {
         return Ok(());
     }
     let pos_b = script_vcall(c, b, VT_POSITION)? as u32;
-    c.lwc1(12, gp(c).wrapping_add(GP_LISTENER_RADIUS));
-    let _ = gcall(c, FIND_VIEW_IN_RANGE, [sys, pos_b])?;
+    let radius = c.bus.read32(gp(c).wrapping_add(GP_LISTENER_RADIUS));
+    let _ = crate::ssxaudio_3::call_ssx_audio_find_view_in_range(c, sys, pos_b, radius)?;
     if view_a != c.g[V0][0] {
         return Ok(());
     }
@@ -905,6 +906,39 @@ pub fn call_crowd_audio_instance_set_source_param(
             ssx3_ee_rt::cpu::sx(x2),
         );
         ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SSXAudioSystem_IsCloserToSecondView called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ssx_audio_is_closer_to_second_view(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00288940;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ssx_audio_is_closer_to_second_view)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = ssx_audio_is_closer_to_second_view(c, x0, x1);
+        done_u32(c, ra, r);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)

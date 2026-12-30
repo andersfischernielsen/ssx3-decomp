@@ -23,18 +23,19 @@
 //! registers, the scratch register leftovers (including `v0`). The arguments are compared as
 //! 32-bit values (the old body compared all 64 bits of `a0`/`a1`). Kernel services: none.
 
+/// `InitTerminalVelocityTable()` (0x11b2c0).
+const INIT_TERMINAL_VELOCITY_TABLE: u32 = 0x0011_b2c0;
+/// `operator delete(ptr)` (0x317e50).
+const OPERATOR_DELETE: u32 = 0x0031_7e50;
 use crate::abi::arg;
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
+use crate::call::gcall;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 
 type R<T> = Result<T, Unwound>;
 
-/// `InitTerminalVelocityTable()` (0x11b2c0).
-const INIT_TERMINAL_VELOCITY_TABLE: u32 = 0x0011_b2c0;
-/// `operator delete(ptr)` (0x317e50).
-const OPERATOR_DELETE: u32 = 0x0031_7e50;
 /// The destructor's vtable word: `0x460000 - 0x6338`.
 const IFACE_VTABLE: u32 = 0x0045_9cc8;
 

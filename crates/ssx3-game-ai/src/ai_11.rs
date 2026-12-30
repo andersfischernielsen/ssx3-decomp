@@ -34,7 +34,7 @@
 //! ones passed here (the old bodies leave stale values there); `a3` of the replay call is
 //! passed (the rider), as the old body leaves it.
 
-use crate::abi::{arg, set_ret};
+use crate::abi::{arg, farg, set_ret};
 use crate::call::{Unwound, VSlot, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use crate::wipeoutmotion::{enable_root_pose_override_value, rdq};
@@ -778,12 +778,58 @@ void_adapter!(a_rider_wipeout_sub_exit, rider_wipeout_sub_exit, 0);
 /// `SetSpinDirection` calls nothing: the axes come in `f12`/`f13`.
 fn a_rider_spin_sub_set_spin_direction(c: &mut Cpu) {
     let this = arg(c, 0);
-    let (a, b) = (FpuF32(c.f[12]), FpuF32(c.f[13]));
+    let (a, b) = (farg(c, 0), farg(c, 1));
     rider_spin_sub_set_spin_direction(c, this, a, b);
     crate::abi::ret(c);
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// RiderSpinSub_SetSpinDirection called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_spin_sub_set_spin_direction(
+    c: &mut Cpu,
+    x0: u32,
+    f0: u32,
+    f1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00135b30;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_spin_sub_set_spin_direction)
+    {
+        c.f[12] = f0;
+        c.f[13] = f1;
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter_f(
+        AT,
+        [x0 as u64, 0, 0, 0, 0, 0, 0, 0],
+        [f0, f1, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.f[12] = f0;
+    c.f[13] = f1;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let this = x0;
+        let (a, b) = (
+            ssx3_game_base::ps2f::FpuF32(f0),
+            ssx3_game_base::ps2f::FpuF32(f1),
+        );
+        rider_spin_sub_set_spin_direction(c, this, a, b);
+        crate::abi::ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0012_c9c0,

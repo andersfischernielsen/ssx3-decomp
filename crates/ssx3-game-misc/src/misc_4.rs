@@ -29,8 +29,9 @@
 //!
 //! Kernel services: none.
 
-use crate::abi::{arg, arg64, ret, set_ret};
-use crate::call::{JOB_RA, Unwound, VSlot, call_ptr, gcall};
+use crate::abi::{arg, arg64, farg, ret, set_ret};
+use crate::call::gcall;
+use crate::call::{JOB_RA, Unwound, VSlot, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, Vec4, VuF32, floats, lanes, vu0_scratch};
 use ssx3_ee_rt::Cpu;
@@ -591,7 +592,7 @@ fn a_rider_turn_around_if_backward(c: &mut Cpu) {
 
 fn a_rider_try_enter_board_press(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = rider_try_enter_board_press(c, arg64(c, 0), FpuF32(c.f[12]));
+    let r = rider_try_enter_board_press(c, arg64(c, 0), farg(c, 0));
     done_bool(c, ra, r);
 }
 
@@ -757,7 +758,7 @@ pub fn computer_actor_rider_update_spin_plan(c: &mut Cpu, ai_full: u64, height: 
 
 fn a_computer_actor_rider_update_spin_plan(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = computer_actor_rider_update_spin_plan(c, arg64(c, 0), FpuF32(c.f[12]));
+    let r = computer_actor_rider_update_spin_plan(c, arg64(c, 0), farg(c, 0));
     if r.is_ok() {
         c.g[RA][0] = ra;
         c.pc = ra as u32;

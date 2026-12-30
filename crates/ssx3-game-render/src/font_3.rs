@@ -17,8 +17,10 @@
 //! delivery at the empty-loop back edges (native code charges no cycles, so the 60 Hz boundary
 //! fixtures never make an event due). Kernel services: none.
 
+const SPR_STREAM_SET_MODE: u32 = 0x0038_f300;
 use crate::abi::arg64;
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
+use crate::call::gcall;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -26,8 +28,6 @@ use ssx3_ee_rt::funcs::GuestFn;
 type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
-
-const SPR_STREAM_SET_MODE: u32 = 0x0038_f300;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
 

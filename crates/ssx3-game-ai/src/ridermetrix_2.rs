@@ -32,6 +32,8 @@
 //! the FPU scratch registers and the condition bit.
 //! Kernel services: none.
 
+/// `int RiderMetrix_GetScoreTier(m, points)`.
+const GET_SCORE_TIER: u32 = 0x0011_9310;
 use crate::abi::arg;
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::FpuF32;
@@ -143,14 +145,8 @@ const L_S4_LO: u32 = 0x7a2c;
 
 // --- Guest functions called by address. ---------------------------------------------------------
 
-/// `int RiderMetrix_GetScoreTier(m, points)`.
-const GET_SCORE_TIER: u32 = 0x0011_9310;
 /// `RiderMetrix_ShowHUDNumber(m, id, int a2, int a3)` with the value in `f12`.
 const SHOW_HUD_NUMBER: u32 = 0x0011_7b88;
-/// `RiderMetrix_ShowHUDText(m, id, text, int a3)` with the value in `f12`.
-const SHOW_HUD_TEXT: u32 = 0x0011_7ae8;
-/// `cHUDFX_ShowNumberDelayed(slot, id, int a2, int a3)` with the value in `f12`.
-const SHOW_NUMBER_DELAYED: u32 = 0x0011_71a8;
 /// `AI_GetFrameCounter()`.
 const GET_FRAME_COUNTER: u32 = 0x0012_98c8;
 /// `Math_Cos(f12)` (the banner's wobble; `f0`).
@@ -318,8 +314,9 @@ fn remove(c: &mut Cpu, m: u32, id: u32) -> R<()> {
 }
 
 /// `cHUDFX_ShowNumberDelayed(slot, id, a2, a3)` with `f12` set by the caller.
-fn show_delayed(c: &mut Cpu, slot: u32, id: u32, a2: u32, a3: u32) -> R<()> {
-    gcall(c, SHOW_NUMBER_DELAYED, [slot, id, a2, a3])?;
+/// `ShowNumberDelayed(slot, id, a2, a3)` with `f` in `f12` (its callers have just put it there).
+fn show_delayed(c: &mut Cpu, slot: u32, id: u32, a2: u32, a3: u32, f: FpuF32) -> R<()> {
+    ssx3_game_visualfx::hud_messages::call_show_number_delayed(c, slot, id, a2, a3, f.0)?;
     Ok(())
 }
 
@@ -427,7 +424,7 @@ fn banner(c: &mut Cpu, m: u32, heading: FpuF32) -> R<()> {
     }
     set_f12(c, v);
     let slots = bank(c, m);
-    show_delayed(c, slot_ptr(slots, 13), 0xd, 0, 0)
+    show_delayed(c, slot_ptr(slots, 13), 0xd, 0, 0, v)
 }
 
 /// The grade of the trick (`kind` 0 for none) from the heading, the pitch and the two blends,
@@ -453,7 +450,7 @@ fn grade_of(
     let t7 = lit(c, L_G_7PI8);
     if t7.lt(abs_diff) {
         set_f12(c, NEG_ONE);
-        gcall(c, SHOW_HUD_TEXT, [m, 0xe, TEXT_KIND_1, 1])?;
+        crate::ridermetrix_5::call_show_hud_text(c, m, 0xe, TEXT_KIND_1, 1, NEG_ONE.0)?;
         let pi8 = lit(c, L_G_PI8);
         if t7.lt(abs_pitch) || abs_pitch.lt(pi8) {
             return Ok((1, FpuF32::ONE));
@@ -476,7 +473,7 @@ fn grade_of(
             let t = lit(c, L_D_BLEND_B);
             if t.lt(blend_b) {
                 set_f12(c, NEG_ONE);
-                gcall(c, SHOW_HUD_TEXT, [m, 0xe, TEXT_KIND_2, 2])?;
+                crate::ridermetrix_5::call_show_hud_text(c, m, 0xe, TEXT_KIND_2, 2, NEG_ONE.0)?;
                 return Ok((2, THREE));
             }
             return Ok((0, FpuF32::ZERO));
@@ -484,7 +481,7 @@ fn grade_of(
         let t = lit(c, L_D_BLEND_A);
         if t.lt(blend_a) {
             set_f12(c, NEG_ONE);
-            gcall(c, SHOW_HUD_TEXT, [m, 0xe, TEXT_KIND_3, 3])?;
+            crate::ridermetrix_5::call_show_hud_text(c, m, 0xe, TEXT_KIND_3, 3, NEG_ONE.0)?;
             return Ok((3, TWO));
         }
         return Ok((0, FpuF32::ZERO));
@@ -496,11 +493,11 @@ fn grade_of(
         let three_pi4 = lit(c, L_H_3PI4);
         if ah.lt(pi4) || three_pi4.lt(ah) {
             set_f12(c, NEG_ONE);
-            gcall(c, SHOW_HUD_TEXT, [m, 0xe, TEXT_KIND_4, 4])?;
+            crate::ridermetrix_5::call_show_hud_text(c, m, 0xe, TEXT_KIND_4, 4, NEG_ONE.0)?;
             return Ok((4, FpuF32::ONE));
         }
         set_f12(c, NEG_ONE);
-        gcall(c, SHOW_HUD_TEXT, [m, 0xe, TEXT_KIND_5, 5])?;
+        crate::ridermetrix_5::call_show_hud_text(c, m, 0xe, TEXT_KIND_5, 5, NEG_ONE.0)?;
         return Ok((5, TWO));
     }
     Ok((0, FpuF32::ZERO))
@@ -595,13 +592,13 @@ fn trick_messages(c: &mut Cpu, m: u32) -> R<()> {
     // The arrows: the main one full, the neighbours by the blends.
     let slots = bank(c, m);
     set_f12(c, FpuF32::ONE);
-    show_delayed(c, slot_ptr(slots, id), id, 0, 0)?;
+    show_delayed(c, slot_ptr(slots, id), id, 0, 0, FpuF32::ONE)?;
     for (i, n) in near.into_iter().enumerate() {
         if n != SLOT_FREE {
             let slots = bank(c, m);
             let (value, a3) = if i < 2 { (blend_a, 1) } else { (blend_b, 2) };
             set_f12(c, value);
-            show_delayed(c, slot_ptr(slots, n), n, 0, a3)?;
+            show_delayed(c, slot_ptr(slots, n), n, 0, a3, value)?;
         }
     }
     // The grade message the arrows had last time (slot 14's argument).
@@ -632,7 +629,14 @@ fn trick_messages(c: &mut Cpu, m: u32) -> R<()> {
         let bonus = read_metrix(c, m, |x| x.cur_trick_bonus_points) as u32;
         let slots = bank(c, m);
         set_f12(c, FpuF32::ZERO);
-        show_delayed(c, slot_ptr(slots, 2), 2, bonus.wrapping_add(n), n)?;
+        show_delayed(
+            c,
+            slot_ptr(slots, 2),
+            2,
+            bonus.wrapping_add(n),
+            n,
+            FpuF32::ZERO,
+        )?;
     }
     Ok(())
 }
@@ -665,9 +669,10 @@ pub fn update_trick_hud(c: &mut Cpu, m: u32) -> R<()> {
             (w.rider_state as u32, FpuF32::from_f32(w.recover_percent))
         });
         if mode ^ 3 != 0 {
-            set_f12(c, meter.min(FpuF32::ONE));
+            let f = meter.min(FpuF32::ONE);
+            set_f12(c, f);
             let slots = bank(c, m);
-            show_delayed(c, slot_ptr(slots, 11), 0xb, 0, 0)?;
+            show_delayed(c, slot_ptr(slots, 11), 0xb, 0, 0, f)?;
             shown = true;
         }
     }
@@ -711,10 +716,10 @@ pub fn update_trick_hud(c: &mut Cpu, m: u32) -> R<()> {
     };
     let slots = bank(c, m);
     set_f12(c, bar5);
-    show_delayed(c, slot_ptr(slots, 5), 5, 0, 0)?;
+    show_delayed(c, slot_ptr(slots, 5), 5, 0, 0, bar5)?;
     let slots = bank(c, m);
     set_f12(c, bar6);
-    show_delayed(c, slot_ptr(slots, 6), 6, 0, 0)?;
+    show_delayed(c, slot_ptr(slots, 6), 6, 0, 0, bar6)?;
 
     // Bar 8 (the boost level as a fraction of ten), or gone without a level.
     let rider = rider_of(c, m);
@@ -725,7 +730,7 @@ pub fn update_trick_hud(c: &mut Cpu, m: u32) -> R<()> {
         let s8 = slot_ptr(slots, 8);
         if slot_free(c, s8) {
             set_f12(c, FpuF32::ZERO);
-            show_delayed(c, s8, 8, 0, 0)?;
+            show_delayed(c, s8, 8, 0, 0, FpuF32::ZERO)?;
         }
         let rider = rider_of(c, m);
         let slots = bank(c, m);
@@ -736,8 +741,9 @@ pub fn update_trick_hud(c: &mut Cpu, m: u32) -> R<()> {
         let ninth = lit(c, L_NINTH_8);
         let goal = (FpuF32::from_i32(n) * ninth).min(FpuF32::ONE);
         let step = step150(c);
-        set_f12(c, approach(goal, cur, step));
-        show_delayed(c, s8, 8, 0, n as u32)?;
+        let f = approach(goal, cur, step);
+        set_f12(c, f);
+        show_delayed(c, s8, 8, 0, n as u32, f)?;
     }
 
     // Bar 10 (the pending tricks, limited by the room the level leaves): appears with the sound.
@@ -761,7 +767,7 @@ pub fn update_trick_hud(c: &mut Cpu, m: u32) -> R<()> {
         }
         if slot_free(c, s10) {
             set_f12(c, FpuF32::ZERO);
-            show_delayed(c, s10, 0xa, 0, 0)?;
+            show_delayed(c, s10, 0xa, 0, 0, FpuF32::ZERO)?;
             audio_with_rider(c, m, AUDIO_START_TRICK_METER)?;
         }
         let slots = bank(c, m);
@@ -770,8 +776,9 @@ pub fn update_trick_hud(c: &mut Cpu, m: u32) -> R<()> {
         let goal = (FpuF32::from_i32(n) * ninth).min(FpuF32::ONE);
         let cur = slot_fraction(c, s10);
         let step = lit(c, L_BAR10_STEP);
-        set_f12(c, approach(goal, cur, step));
-        show_delayed(c, s10, 0xa, 0, n as u32)?;
+        let f = approach(goal, cur, step);
+        set_f12(c, f);
+        show_delayed(c, s10, 0xa, 0, n as u32, f)?;
     } else {
         let slots = bank(c, m);
         if !slot_free(c, slot_ptr(slots, 10)) {
@@ -788,7 +795,7 @@ pub fn update_trick_hud(c: &mut Cpu, m: u32) -> R<()> {
         set_f12(c, FpuF32::ZERO);
         let meter = boost_meter(c, rider);
         if FpuF32::ZERO.lt(meter) {
-            show_delayed(c, s9, 9, 0, 0)?;
+            show_delayed(c, s9, 9, 0, 0, FpuF32::ZERO)?;
             audio_with_rider(c, m, AUDIO_BOOST_METER_MESSAGE)?;
         }
     } else {
@@ -803,10 +810,11 @@ pub fn update_trick_hud(c: &mut Cpu, m: u32) -> R<()> {
             let goal = FpuF32::ONE - meter * share;
             let slots = bank(c, m);
             let step = lit(c, L_BAR9_STEP);
-            set_f12(c, approach(goal, cur, step));
+            let f = approach(goal, cur, step);
+            set_f12(c, f);
             let level = boost_level(c, rider) as i32;
             let a3 = if level < 12 { level } else { 11 };
-            show_delayed(c, slot_ptr(slots, 9), 9, 0, a3 as u32)?;
+            show_delayed(c, slot_ptr(slots, 9), 9, 0, a3 as u32, f)?;
         }
     }
 
@@ -814,7 +822,7 @@ pub fn update_trick_hud(c: &mut Cpu, m: u32) -> R<()> {
     let slots = bank(c, m);
     let total = read_metrix(c, m, |x| x.totals.total_points) as u32;
     set_f12(c, FpuF32::ZERO);
-    show_delayed(c, slot_ptr(slots, 7), 7, total, 0)?;
+    show_delayed(c, slot_ptr(slots, 7), 7, total, 0, FpuF32::ZERO)?;
 
     // Slot 3: the combo points count toward their target by 70 per tick, the number by a step.
     let slots = bank(c, m);
@@ -827,9 +835,10 @@ pub fn update_trick_hud(c: &mut Cpu, m: u32) -> R<()> {
         let step = lit(c, L_S3_STEP);
         let hi = band(c, L_S3_HI, step, true);
         let lo = band(c, L_S3_LO, step, false);
-        set_f12(c, approach_band(cur, hi, lo, step));
+        let f = approach_band(cur, hi, lo, step);
+        set_f12(c, f);
         let count = read_metrix(c, m, |x| x.num_combos) as u32;
-        show_delayed(c, s3, 3, points as u32, count)?;
+        show_delayed(c, s3, 3, points as u32, count, f)?;
         // The clock tag: 4 while the clock is off, else the seconds in 3.27 steps.
         let clock = FpuF32::from_f32(read_metrix(c, m, |x| x.combo_reset_delay));
         let slots = bank(c, m);
@@ -850,19 +859,20 @@ pub fn update_trick_hud(c: &mut Cpu, m: u32) -> R<()> {
     let s2 = slot_ptr(slots, 2);
     if !slot_free(c, s2) {
         let (value, arg) = read_hud_fx(c, s2, |f| (f.display_int as u32, f.data as u32));
-        if value.wrapping_sub(arg) != points {
-            set_f12(c, FpuF32::ZERO);
+        let f = if value.wrapping_sub(arg) != points {
+            FpuF32::ZERO
         } else {
             let cur = slot_fraction(c, s2);
             let step = lit(c, L_S2_STEP);
             let hi = band(c, L_S2_HI, step, true);
             let lo = band(c, L_S2_LO, step, false);
-            set_f12(c, approach_band(cur, hi, lo, step));
-        }
-        show_delayed(c, s2, 2, sum, n)?;
+            approach_band(cur, hi, lo, step)
+        };
+        set_f12(c, f);
+        show_delayed(c, s2, 2, sum, n, f)?;
     } else if (sum as i32) > 0 {
         set_f12(c, FpuF32::ZERO);
-        show_delayed(c, s2, 2, sum, n)?;
+        show_delayed(c, s2, 2, sum, n, FpuF32::ZERO)?;
     }
 
     // Slot 25: the rider's money (the BE interface's answer for the board's value); slot 4: the
@@ -874,7 +884,7 @@ pub fn update_trick_hud(c: &mut Cpu, m: u32) -> R<()> {
     let money = gcall(c, BE_GET_MONEY, [itf, value])?;
     let slots = bank(c, m);
     set_f12(c, FpuF32::ZERO);
-    show_delayed(c, slot_ptr(slots, 25), 0x19, money, 0)?;
+    show_delayed(c, slot_ptr(slots, 25), 0x19, money, 0, FpuF32::ZERO)?;
     let slots = bank(c, m);
     let s4 = slot_ptr(slots, 4);
     if !slot_free(c, s4) {
@@ -883,8 +893,9 @@ pub fn update_trick_hud(c: &mut Cpu, m: u32) -> R<()> {
         let hi = band(c, L_S4_HI, step, true);
         let lo = band(c, L_S4_LO, step, false);
         let shown = read_hud_fx(c, s4, |f| f.display_int as u32);
-        set_f12(c, approach_band(cur, hi, lo, step));
-        show_delayed(c, s4, 4, shown, 0)?;
+        let f = approach_band(cur, hi, lo, step);
+        set_f12(c, f);
+        show_delayed(c, s4, 4, shown, 0, f)?;
     }
     Ok(())
 }

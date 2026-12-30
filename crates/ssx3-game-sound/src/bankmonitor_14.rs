@@ -23,8 +23,14 @@
 //! it), event delivery at loop back edges beyond the old checks, the stale argument registers for
 //! callees that ignore them, and the `v0` leftovers of void functions. Kernel services: none.
 
+const SPEECH_INSTANCE_IS_PLAYING: u32 = 0x002b_07c0;
+const SPEECH_INSTANCE_LOAD_SPEECH_INF: u32 = 0x002b_0088;
+const SPEECH_SYSTEM_REQUEST_EVENT: u32 = 0x002b_1058;
+const SPCH_SERVICE_CHANNEL: u32 = 0x003d_8040;
+const SND_SYS_ENTER_CRITICAL: u32 = 0x003b_58a0;
 use crate::abi::{arg, arg64, farg, ret, set_ret};
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
+use crate::call::gcall;
 use crate::events::{deliver_event_here, event_due};
 use crate::guest_call;
 use crate::ps2f::FpuF32;
@@ -41,17 +47,11 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const SND_SYS_ENTER_CRITICAL: u32 = 0x003b_58a0;
 const SND_SYS_LEAVE_CRITICAL: u32 = 0x003b_58d8;
 const SND_TIME_REMAINING: u32 = 0x003b_8ad8;
 #[cfg(test)]
 const SND_GET_VOLUME: u32 = 0x003b_86c0;
 const SNDSTRM_GET_VOLUME: u32 = 0x003b_7f18;
-
-const SPEECH_INSTANCE_IS_PLAYING: u32 = 0x002b_07c0;
-const SPEECH_INSTANCE_LOAD_SPEECH_INF: u32 = 0x002b_0088;
-const SPEECH_SYSTEM_REQUEST_EVENT: u32 = 0x002b_1058;
-const SPCH_SERVICE_CHANNEL: u32 = 0x003d_8040;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
 
@@ -1036,6 +1036,99 @@ pub fn call_speech_system_dtor(
     (|c: &mut Cpu| {
         let ra = c.g[RA][0];
         let r = speech_system_dtor(c, x0, ssx3_ee_rt::cpu::sx(x1));
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SpeechInstance_IsPlaying called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_speech_instance_is_playing(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002b07c0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_speech_instance_is_playing)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = speech_instance_is_playing(c, x0);
+        done_u32(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SpeechSystem_RequestEvent called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_speech_system_request_event(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+    x4: u32,
+    f0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002b1058;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_speech_system_request_event)
+    {
+        c.f[12] = f0;
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3, x4]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter_f(
+        AT,
+        [
+            x0 as u64,
+            x1 as u64,
+            x2 as u64,
+            ssx3_ee_rt::cpu::sx(x3),
+            x4 as u64,
+            0,
+            0,
+            0,
+        ],
+        [f0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::T0][0] = ssx3_ee_rt::cpu::sx(x4);
+    c.f[12] = f0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = speech_system_request_event(
+            c,
+            x0,
+            x1,
+            x2,
+            ssx3_ee_rt::cpu::sx(x3),
+            x4,
+            ssx3_game_base::ps2f::FpuF32(f0),
+        );
         done_void(c, ra, r);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;

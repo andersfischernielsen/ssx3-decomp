@@ -18,6 +18,8 @@
 //! event due), stale argument lanes of callees that ignore them, and the `v0` leftovers of void
 //! functions. Kernel services: none.
 
+const BUDDY_MAN_CONNECT: u32 = 0x0026_1248;
+const BUDDY_MAN_SET_PRESENCE: u32 = 0x0026_2768;
 use crate::abi::{arg, arg64, set_ret};
 use crate::buddyapi::{ENTRY_PRODUCT_TEXT, guest_text};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
@@ -34,8 +36,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const BUDDY_MAN_CONNECT: u32 = 0x0026_1248;
-const BUDDY_MAN_SET_PRESENCE: u32 = 0x0026_2768;
 const BUDDY_MAN_GET_ROSTER_COUNT: u32 = 0x0026_2598;
 const BUDDY_MAN_GET_ROSTER_ENTRY: u32 = 0x0026_25c8;
 const LOBBY_LIST_GET_AT: u32 = 0x003e_e560;

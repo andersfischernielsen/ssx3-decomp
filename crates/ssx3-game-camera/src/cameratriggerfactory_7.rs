@@ -23,6 +23,8 @@
 //! Not reproduced on purpose: cycle charges, event delivery, stack frames, callee-saved spills, and the stale argument registers the
 //! old bodies leave for callees that do not read them. Kernel services: none.
 
+/// `EA_MemAllocNamed(size, name, flags, 0)`.
+const MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
 use crate::abi::{arg, arg64, ret, set_reg, set_ret};
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
@@ -35,8 +37,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `EA_MemAllocNamed(size, name, flags, 0)`.
-const MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
 /// `operator delete(p)`.
 const BUILTIN_DELETE: u32 = 0x0031_7e50;
 /// `Serialize_ReadU32` (a float word), `Serialize_ReadU32_2` (the type word) and

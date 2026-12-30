@@ -266,6 +266,43 @@ fn a_update(c: &mut Cpu) {
     returning(c, |c| call_ptr(c, UPDATE_MATRICES, 0x0016_8070));
 }
 
+/// CameraBase_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_construct(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const START: u32 = 0x0015d698;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(START))
+        .rehooked(a_construct)
+    {
+        return ssx3_game_base::call::gcall(c, START, [x0]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(START, [ssx3_ee_rt::cpu::sx(x0), 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = START;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let camera = ssx3_ee_rt::cpu::sx(x0);
+        let [eye, rotation, forward] = construct(c, Addr(camera as u32));
+        abi::set_reg(c, V0, camera);
+        abi::set_gpr128(c, V1, forward.to_bits());
+        abi::set_gpr128(c, A1, rotation.to_bits());
+        abi::set_word(c, A2, DEFAULT_FORWARD.0);
+        abi::set_gpr128(c, A3, eye.to_bits());
+        abi::set_word(c, AT, FpuF32::ONE.0);
+        abi::set_fret(c, FpuF32::ONE);
+        abi::ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0015_d698, a_construct, "CameraBase_ctor"),
     (0x0015_d780, a_yaw, "CameraBase_GetYaw"),

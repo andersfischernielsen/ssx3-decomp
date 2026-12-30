@@ -5,11 +5,7 @@
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, Vec4, VuF32};
-use ssx3_ee_rt::{
-    Cpu,
-    cpu::reg::{A0, V0},
-    funcs::GuestFn,
-};
+use ssx3_ee_rt::{Cpu, cpu::reg::V0, funcs::GuestFn};
 use ssx3_game_animation::animmodel::skel_bone;
 use ssx3_game_base::race::rider_handler::{RIDER_HANDLER_STATE, read_rider_handler_state};
 use ssx3_game_base::race::{read_rider, with_rider};
@@ -191,6 +187,73 @@ pub fn call_update_focus_box(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
 }
 
+/// RiderMetrix_GetScoreTier called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_get_score_tier(c: &mut Cpu, x1: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00119310;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(get_score_tier)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [0, x1]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [0, ssx3_ee_rt::cpu::sx(x1), 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        c.g[V0][0] = score_tier(ssx3_ee_rt::cpu::sx(x1) as i64);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// Rider_GetHipsPosition called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_get_hips_position(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0011ff48;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(get_hips_position)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [ssx3_ee_rt::cpu::sx(x0), x1 as u64, 0, 0, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let (out, rider) = (ssx3_ee_rt::cpu::sx(x0), x1);
+        let position = rider_hips_position(c, rider);
+        Addr(out as u32).write_vec4(c, position);
+        c.g[V0][0] = out;
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0011_9310, get_score_tier, "RiderMetrix_GetScoreTier"),
     (0x0011_d640, is_loaded, "Rider_IsLoaded"),
@@ -269,9 +332,10 @@ pub(crate) fn rider_hips_position(c: &mut Cpu, rider: u32) -> Vec4 {
 }
 
 fn get_hips_position(c: &mut Cpu) {
-    let position = rider_hips_position(c, arg(c, 1));
-    Addr(arg(c, 0)).write_vec4(c, position);
-    c.g[V0][0] = c.g[A0][0];
+    let (out, rider) = (arg64(c, 0), arg(c, 1));
+    let position = rider_hips_position(c, rider);
+    Addr(out as u32).write_vec4(c, position);
+    c.g[V0][0] = out;
     ret(c);
 }
 
@@ -333,7 +397,7 @@ fn get_anim_table_entry(c: &mut Cpu) {
 mod tests {
     use super::*;
     use crate::difftest::{DATA, Rng, fakes, fill, fresh, require_paths};
-    use ssx3_ee_rt::cpu::reg::{A1, SP};
+    use ssx3_ee_rt::cpu::reg::{A0, A1, SP};
     use std::collections::BTreeSet;
 
     const RIDER: u32 = DATA + 0x1_0000;

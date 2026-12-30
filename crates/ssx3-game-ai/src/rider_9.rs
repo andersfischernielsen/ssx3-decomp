@@ -11,8 +11,11 @@
 //! leftovers. `f12` is set to zero before the `Rider_SetTimedEvent` call, as the old body's
 //! compare leaves it. Kernel services: none.
 
+/// `void Rider_SetTimedEvent(Rider*, int event)` (the event time in `f12`).
+const SET_TIMED_EVENT: u32 = 0x0010_e028;
 use crate::abi::arg;
-use crate::call::{Unwound, gcall, gvcall};
+use crate::call::gcall;
+use crate::call::{Unwound, gvcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -20,9 +23,6 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
-
-/// `void Rider_SetTimedEvent(Rider*, int event)` (the event time in `f12`).
-const SET_TIMED_EVENT: u32 = 0x0010_e028;
 
 /// The rider base object (its vtable pointer is its first word); it stays in guest RAM.
 const R_BASE: u32 = 0x6c0;

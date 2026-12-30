@@ -32,9 +32,18 @@
 //! old bodies leave behind for callees that do not read them, `v0` leftovers of void functions,
 //! the FPU condition bit and the scratch FPU registers the old bodies leave behind.
 
+/// `AI_IsRiderInSpecialList(ai, ai_index)`.
+const AI_IS_RIDER_IN_SPECIAL_LIST: u32 = 0x0012_a1f0;
+const ANIM_PLAY_ANIM: u32 = 0x0031_28e8;
+/// `RiderSphereTree_dtor(tree, flags)`, `Rider_dtor(rider, flags)`, `__builtin_delete(p)`.
+const RIDER_SPHERE_TREE_DTOR: u32 = 0x0032_9970;
+/// `Rider_AddBoost(rider, 1; f12 = amount)`.
+const RIDER_ADD_BOOST: u32 = 0x0010_e098;
+const RIDER_BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
 use crate::abi::{arg, ret, set_fret, set_ret};
 use crate::ai::{RiderList, list_count, list_get};
-use crate::call::{Unwound, gcall, gvcall};
+use crate::call::gcall;
+use crate::call::{Unwound, gvcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -50,15 +59,6 @@ use ssx3_game_base::vbase::vbase;
 type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
-
-/// `AI_IsRiderInSpecialList(ai, ai_index)`.
-const AI_IS_RIDER_IN_SPECIAL_LIST: u32 = 0x0012_a1f0;
-const ANIM_PLAY_ANIM: u32 = 0x0031_28e8;
-/// `RiderSphereTree_dtor(tree, flags)`, `Rider_dtor(rider, flags)`, `__builtin_delete(p)`.
-const RIDER_SPHERE_TREE_DTOR: u32 = 0x0032_9970;
-/// `Rider_AddBoost(rider, 1; f12 = amount)`.
-const RIDER_ADD_BOOST: u32 = 0x0010_e098;
-const RIDER_BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
 
 // --- Guest data. ---------------------------------------------------------------------------------
 
@@ -767,6 +767,39 @@ pub fn call_rider_spin_sub_get_flip_hud_blend(
         let blend = rider_spin_sub_get_flip_hud_blend(c, this);
         set_fret(c, blend);
         ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// RiderWipeoutState_dtor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_wipeout_state_dtor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00136ad0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_wipeout_state_dtor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = rider_wipeout_state_dtor(c, x0, x1);
+        done_void(c, ra, r);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)

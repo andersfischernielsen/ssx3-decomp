@@ -266,7 +266,7 @@ async fn boot_load(cx: &mut Ctx, app: u32, load_net: bool) -> Flow {
     let d = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, 0x3fc, data(0x5698), 0, 0)?; // AnimDataBase
     let d = ssx3_game_animation::animmodel::call_ctor(c, d)?;
     c.sw(app + APP_ANIM_DB, d as u64);
-    let be = gcall(c, BE_GET, [0; 4])?;
+    let _be = gcall(c, BE_GET, [0; 4])?;
     gcall(c, BE_GET_INTERFACE, [be, 4, 0, 0])?;
 
     // Audio: SSXAUDIO_Init with the saved output mode, then the volumes. The BE option
@@ -298,7 +298,7 @@ async fn boot_load(cx: &mut Ctx, app: u32, load_net: bool) -> Flow {
     gcall(c, 0x002b_4b08, [0; 4])?;
     let track = c.lw(app + APP_CMDLINE_TRACK) as u32;
     if ssx3_game_libc::mem::call_strcmp(c, track, HI_STR2.wrapping_add(0x29e8))? != 0 {
-        let be = gcall(c, BE_GET, [0; 4])?;
+        let _be = gcall(c, BE_GET, [0; 4])?;
         gcall(c, BE_GET_INTERFACE, [be, 0, 0, 0])?;
         let track = c.lw(app + APP_CMDLINE_TRACK) as u32;
         ssx3_game_be::bedbreward::call_c_bx_string_assign_cstr(

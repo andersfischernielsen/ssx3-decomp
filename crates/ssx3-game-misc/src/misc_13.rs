@@ -14,6 +14,8 @@
 //! of void-looking bodies (their final `v0` is preserved wherever the old body leaves one).
 //! Kernel services: none. No function is held out of `TYPED`.
 
+/// `NetConnDisconnect` (`0x003f_40b8`).
+const NET_CONN_DISCONNECT: u32 = 0x003f_40b8;
 /// `NetConnQuery` (`0x003f_3bc8`).
 #[cfg(test)]
 const NET_CONN_QUERY: u32 = 0x003f_3bc8;
@@ -35,8 +37,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `NetConnDisconnect` (`0x003f_40b8`).
-const NET_CONN_DISCONNECT: u32 = 0x003f_40b8;
 /// `cCommSystem_Disconnect` (`0x0025_5fa0`), called by address from `cCommSystem_Connect`.
 #[cfg(test)]
 const C_COMM_SYSTEM_DISCONNECT: u32 = 0x0025_5fa0;

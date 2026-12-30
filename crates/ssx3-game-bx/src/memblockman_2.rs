@@ -15,8 +15,12 @@
 //! reads only `a0`), incidental dead GPR leftovers, and the MAC/status flags the old `vaddax`
 //! set before the status word is restored. Kernel services: none.
 
+/// `void VU0_SetSignedUnitVector(int flags, float* out)` (0x31a268, same unit: called by
+/// address so the call log matches the old bodies').
+const VU0_SET_SIGNED_UNIT_VECTOR: u32 = 0x0031_a268;
 use crate::abi::{arg, ret, set_ret};
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
+use crate::call::gcall;
 use ssx3_ee_rt::cpu::{Cpu, reg::RA};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::ps2f::{Vec4, VuF32, add4, vu0_scratch};
@@ -24,10 +28,6 @@ use ssx3_game_base::ps2f::{Vec4, VuF32, add4, vu0_scratch};
 type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
-
-/// `void VU0_SetSignedUnitVector(int flags, float* out)` (0x31a268, same unit: called by
-/// address so the call log matches the old bodies').
-const VU0_SET_SIGNED_UNIT_VECTOR: u32 = 0x0031_a268;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
 

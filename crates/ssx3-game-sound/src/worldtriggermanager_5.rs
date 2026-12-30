@@ -21,6 +21,7 @@
 //! leftover of a void function, stale argument registers for callees that do not read them, and
 //! FPU scratch residue (`f0`, `f1`, `f2`). Kernel services: none.
 
+const FIND_RIDER: u32 = 0x0028_5d98;
 use crate::call::{Unwound, gcall};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
@@ -42,10 +43,8 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions called by address. --------------------------------------------------------
 
-const FIND_RIDER: u32 = 0x0028_5d98;
 const GET_NAME: u32 = 0x002b_5878;
 const CHECK_CROSSING: u32 = 0x002b_69b8;
-const STOP_HANDLE: u32 = 0x002a_d5f0;
 
 // --- Guest layouts. ----------------------------------------------------------------------------
 
@@ -323,7 +322,7 @@ fn running(c: &mut Cpu, this: u32) -> R<()> {
         crate::worldtriggermanager::call_world_trigger_manager_is_trigger_flag8(c, manager, idx)?;
     let mut crossed = false;
     if flag8 != 0 {
-        let manager = trigger_manager(c);
+        let _manager = trigger_manager(c);
         let id = c.read_object::<WorldTriggerInstance, _>(this, |i| i.object_ref);
         crossed = gcall(c, CHECK_CROSSING, [manager, id, this])? != 0;
     }
@@ -334,8 +333,8 @@ fn running(c: &mut Cpu, this: u32) -> R<()> {
             let p = vbase(c, audio.wrapping_add(AUDIO_STREAMS_VBASE));
             let mgr = vbase(c, p);
             let a0 = mgr.wrapping_add(OPTS);
-            c.f[12] = fade_word(c);
-            gcall(c, STOP_HANDLE, [a0, handle as u32, 1])?;
+            let arg3 = fade_word(c);
+            crate::bank_lookup::call_bank_monitor_stop_handle(c, a0, handle as u32, 1, arg3)?;
         }
         let audio = queue_sound(c, this, None)?;
         let (entry, clamped) = volume_and_entry(c, audio, this);
@@ -475,7 +474,7 @@ pub fn world_trigger_instance_update(c: &mut Cpu, this: u32) -> R<()> {
     let flag8 =
         crate::worldtriggermanager::call_world_trigger_manager_is_trigger_flag8(c, manager, idx)?;
     if flag8 != 0 {
-        let manager = trigger_manager(c);
+        let _manager = trigger_manager(c);
         let id = c.read_object::<WorldTriggerInstance, _>(this, |i| i.object_ref);
         let crossed = gcall(c, CHECK_CROSSING, [manager, id, this])?;
         if crossed == 0 {
@@ -504,13 +503,47 @@ pub fn world_trigger_instance_update(c: &mut Cpu, this: u32) -> R<()> {
 /// The adapter for 0x002b4c38.
 fn a_world_trigger_instance_update(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    if world_trigger_instance_update(c, c.g[A0][0] as u32).is_ok() {
+    if world_trigger_instance_update(c, crate::abi::arg(c, 0)).is_ok() {
         c.g[RA][0] = ra;
         c.pc = ra as u32;
     }
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// WorldTriggerInstance_Update called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_world_trigger_instance_update(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002b4c38;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_world_trigger_instance_update)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        if world_trigger_instance_update(c, x0).is_ok() {
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[(
     0x002b_4c38,
     a_world_trigger_instance_update,

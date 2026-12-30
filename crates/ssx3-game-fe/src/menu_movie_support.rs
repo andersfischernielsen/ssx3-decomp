@@ -12,7 +12,7 @@
 use crate::abi;
 use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
+use ssx3_ee_rt::cpu::reg::{A0, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 
@@ -162,7 +162,7 @@ pub fn rcmp_decoder_reset(c: &mut Cpu, decoder: u64, frame: u64) -> Flow {
 }
 
 fn audio_done_adapter(c: &mut Cpu) {
-    let player = c.g[A0][0];
+    let player = abi::arg64(c, 0);
     let return_address = c.g[RA][0];
     if let Ok(result) = av_player_is_audio_done(c, player) {
         c.g[V0][0] = result;
@@ -172,8 +172,8 @@ fn audio_done_adapter(c: &mut Cpu) {
 }
 
 fn shutdown_adapter(c: &mut Cpu) {
-    let player = c.g[A0][0];
-    let flags = c.g[A1][0];
+    let player = abi::arg64(c, 0);
+    let flags = abi::arg64(c, 1);
     let return_address = c.g[RA][0];
     if av_player_shutdown(c, player, flags).is_ok() {
         c.g[RA][0] = return_address;
@@ -182,7 +182,7 @@ fn shutdown_adapter(c: &mut Cpu) {
 }
 
 fn pause_adapter(c: &mut Cpu) {
-    let player = c.g[A0][0];
+    let player = abi::arg64(c, 0);
     let return_address = c.g[RA][0];
     if av_player_pause(c, player).is_ok() {
         c.g[RA][0] = return_address;
@@ -191,7 +191,7 @@ fn pause_adapter(c: &mut Cpu) {
 }
 
 fn resume_adapter(c: &mut Cpu) {
-    let player = c.g[A0][0];
+    let player = abi::arg64(c, 0);
     let return_address = c.g[RA][0];
     if av_player_resume(c, player).is_ok() {
         c.g[RA][0] = return_address;
@@ -200,8 +200,8 @@ fn resume_adapter(c: &mut Cpu) {
 }
 
 fn reset_adapter(c: &mut Cpu) {
-    let decoder = c.g[A0][0];
-    let frame = c.g[A1][0];
+    let decoder = abi::arg64(c, 0);
+    let frame = abi::arg64(c, 1);
     let return_address = c.g[RA][0];
     if rcmp_decoder_reset(c, decoder, frame).is_ok() {
         c.g[RA][0] = return_address;
@@ -210,7 +210,7 @@ fn reset_adapter(c: &mut Cpu) {
 }
 
 fn av_audio_done_adapter(c: &mut Cpu) {
-    let audio = c.g[A0][0];
+    let audio = abi::arg64(c, 0);
     let return_address = c.g[RA][0];
     if let Ok(result) = av_audio_is_done(c, audio) {
         c.g[V0][0] = u64::from(result);
@@ -232,7 +232,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
-    use ssx3_ee_rt::cpu::reg::{A2, A3, T0, T1, T2, T3, V1};
+    use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3, V1};
 
     const GATE: u32 = DATA + 0x3f1d0;
     const MAGIC: u32 = 0x6e13_000e;

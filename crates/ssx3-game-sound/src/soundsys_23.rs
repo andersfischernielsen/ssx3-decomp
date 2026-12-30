@@ -28,8 +28,16 @@
 //! leftovers of void functions, and stale argument registers left for callees that do not read
 //! them. Kernel services: none (all calls are guest calls).
 
+const SSX_AUDIO_IS_REPLAY_PLAYING: u32 = 0x0028_8ae0;
+const SSX_AUDIO_STOP_WIPEOUT_LOOP: u32 = 0x0029_6e20;
+const SSX_AUDIO_STOP_WIPEOUT_LOOP2: u32 = 0x0029_7438;
+const SSX_AUDIO_FIND_RIDER: u32 = 0x0028_5d98;
+const SND_PLAY_PARAMS_SET_RADIUS_VANISH: u32 = 0x002a_9988;
+const SSX_AUDIO_TRACK_SOUND: u32 = 0x0029_5628;
+const MUSIC_PLAYER_FADE_OUT: u32 = 0x002b_3d48;
 use crate::abi::{arg, arg64, ret, set_ret};
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
+use crate::call::gcall;
 use crate::guest::Addr;
 use crate::soundsys_20::{mgr_word, opts_word, set_mgr_word};
 use ssx3_ee_rt::Cpu;
@@ -45,18 +53,8 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const SND_PLAY_PARAMS_SET_RADIUS_VANISH: u32 = 0x002a_9988;
-const SSX_AUDIO_TRACK_SOUND: u32 = 0x0029_5628;
-
-const SSX_AUDIO_IS_REPLAY_PLAYING: u32 = 0x0028_8ae0;
-const SSX_AUDIO_STOP_WIPEOUT_LOOP: u32 = 0x0029_6e20;
-const SSX_AUDIO_STOP_WIPEOUT_LOOP2: u32 = 0x0029_7438;
-const SSX_AUDIO_FIND_RIDER: u32 = 0x0028_5d98;
-
 #[cfg(test)]
 const SPRINTF: u32 = 0x0041_7828;
-
-const MUSIC_PLAYER_FADE_OUT: u32 = 0x002b_3d48;
 
 // --- Guest state and offsets. ------------------------------------------------------------------
 
@@ -521,6 +519,36 @@ fn a_ssx_audio_on_start_light(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// SSXAudioSystem_EmptyTriggerUpdate called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ssx_audio_system_empty_trigger_update(
+    c: &mut Cpu,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0029b960;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ssx_audio_system_empty_trigger_update)
+    {
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        ssx_audio_system_empty_trigger_update();
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0029_89a8,

@@ -24,7 +24,16 @@
 //! the stale `f12` the old body left at callees that take no float), the VU0 register leftovers
 //! and the stack temporaries the old body kept its values in. Kernel services: none.
 
-use crate::abi::arg;
+/// `void* BELibrary_GetInstance()`, `void* BELibrary_GetInterface(be, kind)`.
+const BE_GET_INSTANCE: u32 = 0x0014_dc80;
+const BE_GET_INTERFACE: u32 = 0x0014_dd58;
+/// `int BECharacterInterface_GetIsGoofyFoot(iface, riderIndex)`.
+const BE_IS_GOOFY: u32 = 0x0014_ef70;
+/// `int BENewPlayerInterface_IsFirstTimeWC(iface, index)`.
+const BE_FIRST_TIME_WC: u32 = 0x0014_5c38;
+/// `int* BENewRaceInterface_GetLocation(iface)`.
+const BE_GET_LOCATION: u32 = 0x0014_4bc0;
+use crate::abi::{arg, farg};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
@@ -44,16 +53,6 @@ use ssx3_game_intersect::overlap_gather::overlap_list_gather_all_box;
 type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ------------------------------------------------
-
-/// `void* BELibrary_GetInstance()`, `void* BELibrary_GetInterface(be, kind)`.
-const BE_GET_INSTANCE: u32 = 0x0014_dc80;
-const BE_GET_INTERFACE: u32 = 0x0014_dd58;
-/// `int BECharacterInterface_GetIsGoofyFoot(iface, riderIndex)`.
-const BE_IS_GOOFY: u32 = 0x0014_ef70;
-/// `int BENewPlayerInterface_IsFirstTimeWC(iface, index)`.
-const BE_FIRST_TIME_WC: u32 = 0x0014_5c38;
-/// `int* BENewRaceInterface_GetLocation(iface)`.
-const BE_GET_LOCATION: u32 = 0x0014_4bc0;
 
 /// `float Math_Atan(float)`, `float Math_Asin(float)`, `void Math_SinCos(float* s, float* c,
 /// float angle)` (the angle in `f12`).
@@ -75,7 +74,6 @@ const ANIM_PLAY: u32 = 0x0031_28e8;
 /// `Rider_FindNearbyLights(Rider*)` and `RaceProgress_ResetRider(aiIndex)`.
 const TICK_ANIMATION: u32 = 0x0011_eb60;
 const UPDATE_SKELETON: u32 = 0x0011_eb98;
-const BUILD_BONE_MATRICES: u32 = 0x0031_03f0;
 const UPDATE_BOUNDS: u32 = 0x0011_e150;
 #[cfg(test)]
 const OVERLAP_GATHER_ALL: u32 = 0x0033_2db8;
@@ -639,7 +637,7 @@ pub fn rider_place(
     fcall(c, TICK_ANIMATION, FpuF32::ONE, &[rider])?;
     gcall(c, UPDATE_SKELETON, [rider])?;
     let model = read_rider(c, rider, |r| r.anim_model);
-    gcall(c, BUILD_BONE_MATRICES, [model])?;
+    ssx3_game_animation::skeleton::call_build_matrices(c, model)?;
     gcall(c, UPDATE_BOUNDS, [rider, 0])?;
     let (overlap, min, max) =
         read_rider(c, rider, |r| (r.overlap_list, r.bounds_min, r.bounds_max));
@@ -669,7 +667,7 @@ pub fn rider_place(
 /// `a1` and `a2` and the drop height is `f12`.
 fn a_rider_place(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let hold = FpuF32(c.f[12]);
+    let hold = farg(c, 0);
     let (rider, pos_ptr, dir_ptr, anim) = (arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
     // The place is often the rider's own path point (`path_pos`).
     let (pos, dir) = c.peek_at(&[pos_ptr, dir_ptr], |c| {
@@ -706,6 +704,57 @@ pub fn call_rider_reset(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::cal
     (|c: &mut Cpu| {
         let ra = c.g[RA][0];
         if rider_reset(c, x0).is_ok() {
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// Rider_Place called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_place(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+    f0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0011d660;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_place)
+    {
+        c.f[12] = f0;
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter_f(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+        [f0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.f[12] = f0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let hold = ssx3_game_base::ps2f::FpuF32(f0);
+        let (rider, pos_ptr, dir_ptr, anim) = (x0, x1, x2, x3);
+        // The place is often the rider's own path point (`path_pos`).
+        let (pos, dir) = c.peek_at(&[pos_ptr, dir_ptr], |c| {
+            let pos = rdq(c, pos_ptr);
+            (pos, (rdf(c, dir_ptr), rdf(c, dir_ptr.wrapping_add(4))))
+        });
+        if rider_place(c, rider, pos, dir, anim, hold).is_ok() {
             c.g[RA][0] = ra;
             c.pc = ra as u32;
         }

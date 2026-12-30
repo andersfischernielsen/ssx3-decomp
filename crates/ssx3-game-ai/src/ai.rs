@@ -18,6 +18,10 @@
 //! the seven arms below; the old body jumps to the table entry, the typed one stores what that
 //! arm stores).
 
+const AI_RESET_RIDER_RELATIONS_2: u32 = 0x0010_f398;
+/// `AI_FreeAnimDataSources(ai)`.
+const AI_FREE_ANIM_SOURCES: u32 = 0x0012_b200;
+const RIDER_TICK_ANIMATION: u32 = 0x0011_eb60;
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use ssx3_ee_rt::Cpu;
@@ -31,13 +35,7 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-const AI_RESET_RIDER_RELATIONS_2: u32 = 0x0010_f398;
-/// `AI_FreeAnimDataSources(ai)`.
-const AI_FREE_ANIM_SOURCES: u32 = 0x0012_b200;
-const RIDER_TICK_ANIMATION: u32 = 0x0011_eb60;
 const RIDER_UPDATE_SKELETON: u32 = 0x0011_eb98;
-/// `RiderModel_BuildBoneMatrices(model)`.
-const RIDER_MODEL_BUILD_BONE_MATRICES: u32 = 0x0031_03f0;
 /// `BELibrary_GetInstance()` / `BELibrary_GetInterface(instance, which)`.
 const BE_LIBRARY_GET_INSTANCE: u32 = 0x0014_dc80;
 const BE_LIBRARY_GET_INTERFACE: u32 = 0x0014_dd58;
@@ -443,7 +441,7 @@ pub fn ai_update_rider_poses(c: &mut Cpu, ai: u32) -> R<()> {
             gcall(c, RIDER_UPDATE_SKELETON, [rider])?;
             let rider = list_get(c, ai, RiderList::Roster, i);
             let model = read_rider(c, rider, |r| r.anim_model);
-            gcall(c, RIDER_MODEL_BUILD_BONE_MATRICES, [model])?;
+            ssx3_game_animation::skeleton::call_build_matrices(c, model)?;
             i += 1;
             if (i as i32) >= list_count(c, ai, RiderList::Roster) {
                 break;
@@ -1094,6 +1092,35 @@ pub fn call_ai_destroy_all_riders(
     (|c: &mut Cpu| {
         let ra = c.g[RA][0];
         let r = ai_destroy_all_riders(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// AI_FreeAnimDataSources called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ai_free_anim_sources(c: &mut Cpu) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0012b200;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ai_free_anim_sources)
+    {
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = ai_free_anim_sources(c);
         done_void(c, ra, r);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;

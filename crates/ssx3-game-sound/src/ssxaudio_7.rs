@@ -20,6 +20,8 @@
 //! Uncertain: whether the world-trigger timer callback member pointer at 0x4a3600 is fixed for
 //! the loaded image (it is read from guest memory as the old body does).
 
+const BANKMONITOR_STOP_BANK: u32 = 0x002a_d650;
+const IS_FREERIDE: u32 = 0x002a_4040;
 use crate::abi::{arg, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall, gvcall};
 use crate::ps2f::FpuF32;
@@ -133,8 +135,6 @@ fn channel_volume(c: &mut Cpu, this: u32, ch: u32) -> FpuF32 {
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const BANKMONITOR_STOP_BANK: u32 = 0x002a_d650;
-const IS_FREERIDE: u32 = 0x002a_4040;
 const GET_GAME: u32 = 0x0028_b1c8;
 const BE_GET_BE: u32 = 0x0014_dc80;
 const BE_GET_INTERFACE: u32 = 0x0014_dd58;
@@ -240,7 +240,7 @@ pub fn ssx_audio_system_exit_game(c: &mut Cpu, this: u32) -> R<()> {
         this.wrapping_add(MUSIC_SYS),
     )?;
     c.f[12] = 0; // mtc1 zero, f12: StopTone(this, 0.0f)
-    crate::soundsys_2::call_stop_loop_sfx(c, this)?;
+    crate::soundsys_2::call_stop_loop_sfx(c, this, c.f[12])?;
     crate::soundsys_4::call_ssx_audio_system_clear_pending_speech(c, this)?;
     crate::soundsys::call_ssx_audio_system_stop_board_loops(c, this)?;
 
@@ -379,7 +379,7 @@ pub fn ssx_audio_system_unload_memory_bank(c: &mut Cpu, this: u32, handle: u32) 
         probe
     } else {
         c.f[12] = 0;
-        crate::soundsys_2::call_stop_loop_sfx(c, this)?;
+        crate::soundsys_2::call_stop_loop_sfx(c, this, c.f[12])?;
         let probe = unload_probe(c, this, BANK_STATUS_1, BANK_HANDLE_1);
         c.f[12] = 0;
         probe
@@ -999,6 +999,38 @@ pub fn call_ssx_audio_system_exit_game(
         let ra = c.g[RA][0];
         let r = ssx_audio_system_exit_game(c, x0);
         done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SSXAudioSystem_EmptyCrowdHandler called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ssx_audio_system_empty_crowd_handler(
+    c: &mut Cpu,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00289680;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ssx_audio_system_empty_crowd_handler)
+    {
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        ssx_audio_system_empty_crowd_handler();
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)

@@ -33,6 +33,16 @@
 //! floating-point registers `SND_UtkLpcFilter` leaves behind (`f0`..`f23`, `f30`, `f31`, the
 //! accumulator) are left as the old body leaves them.
 
+const UTK_LPC_FILTER: u32 = 0x003c_e410;
+const UTK_SET_INPUT: u32 = 0x003c_dde8;
+/// `SND_UtkParseHeader` (`CMTBLKDecf_initmut`).
+const UTK_PARSE_HEADER: u32 = 0x003c_d6f0;
+const PCM16_SCALAR: u32 = 0x003c_9da0;
+const EAXA_SET_INPUT: u32 = 0x003c_cf60;
+const SNDSTRM_POP_BLOCK: u32 = 0x003c_6de0;
+/// `SND_MemAlloc` / `SND_MemFree`.
+const SND_MEM_ALLOC: u32 = 0x003b_5c60;
+const SND_MEM_FREE: u32 = 0x003b_5e98;
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
@@ -45,20 +55,9 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions called by address. ----------------------------------------------------
 
-const UTK_LPC_FILTER: u32 = 0x003c_e410;
-const UTK_SET_INPUT: u32 = 0x003c_dde8;
-/// `SND_UtkParseHeader` (`CMTBLKDecf_initmut`).
-const UTK_PARSE_HEADER: u32 = 0x003c_d6f0;
-const EAXA_SET_INPUT: u32 = 0x003c_cf60;
-const SNDSTRM_POP_BLOCK: u32 = 0x003c_6de0;
-/// `SND_MemAlloc` / `SND_MemFree`.
-const SND_MEM_ALLOC: u32 = 0x003b_5c60;
-const SND_MEM_FREE: u32 = 0x003b_5e98;
 /// The decoder library's allocator and deallocator function pointers (`CODANew`, `CODADelete`).
 const CODA_NEW: u32 = 0x0051_7604;
 const CODA_DELETE: u32 = 0x0051_7608;
-
-const PCM16_SCALAR: u32 = 0x003c_9da0;
 
 // --- Tables in the game image. -------------------------------------------------------------
 
@@ -3438,6 +3437,78 @@ pub fn call_dec_set_free_func(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_bas
     #[allow(clippy::redundant_closure_call)]
     (|c: &mut Cpu| {
         dec_set_free_func(c, x0);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_UtkParseHeader called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_utk_parse_header(
+    c: &mut Cpu,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003cd6f0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_utk_parse_header)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [0, x1, x2, x3]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [0, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = utk_parse_header(c, x1, x2, x3);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_UtkLpcFilter called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_utk_lpc_filter(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003ce410;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_utk_lpc_filter)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        utk_lpc_filter(c, x0, x1, x2, x3);
         ret(c);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;

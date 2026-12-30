@@ -31,8 +31,19 @@
 //! position scratch frame), stale argument registers for callees that ignore them, and the
 //! dead `s2 = 0x18` in `PlayObjectSound`. Kernel services: none.
 
+const BE_GET_INTERFACE: u32 = 0x0014_dd58;
+const BE_GET_TRACK_INFO: u32 = 0x0014_4bc0;
+const IS_RACE_TYPE4: u32 = 0x002a_4290;
+const FIND_RIDER: u32 = 0x0028_5d98;
+const IS_REPLAY_PLAYING: u32 = 0x0028_8ae0;
+const GET_CHANNEL_GAIN: u32 = 0x0028_7968;
+const PLAY_PUSHED: u32 = 0x0029_06b8;
+const SET_RADIUS_VANISH: u32 = 0x002a_9988;
+const IS_CLOSER_SECOND_VIEW: u32 = 0x0028_8940;
+const MEMSET: u32 = 0x0041_6210;
 use crate::abi::{arg, arg64};
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
+use crate::call::gcall;
 use crate::soundsys_10::{bm, bm_mut};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -45,17 +56,6 @@ use ssx3_game_base::vbase::vbase;
 type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
-
-const BE_GET_INTERFACE: u32 = 0x0014_dd58;
-const BE_GET_TRACK_INFO: u32 = 0x0014_4bc0;
-const IS_RACE_TYPE4: u32 = 0x002a_4290;
-const FIND_RIDER: u32 = 0x0028_5d98;
-const IS_REPLAY_PLAYING: u32 = 0x0028_8ae0;
-const GET_CHANNEL_GAIN: u32 = 0x0028_7968;
-const PLAY_PUSHED: u32 = 0x0029_06b8;
-const SET_RADIUS_VANISH: u32 = 0x002a_9988;
-const IS_CLOSER_SECOND_VIEW: u32 = 0x0028_8940;
-const MEMSET: u32 = 0x0041_6210;
 
 // --- Guest state offsets. ----------------------------------------------------------------------
 
@@ -308,7 +308,7 @@ pub fn ssx_audio_system_on_race_position_change(
         let sample_arr = push_bank_sample(c, sys, 0, 0x6d);
         let snd_root = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
         let gain = gcall(c, GET_CHANNEL_GAIN, [sys, 9, 0, sample_arr])?;
-        let (monitor, gain_table) = store_gain(c, snd_root, gain);
+        let (_monitor, gain_table) = store_gain(c, snd_root, gain);
         let handle = gcall(c, PLAY_PUSHED, [sys, monitor, gain_table, sample_arr])?;
         let snd_root = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
         let monitor = vbase(c, snd_root);
@@ -489,7 +489,7 @@ pub fn ssx_audio_system_play_grab_trick_sound(c: &mut Cpu, sys: u32, rider: u32)
     let sample_arr = push_bank_sample(c, sys, 0, 0x77);
     let snd_root = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
     let gain = gcall(c, GET_CHANNEL_GAIN, [sys, 9, 0, sample_arr])?;
-    let (monitor, gain_table) = store_gain(c, snd_root, gain);
+    let (_monitor, gain_table) = store_gain(c, snd_root, gain);
     gcall(c, PLAY_PUSHED, [sys, monitor, gain_table, sample_arr])?;
     Ok(())
 }

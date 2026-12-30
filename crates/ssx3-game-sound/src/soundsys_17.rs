@@ -23,6 +23,13 @@
 //! callee-saved `f20` copy of the landing speed argument. Kernel services: none (all
 //! calls are game functions).
 
+const IS_REPLAY_PLAYING: u32 = 0x0028_8ae0;
+const FIND_RIDER: u32 = 0x0028_5d98;
+const FIND_VIEW_IN_RANGE: u32 = 0x0028_8b40;
+const AUDIO_EVAL_CURVE5: u32 = 0x0029_0b58;
+const BANK_MONITOR_STOP_HANDLE: u32 = 0x002a_d5f0;
+const SND_PLAY_PARAMS_SET_RADIUS_VANISH: u32 = 0x002a_9988;
+const BE_GET_INTERFACE: u32 = 0x0014_dd58;
 use crate::abi::arg;
 use crate::call::{Unwound, gcall};
 use crate::guest::Addr;
@@ -39,14 +46,6 @@ use ssx3_game_base::vbase::vbase;
 type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
-
-const IS_REPLAY_PLAYING: u32 = 0x0028_8ae0;
-const FIND_RIDER: u32 = 0x0028_5d98;
-const FIND_VIEW_IN_RANGE: u32 = 0x0028_8b40;
-const AUDIO_EVAL_CURVE5: u32 = 0x0029_0b58;
-const BANK_MONITOR_STOP_HANDLE: u32 = 0x002a_d5f0;
-const SND_PLAY_PARAMS_SET_RADIUS_VANISH: u32 = 0x002a_9988;
-const BE_GET_INTERFACE: u32 = 0x0014_dd58;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -527,7 +526,7 @@ fn a_ssxaudio_play_takeoff_sound(c: &mut Cpu) {
 
 fn a_ssx_audio_system_play_landing_sound(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = ssx_audio_system_play_landing_sound(c, arg(c, 0), arg(c, 1), FpuF32(c.f[12]));
+    let r = ssx_audio_system_play_landing_sound(c, arg(c, 0), arg(c, 1), crate::abi::farg(c, 0));
     done_void(c, ra, r);
 }
 

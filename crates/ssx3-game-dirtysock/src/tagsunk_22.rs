@@ -445,6 +445,9 @@ pub fn buddy_man_on_roster_remove_reply(c: &mut Cpu) -> R<u64> {
 
 // --- BuddyMan_Connect (0x00261248). ------------------------------------------------------------
 
+/// The login's user, password and resource texts (guest string pointers, whole registers).
+pub type LoginTexts = [u64; 3];
+
 /// `void BuddyMan_Connect(BuddyMan* self, const char* server, int port, const char* user,
 /// const char* password, const char* resource)` (0x261248): keep the address and the login for a
 /// reconnect, creating the buddy API if there is none, and connect to the buddy server.
@@ -457,7 +460,7 @@ pub fn buddy_man_connect(
     this: u64,
     server: u64,
     port: u64,
-    [user, password, resource]: [u64; 3],
+    [user, password, resource]: LoginTexts,
 ) -> R<u64> {
     // The original leaves an address in its frame in `v0` for the kept copy's assignment, so
     // that much is lent from there on, with the login texts below it.
@@ -585,13 +588,74 @@ fn a_buddy_man_on_roster_remove_reply(c: &mut Cpu) {
 
 fn a_buddy_man_connect(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let [this, server, port] = std::array::from_fn(|i| arg64(c, i));
-    let texts = std::array::from_fn(|i| arg64(c, 3 + i));
+    let [this, server, port] = [arg64(c, 0), arg64(c, 1), arg64(c, 2)];
+    let texts = [arg64(c, 3), arg64(c, 4), arg64(c, 5)];
     let r = buddy_man_connect(c, this, server, port, texts);
     done_u64(c, ra, r);
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// BuddyMan_Connect called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_buddy_man_connect(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+    x4: u32,
+    x5: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00261248;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_buddy_man_connect)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3, x4, x5]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            ssx3_ee_rt::cpu::sx(x2),
+            ssx3_ee_rt::cpu::sx(x3),
+            ssx3_ee_rt::cpu::sx(x4),
+            ssx3_ee_rt::cpu::sx(x5),
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::T0][0] = ssx3_ee_rt::cpu::sx(x4);
+    c.g[ssx3_ee_rt::cpu::reg::T1][0] = ssx3_ee_rt::cpu::sx(x5);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let [this, server, port] = [
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            ssx3_ee_rt::cpu::sx(x2),
+        ];
+        let texts = [
+            ssx3_ee_rt::cpu::sx(x3),
+            ssx3_ee_rt::cpu::sx(x4),
+            ssx3_ee_rt::cpu::sx(x5),
+        ];
+        let r = buddy_man_connect(c, this, server, port, texts);
+        done_u64(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0026_1248, a_buddy_man_connect, "BuddyMan_Connect"),
     (

@@ -471,7 +471,7 @@ fn a_split_block(c: &mut Cpu) {
 }
 
 fn a_free_block(c: &mut Cpu) {
-    heap_arg(c).free_block(c, arg(c, 1) as i32);
+    VramHeap(arg64(c, 0)).free_block(c, arg(c, 1) as i32);
     ret(c);
 }
 

@@ -26,6 +26,7 @@
 //! other functions, event delivery inside loops, the scratch registers and void `v0` leftovers,
 //! and stale caller-saved argument registers a callee ignores.
 
+const MUSIC_PLAYER_FADE_OUT: u32 = 0x002b_3d48;
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::ps2f::FpuF32;
@@ -47,7 +48,6 @@ const SSX_AUDIO_IS_REPLAY_PLAYING: u32 = 0x0028_8ae0;
 const SSX_AUDIO_GET_CHANNEL_GAIN_PTR: u32 = 0x0028_7968;
 const SSX_AUDIO_FIND_RIDER: u32 = 0x0028_5d98;
 
-const MUSIC_PLAYER_FADE_OUT: u32 = 0x002b_3d48;
 const MUSIC_PLAYER_GET_SED_VALUE: u32 = 0x002b_4908;
 const BANK_MONITOR_ADD_TIMER: u32 = 0x002a_dca0;
 const SONG_INSTANCE_GET_PATH_STATUS: u32 = 0x002b_2550;

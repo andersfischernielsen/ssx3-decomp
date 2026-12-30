@@ -18,6 +18,17 @@
 //! else read the old stack frame beyond the three candidate flags). Kernel services: none
 //! (the crowd callback's lock calls are guest calls).
 
+const IS_REPLAY_PLAYING: u32 = 0x0028_8ae0;
+const SET_EVENT_CONTEXT: u32 = 0x002b_1458;
+const BE_GET_INTERFACE: u32 = 0x0014_dd58;
+const GET_TRACK_ID: u32 = 0x0014_4bc0;
+const TRACK_TO_CATEGORY: u32 = 0x002a_1e20;
+const GET_HUMAN_RIDER: u32 = 0x0014_6e98;
+const GET_CHARACTER: u32 = 0x0014_7398;
+const GET_SPEECH_CONTEXT_MASK: u32 = 0x002a_1bd8;
+const GET_EVENT_BEST_PLACE: u32 = 0x0015_8910;
+const AUDIO_RAND: u32 = 0x002a_df60;
+const FOCUS_RIDER: u32 = 0x0028_5d98;
 use crate::abi::{arg, arg64, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::guest_call;
@@ -34,17 +45,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const IS_REPLAY_PLAYING: u32 = 0x0028_8ae0;
-const SET_EVENT_CONTEXT: u32 = 0x002b_1458;
-const BE_GET_INTERFACE: u32 = 0x0014_dd58;
-const GET_TRACK_ID: u32 = 0x0014_4bc0;
-const TRACK_TO_CATEGORY: u32 = 0x002a_1e20;
-const GET_HUMAN_RIDER: u32 = 0x0014_6e98;
-const GET_CHARACTER: u32 = 0x0014_7398;
-const GET_SPEECH_CONTEXT_MASK: u32 = 0x002a_1bd8;
-const GET_EVENT_BEST_PLACE: u32 = 0x0015_8910;
-const AUDIO_RAND: u32 = 0x002a_df60;
-const FOCUS_RIDER: u32 = 0x0028_5d98;
 const CROWD_PLAY_TRICK: u32 = 0x002a_73a8;
 const IS_TRACK_ID_GROUP0: u32 = 0x002a_40e0;
 const IS_TRACK_ID_GROUP1: u32 = 0x002a_4158;

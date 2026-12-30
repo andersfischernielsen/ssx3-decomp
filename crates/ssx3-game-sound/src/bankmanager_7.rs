@@ -24,8 +24,11 @@
 //! registers the old bodies leave behind, and stale argument registers a callee has already
 //! clobbered or ignores. Kernel services: none.
 
+const SSX_AUDIO_SYSTEM_SET_MUSIC_STATE: u32 = 0x0028_def0;
+const SND_LOCK: u32 = 0x003b_58a0;
 use crate::abi;
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::gcall;
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::soundsys_10::bm;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -37,13 +40,10 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const SSX_AUDIO_SYSTEM_SET_MUSIC_STATE: u32 = 0x0028_def0;
 const SSX_AUDIO_SYSTEM_PLAY_MUSIC: u32 = 0x0028_cf98;
 
 const BANK_MONITOR_DESTROY_ALL: u32 = 0x002a_dde0;
 const BANK_MONITOR_ADD_TIMER: u32 = 0x002a_dca0;
-
-const SND_LOCK: u32 = 0x003b_58a0;
 
 // --- Guest data. -------------------------------------------------------------------------------
 

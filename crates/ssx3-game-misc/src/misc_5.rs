@@ -31,6 +31,7 @@
 //! (`ssx3_game_ai::computer_4::computer_actor_rider_find_jump_marker_value`) and the selected
 //! rival word an owned pair (`crate::misc_2::computer_actor_rider_select_target_rider_value`).
 
+const PATH_PLAT_GET_TIME_MS: u32 = 0x002a_f370;
 use crate::abi::{arg, arg64, farg, set_fret, set_ret};
 use crate::call::{JOB_RA, Unwound, VSlot, call_ptr, gcall};
 use crate::events::{deliver_event_here, event_due};
@@ -66,7 +67,6 @@ const PATH_PLAYER_COUNT: u32 = 4;
 /// The loop back-edge head.
 const PATH_PLAYER_LOOP_HEAD: u32 = 0x003d_51d8;
 
-const PATH_PLAT_GET_TIME_MS: u32 = 0x002a_f370;
 #[cfg(test)]
 const PATH_PLAT_REFRESH_STATUS: u32 = 0x002a_efa8;
 const PATH_SELECT_MASTER_TRACK: u32 = 0x003d_4b00;

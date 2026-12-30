@@ -49,8 +49,6 @@ const BANK_TRICK_BOOST: u32 = 0x0010_e910;
 const LAND_TRICK: u32 = 0x0011_9d40;
 /// `void Rider_AddBoost(Rider*, int)`, the amount in `f12`.
 const ADD_BOOST: u32 = 0x0010_e098;
-/// `void Rider_RotateAroundAxis(Rider*, Vec4* axis)`, the angle in `f12`.
-const ROTATE_AROUND_AXIS: u32 = 0x0011_dfe0;
 /// `float Math_Atan(float)` (`f12` in, `f0` out).
 const MATH_ATAN: u32 = 0x0031_c228;
 /// `void Math_SinCos(float angle, float* sin, float* cos)`, the angle in `f12`.
@@ -543,7 +541,7 @@ fn turn(c: &mut Cpu, r: u32, angle: FpuF32) -> R<()> {
     c.f[12] = angle.0;
     lend(c, 0x10, |c, at| {
         wrq(c, at, axis);
-        gcall(c, ROTATE_AROUND_AXIS, [r, at])
+        crate::rider_orientation::call_rider_rotate_around_axis(c, r, at, c.f[12])
     })?;
     let anim = read_rider(c, r, |x| x.rider_anim);
     c.f[12] = angle.0;

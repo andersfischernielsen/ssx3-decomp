@@ -22,7 +22,8 @@
 
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::bankmonitor_2::plat_status;
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
+use crate::call::gcall;
 use crate::events::{deliver_event_here, event_due};
 use crate::guest_call;
 use crate::ps2f::FpuF32;

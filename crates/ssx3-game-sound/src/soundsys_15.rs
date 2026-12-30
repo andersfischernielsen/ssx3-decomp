@@ -21,6 +21,18 @@
 //! stale argument registers for callees that do not read them, and register leftovers of void
 //! functions. Kernel services: none (the SND lock/unlock calls remain guest calls by address).
 
+const SND_PLAY: u32 = 0x003b_6820;
+/// `cCrowdInstance_RequestAnticipation` (0x002a_67f0).
+const CROWD_INSTANCE_START_ANTICIPATE: u32 = 0x002a_67f0;
+/// `cBankMonitor_BANKMONITOR_Create` / `cBankMonitorInstance_SetBank`.
+const BANK_MONITOR_ADD_INSTANCE: u32 = 0x002a_cfe0;
+const SOUND_REQUEST_SET_BANK_SAMPLE: u32 = 0x002a_bce8;
+/// `cAudioInterface_getAI` (0x0028_b1d8, `SSXAudioSystem_GetInstance` in the old notes).
+const AUDIO_GET_AI: u32 = 0x0028_b1d8;
+/// `cBEAggressionInterface_getAggression` (0x0015_5b50).
+const BE_GET_AGGRESSION: u32 = 0x0015_5b50;
+/// `cBEAggressionInterface_getState` (0x0015_5ab0).
+const BE_GET_STATE: u32 = 0x0015_5ab0;
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::guest::Addr;
@@ -37,24 +49,10 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-/// `cAudioInterface_getAI` (0x0028_b1d8, `SSXAudioSystem_GetInstance` in the old notes).
-const AUDIO_GET_AI: u32 = 0x0028_b1d8;
-/// `cBEAggressionInterface_getAggression` (0x0015_5b50).
-const BE_GET_AGGRESSION: u32 = 0x0015_5b50;
-/// `cBEAggressionInterface_getState` (0x0015_5ab0).
-const BE_GET_STATE: u32 = 0x0015_5ab0;
-
 /// `cSSXAudio_GetCharacterSpeechBit` / `cSSXAudio_GetSubjectCharacterBit`.
 const CHARACTER_TO_SPEECH_MASK: u32 = 0x0029_f2b0;
 const CHARACTER_TO_VOICE_MASK: u32 = 0x002a_1da0;
 
-/// `cCrowdInstance_RequestAnticipation` (0x002a_67f0).
-const CROWD_INSTANCE_START_ANTICIPATE: u32 = 0x002a_67f0;
-
-const SND_PLAY: u32 = 0x003b_6820;
-/// `cBankMonitor_BANKMONITOR_Create` / `cBankMonitorInstance_SetBank`.
-const BANK_MONITOR_ADD_INSTANCE: u32 = 0x002a_cfe0;
-const SOUND_REQUEST_SET_BANK_SAMPLE: u32 = 0x002a_bce8;
 /// `BankMonitor_AddTimer` (0x002a_dca0).
 const BANK_MONITOR_ADD_TIMER: u32 = 0x002a_dca0;
 /// The 64-bit echo period constant in `.data` (0x004a_3678).

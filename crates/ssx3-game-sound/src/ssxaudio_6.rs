@@ -17,6 +17,7 @@
 //! `0x100`-byte stack frame at the same offsets as the old body so the stack copied vtables have
 //! the same addresses. Kernel services: none.
 
+const FILESYS_DELBIGSYNC: u32 = 0x003d_edc0;
 use crate::abi::{arg, arg64};
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
@@ -30,8 +31,6 @@ type R<T> = Result<T, Unwound>;
 // --- Guest functions still called by address. --------------------------------------------------
 
 const SSX_AUDIO_SYSTEM_SET_CHANNEL_VOLUME: u32 = 0x0028_7700;
-
-const FILESYS_DELBIGSYNC: u32 = 0x003d_edc0;
 
 /// `SSXAudioSystem_HandleUserChunk` / callback address passed to `SNDSYS_removeuserdataclient`
 /// (`0x290000 - 0x69b0`).

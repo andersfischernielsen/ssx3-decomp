@@ -14,6 +14,7 @@
 //! bodies, event delivery inside structured loops beyond the old `event_due` back-edge check.
 //! Kernel services: none.
 
+const SET_FADE_MODE: u32 = 0x0028_7f00;
 use crate::abi::{arg, arg64, ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::events::{deliver_event_here, event_due};
@@ -31,7 +32,6 @@ const NO_ARGS: [u32; 0] = [];
 
 // --- Guest functions still called by address. ----------------------------------------------
 
-const SET_FADE_MODE: u32 = 0x0028_7f00;
 const BE_GET_INSTANCE: u32 = 0x0014_dc80;
 const BE_GET_INTERFACE: u32 = 0x0014_dd58;
 const GET_RACE_MAN: u32 = 0x0028_b1d8;

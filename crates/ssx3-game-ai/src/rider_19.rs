@@ -29,8 +29,15 @@
 //! (as the old body leaves it) and the length of the hit's ground velocity for the landing
 //! spray. Kernel services: none.
 
+/// `CollSegment* CollSegment_ctor(CollSegment*, const Vec4* from, const Vec4* to, int mask,
+/// float radius /*f12*/)`.
+const COLL_SEGMENT_CTOR: u32 = 0x0032_e100;
+/// `void RiderBase_TriggerDynamicSpray(void* obj, const Vec4* point, const Vec4* normal, int
+/// surface, float speed /*f12*/)`.
+const TRIGGER_DYNAMIC_SPRAY: u32 = 0x0011_1aa0;
 use crate::abi::arg;
-use crate::call::{Unwound, gcall, gvcall};
+use crate::call::gcall;
+use crate::call::{Unwound, gvcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -45,13 +52,6 @@ type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
-
-/// `CollSegment* CollSegment_ctor(CollSegment*, const Vec4* from, const Vec4* to, int mask,
-/// float radius /*f12*/)`.
-const COLL_SEGMENT_CTOR: u32 = 0x0032_e100;
-/// `void RiderBase_TriggerDynamicSpray(void* obj, const Vec4* point, const Vec4* normal, int
-/// surface, float speed /*f12*/)`.
-const TRIGGER_DYNAMIC_SPRAY: u32 = 0x0011_1aa0;
 
 // --- Guest data and struct offsets. ------------------------------------------------------------
 

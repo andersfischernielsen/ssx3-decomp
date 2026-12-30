@@ -20,8 +20,10 @@
 //! in the 60 Hz boundary fixtures (native code charges no cycles), and stale argument registers
 //! for callees that ignore them. Kernel services: none.
 
+const LOBBY_PARSE_HEX: u32 = 0x003e_fc68;
 use crate::abi::{arg, arg64, set_ret};
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
+use crate::call::gcall;
 use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
 use crate::lobbyutil_2::{
     DecodedCodePt, utf8_decode_code_pt_value, utf8_get_seq_len, utf8_translate_code_pt,
@@ -36,7 +38,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const LOBBY_PARSE_HEX: u32 = 0x003e_fc68;
 const LOBBY_PARSE_HEX_RANGE: u32 = 0x003e_fcd8;
 
 // --- Entries, loop heads and old frame offsets. ------------------------------------------------
@@ -405,13 +406,8 @@ fn a_lobby_parse_hex(c: &mut Cpu) {
         }
         LOBBY_HEX_NEXT_BYTE => {
             let ra = c.g[RA][0];
-            let r = lobby_parse_hex(
-                c,
-                c.g[A0][0] as u32,
-                c.g[A1][0] as u32,
-                c.g[V1][0] as u32,
-                true,
-            );
+            // The resume head: the cursor and `out` are still in a0 and a1, the accumulator in v1.
+            let r = lobby_parse_hex(c, arg(c, 0), arg(c, 1), c.g[V1][0] as u32, true);
             done_u32(c, ra, r);
         }
         pc => c.jump_out(pc, LOBBY_HEX_ENTRY, LOBBY_HEX_END),
@@ -431,6 +427,98 @@ fn a_lobby_hash_memory_ranges(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// Lobby_HashMemoryRanges called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_lobby_hash_memory_ranges(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003efd30;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_lobby_hash_memory_ranges)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            x0 as u64,
+            ssx3_ee_rt::cpu::sx(x1),
+            x2 as u64,
+            ssx3_ee_rt::cpu::sx(x3),
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r =
+            lobby_hash_memory_ranges(c, x0, ssx3_ee_rt::cpu::sx(x1), x2, ssx3_ee_rt::cpu::sx(x3));
+        done_u32(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// Lobby_ParseHex called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_lobby_parse_hex(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003efc68;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_lobby_parse_hex)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        match c.pc {
+            LOBBY_HEX_ENTRY => {
+                let ra = c.g[RA][0];
+                let r = lobby_parse_hex(c, x0, x1, 0, false);
+                done_u32(c, ra, r);
+            }
+            LOBBY_HEX_NEXT_BYTE => {
+                let ra = c.g[RA][0];
+                // The resume head: the cursor and `out` are still in a0 and a1, the accumulator in v1.
+                let r = lobby_parse_hex(c, x0, x1, c.g[V1][0] as u32, true);
+                done_u32(c, ra, r);
+            }
+            pc => c.jump_out(pc, LOBBY_HEX_ENTRY, LOBBY_HEX_END),
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         UTF8_DECODE_TO_UCS2,

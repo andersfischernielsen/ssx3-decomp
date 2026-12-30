@@ -14,6 +14,16 @@
 //! Not reproduced on purpose: cycle charges, stack frames and saved registers, incidental
 //! scratch registers and stale caller-saved arguments of callees that do not read them.
 
+const SPEECH_SYS_PURGE_INSTANCE: u32 = 0x002b_11b0;
+const SPEECH_SYS_START_NEXT_SPEECH: u32 = 0x002b_1758;
+const IS_PEAK_CHALLENGE_EVENT: u32 = 0x002a_42c8;
+const IS_TRACK_ID_GROUP0: u32 = 0x002a_40e0;
+const IS_TRACK_ID_GROUP1: u32 = 0x002a_4158;
+const IS_FREERIDE: u32 = 0x002a_4040;
+const IS_BACKCOUNTRY_LOCATION: u32 = 0x002a_4030;
+const BE_GET_INTERFACE: u32 = 0x0014_dd58;
+const BE_GET_TRACK_INFO: u32 = 0x0014_4bc0;
+const TRACK_TO_CATEGORY: u32 = 0x002a_1e20;
 use crate::abi::{arg, arg64, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use ssx3_ee_rt::Cpu;
@@ -31,19 +41,6 @@ type R<T> = Result<T, Unwound>;
 const MUSIC_SYS_SET_MUSIC_STATE: u32 = 0x002b_3bc0;
 const MUSIC_SYS_FADE_OUT: u32 = 0x002b_3d48;
 const MUSIC_SYS_GET_CURRENT_SONG_SED: u32 = 0x002b_4908;
-
-const SPEECH_SYS_PURGE_INSTANCE: u32 = 0x002b_11b0;
-const SPEECH_SYS_START_NEXT_SPEECH: u32 = 0x002b_1758;
-
-const IS_PEAK_CHALLENGE_EVENT: u32 = 0x002a_42c8;
-const IS_TRACK_ID_GROUP0: u32 = 0x002a_40e0;
-const IS_TRACK_ID_GROUP1: u32 = 0x002a_4158;
-const IS_FREERIDE: u32 = 0x002a_4040;
-const IS_BACKCOUNTRY_LOCATION: u32 = 0x002a_4030;
-
-const BE_GET_INTERFACE: u32 = 0x0014_dd58;
-const BE_GET_TRACK_INFO: u32 = 0x0014_4bc0;
-const TRACK_TO_CATEGORY: u32 = 0x002a_1e20;
 
 const MONITOR_CREATE: u32 = 0x002a_dca0;
 const MONITOR_DESTROY_ALL: u32 = 0x002a_dde0;
@@ -618,7 +615,7 @@ fn music_event_race_end(c: &mut Cpu, s3: u32) -> R<u32> {
     )?;
     let f12 = gp_word(c, GP_STOP_TONE_F12);
     c.f[12] = f12;
-    crate::soundsys_2::call_stop_loop_sfx(c, s3)?;
+    crate::soundsys_2::call_stop_loop_sfx(c, s3, c.f[12])?;
     let race = crate::audio_update::call_get_race_man(c)?;
     let a1 = c.read_object::<Ai, _>(race, |a| a.riders[0]);
     gcall(c, WIPEOUT_SLIDE_END, [s3, a1])?;

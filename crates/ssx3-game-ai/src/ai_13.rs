@@ -27,6 +27,7 @@
 //! them, the FPU condition bit and the FPU leftovers. The gate enter's sine/cosine pair is lent
 //! guest memory (`scratch::lend`), because `Math_SinCos` writes through its two pointers.
 
+const ANIM_PLAY_ANIM: u32 = 0x0031_28e8;
 use crate::abi::arg;
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
@@ -46,7 +47,6 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const ANIM_PLAY_ANIM: u32 = 0x0031_28e8;
 const ANIM_LAYER_ID: u32 = 0x0031_2aa0;
 const ANIM_LAYER_ENTRY: u32 = 0x0031_1ae8;
 const ANIM_LAYER_FINISHED: u32 = 0x0031_2ae8;

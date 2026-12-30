@@ -31,6 +31,24 @@
 //! and saved registers, the scratch values the old bodies left in registers (and `v0` of the
 //! void functions beyond what the last callee answered), the `HI`/`LO` the `mult`s left.
 
+/// `ScriptEngine_GetInstance()`: the live script database.
+const GET_INSTANCE: u32 = 0x0027_d2e8;
+/// `ScriptEngine_SetObjBindingFilter(engine, index, filter)`.
+const SET_OBJ_BINDING_FILTER: u32 = 0x0027_d0c0;
+/// `ScriptViewObj_Reset(view)`.
+const VIEW_RESET: u32 = 0x0028_1a50;
+/// `ScriptEngine_GetSeqInstance(engine, key)`.
+const GET_SEQ_INSTANCE: u32 = 0x0028_2c18;
+/// `ScriptEngine_IsPlayingScript(engine, seq)`.
+const IS_PLAYING_SCRIPT: u32 = 0x0027_9370;
+/// `FocusMan_AddFocusBox(manager, box)`.
+const FOCUS_ADD_BOX: u32 = 0x0010_33b0;
+/// `ScriptObj_Activate(obj, flag)`.
+const SCRIPT_OBJ_ACTIVATE: u32 = 0x0028_3430;
+/// `ScriptEngine_FindBankSlotById(engine, id, 2)`.
+const FIND_BANK_SLOT_BY_ID: u32 = 0x0027_b578;
+/// `ScriptEngine_UnloadBank(engine, slot)`.
+const UNLOAD_BANK: u32 = 0x0027_b410;
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use ssx3_ee_rt::Cpu;
@@ -52,24 +70,6 @@ const NO_ARGS: [u32; 0] = [];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `ScriptEngine_GetInstance()`: the live script database.
-const GET_INSTANCE: u32 = 0x0027_d2e8;
-/// `ScriptEngine_SetObjBindingFilter(engine, index, filter)`.
-const SET_OBJ_BINDING_FILTER: u32 = 0x0027_d0c0;
-/// `ScriptViewObj_Reset(view)`.
-const VIEW_RESET: u32 = 0x0028_1a50;
-/// `ScriptEngine_GetSeqInstance(engine, key)`.
-const GET_SEQ_INSTANCE: u32 = 0x0028_2c18;
-/// `ScriptEngine_IsPlayingScript(engine, seq)`.
-const IS_PLAYING_SCRIPT: u32 = 0x0027_9370;
-/// `FocusMan_AddFocusBox(manager, box)`.
-const FOCUS_ADD_BOX: u32 = 0x0010_33b0;
-/// `ScriptObj_Activate(obj, flag)`.
-const SCRIPT_OBJ_ACTIVATE: u32 = 0x0028_3430;
-/// `ScriptEngine_FindBankSlotById(engine, id, 2)`.
-const FIND_BANK_SLOT_BY_ID: u32 = 0x0027_b578;
-/// `ScriptEngine_UnloadBank(engine, slot)`.
-const UNLOAD_BANK: u32 = 0x0027_b410;
 /// `ScriptEngine_ListAddChoice(engine, index, category, bits, now, main, support0, support1)`.
 const ENGINE_LIST_ADD_CHOICE: u32 = 0x0027_8e50;
 /// `ScriptEngine_StopAll(engine)`.
@@ -1005,6 +1005,38 @@ pub fn call_cam_set_owner(
     #[allow(clippy::redundant_closure_call)]
     (|c: &mut Cpu| {
         script_obj_cam_set_owner(c, x0, x1);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ScriptViewObj_SetViewIndex called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_view_set_view_index(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00281160;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_view_set_view_index)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        script_view_obj_set_view_index(c, x0, x1);
         ret(c);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;

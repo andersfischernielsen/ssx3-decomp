@@ -26,6 +26,7 @@
 //! scalars (kept in Rust values), and event delivery inside those empty loops. Event checks are
 //! kept at the section and draw loop back edges. Kernel services: none.
 
+const TRANSITION_EFFECT_DRAW_RECT: u32 = 0x002e_b938;
 use crate::abi::{arg, arg64};
 use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
@@ -39,8 +40,6 @@ use ssx3_game_base::scratch::lend;
 type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
-
-const TRANSITION_EFFECT_DRAW_RECT: u32 = 0x002e_b938;
 
 // --- Rider power-up trail layout. --------------------------------------------------------------
 

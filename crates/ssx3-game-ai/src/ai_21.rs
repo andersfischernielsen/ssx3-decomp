@@ -22,6 +22,9 @@
 //! 64-bit compare of callee results (the typed side compares the low 32 bits; the callees answer
 //! sign-extended words).
 
+const RIDER_FN_1162C8: u32 = 0x0011_62c8;
+const RIDER_FN_113F38: u32 = 0x0011_3f38;
+const RIDER_FN_113F88: u32 = 0x0011_3f88;
 use crate::abi::{arg, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, lanes};
@@ -39,9 +42,6 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-const RIDER_FN_1162C8: u32 = 0x0011_62c8;
-const RIDER_FN_113F38: u32 = 0x0011_3f38;
-const RIDER_FN_113F88: u32 = 0x0011_3f88;
 const RIDER_FN_1161D0: u32 = 0x0011_61d0;
 const ANIM_PLAY: u32 = 0x0031_28e8;
 /// The wipeout: `Singleton_Get()` (0x28b180), `Singleton_Notify(obj, rider)` (0x2a1560) and

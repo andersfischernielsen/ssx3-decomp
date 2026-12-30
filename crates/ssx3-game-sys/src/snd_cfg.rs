@@ -18,6 +18,8 @@
 //! garbage the old bodies left (`f0`.., `at`, `v1`..). The old bodies compared argument registers
 //! as 64-bit values; the typed ones take 32-bit arguments (the callers sign-extend them).
 
+/// `SND_Init(void* heap, int size, void* this)`.
+const SND_INIT: u32 = 0x003b_5158;
 /// `SND_GetConfig(SndOptions* out)`.
 #[cfg(test)]
 const GET_CONFIG: u32 = 0x003b_4dd8;
@@ -25,7 +27,8 @@ const GET_CONFIG: u32 = 0x003b_4dd8;
 #[cfg(test)]
 const SET_CONFIG: u32 = 0x003b_4fc0;
 use crate::abi::{arg, farg, set_ret};
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
+use crate::call::gcall;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -35,9 +38,6 @@ use ssx3_game_base::scratch::lend;
 type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ---------------------------------------------------
-
-/// `SND_Init(void* heap, int size, void* this)`.
-const SND_INIT: u32 = 0x003b_5158;
 
 // --- Guest data. ---------------------------------------------------------------------------------
 

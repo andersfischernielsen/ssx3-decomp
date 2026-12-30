@@ -9,6 +9,118 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::read_font;
 use ssx3_game_base::object_calls::{Held, back_edge, call, enter, method};
 
+/// Font_DrawText called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_draw_text(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    f0: u32,
+    f1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00391cb0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_draw_text)
+    {
+        c.f[12] = f0;
+        c.f[13] = f1;
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter_f(
+        AT,
+        [
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+        [f0, f1, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.f[12] = f0;
+    c.f[13] = f1;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let (font, text, x, y) = (
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            ssx3_game_base::ps2f::FpuF32(f0),
+            ssx3_game_base::ps2f::FpuF32(f1),
+        );
+        enter(c, |c| draw_text(c, font, text, x, y));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// Font_DrawTextCentered called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_draw_text_centered(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    f0: u32,
+    f1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00392908;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_draw_text_centered)
+    {
+        c.f[12] = f0;
+        c.f[13] = f1;
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter_f(
+        AT,
+        [
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+        [f0, f1, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.f[12] = f0;
+    c.f[13] = f1;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let (font, text, x, y) = (
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            ssx3_game_base::ps2f::FpuF32(f0),
+            ssx3_game_base::ps2f::FpuF32(f1),
+        );
+        enter(c, |c| draw_text_centered(c, font, text, x, y));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (DRAW_TEXT, a_draw_text, "Font_DrawText"),
     (MEASURE_TEXT, a_measure_text, "Font_MeasureText"),
@@ -100,7 +212,8 @@ fn change_layer(c: &mut Cpu, renderer: u32, layer: impl FnOnce(u32) -> u32) -> u
 
 /// Draw `text` at `position`, over its shadow if the font has one. The shadow goes one layer
 /// further back.
-fn draw_text(c: &mut Cpu, font: u64, text: u64, position: [FpuF32; 2]) -> Flow {
+fn draw_text(c: &mut Cpu, font: u64, text: u64, x: FpuF32, y: FpuF32) -> Flow {
+    let position = [x, y];
     let base = font as u32;
     let global = (c.g[GP][0] as u32).wrapping_add(renderer::GLOBAL);
     let renderer = c.bus.read32(global);
@@ -329,18 +442,20 @@ pub fn measure_bytes_value(
 /// Draw `text` with its middle at `x`.
 fn draw_text_centered(c: &mut Cpu, font: u64, text: u64, x: FpuF32, y: FpuF32) -> Flow {
     let scale = read_font(c, font as u32, |f| f.scale.map(FpuF32::from_f32));
-    [c.f[12], c.f[13]] = scale.map(|v| v.0);
+    c.f[12] = scale[0].0;
+    c.f[13] = scale[1].0;
     call(c, MEASURE_TEXT, &[font, text, 0, 0])?;
     let width = FpuF32(c.f[0]);
     let left = x - width * FpuF32::from_f32(0.5);
-    [c.f[12], c.f[13]] = [left.0, y.0];
+    c.f[12] = left.0;
+    c.f[13] = y.0;
     call(c, DRAW_TEXT, &[font, text])?;
     Ok(())
 }
 
 fn a_draw_text(c: &mut Cpu) {
-    let (font, text, position) = (arg64(c, 0), arg64(c, 1), [farg(c, 0), farg(c, 1)]);
-    enter(c, |c| draw_text(c, font, text, position));
+    let (font, text, x, y) = (arg64(c, 0), arg64(c, 1), farg(c, 0), farg(c, 1));
+    enter(c, |c| draw_text(c, font, text, x, y));
 }
 
 fn a_measure_text(c: &mut Cpu) {

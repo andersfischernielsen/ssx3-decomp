@@ -28,7 +28,7 @@
 //! applies: the `5.0` of the wipeout's animation speed scales an impact speed, the `60.0` of the
 //! uber timer is a duration in seconds.
 
-use crate::abi::{arg, set_fret};
+use crate::abi::{arg, farg, set_fret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
@@ -85,8 +85,6 @@ const PLAY_WIPEOUT_IMPACT: u32 = 0x0029_6310;
 const PLAY_RIDER_GRUNT: u32 = 0x0029_f660;
 /// `SSXAudioSystem_PlayWipeoutCrowdReaction(audio, rider, f12 = boost)` (0x2961f0).
 const PLAY_CROWD_REACTION: u32 = 0x0029_61f0;
-/// `Rider_RotateAroundAxis(rider, quad *axis, f12 = angle)` (0x11dfe0).
-const ROTATE_AROUND_AXIS: u32 = 0x0011_dfe0;
 /// `AnimController_RotateRoots(ctl, f12 = angle)` (0x311b48).
 const ROTATE_ROOTS: u32 = 0x0031_1b48;
 /// `Math_SinCos(float *sin, float *cos, f12 = angle)` (0x31be50).
@@ -474,8 +472,7 @@ fn wipeout_spin(c: &mut Cpu, rider: u32, s: u32, angle_off: u32) -> R<()> {
     let axis = lanes(read_rider(c, rider, |r| r.matrix[2]));
     wrq(c, s + F_AXIS, axis);
     let angle = lit(c, angle_off);
-    c.f[12] = angle.0;
-    gcall(c, ROTATE_AROUND_AXIS, [rider, s + F_AXIS])?;
+    crate::rider_orientation::call_rider_rotate_around_axis(c, rider, s + F_AXIS, angle.0)?;
     let ctl = read_rider(c, rider, |r| r.rider_anim);
     c.f[12] = angle.0;
     gcall(c, ROTATE_ROOTS, [ctl])?;
@@ -698,7 +695,7 @@ fn a_rider_report_rider_hit0(c: &mut Cpu) {
 
 fn a_rider_bank_trick_boost(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let amount = FpuF32(c.f[12]);
+    let amount = farg(c, 0);
     let r = rider_bank_trick_boost(
         c,
         arg(c, 0),
@@ -759,6 +756,95 @@ pub fn call_computer_actor_rider_compute_rubber_band(
             c.g[RA][0] = ra;
             c.pc = ra as u32;
         }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// Rider_StartWipeout called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_start_wipeout(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+    x4: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0010eb30;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_start_wipeout)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3, x4]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            x0 as u64, x1 as u64, x2 as u64, x3 as u64, x4 as u64, 0, 0, 0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::T0][0] = ssx3_ee_rt::cpu::sx(x4);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = rider_start_wipeout(c, x0, x1, x2, x3, x4);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// Rider_BankTrickBoost called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_bank_trick_boost(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+    x4: u32,
+    f0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0010e910;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_bank_trick_boost)
+    {
+        c.f[12] = f0;
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3, x4]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter_f(
+        AT,
+        [
+            x0 as u64, x1 as u64, x2 as u64, x3 as u64, x4 as u64, 0, 0, 0,
+        ],
+        [f0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::T0][0] = ssx3_ee_rt::cpu::sx(x4);
+    c.f[12] = f0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let amount = ssx3_game_base::ps2f::FpuF32(f0);
+        let r = rider_bank_trick_boost(c, x0, x1, x2, x3, x4, amount);
+        done_void(c, ra, r);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)

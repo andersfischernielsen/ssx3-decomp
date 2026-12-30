@@ -30,8 +30,10 @@
 //! callees that ignore them, and incidental `v0` leftovers on the void dtor paths. Kernel
 //! services: none.
 
+const DRAW_RECT: u32 = 0x002e_b938;
 use crate::abi::{arg, arg64};
-use crate::call::{Unwound, call_ptr, gcall, gvcall};
+use crate::call::gcall;
+use crate::call::{Unwound, call_ptr, gvcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
@@ -214,7 +216,6 @@ pub fn transition_effect_ctor_random(
 
 // --- Vertex packer (0x002ebf48) and cCircle_TObj_Draw (0x002ec060). ----------------------------
 
-const DRAW_RECT: u32 = 0x002e_b938;
 const SINE_TABLE: u32 = 0x0050_4fb8;
 
 /// `gp` offsets: the draw object pointer (`D_004A5B80`), the texture window floats

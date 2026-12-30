@@ -3,6 +3,7 @@
 //! Each request owns its tag record until the send. The event list and connection fields stay
 //! in guest RAM for the other lobby routines.
 
+const LOBBY_API_SEND_COMMAND: u32 = 0x003e_8b10;
 use crate::abi::{arg64, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::events::{deliver_event_here, event_due};
@@ -18,7 +19,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const LOBBY_API_SEND_COMMAND: u32 = 0x003e_8b10;
 #[cfg(test)]
 const EA_MEM_ALLOC: u32 = 0x0031_7d70;
 const LOBBY_MAN_PARSE_NAME_SUGGESTIONS: u32 = 0x0025_bc48;

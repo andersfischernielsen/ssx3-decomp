@@ -11,8 +11,13 @@
 //! Not reproduced on purpose: cycle charges, stack frames and saved registers, the argument
 //! registers the old bodies left stale and the `LO` / `HI` of the index multiplies.
 
-use crate::abi::{arg, set_ret};
-use crate::call::{Unwound, gcall};
+/// `AnimSeqList_GetAt(list, index)`, `_Clear(list)`, `_FadeOutAll(list)` (time in `f12`) and
+/// `_RemoveEventTrigger(list, event)`.
+const SEQ_LIST_GET_AT: u32 = 0x0031_4760;
+const SEQ_LIST_FADE_OUT_ALL: u32 = 0x0031_46d0;
+use crate::abi::{arg, farg, set_ret};
+use crate::call::Unwound;
+use crate::call::gcall;
 use crate::ps2f::{FpuF32, Vec4};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -20,11 +25,6 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::{read_anim, with_anim};
 
 type R<T> = Result<T, Unwound>;
-
-/// `AnimSeqList_GetAt(list, index)`, `_Clear(list)`, `_FadeOutAll(list)` (time in `f12`) and
-/// `_RemoveEventTrigger(list, event)`.
-const SEQ_LIST_GET_AT: u32 = 0x0031_4760;
-const SEQ_LIST_FADE_OUT_ALL: u32 = 0x0031_46d0;
 
 fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
@@ -131,7 +131,7 @@ fn a_anim_reset(c: &mut Cpu) {
 
 fn a_anim_fade_out_layer(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let fade = FpuF32(c.f[12]);
+    let fade = farg(c, 0);
     let r = anim_fade_out_layer(c, arg(c, 0), arg(c, 1), fade);
     done_void(c, ra, r);
 }

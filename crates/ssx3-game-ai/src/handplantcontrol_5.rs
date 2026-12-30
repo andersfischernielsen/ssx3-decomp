@@ -41,6 +41,9 @@
 //! register/accumulator, FCC and HI/LO leftovers, the VU spill scratch, and stale argument
 //! registers the callees do not read. Kernel services: none.
 
+/// `RiderGroundState_ComputeFrictionAccel(gs, surface, normal_gap, speed_up, dt)` (`f12`-`f14`):
+/// the normal force.
+const NORMAL_FORCE: u32 = 0x0013_c878;
 use crate::abi::arg;
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
@@ -62,9 +65,6 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `RiderGroundState_ComputeFrictionAccel(gs, surface, normal_gap, speed_up, dt)` (`f12`-`f14`):
-/// the normal force.
-const NORMAL_FORCE: u32 = 0x0013_c878;
 /// `RiderGroundState_ComputeBoostAccel(gs, surface)`: the lateral force.
 const LATERAL_FORCE: u32 = 0x0013_c948;
 /// `RiderGroundState_ComputeDrag(gs, surface, side_speed, normal_force / gravity)`: the side
@@ -84,8 +84,6 @@ const MATH_ASIN: u32 = 0x0031_c128;
 const MATH_ATAN: u32 = 0x0031_c228;
 /// `Math_Cos(x)`.
 const MATH_COS: u32 = 0x0031_c040;
-/// `Rider_RotateAroundAxis(rider, &axis, angle)` (the angle in `f12`).
-const ROTATE_AROUND_AXIS: u32 = 0x0011_dfe0;
 /// `Rider_BuildWorldMatrix(rider)`.
 const BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
 
@@ -866,8 +864,12 @@ pub fn rider_ground_state_update(c: &mut Cpu, gs: u32) -> R<()> {
     turn = rate_step_60(c, turn);
     steer = steer - turn;
     if !steer.eq_s(zero) {
-        c.f[12] = steer.0;
-        gcall(c, ROTATE_AROUND_AXIS, [rider, rider + R_NORMAL])?;
+        crate::rider_orientation::call_rider_rotate_around_axis(
+            c,
+            rider,
+            rider + R_NORMAL,
+            steer.0,
+        )?;
     }
 
     // --- The ground probe and the contact object's force method. ---
@@ -953,7 +955,7 @@ pub fn rider_ground_state_update(c: &mut Cpu, gs: u32) -> R<()> {
             c.f[12] = roll.0;
             lend(c, 0x10, |c, at| {
                 wrq(c, at, axis);
-                gcall(c, ROTATE_AROUND_AXIS, [rider, at])
+                crate::rider_orientation::call_rider_rotate_around_axis(c, rider, at, c.f[12])
             })?;
         }
     }

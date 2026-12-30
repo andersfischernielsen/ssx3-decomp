@@ -16,8 +16,11 @@
 //! leftovers of the void functions, and stale argument registers the callees ignore (handled by
 //! the dropped-argument audit). Kernel services: none (all calls are game functions).
 
+const SSX_AUDIO_WIPEOUT_SLIDE_END: u32 = 0x0029_6e20;
+const SSX_AUDIO_WIPEOUT_TUMBLE_END: u32 = 0x0029_7438;
 use crate::abi::{arg, arg64, ret, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall, gvcall};
+use crate::call::gcall;
+use crate::call::{JOB_RA, Unwound, call_ptr, gvcall};
 use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -34,8 +37,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const SSX_AUDIO_WIPEOUT_SLIDE_END: u32 = 0x0029_6e20;
-const SSX_AUDIO_WIPEOUT_TUMBLE_END: u32 = 0x0029_7438;
 const C_MONITOR_MONITOR_DESTROY_ALL1: u32 = 0x002a_dde0;
 const SSX_AUDIO_START_LOCATION_MUSIC: u32 = 0x0028_cf98;
 const C_BE_GET_INTERFACE: u32 = 0x0014_dd58;

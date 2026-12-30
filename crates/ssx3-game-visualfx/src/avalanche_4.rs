@@ -43,6 +43,8 @@
 //! test wrote it (they start from a zero record; no path of the old body uses them). Kernel
 //! services: none.
 
+/// `Rand_NextMain()`.
+const RAND_NEXT: u32 = 0x0031_77f0;
 use crate::abi::arg64;
 use crate::angerfx::{
     avalanche_pack_bytes3, avalanche_pack_clamped255x3, avalanche_pack_snorm3_alpha,
@@ -62,8 +64,6 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-/// `Rand_NextMain()`.
-const RAND_NEXT: u32 = 0x0031_77f0;
 /// `qsort(base, count, size, compare)`.
 const QSORT: u32 = 0x0041_8ef8;
 /// `CollSphere_ctor(this, centre*, flag, radius /*f12*/)`.

@@ -30,7 +30,8 @@
 
 use crate::abi::{arg, arg64, farg, ret};
 use crate::avalanche_3::{sample_history_value, words_quad};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall, gvcall};
+use crate::call::gcall;
+use crate::call::{JOB_RA, Unwound, call_ptr, gvcall};
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;

@@ -26,6 +26,7 @@
 //! the animation ids against the record's) are done on 32 bits; the callees answer sign
 //! extended words.
 
+const ANIM_PLAY_ANIM: u32 = 0x0031_28e8;
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::FpuF32;
@@ -43,7 +44,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-const ANIM_PLAY_ANIM: u32 = 0x0031_28e8;
 /// `Math_Atan(x in f12)`: the angle in `f0`.
 const MATH_ATAN: u32 = 0x0031_c228;
 /// `Rider_CheckResetPath(rider, flag)`, `Rider_TryStartRailslide(rider, 0x24)`,

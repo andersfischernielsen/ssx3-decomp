@@ -22,11 +22,14 @@
 //! callees that ignore them, and v0 leftovers of the empty purge functions beyond their
 //! deterministic `-2` (`0xffff_fffe` sign-extended). Kernel services: none.
 
+/// `EA_MemSet(dst, value, size)` (0x003e_6448; the dossier calls it `MEM_fill`).
+const EA_MEMSET: u32 = 0x003e_6448;
 /// `memset(dst, value, size)` (0x0041_6210).
 #[cfg(test)]
 const MEMSET: u32 = 0x0041_6210;
 use crate::abi::{arg, arg64, ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::gcall;
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
@@ -38,8 +41,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-/// `EA_MemSet(dst, value, size)` (0x003e_6448; the dossier calls it `MEM_fill`).
-const EA_MEMSET: u32 = 0x003e_6448;
 /// `EA_MemCopy(dst, src, size)` (0x003e_6574).
 const EA_MEMCOPY: u32 = 0x003e_6574;
 /// `TexMan_EvictTexture(TexMan*, int)` (0x0036_9098).

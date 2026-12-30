@@ -24,6 +24,18 @@
 //! their frame, and the old bodies' 64-bit compare of the `which`/count argument (the
 //! typed side compares the 32-bit value; callers pass sign-extended words).
 
+/// `EA_MemAllocNamed(size, name, flags, 0)`.
+const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
+const BE_GET_INTERFACE: u32 = 0x0014_dd58;
+/// `BENewRaceInt_SetRiderSlot(race, slot, rider)`.
+const BE_RACE_SET_RIDER_SLOT: u32 = 0x0014_4d70;
+/// `BENewPlayerInt_SetPadIndex(iface, i, pad)`, `_SetCharacter(iface, i, character)`,
+/// `_SetAltCharacter(iface, i, 0)`.
+const BE_PLAYER_SET_PAD_INDEX: u32 = 0x0014_7220;
+const BE_PLAYER_SET_CHARACTER: u32 = 0x0014_7338;
+const BE_PLAYER_SET_ALT_CHARACTER: u32 = 0x0014_73d0;
+/// `RiderModel_SetColorScale(model)` (the scale, 0.5, is in `f12` and `f13`).
+const RIDER_MODEL_SET_COLOR_SCALE: u32 = 0x0030_dba0;
 use crate::abi::arg;
 use crate::ai::{RiderList, list_count, list_get, list_set};
 use crate::call::{Unwound, gcall, gvcall};
@@ -40,18 +52,6 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `EA_MemAllocNamed(size, name, flags, 0)`.
-const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
-const BE_GET_INTERFACE: u32 = 0x0014_dd58;
-/// `BENewRaceInt_SetRiderSlot(race, slot, rider)`.
-const BE_RACE_SET_RIDER_SLOT: u32 = 0x0014_4d70;
-/// `BENewPlayerInt_SetPadIndex(iface, i, pad)`, `_SetCharacter(iface, i, character)`,
-/// `_SetAltCharacter(iface, i, 0)`.
-const BE_PLAYER_SET_PAD_INDEX: u32 = 0x0014_7220;
-const BE_PLAYER_SET_CHARACTER: u32 = 0x0014_7338;
-const BE_PLAYER_SET_ALT_CHARACTER: u32 = 0x0014_73d0;
-/// `RiderModel_SetColorScale(model)` (the scale, 0.5, is in `f12` and `f13`).
-const RIDER_MODEL_SET_COLOR_SCALE: u32 = 0x0030_dba0;
 const RIDER_PLACE: u32 = 0x0011_d660;
 const PATH_POINT_AT_DISTANCE: u32 = 0x0026_ab20;
 

@@ -36,6 +36,9 @@
 //! Uncertain: the collect buffer holds at most 16 riders (the old frame's 8); a manager with
 //! more than 8 would have overrun the old body's own frame.
 
+const RIDER_REFRESH_POSE: u32 = 0x0012_0ed8;
+/// `Camera_AddShake(camera, 4, amount in f12, 0.0 in f13)`.
+const CAMERA_ADD_SHAKE: u32 = 0x0015_e360;
 use crate::abi::arg;
 use crate::ai::{RiderList, list_count, list_get};
 use crate::call::{Unwound, gcall, gvcall};
@@ -57,7 +60,6 @@ const NO_ARGS: [u32; 0] = [];
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const RIDER_REFRESH_POSE: u32 = 0x0012_0ed8;
 /// The stages every rider goes through, in order: `Rider_BeginFrame`, `_ProcessControlInput`,
 /// `_UpdateImpacts`, `_UpdateSlewedParams`, `_UpdateMainState`, `_UpdateAnimation`,
 /// `_UpdatePose`, `_PostUpdateMainState`, `_UpdateModel`, `_UpdateProgress`, `_UpdateSurfaceFX`,
@@ -76,6 +78,8 @@ const RIDER_STAGES: [u32; 12] = [
     0x0012_18d0,
     0x0012_1950,
 ];
+/// `Rider_UpdateAttachedFX(rider)`, the last pass.
+const RIDER_UPDATE_ATTACHED_FX: u32 = 0x0012_0e88;
 /// The model sub-systems, in order: (field of the model, update function of the sub-system).
 const MODEL_STAGES: [(u32, u32); 11] = [
     (0x3b0, 0x002d_d0b8),
@@ -90,13 +94,9 @@ const MODEL_STAGES: [(u32, u32); 11] = [
     (0xc70, 0x002f_1150),
     (0xd20, 0x002f_6518),
 ];
-/// `Rider_UpdateAttachedFX(rider)`, the last pass.
-const RIDER_UPDATE_ATTACHED_FX: u32 = 0x0012_0e88;
 /// `FocusMan_Update(focusman)`, `DangerMan_Update(dangerman)`.
 const FOCUS_MAN_UPDATE: u32 = 0x0010_1b60;
 
-/// `Camera_AddShake(camera, 4, amount in f12, 0.0 in f13)`.
-const CAMERA_ADD_SHAKE: u32 = 0x0015_e360;
 /// `AnimController_IsLayerAnimFinished(model, layer)`, `AnimController_GetLayerAnimEntry(model,
 /// layer)`.
 const ANIM_LAYER_FINISHED: u32 = 0x0031_2ae8;

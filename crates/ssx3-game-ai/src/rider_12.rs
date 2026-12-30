@@ -28,7 +28,8 @@
 //! none. `gcall`'s 32-bit results are used where the old body tests a register loaded with `lw`;
 //! the tests of callee answers (`v0 != 0`) read the full 64-bit register as the old body does.
 
-use crate::abi::{arg, arg64, ret, set_ret};
+const AIR_PREDICTOR_PRIME: u32 = 0x0011_35b8;
+use crate::abi::{arg, arg64, farg, ret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
@@ -47,7 +48,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions. --------------------------------------------------------------------------
 
-const AIR_PREDICTOR_PRIME: u32 = 0x0011_35b8;
 const READ_FIELDS: u32 = 0x0027_c9b0;
 const APPLY_SCRIPT_TRACK: u32 = 0x0012_4788;
 const UPDATE_SCRIPT_SOUNDS: u32 = 0x0012_5448;
@@ -321,8 +321,8 @@ pub fn rider_update_from_script(
         c.f[12] = f12;
         c.f[13] = f13;
         gcall(c, APPLY_SCRIPT_TRACK, [r, buf, a3])?;
-        c.f[12] = f12;
         c.f[13] = f13;
+        c.f[12] = f12;
         gcall(c, UPDATE_SCRIPT_SOUNDS, [r, buf, a3])?;
         Ok(())
     })
@@ -372,7 +372,7 @@ pub fn quat_from_euler(c: &mut Cpu, out: u32, x: FpuF32, y: FpuF32, z: FpuF32) -
 fn a_quat_from_euler(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let out = arg(c, 1);
-    let (x, y, z) = (FpuF32(c.f[12]), FpuF32(c.f[13]), FpuF32(c.f[14]));
+    let (x, y, z) = (farg(c, 0), farg(c, 1), farg(c, 2));
     let v = quat_from_euler(c, out, x, y, z);
     done_void(c, ra, v);
 }

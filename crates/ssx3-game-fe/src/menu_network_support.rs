@@ -3,10 +3,13 @@
 //! Only the phase transition is installed. The other cores' passing boundaries omit unresolved
 //! downstream argument lanes, so those cores remain prototypes with test-only adapters.
 
+use crate::abi;
 use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, A1, GP, RA, V0};
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::A1;
+use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 
@@ -587,6 +590,7 @@ pub fn net_update_game_setup(c: &mut Cpu, setup: u64) -> Flow {
     Ok(())
 }
 
+#[cfg(test)]
 macro_rules! adapter {
     ($name:ident |$c:ident, $arguments:ident| $body:expr) => {
         fn $name($c: &mut Cpu) {
@@ -605,7 +609,16 @@ adapter!(
     reset_adapter | c,
     a | be_reset_player_profile(c, a[1] as i8)
 );
-adapter!(phase_adapter | c, a | be_library_set_phase(c, a[0]));
+
+fn phase_adapter(c: &mut Cpu) {
+    let return_address = c.g[RA][0];
+    let phase = abi::arg64(c, 0);
+    if be_library_set_phase(c, phase).is_ok() {
+        c.g[RA][0] = return_address;
+        c.pc = return_address as u32;
+    }
+}
+
 #[cfg(test)]
 adapter!(
     close_adapter | c,
@@ -621,6 +634,39 @@ adapter!(lobby_destroy_adapter | c, _a | lobby_man_destroy(c));
 adapter!(connect_adapter | c, a | net_update_connect(c, a[0]));
 #[cfg(test)]
 adapter!(setup_adapter | c, a | net_update_game_setup(c, a[0]));
+
+/// BELibrary_SetPhase called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_phase_adapter(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0014de68;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(phase_adapter)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [ssx3_ee_rt::cpu::sx(x0), 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let return_address = c.g[RA][0];
+        let phase = ssx3_ee_rt::cpu::sx(x0);
+        if be_library_set_phase(c, phase).is_ok() {
+            c.g[RA][0] = return_address;
+            c.pc = return_address as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0014_de68, phase_adapter, "BELibrary_SetPhase")];
 

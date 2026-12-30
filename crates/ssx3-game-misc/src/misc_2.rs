@@ -20,6 +20,8 @@
 //! back-edge delivery timing (native code charges no cycles, so the 60 Hz boundary fixtures never
 //! make an event due). Kernel services: none. No function is held out of `TYPED`.
 
+/// `Rider_ProbeRail` (`0x0010_86b8`).
+const RIDER_PROBE_RAIL: u32 = 0x0010_86b8;
 use crate::abi::{arg, arg64, farg, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
@@ -41,8 +43,6 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-/// `Rider_ProbeRail` (`0x0010_86b8`).
-const RIDER_PROBE_RAIL: u32 = 0x0010_86b8;
 /// `OverlapList_FindNearestRail` (`0x0033_4680`): the old body's by-address call (the typed body
 /// calls the value core).
 #[cfg(test)]

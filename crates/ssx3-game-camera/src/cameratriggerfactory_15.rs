@@ -24,6 +24,8 @@
 //! argument registers the old bodies leave for callees that do not read them. Kernel services:
 //! none.
 
+/// `cBackgroundMan`'s freeing helper with its flag argument.
+const FREE_BACKGROUNDS: u32 = 0x0017_abe0;
 use crate::abi::{arg, arg64, ret, set_reg, set_ret};
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
@@ -35,8 +37,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `cBackgroundMan`'s freeing helper with its flag argument.
-const FREE_BACKGROUNDS: u32 = 0x0017_abe0;
 /// `Serialize_ReadVec3` (three words) and `Serialize_ReadU32` (a float word).
 const READ_VEC3: u32 = 0x002d_25a0;
 const READ_U32: u32 = 0x002d_2510;

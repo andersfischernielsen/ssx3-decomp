@@ -42,7 +42,8 @@
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::buddyapi_4::{Request, answer_at};
 use crate::buddyapi_5::received;
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::gcall;
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::tags::write_text;

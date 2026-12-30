@@ -16,8 +16,11 @@
 //! Not reproduced on purpose: cycle charges, guest stack frames, callee-saved spills, VU0 register/accumulator leftovers and FCC leftovers.
 //! Kernel services: none.
 
+/// `Math_SinCos(float* sin, float* cos, float angle in f12)`.
+const SIN_COS: u32 = 0x0031_be50;
 use crate::abi::{arg, ret};
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
+use crate::call::gcall;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -29,9 +32,6 @@ type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
-
-/// `Math_SinCos(float* sin, float* cos, float angle in f12)`.
-const SIN_COS: u32 = 0x0031_be50;
 
 // --- Guest data. -------------------------------------------------------------------------------
 

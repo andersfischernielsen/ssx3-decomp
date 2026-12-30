@@ -18,6 +18,66 @@ use ssx3_game_base::object_calls::{Held, back_edge, call, enter, method};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::ui::read_texture_element;
 
+/// HUD_DrawSprite called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_draw_sprite(
+    c: &mut Cpu,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+    x4: u32,
+    x5: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x001f1190;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_draw_sprite)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [0, x1, x2, x3, x4, x5]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            0,
+            ssx3_ee_rt::cpu::sx(x1),
+            x2 as u64,
+            x3 as u64,
+            ssx3_ee_rt::cpu::sx(x4),
+            ssx3_ee_rt::cpu::sx(x5),
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::T0][0] = ssx3_ee_rt::cpu::sx(x4);
+    c.g[ssx3_ee_rt::cpu::reg::T1][0] = ssx3_ee_rt::cpu::sx(x5);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let texture = ssx3_ee_rt::cpu::sx(x1);
+        let place = [
+            x2,
+            x3,
+            ssx3_ee_rt::cpu::sx(x4) as u32,
+            ssx3_ee_rt::cpu::sx(x5) as u32,
+        ];
+        enter(c, |c| {
+            if texture == 0 {
+                return Ok(());
+            }
+            draw_sprite(c, texture as u32, place)
+        });
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x001e_91a8, a_colour, "HUD_GetElemColor"),
     (0x001e_91f8, a_position, "HUD_GetElemPos"),
@@ -305,10 +365,13 @@ struct Alignment {
     vertical: u64,
 }
 
+/// The guest addresses of a sprite's position, size, scale and colour.
+type Place = [u32; 4];
+
 /// Draw a texture from `position`, `size` times `scale` large. The renderer gets the four
 /// vertices by address: they are lent guest memory at the bottom of the original's 0xe0-byte
 /// frame, which keeps the word of each vertex nobody sets where the original had it.
-fn draw_sprite(c: &mut Cpu, texture: u32, place: [u32; 4]) -> Flow {
+fn draw_sprite(c: &mut Cpu, texture: u32, place: Place) -> Flow {
     lend(c, 0xe0, |c, vertices| {
         draw_sprite_at(c, texture, place, vertices)
     })
@@ -317,7 +380,7 @@ fn draw_sprite(c: &mut Cpu, texture: u32, place: [u32; 4]) -> Flow {
 fn draw_sprite_at(
     c: &mut Cpu,
     texture: u32,
-    [position, size, scale, colour]: [u32; 4],
+    [position, size, scale, colour]: Place,
     vertices: u32,
 ) -> Flow {
     let global = (c.g[GP][0] as u32).wrapping_sub(renderer::BELOW_GP);
@@ -470,7 +533,12 @@ fn a_align_position(c: &mut Cpu) {
 
 fn a_draw_sprite(c: &mut Cpu) {
     let texture = arg64(c, 1);
-    let place = [arg(c, 2), arg(c, 3), c.g[T0][0] as u32, c.g[T1][0] as u32];
+    let place = [
+        arg(c, 2),
+        arg(c, 3),
+        ssx3_game_base::abi::arg64(c, 4) as u32,
+        ssx3_game_base::abi::arg64(c, 5) as u32,
+    ];
     enter(c, |c| {
         if texture == 0 {
             return Ok(());

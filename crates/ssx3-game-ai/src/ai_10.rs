@@ -38,6 +38,10 @@
 //! Uncertain: whether the rider vtable slot 0x88 (called with `f12` = impact length) reads its
 //! `a1` (the old body leaves the rider there; it is passed on).
 
+/// `AnimController_PlayAnim(ctrl, anim, flags)` (blend in `f12`), `GetLayerProgress(ctrl, layer)`
+/// (answers `f0`), `IsLayerAnimFinished(ctrl, layer)`, `GetLayerSequence(ctrl, layer)` and
+/// `GetLayerAnimEntry(ctrl, layer)` (a 64-bit answer).
+const ANIM_PLAY_ANIM: u32 = 0x0031_28e8;
 use crate::abi::{arg, set_ret};
 use crate::ai::{RiderList, list_count, list_get};
 use crate::call::{Unwound, gcall, gvcall};
@@ -60,10 +64,6 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-/// `AnimController_PlayAnim(ctrl, anim, flags)` (blend in `f12`), `GetLayerProgress(ctrl, layer)`
-/// (answers `f0`), `IsLayerAnimFinished(ctrl, layer)`, `GetLayerSequence(ctrl, layer)` and
-/// `GetLayerAnimEntry(ctrl, layer)` (a 64-bit answer).
-const ANIM_PLAY_ANIM: u32 = 0x0031_28e8;
 const ANIM_LAYER_FINISHED: u32 = 0x0031_2ae8;
 const ANIM_LAYER_ENTRY: u32 = 0x0031_1ae8;
 /// `Rider_SetSubState(rider, state)`, `Rider_SetMainState(rider, state)`,

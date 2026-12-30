@@ -21,6 +21,8 @@
 //! Not reproduced on purpose: cycle charges, the old frames and register saves, FPR/VU leftovers,
 //! the stack scratch (`sq v0, sp`). Kernel services: none.
 
+const AI_GET_FRAME_COUNTER: u32 = 0x0012_98c8;
+const FIND_NEARBY_LIGHTS: u32 = 0x0012_2088;
 use crate::abi::{arg, arg64, farg, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
@@ -41,8 +43,6 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-const AI_GET_FRAME_COUNTER: u32 = 0x0012_98c8;
-const FIND_NEARBY_LIGHTS: u32 = 0x0012_2088;
 /// `Rider_ProbeGround(r, &pos)`: called through its value core (the position by value); the
 /// tests drop the old body's call.
 #[cfg(test)]
@@ -830,6 +830,52 @@ pub fn call_rider_update_tweak_layer_anim(
             c.g[RA][0] = ra;
             c.pc = ra as u32;
         }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// Rider_SetSlew3And4Targets called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_set_slew3_and4_targets(
+    c: &mut Cpu,
+    x0: u32,
+    f0: u32,
+    f1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00113f88;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_set_slew3_and4_targets)
+    {
+        c.f[12] = f0;
+        c.f[13] = f1;
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter_f(
+        AT,
+        [x0 as u64, 0, 0, 0, 0, 0, 0, 0],
+        [f0, f1, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.f[12] = f0;
+    c.f[13] = f1;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let (r, crouch, brake) = (
+            x0,
+            ssx3_game_base::ps2f::FpuF32(f0),
+            ssx3_game_base::ps2f::FpuF32(f1),
+        );
+        rider_set_slew3_and4_targets(c, r, crouch, brake);
+        c.pc = c.g[RA][0] as u32;
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)

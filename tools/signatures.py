@@ -9,7 +9,7 @@ Reads every `TYPED` table and its register adapters (macro-built ones expanded,
 `crates/ssx3-game-base/src/difftest/signatures.tsv`: one row per function whose adapter reads
 its arguments only through `arg(c, i)`, `arg64(c, i)` and `farg(c, i)` with literal indices, and
 whose typed function reads no argument register itself, nor the functions of the same file it
-hands `c` on to. Columns: start (hex),
+hands `c` on to (a float register read after the same body wrote it is not an argument). Columns: start (hex),
 the integer lanes a0..a3, t0..t3 (`w`: 32 bits, `d`: 64 bits, `-`: not an argument), the float
 lanes f12..f15 (`f` or `-`). A function with no row keeps every lane at full width.
 
@@ -44,12 +44,20 @@ ENTRY = re.compile(r'\(\s*(0x[0-9a-fA-F_]+|[A-Z_][A-Z0-9_]*)\s*,\s*([A-Za-z_][\w
 LIT = re.compile(r"\b(arg|arg64|farg)\(\s*c\s*,\s*(\d+)\s*\)")
 # Any other way of reading an argument register: the lanes are not known.
 OTHER = re.compile(
-    r"c\.g\[\s*(A[0-3]|T[0-3]|[4-9]|1[01])\s*\]|c\.f\[\s*1[2-9]\s*\]"
-    r"|\b(reg|r32|gpr128)\(\s*c\s*,(?!\s*GP\b|\s*(st|self)\.)"
+    r"c\.f\[\s*1[2-9]\s*\]"
+    r"|\b(reg|r32|gpr128)\(\s*c\s*,(?!\s*(GP|SP|RA)\b|\s*(st|self)\.)"
     r"|\b(arg|arg64|farg)\(\s*c\s*,\s*[^\d\s]"
 )
 # A write of an argument register (arguments for a register-level callee) reads nothing.
-WRITE = re.compile(r"(c\.g\[\s*(A[0-3]|T[0-3]|[4-9]|1[01])\s*\]\[0\]|c\.f\[\s*1[2-9]\s*\])\s*=(?!=)")
+WRITE = re.compile(r"(c\.g\[[^\[\]]*\](?:\[[01]\])?|c\.f\[\s*1[2-9]\s*\])\s*=(?!=)")
+# `c.g[INDEX]`: an argument register unless INDEX is plainly another one.
+GREG = re.compile(r"c\.g\[([^\[\]]*)\]")
+NOT_ARG = re.compile(
+    r"^\s*(?:[\w:]*::)?(ZERO|AT|V0|V1|T[4-9]|S[0-8]|K[01]|GP|SP|FP|RA|0|[1-3]|1[2-9]|2\d|3[01])\s*$"
+    r"|^\s*(?:[\w:]*::)?S[0-7]\s*\+"
+)
+# A file's own register accessors: their callers are checked by name (`OTHER`).
+ACCESSOR = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?fn (reg|r32|gpr128|set_gpr128|set_reg|set_word)\b")
 FN = re.compile(r"\bfn ([A-Za-z_]\w*)\s*(<[^>]*>)?\s*\(")
 CALL_WITH_C = re.compile(r"\b([a-z_]\w*)\s*\(\s*c\s*[,)]")
 CLOSURE = re.compile(r"\blet\s+(?:mut\s+)?([a-z_]\w*)\s*=\s*(?:move\s*)?\|")
@@ -60,9 +68,19 @@ def bodies(src: str):
     """Every `fn name(...) { ... }` of a file: name -> body (the first of a name wins)."""
     out = {}
     for m in FN.finditer(src):
-        i = src.find("{", m.end())
-        semi = src.find(";", m.end())
-        if i < 0 or (0 <= semi < i):
+        # The body's `{`, or a `;` ending a declaration: outside the parameters' brackets (a
+        # `[u32; 4]` parameter has a `;` of its own).
+        i, depth = -1, 1
+        for j in range(m.end(), len(src)):
+            ch = src[j]
+            if ch in "([":
+                depth += 1
+            elif ch in ")]":
+                depth -= 1
+            elif depth == 0 and ch in "{;":
+                i = j if ch == "{" else -1
+                break
+        if i < 0:
             continue
         depth = 0
         for j in range(i, len(src)):
@@ -77,9 +95,28 @@ def bodies(src: str):
     return out
 
 
+FREAD = re.compile(r"c\.f\[\s*(1[2-9])\s*\]")
+
+
 def reads(body: str) -> bool:
-    """Whether `body` reads an argument register other than through literal `arg` calls."""
-    return OTHER.search(WRITE.sub("", body)) is not None
+    """Whether `body` reads an argument register other than through literal `arg` calls. A float
+    register read after the body wrote it is its own value (no call path writes undeclared float
+    lanes, so a miss here changes no behaviour, only what a digest covers)."""
+    written, kept, last = set(), [], 0
+    for m in re.finditer(
+        r"c\.f\[\s*(1[2-9])\s*\]\s*=(?!=)|\bset_f(1[2-9])\(\s*c\s*,|" + FREAD.pattern, body
+    ):
+        if m.group(2):
+            written.add(m.group(2))
+        elif m.group(0).rstrip().endswith("=") and not m.group(0).endswith("=="):
+            written.add(m.group(1))
+        elif m.group(3) in written:
+            kept.append(body[last : m.start()])
+            last = m.end()
+    body = WRITE.sub("", "".join(kept) + body[last:])
+    if not ACCESSOR.match(body) and any(not NOT_ARG.match(m.group(1)) for m in GREG.finditer(body)):
+        return True
+    return OTHER.search(body) is not None
 
 
 def lanes(adapter: str, index: dict, local: dict, why=None):

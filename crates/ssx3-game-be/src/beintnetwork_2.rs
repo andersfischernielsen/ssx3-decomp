@@ -23,7 +23,8 @@
 //! unaligned copy. Kernel services: none.
 
 use crate::abi::arg;
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall, gvcall};
+use crate::call::gcall;
+use crate::call::{JOB_RA, Unwound, call_ptr, gvcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;

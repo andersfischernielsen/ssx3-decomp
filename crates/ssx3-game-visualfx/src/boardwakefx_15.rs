@@ -26,7 +26,7 @@
 //! constructors' incidental `v0` (all four constructors return their whole incoming `this`; the
 //! transition start returns `0`/`1`). Kernel services: none.
 
-use crate::abi::{arg64, ret};
+use crate::abi::{arg64, farg, ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::ps2f::FpuF32;
 use crate::snowstate::SnowFall;
@@ -643,9 +643,9 @@ fn a_c_transition_man_start(c: &mut Cpu) {
         arg64(c, 3),
         arg64(c, 4),
         arg64(c, 5),
-        FpuF32(c.f[12]),
-        FpuF32(c.f[13]),
-        FpuF32(c.f[14]),
+        farg(c, 0),
+        farg(c, 1),
+        farg(c, 2),
     );
     done_u64(c, ra, r);
 }

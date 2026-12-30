@@ -45,6 +45,10 @@
 //! `divu` does (HI = dividend); a spatial-hash start cell below its target level never ends,
 //! as in the old body.
 
+/// `AIFwdDiffCache_Touch(this, node)`, `HashRemove(this, node)`, `HashInsert(this, node)`,
+/// `BuildEntry(this, src, entry)`, `ResetEntries(this, entry)`.
+const FDC_TOUCH: u32 = 0x0032_7ac0;
+const FDC_RESET_ENTRIES: u32 = 0x0032_7c68;
 use crate::abi::{arg, farg, ret, set_ret};
 use crate::aifwddiff::Key;
 use crate::call::{Unwound, gcall};
@@ -122,10 +126,6 @@ const NEG_ONE: u32 = 0xbf80_0000;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-/// `AIFwdDiffCache_Touch(this, node)`, `HashRemove(this, node)`, `HashInsert(this, node)`,
-/// `BuildEntry(this, src, entry)`, `ResetEntries(this, entry)`.
-const FDC_TOUCH: u32 = 0x0032_7ac0;
-const FDC_RESET_ENTRIES: u32 = 0x0032_7c68;
 /// `SpatialHash_Remove(node, list, item, old; t0 = key)`,
 /// `SpatialHash_InsertAtKey(node, list, item, target; t0 = at)`,
 /// `SpatialHash_Move(node, list, item, old, new; t0..t1 = new, my)`.
@@ -710,6 +710,37 @@ pub fn call_ai_fwd_diff_cache_build_entry(
         let ra = c.g[RA][0];
         let r = ai_fwd_diff_cache_build_entry(c, x0, x1, x2);
         done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// AIFwdDiffCache_ResetEntries called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ai_fwd_diff_cache_reset_entries(
+    c: &mut Cpu,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00327c68;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ai_fwd_diff_cache_reset_entries)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        ai_fwd_diff_cache_reset_entries(c, x1);
+        ret(c);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)

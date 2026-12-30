@@ -13,8 +13,11 @@
 //! Not reproduced on purpose: cycle charges, stack frames, the saved registers and the leftovers
 //! in registers.
 
+const IRRADIANCE_ADD_SCALED: u32 = 0x0038_9590;
+const IRRADIANCE_ADD_CAMERA_RELATIVE_LIGHT: u32 = 0x0038_9cb8;
 use crate::abi::{arg, ret, set_ret};
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
+use crate::call::gcall;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -51,8 +54,6 @@ fn mark_span(c: &mut Cpu, at: usize, len: usize) {
 
 // --- Irradiance. --------------------------------------------------------------------------------
 
-const IRRADIANCE_ADD_SCALED: u32 = 0x0038_9590;
-const IRRADIANCE_ADD_CAMERA_RELATIVE_LIGHT: u32 = 0x0038_9cb8;
 /// An irradiance set: ten quadwords of coefficients.
 const IRRADIANCE_SIZE: u32 = 0xa0;
 /// The sky's set of irradiance entries (`count` at `+4`) and the colour its ambient entry is

@@ -18,16 +18,6 @@
 //! guest calls by address (the installed native owners in `ssx3-game-sys` back them in the game);
 //! the loop is bounded by the comm state itself.
 
-use crate::call::{Unwound, gcall};
-use crate::ps2f::FpuF32;
-use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::funcs::GuestFn;
-
-type R<T> = Result<T, Unwound>;
-
-// --- Guest functions still called by address. --------------------------------------------------
-
 /// `void DebugMenu_StartMultiplayer(self)`.
 const DEBUG_MENU_START_MULTIPLAYER: u32 = 0x0017_d0a8;
 /// `void* BELibrary_GetInterface(be, kind)`.
@@ -58,6 +48,16 @@ const DEBUG_MENU_FIND_NEXT_ITEM: u32 = 0x0017_a220;
 const DEBUG_MENU_FIND_PREV_ITEM: u32 = 0x0017_a2c8;
 /// `int DebugMenu_DispatchItemAction(self, quick, mode, event)`.
 const DEBUG_MENU_DISPATCH_ITEM_ACTION: u32 = 0x0017_d1b8;
+use crate::call::{Unwound, gcall};
+use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::cpu::reg::*;
+use ssx3_ee_rt::funcs::GuestFn;
+
+type R<T> = Result<T, Unwound>;
+
+// --- Guest functions still called by address. --------------------------------------------------
+
 /// `void cCommSystem_Connect(comm, 0)`, `void cCommSystem_Update(comm)` and
 /// `void cCommSystem_Disconnect(comm)`.
 const COMM_CONNECT: u32 = 0x0025_5f50;

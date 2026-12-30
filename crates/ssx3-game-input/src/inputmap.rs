@@ -32,6 +32,8 @@
 //! the callee-saved register spills and the scratch values (and FCC bits) the old bodies left
 //! in registers.
 
+/// `operator new(size, tag, align, flags)`.
+const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
 use crate::abi::{arg, arg64, ret, set_fret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::pad::{self, MAX_BUTTONS};
@@ -50,8 +52,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `operator new(size, tag, align, flags)`.
-const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
 /// `EA_MemSet(dst, value, bytes)`.
 #[cfg(test)]
 const EA_MEM_SET: u32 = 0x003e_6448;

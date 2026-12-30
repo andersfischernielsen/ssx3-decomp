@@ -25,7 +25,17 @@
 //! Rust values. The fourth word of a vertex header is a stale stack word in the old body and stays
 //! unwritten (or copied from vertex 0, as the old body does) here.
 
-use crate::abi::{arg, c_lt_s, div, mult, set_fcc, set_ret};
+/// `cMenuItem::cMenuItem(this, id)`.
+const ITEM_CTOR: u32 = 0x002c_a258;
+/// `cMenuItem::getLeft()` (a float in `f0`).
+const ITEM_GET_LEFT_AXIS: u32 = 0x002c_a408;
+/// `cMenuItem::getRight()` (a float in `f0`).
+const ITEM_GET_RIGHT_AXIS: u32 = 0x002c_a428;
+/// `cMenuItem::getLeftShift()` (slow modifier).
+const ITEM_IS_SLOW_MOD: u32 = 0x002c_a488;
+/// `cMenuItem::getRightShift()` (fine modifier).
+const ITEM_IS_FINE_MOD: u32 = 0x002c_a4a8;
+use crate::abi::{arg, c_lt_s, div, farg, mult, set_fcc, set_ret};
 use crate::call::{Unwound, call_ptr, gcall, gvcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
@@ -39,16 +49,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `cMenuItem::cMenuItem(this, id)`.
-const ITEM_CTOR: u32 = 0x002c_a258;
-/// `cMenuItem::getLeft()` (a float in `f0`).
-const ITEM_GET_LEFT_AXIS: u32 = 0x002c_a408;
-/// `cMenuItem::getRight()` (a float in `f0`).
-const ITEM_GET_RIGHT_AXIS: u32 = 0x002c_a428;
-/// `cMenuItem::getLeftShift()` (slow modifier).
-const ITEM_IS_SLOW_MOD: u32 = 0x002c_a488;
-/// `cMenuItem::getRightShift()` (fine modifier).
-const ITEM_IS_FINE_MOD: u32 = 0x002c_a4a8;
 /// `MenuSysItem_MeasureRow(out, item, a2, a3, t0)`.
 const ITEM_MEASURE_ROW: u32 = 0x002c_a4c8;
 /// `cMenuSys::getVKey()`.
@@ -1372,7 +1372,7 @@ fn a_float_item_handle_input(c: &mut Cpu) {
 }
 fn a_format_float(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let value = FpuF32(c.f[12]);
+    let value = farg(c, 0);
     let r = menu_sys_format_float(c, arg(c, 0), value);
     done(c, ra, r);
 }
@@ -1473,6 +1473,78 @@ pub fn call_group_item_add_item(
     (|c: &mut Cpu| {
         let ra = c.g[RA][0];
         let r = menu_sys_group_item_add_item(c, x0, x1, x2);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MenuSysGroupItem_ctor_2 called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_group_item_ctor_2(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002cf860;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_group_item_ctor_2)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = menu_sys_group_item_ctor_2(c, x0, x1, x2);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// MenuSys_FormatFloat called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_format_float(
+    c: &mut Cpu,
+    x0: u32,
+    f0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002cdfd8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_format_float)
+    {
+        c.f[12] = f0;
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter_f(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0], [f0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.f[12] = f0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let value = ssx3_game_base::ps2f::FpuF32(f0);
+        let r = menu_sys_format_float(c, x0, value);
         done(c, ra, r);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;

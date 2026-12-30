@@ -28,6 +28,7 @@
 //! due), stale argument registers for callees that ignore them, and the dead `v0` leftovers of
 //! the void functions. Kernel services: none (all callees are guest functions).
 
+const LOBBY_HASH_MEMORY_RANGES: u32 = 0x003e_fd30;
 use crate::abi::{arg, arg64};
 use crate::call::{Unwound, gcall};
 use crate::tags::{TagRecord, write_text};
@@ -47,7 +48,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const LOBBY_HASH_MEMORY_RANGES: u32 = 0x003e_fd30;
 const C_BX_STRING_ASSIGN: u32 = 0x0031_8448;
 const LOBBY_MAN_QUERY_OWN_STATS: u32 = 0x0025_cfe0;
 const LOBBY_MAN_REQUEST_NEWS: u32 = 0x0025_e0c8;

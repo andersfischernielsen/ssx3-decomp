@@ -15,8 +15,13 @@
 //! lent guest memory, `scratch::lend`), VU0 register/accumulator leftovers, FCC leftovers and stale argument registers.
 //! Kernel services: none.
 
+/// `Math_SinCos(float angle in f12, float* sin, float* cos)`.
+const SINCOS: u32 = 0x0031_be50;
+/// `operator delete(void* p)` (the old body passes the masked delete flag in `a1` too).
+const OPERATOR_DELETE: u32 = 0x0031_7e50;
 use crate::abi::{arg, arg64, set_ret};
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
+use crate::call::gcall;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{RA, V0};
@@ -28,11 +33,6 @@ type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
-
-/// `Math_SinCos(float angle in f12, float* sin, float* cos)`.
-const SINCOS: u32 = 0x0031_be50;
-/// `operator delete(void* p)` (the old body passes the masked delete flag in `a1` too).
-const OPERATOR_DELETE: u32 = 0x0031_7e50;
 
 // --- Guest data. -------------------------------------------------------------------------------
 

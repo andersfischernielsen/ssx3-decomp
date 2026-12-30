@@ -22,6 +22,10 @@
 //! charges no cycles; the 60 Hz boundary fixtures never make an event due), and the incidental `v0`
 //! of these void functions. Kernel services: none.
 
+/// `SprStream_BeginBlock(stream, src, size, flags)` (0x0038f460).
+const SPR_STREAM_BEGIN_BLOCK: u32 = 0x0038_f460;
+/// `SprStream_EndBlock(stream, mode, flags)` (0x0038f598).
+const SPR_STREAM_END_BLOCK: u32 = 0x0038_f598;
 use crate::abi::{arg, arg64};
 use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
@@ -33,11 +37,6 @@ use ssx3_ee_rt::funcs::GuestFn;
 type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
-
-/// `SprStream_BeginBlock(stream, src, size, flags)` (0x0038f460).
-const SPR_STREAM_BEGIN_BLOCK: u32 = 0x0038_f460;
-/// `SprStream_EndBlock(stream, mode, flags)` (0x0038f598).
-const SPR_STREAM_END_BLOCK: u32 = 0x0038_f598;
 
 // --- Guest data, fields and constants. ---------------------------------------------------------
 

@@ -30,6 +30,12 @@
 //! dot of the final speed clamp (see [`land`]) and the scratch values left in registers. Kernel
 //! services: none.
 
+/// The rider's position and velocity, whose addresses the air predictor takes (`Rider::position`
+/// and `Rider::velocity`: pointers into the rider handed to a register-level callee).
+const R_POS: u32 = 0x110;
+const R_VEL: u32 = 0x1e0;
+/// `AirPredictor_ClearAirTime(predictor, pos, vel)`.
+const AIR_PREDICTOR: u32 = 0x0011_3998;
 use crate::abi::{arg, ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
@@ -51,8 +57,6 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `AirPredictor_ClearAirTime(predictor, pos, vel)`.
-const AIR_PREDICTOR: u32 = 0x0011_3998;
 /// `Rand_NextGame()`.
 const RAND_NEXT_GAME: u32 = 0x0031_7810;
 /// `BELibrary_GetInstance()` / `BELibrary_GetInterface(be, index)` /
@@ -104,11 +108,6 @@ const LIT_HARD_LANDING: u32 = 0x71a8;
 
 /// The air state: its `_vb$6cRider` word (`+4`), the rider.
 const STATE_RIDER: u32 = 0x4;
-
-/// The rider's position and velocity, whose addresses the air predictor takes (`Rider::position`
-/// and `Rider::velocity`: pointers into the rider handed to a register-level callee).
-const R_POS: u32 = 0x110;
-const R_VEL: u32 = 0x1e0;
 
 /// The hit record `CastBoardRay` fills (at `sp`): the contact point, the surface normal, the
 /// surface velocity (quads), the material index, the hit object, the surface and two floats.

@@ -22,6 +22,8 @@
 //! words of the impact record (`+0x34..+0x3f`) the old body never wrote (stack garbage) are
 //! zeroed. Kernel services: none.
 
+/// `int Rider_IsOnGround(Rider*)`.
+const IS_ON_GROUND: u32 = 0x0012_31a8;
 use crate::abi::arg;
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, lanes};
@@ -39,8 +41,6 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `int Rider_IsOnGround(Rider*)`.
-const IS_ON_GROUND: u32 = 0x0012_31a8;
 /// `void Rider_BounceOffWall(Rider*, Surface*, ImpactRecord*, Contact*)`, the depth in `f12`.
 const BOUNCE_OFF_WALL: u32 = 0x0010_57b8;
 /// `int OverlapList_CollideObjects(list, CollHull*, Contact* out, int max, int flags)`.

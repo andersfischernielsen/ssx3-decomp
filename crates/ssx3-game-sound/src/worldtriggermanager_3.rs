@@ -24,6 +24,10 @@
 //! them, FPU scratch residue (the `cfc2`/`mtc1` copies of the lengths in `v1` and `f0`), the VU0
 //! MAC/status flags and the `v0` leftovers of void functions. Kernel services: none.
 
+const SSX_AUDIO_SYSTEM_EMPTY_TRIGGER_UPDATE: u32 = 0x0029_b960;
+const WORLD_TRIGGER_INSTANCE_UPDATE: u32 = 0x002b_4c38;
+const WORLD_SOUND_COMPUTE_FALLOFF: u32 = 0x002b_82b8;
+const MATH_ASIN: u32 = 0x0031_c128;
 use crate::abi::arg;
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, Vec4, VuF32, mul4, sub4, vu0_scratch};
@@ -41,10 +45,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const SSX_AUDIO_SYSTEM_EMPTY_TRIGGER_UPDATE: u32 = 0x0029_b960;
-const WORLD_TRIGGER_INSTANCE_UPDATE: u32 = 0x002b_4c38;
-const WORLD_SOUND_COMPUTE_FALLOFF: u32 = 0x002b_82b8;
-const MATH_ASIN: u32 = 0x0031_c128;
 const WORLD_TRIGGER_MANAGER_ADD_TRIGGER: u32 = 0x002b_5c68;
 
 // --- Guest layouts. ----------------------------------------------------------------------------
@@ -295,7 +295,7 @@ fn add_trigger(
 
 fn process_sphere(
     c: &mut Cpu,
-    self_: u32,
+    _self_: u32,
     listener: [u32; 4],
     source: u32,
     index: u32,
@@ -313,9 +313,8 @@ fn process_sphere(
     if !adist.lt(radius) {
         return Ok(());
     }
-    c.f[13] = adist.div(radius).0;
-    c.f[12] = rd32(c, rec.wrapping_add(EMITTER_SPHERE_CURVE));
-    gcall(c, WORLD_SOUND_COMPUTE_FALLOFF, [self_])?;
+    let arg2 = rd32(c, rec.wrapping_add(EMITTER_SPHERE_CURVE));
+    crate::worldtriggermanager_4::call_world_sound_compute_falloff(c, arg2, adist.div(radius).0)?;
     c.f[12] = c.f[0];
     let id = rd32(c, rec.wrapping_add(EMITTER_ID));
     add_trigger(c, source, index, a2, id, 1, pos)
@@ -422,13 +421,12 @@ fn process_cone(
     }
     // Distance falloff.
     let radius = rf(c, rec.wrapping_add(EMITTER_RADIUS));
-    c.f[13] = adist.div(radius).0;
-    c.f[12] = rd32(c, rec.wrapping_add(EMITTER_CONE_DIST_CURVE));
-    gcall(c, WORLD_SOUND_COMPUTE_FALLOFF, [self_])?;
+    let arg1 = rd32(c, rec.wrapping_add(EMITTER_CONE_DIST_CURVE));
+    crate::worldtriggermanager_4::call_world_sound_compute_falloff(c, arg1, adist.div(radius).0)?;
     let dist_falloff = FpuF32(c.f[0]);
     // Angle falloff: (pi/2 - acos(cos)) / (pi/2 - acos(cos_limit)).
-    c.f[12] = rd32(c, rec.wrapping_add(EMITTER_CONE_COS_LIMIT));
-    gcall(c, MATH_ASIN, [])?;
+    let arg0 = rd32(c, rec.wrapping_add(EMITTER_CONE_COS_LIMIT));
+    ssx3_game_util::math_arc::call_asin(c, arg0)?;
     let limit_angle = half_pi - FpuF32(c.f[0]);
     c.f[12] = cos.0;
     gcall(c, MATH_ASIN, [])?;
@@ -654,7 +652,7 @@ pub fn world_trigger_manager_update(c: &mut Cpu, self_: u32) -> R<()> {
         } else {
             // `strcmp` of the swap name against the empty name, in Rust.
             if crate::sound_state::world_trigger_name_cmp(c, inst, EMPTY_TRIGGER_NAME) != 0 {
-                let app = crate::asyncsys::call_ssx_audio_system_get_instance(c)?;
+                let _app = crate::asyncsys::call_ssx_audio_system_get_instance(c)?;
                 let list = c.read_object::<WorldTriggerManager, _>(self_, |m| m.instances);
                 let name = list.wrapping_add(off).wrapping_add(TRIGGER_NAME);
                 gcall(c, SSX_AUDIO_SYSTEM_EMPTY_TRIGGER_UPDATE, [app, name])?;
@@ -731,6 +729,47 @@ pub fn call_world_sound_refresh_nearby_emitters(
     (|c: &mut Cpu| {
         let ra = c.g[RA][0];
         let r = world_sound_refresh_nearby_emitters(c, x0, x1);
+        if r.is_ok() {
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// cWorldSound_ProcessEmitter called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_c_world_sound_process_emitter(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002b7908;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_c_world_sound_process_emitter)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = c_world_sound_process_emitter(c, x0, x1, x2, x3);
         if r.is_ok() {
             c.g[RA][0] = ra;
             c.pc = ra as u32;

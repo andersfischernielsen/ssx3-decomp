@@ -334,8 +334,9 @@ fn mark_section_entry(c: &mut Cpu, entry: u32) {
 /// `void World_ResetSections(World* self)` (0x3a6800): for each resident streamed section, walk
 /// its sub-entry table and mark the matching entries. Dispatcher-shaped: resumes at the two
 /// event back-edge heads `0x003a6828` and `0x003a6878`; returns the entry `ra` when complete and
-/// `None` when an event asked to unwind at a loop head.
-pub fn world_reset_sections(c: &mut Cpu) -> R<Option<u64>> {
+/// `None` when an event asked to unwind at a loop head. `world_full` is the entry's whole `a0`
+/// (used only on entry; a resume takes it from the saved state).
+pub fn world_reset_sections(c: &mut Cpu, world_full: u64) -> R<Option<u64>> {
     let head = c.pc;
     let mut st: ResetSectionsState;
     let mut stage: ResetStage;
@@ -343,7 +344,7 @@ pub fn world_reset_sections(c: &mut Cpu) -> R<Option<u64>> {
         RESET_ENTRY => {
             st = ResetSectionsState {
                 ra: c.g[RA][0],
-                world_full: arg64(c, 0),
+                world_full,
                 ..ResetSectionsState::default()
             };
             stage = ResetStage::Check;
@@ -665,7 +666,7 @@ fn a_world_get_section_processes(c: &mut Cpu) {
 }
 
 fn a_world_reset_sections(c: &mut Cpu) {
-    if let Ok(Some(ra)) = world_reset_sections(c) {
+    if let Ok(Some(ra)) = world_reset_sections(c, arg64(c, 0)) {
         c.g[RA][0] = ra;
         c.pc = ra as u32;
     }
@@ -1123,6 +1124,40 @@ pub fn call_world_get_section_shutdown_funcs(
         let r =
             world_get_section_shutdown_funcs(c, ssx3_ee_rt::cpu::sx(x0), ssx3_ee_rt::cpu::sx(x1));
         done_u64(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// World_ResetSections called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_world_reset_sections(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003a6800;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_world_reset_sections)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [ssx3_ee_rt::cpu::sx(x0), 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        if let Ok(Some(ra)) = world_reset_sections(c, ssx3_ee_rt::cpu::sx(x0)) {
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)

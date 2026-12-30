@@ -34,6 +34,7 @@
 //! Uncertain: the 64-bit compares of the old body (the `busy` answer, `-1` for the trick) are done
 //! on 32 bits.
 
+const RIDER_TRY_START_HANDPLANT: u32 = 0x0010_7578;
 use crate::abi::arg;
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
@@ -49,7 +50,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-const RIDER_TRY_START_HANDPLANT: u32 = 0x0010_7578;
 /// `RiderSpinSub_UpdateTrick(self, trick, held)` (answers whether a trick plays),
 /// `RiderSpinSub_TryReverse(self)`, `RiderSpinSub_SetSpinDirection(self)` (`f12` = flip,
 /// `f13` = spin).

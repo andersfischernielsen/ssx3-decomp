@@ -27,6 +27,12 @@
 //! every callee sees the caller's. Kernel services: none. No tick-rate conversion applies: no
 //! value here is a time step.
 
+/// `Rider_AddBoost(rider, kind, float amount /*f12*/)` (0x10e098).
+const ADD_BOOST: u32 = 0x0010_e098;
+/// `Rider_AwardBonusBoost(rider, int bonus)` (0x10e8b8).
+const AWARD_BONUS_BOOST: u32 = 0x0010_e8b8;
+/// `float ComputerActorRider_GetPathClassWeight(self, int, int, int)` (0x10d870): `f0` out.
+const CLASS_WEIGHT: u32 = 0x0010_d870;
 use crate::abi::{arg, arg64, farg, set_fret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, lanes};
@@ -47,12 +53,6 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ----------------------------------------------------
 
-/// `Rider_AddBoost(rider, kind, float amount /*f12*/)` (0x10e098).
-const ADD_BOOST: u32 = 0x0010_e098;
-/// `Rider_AwardBonusBoost(rider, int bonus)` (0x10e8b8).
-const AWARD_BONUS_BOOST: u32 = 0x0010_e8b8;
-/// `float ComputerActorRider_GetPathClassWeight(self, int, int, int)` (0x10d870): `f0` out.
-const CLASS_WEIGHT: u32 = 0x0010_d870;
 /// `Path_GetClosestPoint(path, const Vec4 *pos, Vec4 *out, float *distance, int /*t0*/)`
 /// (0x26a428).
 const CLOSEST_POINT: u32 = 0x0026_a428;

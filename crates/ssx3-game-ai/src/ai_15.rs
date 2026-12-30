@@ -26,6 +26,17 @@
 //! them, `HI`/`LO` left by the `mult`s that index the option block, and the empty loop that
 //! "constructs" the six option entries of the AI state block.
 
+const BE_GET_INTERFACE: u32 = 0x0014_dd58;
+/// `BENewPlayerInt_GetPadIndex(iface, i)`, `_GetControlMap(iface, i)`, `_GetCharacter(iface, i)`,
+/// `_SetPadIndex(iface, i, pad)`, `_SetCharacter(iface, i, character)`.
+const BE_PLAYER_GET_PAD_INDEX: u32 = 0x0014_7290;
+const BE_PLAYER_GET_CONTROL_MAP: u32 = 0x0014_7618;
+const BE_PLAYER_GET_CHARACTER: u32 = 0x0014_7398;
+const BE_PLAYER_SET_PAD_INDEX: u32 = 0x0014_7220;
+const BE_PLAYER_SET_CHARACTER: u32 = 0x0014_7338;
+/// `BENewRaceInt_SetRiderSlot(race, slot, rider)`.
+const BE_RACE_SET_RIDER_SLOT: u32 = 0x0014_4d70;
+const RIDER_CTOR: u32 = 0x0011_b698;
 use crate::abi::{arg, set_ret};
 use crate::ai::{RiderList, list_get, list_set};
 use crate::call::{Unwound, gcall, gvcall};
@@ -42,17 +53,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-const BE_GET_INTERFACE: u32 = 0x0014_dd58;
-/// `BENewPlayerInt_GetPadIndex(iface, i)`, `_GetControlMap(iface, i)`, `_GetCharacter(iface, i)`,
-/// `_SetPadIndex(iface, i, pad)`, `_SetCharacter(iface, i, character)`.
-const BE_PLAYER_GET_PAD_INDEX: u32 = 0x0014_7290;
-const BE_PLAYER_GET_CONTROL_MAP: u32 = 0x0014_7618;
-const BE_PLAYER_GET_CHARACTER: u32 = 0x0014_7398;
-const BE_PLAYER_SET_PAD_INDEX: u32 = 0x0014_7220;
-const BE_PLAYER_SET_CHARACTER: u32 = 0x0014_7338;
-/// `BENewRaceInt_SetRiderSlot(race, slot, rider)`.
-const BE_RACE_SET_RIDER_SLOT: u32 = 0x0014_4d70;
-const RIDER_CTOR: u32 = 0x0011_b698;
 /// `InputSync_AddLocalPad(sync, input)`, `InputSync_AddRemotePad(sync, map)`.
 const INPUT_SYNC_ADD_LOCAL_PAD: u32 = 0x0023_7140;
 const INPUT_SYNC_ADD_REMOTE_PAD: u32 = 0x0023_7280;
@@ -226,7 +226,7 @@ pub fn ai_load_anim_data_sources(c: &mut Cpu) -> R<()> {
     let map = gp_word(c, G_ANIM_MAP);
     with_database(c, table, |d| d.data_sources[0] = bank);
     ssx3_game_animation::mdfarchive::call_register_bank(c, map, 0, bank)?;
-    let map = gp_word(c, G_ANIM_MAP);
+    let _map = gp_word(c, G_ANIM_MAP);
     gcall(c, ANIM_DATA_EMPTY_HOOK, [map])?;
     gcall(c, EAFILE_UNMOUNT_BIG, [handle, 100])?;
     Ok(())
@@ -770,6 +770,35 @@ pub fn call_rider_wipeout_sub_switch_to_anim_set_b(
     (|c: &mut Cpu| {
         let ra = c.g[RA][0];
         let r = rider_wipeout_sub_switch_to_anim_set_b(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// AI_LoadAnimDataSources called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ai_load_anim_data_sources(c: &mut Cpu) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0012b280;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ai_load_anim_data_sources)
+    {
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = ai_load_anim_data_sources(c);
         done_void(c, ra, r);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;

@@ -20,6 +20,7 @@
 //! leftover `v0` of the void functions other than the old final loaded/call values. Kernel
 //! services: none.
 
+const BUDDY_API_SEND_PACKET: u32 = 0x003f_00d8;
 use crate::abi::{arg, arg64, set_ret};
 use crate::buddyapi::{
     ENTRY_FLAGS, ENTRY_GROUP, KEY_PRODUCT, KEY_USER, ROSTER_ENTRY_SIZE, guest_text, send_record,
@@ -38,7 +39,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const BUDDY_API_SEND_PACKET: u32 = 0x003f_00d8;
 const BUDDY_API_SET_STATE: u32 = 0x003f_0610;
 const LOBBY_LIST_REMOVE: u32 = 0x003e_e480;
 const LOBBY_MEM_FREE: u32 = 0x0025_9210;

@@ -24,8 +24,11 @@
 //! typed body lends the 0x10-byte record as guest memory (`scratch::lend`) for the two calls; the
 //! record becomes a Rust value when those two callees are native.
 
+/// `RiderBase_SetMainState(owner, state)`.
+const BASE_SET_MAIN_STATE: u32 = 0x0011_12b8;
 use crate::abi::{arg, ret};
-use crate::call::{Unwound, gcall, gvcall};
+use crate::call::gcall;
+use crate::call::{Unwound, gvcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -34,9 +37,6 @@ use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::RIDER_HANDLER_STATE;
 
 type R<T> = Result<T, Unwound>;
-
-/// `RiderBase_SetMainState(owner, state)`.
-const BASE_SET_MAIN_STATE: u32 = 0x0011_12b8;
 
 /// The rider's model position (`model_offset`, a vec4 at `+0x9d0`); its address goes to
 /// `RiderModel_SetPosition`.

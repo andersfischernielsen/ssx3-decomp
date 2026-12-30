@@ -15,6 +15,8 @@
 //! register garbage; `Date_IsLeapYear` and `Time_AddSeconds` read their arguments from `a1`..
 //! as the old bodies do (`a0` is unused).
 
+const LOCALECONV_R: u32 = 0x0041_ec08;
+const THROW_TYPE_MATCH_RTTI_2: u32 = 0x0041_5260;
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
@@ -27,14 +29,11 @@ const NO_ARGS: [u32; 0] = [];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-const LOCALECONV_R: u32 = 0x0041_ec08;
-const THROW_TYPE_MATCH_RTTI_2: u32 = 0x0041_5260;
-
 // --- Guest data. -------------------------------------------------------------------------------
 
 /// Word holding the per-thread exception-info getter that `__get_dynamic_handler_chain` calls.
 const EH_INFO_GETTER: u32 = 0x0045_3444;
-/// Word holding the global `struct _reent *` (`_impure_ptr`).
+/// Word holding the global `struct reent *` (`_impure_ptr`).
 const IMPURE_PTR: u32 = 0x0045_4944;
 
 /// `__cplus_type_matcher`: class tag at `descriptor + 4` (a `short`) and the value it must have.
@@ -591,6 +590,35 @@ pub fn call_strstr(c: &mut Cpu, x0: u32, x1: u32) -> Result<u32, ssx3_game_base:
     (|c: &mut Cpu| {
         let v = strstr(c, x0, x1);
         leaf(c, v);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// localeconv called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_localeconv(c: &mut Cpu) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0041ec48;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_localeconv)
+    {
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = localeconv(c);
+        done(c, ra, r);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)

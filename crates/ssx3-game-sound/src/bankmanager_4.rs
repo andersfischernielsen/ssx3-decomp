@@ -28,6 +28,21 @@
 //! calls), the FPU condition bit left by `PlaySong`'s volume test, and the alignment branch of
 //! the stack copy the old body makes of the location record.
 
+const MUSIC_PLAY_SONG: u32 = 0x002b_35a0;
+const MUSIC_FADE_OUT: u32 = 0x002b_3d48;
+const SOUND_SYS_SND_RAND: u32 = 0x002a_df60;
+const BE_GET_INTERFACE: u32 = 0x0014_dd58;
+const BE_NEW_RACE_GET_LOCATION: u32 = 0x0014_4bc0;
+const AUDIO_REPLAY_MODE: u32 = 0x0028_8ae0;
+const AUDIO_GET_FOCUS_RIDER: u32 = 0x0028_5d98;
+const AUDIO_IS_PEAK_CHALLENGE_EVENT: u32 = 0x002a_42c8;
+const AUDIO_IS_PEAK_TIME_EVENT: u32 = 0x002a_4318;
+const AUDIO_IS_PEAK_POINTS_EVENT: u32 = 0x002a_4368;
+const AUDIO_IS_RACE_LOCATION: u32 = 0x002a_40e0;
+const AUDIO_IS_SLOPESTYLE_LOCATION: u32 = 0x002a_4158;
+const AUDIO_IS_BIG_AIR_LOCATION: u32 = 0x002a_41c8;
+const AUDIO_IS_HALFPIPE_LOCATION: u32 = 0x002a_4238;
+const AUDIO_GET_LOCATION_PEAK_BIT: u32 = 0x002a_1e20;
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::guest::Addr;
@@ -43,24 +58,6 @@ use ssx3_game_base::vbase::vbase;
 type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
-
-const AUDIO_REPLAY_MODE: u32 = 0x0028_8ae0;
-const AUDIO_GET_FOCUS_RIDER: u32 = 0x0028_5d98;
-const AUDIO_IS_PEAK_CHALLENGE_EVENT: u32 = 0x002a_42c8;
-const AUDIO_IS_PEAK_TIME_EVENT: u32 = 0x002a_4318;
-const AUDIO_IS_PEAK_POINTS_EVENT: u32 = 0x002a_4368;
-const AUDIO_IS_RACE_LOCATION: u32 = 0x002a_40e0;
-const AUDIO_IS_SLOPESTYLE_LOCATION: u32 = 0x002a_4158;
-const AUDIO_IS_BIG_AIR_LOCATION: u32 = 0x002a_41c8;
-const AUDIO_IS_HALFPIPE_LOCATION: u32 = 0x002a_4238;
-const AUDIO_GET_LOCATION_PEAK_BIT: u32 = 0x002a_1e20;
-
-const BE_GET_INTERFACE: u32 = 0x0014_dd58;
-const BE_NEW_RACE_GET_LOCATION: u32 = 0x0014_4bc0;
-
-const MUSIC_PLAY_SONG: u32 = 0x002b_35a0;
-const MUSIC_FADE_OUT: u32 = 0x002b_3d48;
-const SOUND_SYS_SND_RAND: u32 = 0x002a_df60;
 
 const UI_STATE_STACK_FIND_STATE: u32 = 0x0039_f9d8;
 
@@ -953,6 +950,38 @@ pub fn call_ssx_audio_system_play_loading_screen_loop(
         let ra = c.g[ssx3_ee_rt::cpu::reg::RA][0];
         let r = ssx_audio_system_play_loading_screen_loop(c, x0);
         done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SndBank_GetBufferSize called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_snd_bank_get_buffer_size(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0028b928;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_snd_bank_get_buffer_size)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = snd_bank_get_buffer_size(c, x0);
+        set_ret(c, v);
+        ret(c);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)

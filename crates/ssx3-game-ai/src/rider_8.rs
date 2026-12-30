@@ -25,7 +25,7 @@
 //! stores of the scaled bone vectors, and the argument registers the old bodies left stale for
 //! callees that do not read them. Kernel services: none.
 
-use crate::abi::{arg, set_fret, set_ret};
+use crate::abi::{arg, farg, set_fret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
@@ -523,7 +523,7 @@ fn solve_leg_ik(c: &mut Cpu, r: u32, leg: u32, target: u32, blend: FpuF32) -> R<
 fn a_rider_solve_leg_ik(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let (r, leg, target) = (arg(c, 0), arg(c, 1), arg(c, 2));
-    let blend = FpuF32(c.f[12]);
+    let blend = farg(c, 0);
     let res = rider_solve_leg_ik(c, r, leg, target, blend);
     done_void(c, ra, res);
 }

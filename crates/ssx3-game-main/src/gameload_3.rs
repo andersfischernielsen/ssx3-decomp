@@ -20,8 +20,11 @@
 //! body's callee-saved float temporaries (`f20`/`f21`), stale argument registers for callees that
 //! ignore them, and the FPU leftovers of the calls. Kernel services: none.
 
+/// `Math_Cos(angle)` (0x31c040), called through the function table with the angle in `f12`.
+const MATH_COS: u32 = 0x0031_c040;
 use crate::abi::set_ret;
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall, gvcall};
+use crate::call::gcall;
+use crate::call::{JOB_RA, Unwound, call_ptr, gvcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -31,9 +34,6 @@ use ssx3_game_base::scratch::lend;
 type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
-
-/// `Math_Cos(angle)` (0x31c040), called through the function table with the angle in `f12`.
-const MATH_COS: u32 = 0x0031_c040;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
 

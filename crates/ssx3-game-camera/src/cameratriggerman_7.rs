@@ -41,8 +41,13 @@
 //! after each rotation), and the stale argument registers the old bodies leave for callees
 //! that do not read them. Kernel services: none.
 
+/// `CameraTriggerStack_Clear(stack)`.
+const CAMERA_TRIGGER_STACK_CLEAR: u32 = 0x0016_d200;
+/// `cCamera_resetChaseControllerSwitches()`.
+const RESET_CHASE_SWITCHES: u32 = 0x0015_dc18;
 use crate::abi::{arg, ret};
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
+use crate::call::gcall;
 use crate::cameratriggerman_4::{rd32, remove_from_hash};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
@@ -56,10 +61,6 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `CameraTriggerStack_Clear(stack)`.
-const CAMERA_TRIGGER_STACK_CLEAR: u32 = 0x0016_d200;
-/// `cCamera_resetChaseControllerSwitches()`.
-const RESET_CHASE_SWITCHES: u32 = 0x0015_dc18;
 /// `CameraTriggerMan_RemoveTriggerRegions(man)`, named in a bounds halt.
 const REMOVE_TRIGGER_REGIONS: u32 = 0x0016_ca18;
 

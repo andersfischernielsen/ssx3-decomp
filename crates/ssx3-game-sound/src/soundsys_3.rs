@@ -13,6 +13,9 @@
 //! `0`); no FPU arithmetic. Not reproduced on purpose: cycle charges, stack frames and saved registers,
 //! and stale argument registers for callees that do not read them. Kernel services: none.
 
+const SET_EVENT_CONTEXT: u32 = 0x002b_1458;
+const BE_GET_INTERFACE: u32 = 0x0014_dd58;
+const GET_TRACK_INFO: u32 = 0x0014_4bc0;
 use crate::abi::{arg, arg64};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use ssx3_ee_rt::Cpu;
@@ -26,9 +29,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const SET_EVENT_CONTEXT: u32 = 0x002b_1458;
-const BE_GET_INTERFACE: u32 = 0x0014_dd58;
-const GET_TRACK_INFO: u32 = 0x0014_4bc0;
 const TRACK_TO_CATEGORY: u32 = 0x002a_1e20;
 const GET_SPEECH_CONTEXT_MASK: u32 = 0x002a_1bd8;
 

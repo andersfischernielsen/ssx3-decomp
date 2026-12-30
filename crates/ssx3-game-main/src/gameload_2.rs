@@ -314,7 +314,7 @@ fn gmu_hold(c: &mut Cpu, m_full: u64) -> R<()> {
     let world_ref = c.read_object::<GameModule, _>(m, |g| g.world);
     ssx3_game_world::world_update::call_update_world(c, world_ref)?;
     let view_man = c.read_object::<GameModule, _>(m, |g| g.view_man);
-    gcall(c, 0x0022_e840, [view_man])?;
+    crate::view_cameras::call_update_cameras(c, view_man)?;
     let section_man = c.read_object::<GameModule, _>(m, |g| g.section_man);
     if rd32(c, section_man.wrapping_add(0x1d0)) == 0 {
         call_full(c, 0x0023_0f40, [m_full, 0, 0, 0, 0, 0, 0, 0])?;
@@ -626,7 +626,7 @@ fn gmu_update_world(c: &mut Cpu, m_full: u64, input_sync: u32) -> R<()> {
     let cameras = !in_race || (race_id ^ 3) != 0;
     if cameras {
         let view_man = c.read_object::<GameModule, _>(m, |g| g.view_man);
-        gcall(c, 0x0022_e840, [view_man])?;
+        crate::view_cameras::call_update_cameras(c, view_man)?;
     }
 
     let frame = c.read_object::<GameModule, _>(m, |g| g.update_tick) as u32;

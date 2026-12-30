@@ -16,8 +16,14 @@
 //! constructor's lent vtable-copy frame), scratch registers/leftovers, and stale argument
 //! registers the old bodies leave for callees that do not read them. Kernel services: none.
 
+const SSX_IS_IN_GAME: u32 = 0x0028_b1b0;
+const SSX_FIND_RIDER: u32 = 0x0028_5d98;
+const SSX_IS_EVENT_MODE4: u32 = 0x002a_4040;
+const SSX_IS_RACE_TYPE6_11: u32 = 0x002a_42c8;
+const BANK_MONITOR_CTOR: u32 = 0x002a_cd08;
 use crate::abi::{arg, arg64, ret, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::gcall;
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -33,14 +39,8 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest callees still called by address. -----------------------------------------------------
 
-const SSX_IS_IN_GAME: u32 = 0x0028_b1b0;
-const SSX_FIND_RIDER: u32 = 0x0028_5d98;
-const SSX_IS_EVENT_MODE4: u32 = 0x002a_4040;
-const SSX_IS_RACE_TYPE6_11: u32 = 0x002a_42c8;
 const BANK_MONITOR_ADD_TIMER: u32 = 0x002a_dca0;
 const MUSIC_SET_ACTIVE_SONGS: u32 = 0x002b_4070;
-
-const BANK_MONITOR_CTOR: u32 = 0x002a_cd08;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -832,6 +832,45 @@ pub fn call_ssx_audio_system_handle_music_trigger(
         let (self_, rider, trigger) = (x0, x1, x2);
         if ssx_audio_system_handle_music_trigger(c, self_, rider, trigger).is_ok() {
             c.g[RA][0] = ra;
+            ret(c);
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SndBank_GetBuffer called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_snd_bank_get_buffer(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0028b8d8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_snd_bank_get_buffer)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let (bank, size, flags) = (x0, x1, x2);
+        if let Ok(v) = snd_bank_get_buffer(c, bank, size, flags) {
+            c.g[RA][0] = ra;
+            set_ret(c, v);
             ret(c);
         }
     })(c);

@@ -32,6 +32,15 @@
 //! value the old body had loaded there before the overlap query; a real callee clobbers it).
 //! Kernel services: none.
 
+/// `AirPredictor_Update(predictor, &pos, &vel)` (the step in `f12`).
+const PREDICTOR_UPDATE: u32 = 0x0011_3648;
+/// `Rider_UpdateOrientation(rider, &target_row, &up_vector)` (the turn gain in `f12`, the turn
+/// amount in `f13`).
+const UPDATE_ORIENTATION: u32 = 0x0012_1aa0;
+/// `Rider_BuildWorldMatrix(rider)`.
+const BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
+/// `AnimController_PlayAnim(controller, anim, flags)` (the blend in `f12`).
+const PLAY_ANIM: u32 = 0x0031_28e8;
 use crate::abi::{arg, farg};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{self, FpuF32, VuF32};
@@ -55,18 +64,6 @@ type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
-
-/// `AirPredictor_Update(predictor, &pos, &vel)` (the step in `f12`).
-const PREDICTOR_UPDATE: u32 = 0x0011_3648;
-/// `Rider_UpdateOrientation(rider, &target_row, &up_vector)` (the turn gain in `f12`, the turn
-/// amount in `f13`).
-const UPDATE_ORIENTATION: u32 = 0x0012_1aa0;
-/// `Rider_BuildWorldMatrix(rider)`.
-const BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
-/// `CollSegment_ctor(segment, &start, &end, 2)` (the radius in `f12`).
-const COLL_SEGMENT_CTOR: u32 = 0x0032_e100;
-/// `AnimController_PlayAnim(controller, anim, flags)` (the blend in `f12`).
-const PLAY_ANIM: u32 = 0x0031_28e8;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -399,11 +396,14 @@ fn cast_board_ray_body(c: &mut Cpu, this: u32, hit: u32, lent: u32) -> R<FpuF32>
     let along = vscale(axis, VuF32::from_f32(RAY_LENGTH));
     wrq(c, lent + SEG_START, vsub(origin, along));
     wrq(c, lent + SEG_END, vadd(origin, along));
-    c.f[12] = lit(c, LIT_SEGMENT_RADIUS).0;
-    gcall(
+    let arg0 = lit(c, LIT_SEGMENT_RADIUS).0;
+    ssx3_game_intersect::riderspheretree_3::call_coll_segment_ctor(
         c,
-        COLL_SEGMENT_CTOR,
-        [segment, lent + SEG_START, lent + SEG_END, 2],
+        segment,
+        lent + SEG_START,
+        lent + SEG_END,
+        2,
+        arg0,
     )?;
 
     let rider = rider_of(c, this);
@@ -581,6 +581,43 @@ pub fn call_rider_air_state_cast_board_ray(
             c.g[RA][0] = ra;
             c.pc = ra as u32;
         }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// RiderAirState_PlayLandAnim called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_air_state_play_land_anim(
+    c: &mut Cpu,
+    x0: u32,
+    f0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0013a8f8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_air_state_play_land_anim)
+    {
+        c.f[12] = f0;
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter_f(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0], [f0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.f[12] = f0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let speed = ssx3_game_base::ps2f::FpuF32(f0);
+        let r = rider_air_state_play_land_anim(c, x0, speed);
+        done_void(c, ra, r);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)

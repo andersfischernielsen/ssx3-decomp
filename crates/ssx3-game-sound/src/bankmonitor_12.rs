@@ -25,6 +25,9 @@
 //! unwinds beyond the old loop-head checks (native code charges no cycles). Kernel services:
 //! none.
 
+const PATHI_DEBUG_PRINTF: u32 = 0x003d_1658;
+/// Debug message payload for a bad node id (PATHI_debugPrintf; compiled out).
+const BAD_NODE_FMT: u32 = 0x0049_59d0;
 #[cfg(test)]
 const PATHI_FIND_VOICE: u32 = 0x003d_5290;
 #[cfg(test)]
@@ -44,7 +47,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const PATHI_DEBUG_PRINTF: u32 = 0x003d_1658;
 const PATHI_COMPUTE_VOICE_STATE: u32 = 0x003d_0cc8;
 #[cfg(test)]
 const PATHX_SND_STOP: u32 = 0x002a_f838;
@@ -132,9 +134,6 @@ const FLAG_MET: u32 = 0x0040_0000;
 const FLAG_BLOCK_MASK: u32 = 0x0030_0000;
 const BLOCK_IF: u32 = 0x0010_0000;
 const BLOCK_ELSE: u32 = 0x0020_0000;
-
-/// Debug message payload for a bad node id (PATHI_debugPrintf; compiled out).
-const BAD_NODE_FMT: u32 = 0x0049_59d0;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 

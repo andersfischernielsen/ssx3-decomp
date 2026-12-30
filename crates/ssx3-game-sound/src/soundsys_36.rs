@@ -20,8 +20,11 @@
 //! destructor's vtable frame), stale argument registers left for callees that do not read
 //! them, and `v0` leftovers of void functions. Kernel services: none.
 
+const LIBC_MEMSET: u32 = 0x0041_6210;
+const FREE_SPU_BLOCK: u32 = 0x002a_92f8;
 use crate::abi::{arg, arg64, ret, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::gcall;
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::back_edge_unwinds;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -56,10 +59,6 @@ const GET_RIDER_VOICE_MASK: u32 = 0x002a_1d48;
 const GET_FINISH_SPEECH_MASK: u32 = 0x002a_1e68;
 const SPCH_MAKE_ID: u32 = 0x003d_8008;
 const BANK_MONITOR_ADD_TIMER: u32 = 0x002a_dca0;
-
-const FREE_SPU_BLOCK: u32 = 0x002a_92f8;
-
-const LIBC_MEMSET: u32 = 0x0041_6210;
 
 // --- Guest state and offsets. ------------------------------------------------------------------
 
@@ -742,7 +741,7 @@ fn push_play_record(c: &mut Cpu, monitor: u32) -> R<()> {
     let slot = queue
         .wrapping_add(count.wrapping_shl(3))
         .wrapping_add(Q_SLOTS);
-    let records = bm(c, monitor, |a| a.opts_current);
+    let _records = bm(c, monitor, |a| a.opts_current);
     c.lend_at(&[slot], |c| {
         gcall(c, LIBC_MEMSET, [slot, 0, 8, t38_entry, records, 0x18])
     })?;

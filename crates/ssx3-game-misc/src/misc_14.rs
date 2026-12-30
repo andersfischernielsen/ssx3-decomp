@@ -17,8 +17,11 @@
 //! boundary fixtures never make an event due), and stale argument registers for callees that
 //! ignore them. Kernel services: none. No function is held out of `TYPED`.
 
+/// `EA_MemAllocNamed(size, name, flags, alignment)` (0x0031_7d70).
+const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
 use crate::abi::{arg, ret, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::gcall;
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -27,9 +30,6 @@ use ssx3_ee_rt::funcs::GuestFn;
 type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
-
-/// `EA_MemAllocNamed(size, name, flags, alignment)` (0x0031_7d70).
-const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
 
 // --- HUFF_about globals and record fields. -----------------------------------------------------
 

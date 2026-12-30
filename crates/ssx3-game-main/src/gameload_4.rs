@@ -24,6 +24,8 @@
 //! called by address like every other callee (the installed native `AI_Init` owner is reached
 //! through the function table).
 
+const LOAD_PROGRESS_BEGIN: u32 = 0x0031_7530;
+const LOAD_PROGRESS_SET: u32 = 0x0031_7550;
 use crate::call::{Flow, Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -37,8 +39,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const LOAD_PROGRESS_BEGIN: u32 = 0x0031_7530;
-const LOAD_PROGRESS_SET: u32 = 0x0031_7550;
 const SCRIPT_ENGINE_LOAD: u32 = 0x0027_8358;
 const BE_GET_BE: u32 = 0x0014_dc80;
 const BE_GET_INTERFACE: u32 = 0x0014_dd58;
@@ -50,7 +50,6 @@ const CROWD_MAN_2D_CTOR: u32 = 0x0022_9180;
 const TRACK_LOAD: u32 = 0x0022_f6b0;
 const BX_RAND: u32 = 0x0031_77f0;
 const GAME_VIEW_MAN_CTOR: u32 = 0x0022_e3b8;
-const CAMERA_SWITCH_CHASE_TARGET: u32 = 0x0015_edc8;
 const FILE_LOAD: u32 = 0x003e_18c8;
 const UI_ENGINE_LOAD_FILE: u32 = 0x0039_7c40;
 const UI_STATE_STACK_PUSH_EXPLICIT: u32 = 0x0039_f238;
@@ -433,7 +432,7 @@ pub async fn game_module_load(cx: &mut Ctx, this: u32) -> Flow {
         let buf = gcall(c, SAVE_IFACE_GET_REPLAY_BUFFER, [save_iface])?;
         let replay = c.read_object::<GameModule, _>(this, |g| g.replay);
         ssx3_game_replay::replaycache_8::call_load_saved(c, replay, buf)?;
-        let replay = c.read_object::<GameModule, _>(this, |g| g.replay);
+        let _replay = c.read_object::<GameModule, _>(this, |g| g.replay);
         gcall(c, REPLAY_PURGE_LOAD, [replay])?;
         gcall(c, SAVE_IFACE_RELEASE_REPLAY_BUFFER, [save_iface])?;
     }
@@ -459,7 +458,7 @@ pub async fn game_module_load(cx: &mut Ctx, this: u32) -> Flow {
         };
         let view = c.read_object::<GameModule, _>(this, |g| g.view_man);
         let camera = lw(c, view.wrapping_add(VIEW_PLAYER_CAMERA));
-        gcall(c, CAMERA_SWITCH_CHASE_TARGET, [camera, rider])?;
+        ssx3_game_camera::camera_dispatch::call_set_target_rider(c, camera, rider)?;
     }
 
     // Menu system, menu graphics.

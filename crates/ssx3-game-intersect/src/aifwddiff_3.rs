@@ -40,8 +40,11 @@
 //! body does) and a spatial-hash root that grows more than `MAX_GROWTH` times (the old body loops
 //! forever on a cell its levels can never contain). No kernel service is used.
 
+/// `EA_MemAllocNamed(size, name, flags, 0)`.
+const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
 use crate::abi::{arg, arg64, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::gcall;
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -59,8 +62,6 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `EA_MemAllocNamed(size, name, flags, 0)`.
-const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
 /// `operator_new_named(size, name, flags, 0)`.
 const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
 /// `EA_MemCopy(dst, src, len)`.

@@ -22,8 +22,13 @@
 //! this void path, and event back-edge delivery timing (native code charges no cycles, so the
 //! 60 Hz boundary fixtures never make an event due). Kernel services: none.
 
+/// `SprStream_BeginBlock(stream, buf, -1, 0)` (0x38f460): opens a sprite-stream block.
+const SPR_STREAM_BEGIN_BLOCK: u32 = 0x0038_f460;
+/// `SprStream_EndBlockAligned(stream, q, 4)` (0x38f668): closes the block and returns `next`.
+const SPR_STREAM_END_BLOCK_ALIGNED: u32 = 0x0038_f668;
 use crate::abi::{arg, farg};
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
+use crate::call::gcall;
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
@@ -34,11 +39,6 @@ use ssx3_game_base::font::read_font;
 type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
-
-/// `SprStream_BeginBlock(stream, buf, -1, 0)` (0x38f460): opens a sprite-stream block.
-const SPR_STREAM_BEGIN_BLOCK: u32 = 0x0038_f460;
-/// `SprStream_EndBlockAligned(stream, q, 4)` (0x38f668): closes the block and returns `next`.
-const SPR_STREAM_END_BLOCK_ALIGNED: u32 = 0x0038_f668;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
 

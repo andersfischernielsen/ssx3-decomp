@@ -32,7 +32,7 @@
 //!
 //! Uncertain: nothing known.
 
-use crate::abi::{arg, set_ret};
+use crate::abi::{arg, farg, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
@@ -814,7 +814,7 @@ void_adapter!(a_rider_uber_grind_sub_enter, rider_uber_grind_sub_enter, 0);
 fn a_rider_handplant_control_init(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let (this, hit, flag) = (arg(c, 0), arg(c, 1), arg(c, 2));
-    let enter = c.f[12];
+    let enter = farg(c, 0).0;
     rider_handplant_control_init(c, this, hit, flag, enter);
     c.g[RA][0] = ra;
     c.pc = ra as u32;

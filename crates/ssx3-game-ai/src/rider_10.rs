@@ -24,8 +24,11 @@
 //! call and stays there (the old body left it), so the `GetLayerAnimId` calls of the later
 //! channels see it. Kernel services: none.
 
+/// `void AnimController_PlayAnim(AnimController*, int anim, int flags, float blend /*f12*/)`.
+const PLAY_ANIM: u32 = 0x0031_28e8;
 use crate::abi::arg;
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
+use crate::call::gcall;
 use crate::ps2f::{FpuF32, VuF32, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -44,8 +47,6 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `void AnimController_PlayAnim(AnimController*, int anim, int flags, float blend /*f12*/)`.
-const PLAY_ANIM: u32 = 0x0031_28e8;
 const UPDATE_SPEED_ANIMS_ENTRY: u32 = 0x0012_0378;
 /// `int AI_GetFrameCounter()`.
 const AI_GET_FRAME_COUNTER: u32 = 0x0012_98c8;

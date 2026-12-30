@@ -40,6 +40,8 @@
 //! `(this, in_chrg)`. The `lq`/`sq` pair of the state template keeps the 16-byte address mask
 //! (`& !0xf`). Kernel services: none.
 
+/// `cRider::cRider(cRider*, int)` (`Rider_ctor`).
+const RIDER_CTOR: u32 = 0x0011_b698;
 use crate::abi::{arg, arg64, set_ret};
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
@@ -64,8 +66,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `cRider::cRider(cRider*, int)` (`Rider_ctor`).
-const RIDER_CTOR: u32 = 0x0011_b698;
 /// `RiderGroundState_ctor(void* this, int)`.
 const GROUND_STATE_CTOR: u32 = 0x0013_c650;
 /// `RiderWipeoutState_ctor(void* this, int)`.

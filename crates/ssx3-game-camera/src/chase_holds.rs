@@ -264,7 +264,12 @@ fn rail_pullback(
 fn a_apply_rail_pullback(c: &mut Cpu) {
     let algorithm = abi::arg64(c, 0);
     let camera = Addr(algorithm as u32);
-    let [side, back, height, keep] = [0, 1, 2, 3].map(|i| abi::farg(c, i));
+    let [side, back, height, keep] = [
+        abi::farg(c, 0),
+        abi::farg(c, 1),
+        abi::farg(c, 2),
+        abi::farg(c, 3),
+    ];
     returning(c, |c| {
         let target = sx(read_chase(c, camera.0, |x| x.target));
         let table = Addr(target as u32).lw(c);
@@ -275,11 +280,7 @@ fn a_apply_rail_pullback(c: &mut Cpu) {
         abi::set_reg(c, A0, sliding.this(target));
         call_ptr(c, sliding.func as u32, 0x0016_4208)?;
 
-        let rail = if abi::reg(c, V0) != 0 {
-            F::ONE
-        } else {
-            F::ZERO
-        };
+        let rail = if c.g[V0][0] != 0 { F::ONE } else { F::ZERO };
         let mut vu = Vu0Left::default();
         let result = rail_pullback(c, &mut vu, camera, rail, side, back, height, keep);
         vu.flush(c);
@@ -429,7 +430,7 @@ fn held_view(c: &mut Cpu, vu: &mut Vu0Left, camera: Addr, position: Vec4, progre
 fn a_apply_low_speed_hold(c: &mut Cpu) {
     let camera = Addr(abi::arg(c, 0));
     let rider = Addr(abi::arg(c, 1));
-    let [threshold, in_time, out_time] = [0, 1, 2].map(|i| abi::farg(c, i));
+    let [threshold, in_time, out_time] = [abi::farg(c, 0), abi::farg(c, 1), abi::farg(c, 2)];
     returning(c, |c| {
         let to_kmh = gp_float(c, 0x692c);
         let kmh = rider.off(SPEED).read_fpu(c) * to_kmh;
@@ -524,7 +525,7 @@ fn a_apply_rail_align(c: &mut Cpu) {
     let algorithm = abi::arg64(c, 0);
     let camera = Addr(algorithm as u32);
     let rider = Addr(abi::arg(c, 1));
-    let [height, keep] = [0, 1].map(|i| abi::farg(c, i));
+    let [height, keep] = [abi::farg(c, 0), abi::farg(c, 1)];
     returning(c, |c| {
         let speed = rider.off(SPEED).read_fpu(c);
         let moving = abi::c_lt_s(c, F::ZERO, speed);

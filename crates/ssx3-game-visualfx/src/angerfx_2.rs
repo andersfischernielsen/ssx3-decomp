@@ -24,6 +24,9 @@
 //! reproduced. The vertex padding word of the effect quads is not written (the old body left it
 //! alone as well).
 
+/// `BEOverlay_Set(be, 7)`-style call of the cheat code update (`be` is `world + 0x78`).
+const BE_CALL: u32 = 0x0014_dd58;
+const ANGER_PICK: u32 = 0x0015_5b50;
 use crate::abi::{arg, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, Vec4, VuF32};
@@ -59,8 +62,6 @@ const VIEW_COUNT: u32 = 6;
 const VIEW_OBJECT: u32 = 0x20;
 const VIEW_VTABLE: u32 = 4;
 
-/// `BEOverlay_Set(be, 7)`-style call of the cheat code update (`be` is `world + 0x78`).
-const BE_CALL: u32 = 0x0014_dd58;
 /// `sinf(f12)` (result in `f0`).
 const SINE: u32 = 0x0031_c040;
 
@@ -482,7 +483,6 @@ fn max_speed_scale(max_speed: FpuF32, blend: FpuF32, len: FpuF32) -> FpuF32 {
 
 // --- cAngerFX_Update. ----------------------------------------------------------------------------
 
-const ANGER_PICK: u32 = 0x0015_5b50;
 /// The colours of the four anger levels (16 bytes each, level 4+, 3, 2, below 2).
 const ANGER_COLOURS: u32 = 0x004d_5b30;
 /// The per-slot tables of the glow, indexed by the three counters (period 41, 31, 24).

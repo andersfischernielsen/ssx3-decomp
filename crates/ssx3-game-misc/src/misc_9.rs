@@ -18,6 +18,14 @@
 //! scratch leftovers and stale argument registers of callees that ignore them. Kernel services:
 //! none. No function is held out of `TYPED`.
 
+/// `void Rider_BuildWorldMatrix(Rider*)`.
+const BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
+/// `void Rider_BankTrickBoost(Rider*, int, int, int, WallHit*, float)` (the hit is in `t0`).
+const BANK_TRICK_BOOST: u32 = 0x0010_e910;
+/// `void AirPredictor_Prime(AirPredictor*, sVec4* pos, sVec4* vel, float arg)`.
+const AIR_PREDICTOR_PRIME: u32 = 0x0011_35b8;
+/// `void AnimController_PlayAnim(AnimController*, int id, int layer, float speed)`.
+const ANIM_PLAY: u32 = 0x0031_28e8;
 use crate::abi::{arg, farg};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
@@ -33,15 +41,6 @@ type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. --------------------------------------------------
-
-/// `void Rider_BuildWorldMatrix(Rider*)`.
-const BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
-/// `void Rider_BankTrickBoost(Rider*, int, int, int, WallHit*, float)` (the hit is in `t0`).
-const BANK_TRICK_BOOST: u32 = 0x0010_e910;
-/// `void AirPredictor_Prime(AirPredictor*, sVec4* pos, sVec4* vel, float arg)`.
-const AIR_PREDICTOR_PRIME: u32 = 0x0011_35b8;
-/// `void AnimController_PlayAnim(AnimController*, int id, int layer, float speed)`.
-const ANIM_PLAY: u32 = 0x0031_28e8;
 
 // --- Guest data and named offsets. -------------------------------------------------------------
 

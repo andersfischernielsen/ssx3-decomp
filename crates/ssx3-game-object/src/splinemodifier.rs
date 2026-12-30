@@ -38,7 +38,8 @@
 //! function is held out of `TYPED`.
 
 use crate::abi::{arg, arg64, farg};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall, gvcall};
+use crate::call::gcall;
+use crate::call::{JOB_RA, Unwound, call_ptr, gvcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};

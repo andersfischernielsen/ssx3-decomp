@@ -29,6 +29,15 @@
 //! `v0` leftovers of void functions. Kernel services: none (the sound-lock/SPU calls are guest
 //! calls).
 
+const SND_SHUTDOWN: u32 = 0x003b_5320;
+const EA_MEM_FREE: u32 = 0x0031_7e98;
+const BUILTIN_DELETE: u32 = 0x0031_7e50;
+const PS2_SOUND_MANAGER_CTOR: u32 = 0x002a_8c20;
+const MEMSET: u32 = 0x0041_6210;
+const BANK_MONITOR_STOP_HANDLE: u32 = 0x002a_d5f0;
+const BANK_MONITOR_STOP_BY_BANK: u32 = 0x002a_d650;
+const SSX_AUDIO_GET_RACE_MAN: u32 = 0x0028_b1d8;
+const SSX_AUDIO_START_LOOP_SFX: u32 = 0x0029_d370;
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::guest::Addr;
@@ -46,15 +55,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const SND_SHUTDOWN: u32 = 0x003b_5320;
-const EA_MEM_FREE: u32 = 0x0031_7e98;
-const BUILTIN_DELETE: u32 = 0x0031_7e50;
-const PS2_SOUND_MANAGER_CTOR: u32 = 0x002a_8c20;
-const MEMSET: u32 = 0x0041_6210;
-const BANK_MONITOR_STOP_HANDLE: u32 = 0x002a_d5f0;
-const BANK_MONITOR_STOP_BY_BANK: u32 = 0x002a_d650;
-const SSX_AUDIO_GET_RACE_MAN: u32 = 0x0028_b1d8;
-const SSX_AUDIO_START_LOOP_SFX: u32 = 0x0029_d370;
 const SSX_AUDIO_STOP_LOOP_SFX: u32 = 0x0029_d678;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
@@ -940,6 +940,71 @@ pub fn call_ps2_sound_manager_create(c: &mut Cpu) -> Result<u32, ssx3_game_base:
         let ra = c.g[RA][0];
         let r = ps2_sound_manager_create(c);
         done_u64(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// PS2SoundManager_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ps2_sound_manager_ctor(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002a8c20;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ps2_sound_manager_ctor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = ps2_sound_manager_ctor(c, x0);
+        set_ret(c, v);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// PS2SoundManager_FreeSpuBlock called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ps2_sound_manager_free_spu_block(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002a92f8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ps2_sound_manager_free_spu_block)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = ps2_sound_manager_free_spu_block(c, x0, x1);
+        done_void(c, ra, r);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)

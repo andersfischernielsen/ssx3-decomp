@@ -29,8 +29,10 @@
 //! version starts it at 0. Writes the old `__sccl` made below its table (a `%[` member byte of
 //! 0x80 or more indexes as a signed byte) are dropped. Kernel services: none.
 
+const SREFILL: u32 = 0x0041_7648;
 use crate::abi::{arg, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::gcall;
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -41,7 +43,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions called by address. --------------------------------------------------------
 
-const SREFILL: u32 = 0x0041_7648;
 const ATOF: u32 = 0x0041_87a0;
 const TRUNCDFSF2: u32 = 0x0041_27a8;
 /// The integer converters the old body kept at `ccfn`.

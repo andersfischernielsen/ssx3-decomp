@@ -19,8 +19,14 @@
 //! (native code charges no cycles, so the 60 Hz boundary fixtures never make an event due),
 //! and stale argument registers for callees that ignore them. Kernel services: none.
 
+const USB_KB_SHUTDOWN: u32 = 0x003f_62f8;
+const BUILTIN_DELETE: u32 = 0x0031_7e50;
+const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
+const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
+const EA_MEM_FREE: u32 = 0x0031_7e98;
 use crate::abi::{arg, arg64, set_ret};
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
+use crate::call::gcall;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::cpu::{Cpu, reg::*};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -28,12 +34,6 @@ use ssx3_ee_rt::funcs::GuestFn;
 type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
-
-const USB_KB_SHUTDOWN: u32 = 0x003f_62f8;
-const BUILTIN_DELETE: u32 = 0x0031_7e50;
-const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
-const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
-const EA_MEM_FREE: u32 = 0x0031_7e98;
 
 // --- Guest state and offsets. ------------------------------------------------------------------
 

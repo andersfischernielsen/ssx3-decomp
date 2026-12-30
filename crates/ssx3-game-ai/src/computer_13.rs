@@ -81,6 +81,7 @@ const UPDATE_FX_CALLS: [(u32, u32); 12] = [
     (0xc70, 0x002f_1150),
     (0xd20, 0x002f_6518),
 ];
+const UPDATE_SPHERE_TREE: u32 = 0x0010_6828;
 
 /// The FX objects' render calls.
 const RENDER_FX_CALLS: [(u32, u32); 11] = [
@@ -132,8 +133,6 @@ const LOAD_STATE_SUBS_B: [(u32, u32); 9] = [
     (0xb00, 0x002e_3930),
     (0xc70, 0x002f_1148),
 ];
-const BUILD_BONE_MATRICES: u32 = 0x0031_03f0;
-const UPDATE_SPHERE_TREE: u32 = 0x0010_6828;
 
 // --- Guest data and struct offsets. ---------------------------------------------------------------
 
@@ -745,7 +744,7 @@ pub fn rider_base_load_state(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
         ssx3_game_animation::anim_pose::call_anim_controller_evaluate_pose(c, anim, 0)?;
         let part = vbase(c, at(this, R_PART));
         let model = read_rider(c, part, |r| r.anim_model);
-        gcall(c, BUILD_BONE_MATRICES, [model])?;
+        ssx3_game_animation::skeleton::call_build_matrices(c, model)?;
         let part = vbase(c, at(this, R_PART));
         gcall(c, UPDATE_SPHERE_TREE, [part])?;
         Ok(())

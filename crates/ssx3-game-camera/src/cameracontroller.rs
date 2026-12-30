@@ -20,6 +20,9 @@
 //! Not reproduced on purpose: cycle charges, event delivery inside the list walks, frames and
 //! callee-saved spills, the scratch register values.
 
+/// `EA_MemAllocNamed(size, name, flags, 0)` and `__builtin_delete(ptr)`.
+const MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
+const ALGORITHM_LIST_PUSH: u32 = 0x0015_c988;
 use crate::abi::{arg, set_ret};
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
@@ -30,13 +33,8 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `EA_MemAllocNamed(size, name, flags, 0)` and `__builtin_delete(ptr)`.
-const MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
-const ALGORITHM_LIST_PUSH: u32 = 0x0015_c988;
 /// `ChaseCamController_SetAlgorithm(ctrl, kind, ctx, float blend)`.
 const CHASE_CAM_SET_ALGORITHM: u32 = 0x0015_d078;
-/// `GameCamera_ResetDefaultChase(camera)` and `cSplashManager_ResetForCamera(camera)`.
-const GAME_CAMERA_RESET_DEFAULT_CHASE: u32 = 0x0015_e030;
 const SPLASH_RESET_FOR_CAMERA: u32 = 0x002f_41a8;
 
 // --- Guest data. -------------------------------------------------------------------------------
@@ -121,7 +119,7 @@ fn for_each_algorithm(
 /// manager's reset for it (the camera word is read again for each).
 fn reset_camera(c: &mut Cpu, ctl: u32) -> R<()> {
     let cam = rd32(c, ctl + CC_CAMERA);
-    gcall(c, GAME_CAMERA_RESET_DEFAULT_CHASE, [cam])?;
+    crate::chase_view::call_reset_default_chase(c, cam)?;
     let cam = rd32(c, ctl + CC_CAMERA);
     gcall(c, SPLASH_RESET_FOR_CAMERA, [cam])?;
     Ok(())

@@ -23,6 +23,7 @@
 //! fixtures never make an event due), and stale argument lanes of callees that ignore them.
 //! Kernel services: none (all callees are guest functions).
 
+const C_BX_STRING_CTOR_CSTR: u32 = 0x0031_82d8;
 use crate::abi::arg64;
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use ssx3_ee_rt::Cpu;
@@ -33,7 +34,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const C_BX_STRING_CTOR_CSTR: u32 = 0x0031_82d8;
 const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
 const LOBBY_MAN_INIT_STRING_FIELDS: u32 = 0x0026_8890;
 const LOBBY_MAN_RESET_ACCOUNT_INFO: u32 = 0x0026_0f10;

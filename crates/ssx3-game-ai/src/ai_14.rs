@@ -30,6 +30,8 @@
 //!
 //! Uncertain: nothing known.
 
+/// `Path_GetDirAtDistance(out, path, distance in f12)`.
+const PATH_GET_DIR_AT_DISTANCE: u32 = 0x0026_a8b8;
 use crate::abi::{arg, set_ret};
 use crate::ai::{RiderList, list_count, list_get};
 use crate::call::{Unwound, gcall};
@@ -50,8 +52,6 @@ const NO_ARGS: [u32; 0] = [];
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-/// `Path_GetDirAtDistance(out, path, distance in f12)`.
-const PATH_GET_DIR_AT_DISTANCE: u32 = 0x0026_a8b8;
 /// `BELibrary_GetInstance()`, `BELibrary_GetInterface(be, kind)`.
 const BE_GET_INSTANCE: u32 = 0x0014_dc80;
 const BE_GET_INTERFACE: u32 = 0x0014_dd58;
@@ -449,7 +449,7 @@ pub fn rider_railslide_sub_rotate_stance(c: &mut Cpu, this: u32, neg: u32) -> R<
     // Report the spin.
     c.f[12] = read_railslide_control(c, this, |s| s.r_spin_angle).to_bits();
     let (stance, metrix) = read_rider(c, rider, |r| (r.railslide_mode as u32, r.metrix));
-    crate::ridermetrix_6::call_set_grind_orientation(c, metrix, stance)?;
+    crate::ridermetrix_6::call_set_grind_orientation(c, metrix, stance, c.f[12])?;
     c.f[12] = c.f[0];
     gcall(c, RIDER_ADD_BOOST, [rider, 1])?;
     crate::rider_5::call_rider_empty_stance_hook(c, rider)?;

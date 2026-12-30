@@ -24,8 +24,11 @@
 //! and the stale argument registers (`a2` / `a3`) the callee does not read. Kernel services:
 //! none.
 
+/// `Math_SinCos(float* sin, float* cos, float angle)` (angle in `f12`).
+const MATH_SIN_COS: u32 = 0x0031_be50;
 use crate::abi::{arg, arg64};
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
+use crate::call::gcall;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{RA, V0};
@@ -38,9 +41,6 @@ type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
-
-/// `Math_SinCos(float* sin, float* cos, float angle)` (angle in `f12`).
-const MATH_SIN_COS: u32 = 0x0031_be50;
 
 // --- Guest data. -------------------------------------------------------------------------------
 

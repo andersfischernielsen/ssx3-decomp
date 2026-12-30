@@ -22,8 +22,11 @@
 //! on purpose: cycle charges, stack frames and saved registers, event delivery and stale argument
 //! registers for callees that ignore them. Kernel services: none.
 
+const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
+const STRCPY: u32 = 0x0041_66f4;
 use crate::abi::{arg, arg64, set_ret};
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
+use crate::call::gcall;
 use crate::guest::Addr;
 use crate::tags_4::binary_words;
 use ssx3_ee_rt::Cpu;
@@ -33,9 +36,6 @@ use ssx3_ee_rt::funcs::GuestFn;
 type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
-
-const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
-const STRCPY: u32 = 0x0041_66f4;
 
 // --- Guest state and offsets. ------------------------------------------------------------------
 

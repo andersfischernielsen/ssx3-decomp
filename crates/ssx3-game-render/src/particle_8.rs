@@ -23,8 +23,11 @@
 //! and stale argument registers for callees that ignore them (only the lanes the callees read
 //! are passed). Kernel services: none.
 
+/// `PS2GraphicsMan_SetScissorClamped(g, x, y, w, h)` (0x0037_6938; x/y/w/h in f12..f15).
+const SET_SCISSOR_CLAMPED: u32 = 0x0037_6938;
 use crate::abi::{arg, arg64, ret};
-use crate::call::{Unwound, gcall, gvcall};
+use crate::call::gcall;
+use crate::call::{Unwound, gvcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
@@ -37,9 +40,6 @@ use ssx3_ee_rt::funcs::GuestFn;
 type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
-
-/// `PS2GraphicsMan_SetScissorClamped(g, x, y, w, h)` (0x0037_6938; x/y/w/h in f12..f15).
-const SET_SCISSOR_CLAMPED: u32 = 0x0037_6938;
 
 // --- PS2GraphicsMan layout and constants. ------------------------------------------------------
 

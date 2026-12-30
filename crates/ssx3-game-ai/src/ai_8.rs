@@ -32,7 +32,7 @@
 //! Uncertain: whether `Rider_AddBoost` reads its `a2`/`a3` (the old body leaves stale values
 //! there); the decompiler shows it taking the float, the rider and the constant 1.
 
-use crate::abi::{arg, set_ret};
+use crate::abi::{arg, farg, set_ret};
 use crate::ai::{RiderList, list_count, list_get};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
@@ -462,7 +462,13 @@ impl Trk {
 ///   chains (3), else back to 0 with no trick.
 ///
 /// Returns whether layer 2 plays a trick animation (kind 0x12..0x14).
-pub fn rider_spin_sub_update_trick(c: &mut Cpu, this: u32, trick: i32, held: bool) -> R<bool> {
+pub fn rider_spin_sub_update_trick(
+    c: &mut Cpu,
+    this: u32,
+    trick: i32,
+    held: bool,
+    f12: FpuF32,
+) -> R<bool> {
     let gp = c.g[GP][0] as u32;
     let rider = vbase(c, this + SPIN_RIDER);
     let mut u = Trk {
@@ -471,7 +477,7 @@ pub fn rider_spin_sub_update_trick(c: &mut Cpu, this: u32, trick: i32, held: boo
         iface: 0,
         skill: 0,
         hi: 0,
-        f12: c.f[12],
+        f12: f12.0,
     };
     u.call(c, RIDER_GET_TRICK_SKILL_FACTOR, &[rider])?;
     u.skill = c.f[0];
@@ -690,8 +696,9 @@ fn a_rider_spin_sub_update_trick(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let this = arg(c, 0);
     let trick = arg(c, 1) as i32;
-    let held = c.g[A2][0] != 0;
-    if let Ok(v) = rider_spin_sub_update_trick(c, this, trick, held) {
+    let held = ssx3_game_base::abi::arg64(c, 2) != 0;
+    let f12 = farg(c, 0);
+    if let Ok(v) = rider_spin_sub_update_trick(c, this, trick, held, f12) {
         set_ret(c, v as u32);
         c.g[RA][0] = ra;
         c.pc = ra as u32;

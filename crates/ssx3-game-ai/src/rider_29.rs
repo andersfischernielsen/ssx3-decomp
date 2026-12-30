@@ -18,6 +18,10 @@
 //! (`sp+0x10..0x38`) no callee reads, VU0 register and accumulator leftovers, stale `a1..a3` for
 //! callees that read only `a0`. Kernel services: none.
 
+/// `void Rider_BuildWorldMatrix(Rider*)`.
+const BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
+/// `AnimController_RotateRoots(anim)`, the angle in `f12`.
+const ANIM_ROTATE_ROOTS: u32 = 0x0031_1b48;
 use crate::abi::{arg, farg, ret, set_fret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
@@ -36,12 +40,6 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `void Rider_BuildWorldMatrix(Rider*)`.
-const BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
-/// `void Rider_RotateAroundAxis(Rider*, Vec4* axis)`, the angle in `f12`.
-const ROTATE_AROUND_AXIS: u32 = 0x0011_dfe0;
-/// `AnimController_RotateRoots(anim)`, the angle in `f12`.
-const ANIM_ROTATE_ROOTS: u32 = 0x0031_1b48;
 /// `void Math_SinCos(float angle /*f12*/, float* sin, float* cos)`.
 const MATH_SIN_COS: u32 = 0x0031_be50;
 /// `cBE::getInterface()` / `BELibrary_GetInterface(be, 2)` / the knee-offset getter.
@@ -162,8 +160,7 @@ fn lean(c: &mut Cpu, r: u32, l: &Lean) -> R<()> {
     let angle = lit(c, l.axis_angle);
     lend(c, 0x10, |c, at| {
         wrq(c, at, axis);
-        c.f[12] = angle.0;
-        gcall(c, ROTATE_AROUND_AXIS, [r, at])
+        crate::rider_orientation::call_rider_rotate_around_axis(c, r, at, angle.0)
     })?;
     let anim = read_rider(c, r, |x| x.rider_anim);
     c.f[12] = angle.0;

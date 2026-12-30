@@ -14,6 +14,8 @@
 //! constants are read from their gp offsets at the old body's points, so the values are the
 //! game's.
 
+/// `HUD_DrawSprite(this, texture, pos*, size*, scale*, colour*)`.
+const HUD_DRAW_SPRITE: u32 = 0x001f_1190;
 use crate::call::gcall;
 use crate::festatesskip_2::{at, gp_float};
 use crate::hud_elements::{
@@ -40,9 +42,6 @@ const TWO: FpuF32 = FpuF32(0x4000_0000);
 const HALF: FpuF32 = FpuF32(0x3f00_0000);
 /// `640.0f`: the HUD's width, for the mirrored side.
 const SCREEN_W: FpuF32 = FpuF32(0x4420_0000);
-
-/// `HUD_DrawSprite(this, texture, pos*, size*, scale*, colour*)`.
-const HUD_DRAW_SPRITE: u32 = 0x001f_1190;
 
 /// `this + 0x42c`: the HUD font.
 const THIS_FONT: u32 = 0x42c;

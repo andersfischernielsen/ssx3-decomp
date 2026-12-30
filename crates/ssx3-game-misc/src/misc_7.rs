@@ -55,7 +55,6 @@ type R<T> = Result<T, Unwound>;
 const CROWD_BIND: u32 = 0x0022_9820;
 const CROWD_ADD: u32 = 0x0022_9788;
 const CROWD_REMOVE: u32 = 0x0022_97d8;
-const RGO_ROTATE_AROUND_AXIS: u32 = 0x0011_dfe0;
 const RGO_ROTATE_ROOTS: u32 = 0x0031_1b48;
 const RGO_PLAY: u32 = 0x0031_28e8;
 
@@ -342,8 +341,7 @@ fn rgo_turn_sideways(c: &mut Cpu, rider: u32, lit_gp: u32) -> R<(FpuF32, FpuF32)
     let angle = FpuF32(c.lw(gp.wrapping_sub(lit_gp)) as u32);
     lend(c, 0x10, |c, at| -> R<u32> {
         Addr(at).write_vec4(c, Vec4::from_f32s(axis));
-        c.f[12] = angle.0;
-        gcall(c, RGO_ROTATE_AROUND_AXIS, [rider, at])
+        ssx3_game_ai::rider_orientation::call_rider_rotate_around_axis(c, rider, at, angle.0)
     })?;
     let anim = read_rider(c, rider, |r| r.rider_anim);
     c.f[12] = angle.0;

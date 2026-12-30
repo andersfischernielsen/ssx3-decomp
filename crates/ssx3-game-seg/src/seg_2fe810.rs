@@ -16,8 +16,11 @@
 //! Kernel services: none. No function is held out of `TYPED`; `__kernel_rem_pio2f` is held in
 //! `seg_2fe810_2` and called here by address.
 
+/// `fabsf` (`0x0040_f8a0`).
+const FABSF: u32 = 0x0040_f8a0;
 use crate::abi::{arg, farg};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::gcall;
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
@@ -30,8 +33,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-/// `fabsf` (`0x0040_f8a0`).
-const FABSF: u32 = 0x0040_f8a0;
 /// `__kernel_rem_pio2f` (`0x0040_ec58`, held in `seg_2fe810_2`).
 const KERNEL_REM_PIO2F: u32 = 0x0040_ec58;
 

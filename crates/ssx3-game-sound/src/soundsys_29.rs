@@ -23,8 +23,11 @@
 //! (with the original load points so table aliases behave the same). Kernel services: none (all
 //! calls are guest calls).
 
+const SSX_AUDIO_IS_REPLAY_PLAYING: u32 = 0x0028_8ae0;
+const BANK_MONITOR_STOP_HANDLE: u32 = 0x002a_d5f0;
 use crate::abi::{arg, arg64};
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
+use crate::call::gcall;
 use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{
@@ -43,9 +46,6 @@ use crate::soundsys_10::{bm, bm_mut, set_position};
 type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
-
-const SSX_AUDIO_IS_REPLAY_PLAYING: u32 = 0x0028_8ae0;
-const BANK_MONITOR_STOP_HANDLE: u32 = 0x002a_d5f0;
 
 // --- Guest state and offsets. ------------------------------------------------------------------
 

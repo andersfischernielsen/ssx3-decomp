@@ -11,6 +11,10 @@
 //! Not reproduced on purpose: cycle charges, stack frames, the saved registers and the leftovers
 //! in registers.
 
+/// `AnimSeqList_GetAt(list, index)`.
+const ANIM_SEQ_LIST_GET_AT: u32 = 0x0031_4760;
+/// `AnimSeqList_CollectTracks(list, tracks, room)`: how many tracks it wrote.
+const ANIM_SEQ_LIST_COLLECT_TRACKS: u32 = 0x0031_4418;
 use crate::abi::{arg, set_ret};
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
@@ -22,10 +26,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- AnimController. ----------------------------------------------------------------------------
 
-/// `AnimSeqList_GetAt(list, index)`.
-const ANIM_SEQ_LIST_GET_AT: u32 = 0x0031_4760;
-/// `AnimSeqList_CollectTracks(list, tracks, room)`: how many tracks it wrote.
-const ANIM_SEQ_LIST_COLLECT_TRACKS: u32 = 0x0031_4418;
 /// `RiderModel_BlendAnimPose(model, count, tracks, out)`.
 const RIDER_MODEL_BLEND_ANIM_POSE: u32 = 0x0030_f2b0;
 

@@ -21,6 +21,11 @@
 //! callees that do not read them (`a1`/`a2` of `RiderBoardPressSub_FinishPress`, `a1` of the hook
 //! of `AI_Init`), the FPU condition bit and the FPU leftovers (`f0`..`f2`, `f20`).
 
+const AI_LOAD_ANIM_DATA_SOURCES: u32 = 0x0012_b280;
+/// `AI_IsRiderInSpecialList(ai, idx)`.
+const AI_IS_RIDER_IN_SPECIAL_LIST: u32 = 0x0012_a1f0;
+const ANIM_PLAY_ANIM: u32 = 0x0031_28e8;
+const RIDER_ADD_BOOST: u32 = 0x0010_e098;
 use crate::abi::{arg, ret, set_ret};
 use crate::ai::{RiderList, list_count, list_get};
 use crate::call::{Unwound, gcall, gvcall};
@@ -35,11 +40,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const AI_LOAD_ANIM_DATA_SOURCES: u32 = 0x0012_b280;
-/// `AI_IsRiderInSpecialList(ai, idx)`.
-const AI_IS_RIDER_IN_SPECIAL_LIST: u32 = 0x0012_a1f0;
-const ANIM_PLAY_ANIM: u32 = 0x0031_28e8;
-const RIDER_ADD_BOOST: u32 = 0x0010_e098;
 const RIDER_RESET_GRIND_ORIENTATION: u32 = 0x0011_5640;
 const RIDER_TURN_AROUND_IF_BACKWARD: u32 = 0x0011_4cc0;
 const RIDER_LAUNCH_INTO_AIR: u32 = 0x0011_4298;
@@ -540,6 +540,39 @@ pub fn call_rider_board_press_sub_update_end(
         let ra = c.g[RA][0];
         let r = rider_board_press_sub_update_end(c, x0, x1);
         done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// AI_IsRiderInSpecialList called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ai_is_rider_in_special_list(
+    c: &mut Cpu,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0012a1f0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ai_is_rider_in_special_list)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let idx = x1;
+        let v = ai_is_rider_in_special_list(c, idx);
+        set_ret(c, v);
+        ret(c);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)

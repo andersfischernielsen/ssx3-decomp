@@ -4,6 +4,7 @@
 //! Left out on purpose: cycle charges, the stack frame and the saved `ra` (`EA_MemSet` reads
 //! nothing of the caller's frame).
 
+use crate::abi::arg64;
 use crate::call::{Flow, JOB_RA, call_ptr};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -12,9 +13,10 @@ use ssx3_ee_rt::funcs::GuestFn;
 /// `void EA_MemSet(void* block, int value, unsigned size)`.
 const EA_MEM_SET: u32 = 0x003e_6448;
 
-/// `void EA_MemZero(void* block, unsigned size)` (0x3e6220). `a0` must still hold the block,
-/// which goes on in it.
-fn mem_zero(c: &mut Cpu, size: u64) -> Flow {
+/// `void EA_MemZero(void* block, unsigned size)` (0x3e6220). The block goes on in `a0` as the
+/// whole register it came in.
+fn mem_zero(c: &mut Cpu, block: u64, size: u64) -> Flow {
+    c.g[A0][0] = block;
     c.g[A1][0] = 0;
     c.g[A2][0] = size;
     call_ptr(c, EA_MEM_SET, JOB_RA)
@@ -22,13 +24,58 @@ fn mem_zero(c: &mut Cpu, size: u64) -> Flow {
 
 fn a_mem_zero(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    if mem_zero(c, c.g[A1][0]).is_ok() {
+    let (block, size) = (arg64(c, 0), arg64(c, 1));
+    if mem_zero(c, block, size).is_ok() {
         c.g[RA][0] = ra;
         c.pc = ra as u32;
     }
 }
 
 /// The replacement of this unit: (address, register adapter, name).
+/// EA_MemZero called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_mem_zero(c: &mut Cpu, x0: u32, x1: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003e6220;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_mem_zero)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let (block, size) = (ssx3_ee_rt::cpu::sx(x0), ssx3_ee_rt::cpu::sx(x1));
+        if mem_zero(c, block, size).is_ok() {
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x003e_6220, a_mem_zero, "EA_MemZero")];
 
 #[cfg(test)]

@@ -26,7 +26,8 @@
 //! virtual call (the steps after it overwrite both), cycle charges. Kernel services: none.
 
 use crate::abi::arg;
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
+use crate::call::gcall;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::RA;
@@ -60,6 +61,7 @@ pub fn store_tuning(c: &mut Cpu, out: u32, tuning: ChaseTuning) {
 
 const POST_UPDATE: u32 = 0x0016_6228;
 /// `ChaseCameraAlgorithm_ComputeAngles(this, flag)`.
+#[cfg(test)]
 const COMPUTE_ANGLES: u32 = 0x0016_6640;
 /// `ChaseCameraAlgorithm_SmoothPitch(this, x, y, z, w)` (floats in `f12`..`f15`).
 const SMOOTH_PITCH: u32 = 0x0016_62a0;
@@ -155,7 +157,7 @@ fn tuning(c: &mut Cpu, algorithm: u32) -> R<ChaseTuning> {
 /// tuning, then `CheckDistanceReset_Wrapper(this)` and `BuildOutputView(this)`.
 pub fn chase_camera_algorithm_post_update(c: &mut Cpu, algorithm: u32) -> R<()> {
     let tuning = tuning(c, algorithm)?;
-    gcall(c, COMPUTE_ANGLES, [algorithm, 0])?;
+    crate::chase_view::call_compute_angles(c, algorithm)?;
     if let Some([x, y, z, w]) = tuning {
         c.f[12] = x.0;
         c.f[13] = y.0;

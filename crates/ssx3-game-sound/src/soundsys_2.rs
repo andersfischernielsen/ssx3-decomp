@@ -17,6 +17,7 @@
 //! argument registers the old bodies leave behind for callees that do not read them, the `v0`
 //! leftovers of void functions, and the FPU scratch registers (`f1`/`f20`).
 
+const STOP_HANDLE: u32 = 0x002a_d5f0;
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::events::{deliver_event_here, event_due};
@@ -36,7 +37,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const STOP_HANDLE: u32 = 0x002a_d5f0;
 const ADD_TIMER: u32 = 0x002a_dca0;
 const IS_REPLAY_PLAYING: u32 = 0x0028_8ae0;
 const STOP_WIPEOUT_LOOP: u32 = 0x0029_6e20;
@@ -340,14 +340,20 @@ pub fn start_loop_sfx(c: &mut Cpu, this: u32) -> R<()> {
 
 /// `void SSXAudioSystem_StopLoopSfx(SSXAudioSystem* self)` (0x29d678): when the loop effect is
 /// active, stop its handle when non-negative and clear the handle to -1, then clear the active
-/// flag.
+/// flag. The stop's fade is the caller's `f12`, passed through untouched.
 pub fn stop_loop_sfx(c: &mut Cpu, this: u32) -> R<()> {
+    let fade = FpuF32(c.f[12]);
+    stop_loop_sfx_args(c, this, fade)
+}
+
+/// [`stop_loop_sfx`] with the caller's `f12` (the stop's fade) as `fade`.
+fn stop_loop_sfx_args(c: &mut Cpu, this: u32, fade: FpuF32) -> R<()> {
     if read_audio(c, this, |a| a.playing_tone) != 0 {
         let handle = read_audio(c, this, |a| a.tone_handle) as u32;
         if (handle as i32) >= 0 {
             let root = audio_vbase(c, this, SsxAudio::MUSIC_SYS_VBASE);
             let monitor = vbase(c, root).wrapping_add(MONITOR_OFFSET);
-            gcall(c, STOP_HANDLE, [monitor, handle, 1])?;
+            crate::bank_lookup::call_bank_monitor_stop_handle(c, monitor, handle, 1, fade.0)?;
             with_audio(c, this, |a| a.tone_handle = -1);
         }
         with_audio(c, this, |a| a.playing_tone = 0);
@@ -636,7 +642,7 @@ fn a_start_loop_sfx(c: &mut Cpu) {
 
 fn a_stop_loop_sfx(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = stop_loop_sfx(c, arg(c, 0));
+    let r = stop_loop_sfx_args(c, arg(c, 0), crate::abi::farg(c, 0));
     done_void(c, ra, r);
 }
 
@@ -755,27 +761,34 @@ pub fn call_unload_grunt_banks(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_ba
 
 /// SSXAudioSystem_StopLoopSfx called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
 /// its slot when something re-hooked it after the ports were installed.
-pub fn call_stop_loop_sfx(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+pub fn call_stop_loop_sfx(
+    c: &mut Cpu,
+    x0: u32,
+    f0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
     const AT: u32 = 0x0029d678;
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
         .rehooked(a_stop_loop_sfx)
     {
+        c.f[12] = f0;
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
-    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    let _call =
+        ssx3_game_base::ports::Direct::enter_f(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0], [f0, 0, 0, 0]);
     // The argument registers `gcall` leaves, for register-level code below the callee.
     c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
     c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
     c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
     c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.f[12] = f0;
     c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
     c.pc = AT;
     #[allow(clippy::redundant_closure_call)]
     (|c: &mut Cpu| {
         let ra = c.g[RA][0];
-        let r = stop_loop_sfx(c, x0);
+        let r = stop_loop_sfx_args(c, x0, ssx3_game_base::ps2f::FpuF32(f0));
         done_void(c, ra, r);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
@@ -966,6 +979,35 @@ pub fn call_stop_rider_loops(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base
     (|c: &mut Cpu| {
         let ra = c.g[RA][0];
         let r = stop_rider_loops(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SSXAudioSystem_StartLoopSfx called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_start_loop_sfx(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0029d370;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_start_loop_sfx)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = start_loop_sfx(c, x0);
         done_void(c, ra, r);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;

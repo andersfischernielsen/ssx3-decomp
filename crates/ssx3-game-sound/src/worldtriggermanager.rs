@@ -396,12 +396,13 @@ pub fn world_trigger_manager_add_trigger(
     t0: u32,
     t1: u32,
     pos: u32,
+    radius: FpuF32,
 ) -> R<u32> {
     let this = mgr as u32;
     let pos0 = c.bus.read32(pos);
     let pos1 = c.bus.read32(pos.wrapping_add(4));
     let pos2 = c.bus.read32(pos.wrapping_add(8));
-    let radius = c.f[12];
+    let radius = radius.0;
     if c.read_object::<Wtm, _>(this, |m| m.monitor_triggers) == 0 {
         return Ok(0);
     }
@@ -1244,6 +1245,7 @@ fn a_world_trigger_manager_add_trigger(c: &mut Cpu) {
         arg(c, 4),
         arg(c, 5),
         arg(c, 6),
+        crate::abi::farg(c, 0),
     );
     done_u32(c, ra, r);
 }
@@ -1799,6 +1801,57 @@ pub fn call_c_world_sound_dtor(
         let ra = c.g[RA][0];
         let r = c_world_sound_dtor(c, ssx3_ee_rt::cpu::sx(x0), ssx3_ee_rt::cpu::sx(x1));
         done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// WorldTriggerManager_CheckCrossing called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_world_trigger_manager_check_crossing(
+    c: &mut Cpu,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002b69b8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_world_trigger_manager_check_crossing)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            0,
+            x1 as u64,
+            ssx3_ee_rt::cpu::sx(x2),
+            ssx3_ee_rt::cpu::sx(x3),
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = world_trigger_manager_check_crossing(
+            c,
+            x1,
+            ssx3_ee_rt::cpu::sx(x2),
+            ssx3_ee_rt::cpu::sx(x3),
+        );
+        done_u32(c, ra, r);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)

@@ -15,8 +15,11 @@
 //! Not reproduced on purpose: cycle charges, event delivery, stack frames, VU0 register and accumulator leftovers, FCC leftovers and the scratch
 //! values the old bodies left in `f13` at the `fSinCos` calls (the callee reads only `f12`).
 
+/// `fSinCos(float* sin, float* cos, float x)` (`x` in `f12`).
+const SIN_COS: u32 = 0x0031_be50;
 use crate::abi::{arg, arg64};
-use crate::call::{Unwound, call_ptr, gcall};
+use crate::call::gcall;
+use crate::call::{Unwound, call_ptr};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -30,8 +33,6 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-/// `fSinCos(float* sin, float* cos, float x)` (`x` in `f12`).
-const SIN_COS: u32 = 0x0031_be50;
 /// `CameraTriggerMan_LoadFile(self, file)`.
 const CAMERA_TRIGGER_MAN_LOAD_FILE: u32 = 0x0016_c170;
 /// The return address the old `CameraTriggerMan_Load` leaves for `CameraTriggerMan_LoadFile`.

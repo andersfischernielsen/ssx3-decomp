@@ -364,8 +364,8 @@ pub fn feui_custom_v05(
 }
 
 fn feui_custom_ctor_a(c: &mut Cpu) {
-    let this = c.g[A0][0];
-    let owner = c.g[A0 + 1][0];
+    let this = abi::arg64(c, 0);
+    let owner = abi::arg64(c, 1);
     let ra = c.g[RA][0];
     if let Ok(result) = feui_custom_ctor(c, this, owner) {
         c.g[V0][0] = result;
@@ -377,7 +377,7 @@ fn feui_custom_ctor_a(c: &mut Cpu) {
 fn feui_custom_v05_a(c: &mut Cpu) {
     let this = abi::arg(c, 0);
     let descriptor = abi::arg(c, 1);
-    let action = c.g[A0 + 2][0];
+    let action = abi::arg64(c, 2);
     let globals = abi::r32(c, GP);
     let ra = c.g[RA][0];
     if let Ok(result) = feui_custom_v05(c, this, descriptor, action, globals) {
@@ -385,6 +385,56 @@ fn feui_custom_v05_a(c: &mut Cpu) {
         c.g[RA][0] = ra;
         abi::ret(c);
     }
+}
+
+/// FEUICustom_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_feui_custom_ctor_a(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x001a0720;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(feui_custom_ctor_a)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let this = ssx3_ee_rt::cpu::sx(x0);
+        let owner = ssx3_ee_rt::cpu::sx(x1);
+        let ra = c.g[RA][0];
+        if let Ok(result) = feui_custom_ctor(c, this, owner) {
+            c.g[V0][0] = result;
+            c.g[RA][0] = ra;
+            abi::ret(c);
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
 }
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[

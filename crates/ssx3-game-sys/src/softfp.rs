@@ -34,12 +34,13 @@
 //! (the remainder routines left their result below `sp`), the scratch registers they left
 //! behind (`v1`, `a0`-`a3`, `t0`-`t9`, the `s` register saves).
 
+use crate::call::gcall;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 
 use crate::abi;
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::ps2f::FpuF32;
 
 type R<T> = Result<T, Unwound>;
@@ -2213,7 +2214,7 @@ fn truncdfsf2_a(c: &mut Cpu) {
     set_f0(c, truncdfsf2(arg64(c, 0)));
 }
 fn extendsfdf2_a(c: &mut Cpu) {
-    set_v0_64(c, extendsfdf2(c.f[12]));
+    set_v0_64(c, extendsfdf2(abi::farg(c, 0).0));
 }
 fn muldf3_a(c: &mut Cpu) {
     let v = muldf3(c, arg64(c, 0), arg64(c, 1));
@@ -2279,7 +2280,7 @@ fn fixdfsi_a(c: &mut Cpu) {
     set_v0_32(c, fixdfsi(arg64(c, 0)) as u32);
 }
 fn fixunssfsi_a(c: &mut Cpu) {
-    set_v0_32(c, fixunssfsi(c.f[12]));
+    set_v0_32(c, fixunssfsi(abi::farg(c, 0).0));
 }
 fn pack_f_a(c: &mut Cpu) {
     let fp = read_fp_f(c, abi::arg(c, 0));
@@ -2420,6 +2421,35 @@ pub fn call_lo0bits_a(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call:
     (|c: &mut Cpu| {
         let n = lo0bits(c, x0);
         set_v0_32(c, n);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// __fixunssfsi called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_fixunssfsi_a(c: &mut Cpu, f0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x004139f8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(fixunssfsi_a)
+    {
+        c.f[12] = f0;
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter_f(AT, [0, 0, 0, 0, 0, 0, 0, 0], [f0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.f[12] = f0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        set_v0_32(c, fixunssfsi(ssx3_game_base::ps2f::FpuF32(f0).0));
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)

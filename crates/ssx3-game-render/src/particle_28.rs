@@ -22,8 +22,13 @@
 //! `SprStream_EndBlockAligned` ignores `a3`). Kernel services: none. No function is held out of
 //! `TYPED`.
 
+/// `SprStream_BeginBlock(stream, buf, -1, 0)` (0x0038_f460).
+const SPR_STREAM_BEGIN_BLOCK: u32 = 0x0038_f460;
+/// `SprStream_EndBlockAligned(stream, end, 4)` (0x0038_f668).
+const SPR_STREAM_END_BLOCK: u32 = 0x0038_f668;
 use crate::abi::{arg, set_ret};
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
+use crate::call::gcall;
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
@@ -36,11 +41,6 @@ use ssx3_game_base::emitter_rings::ring_quads;
 type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
-
-/// `SprStream_BeginBlock(stream, buf, -1, 0)` (0x0038_f460).
-const SPR_STREAM_BEGIN_BLOCK: u32 = 0x0038_f460;
-/// `SprStream_EndBlockAligned(stream, end, 4)` (0x0038_f668).
-const SPR_STREAM_END_BLOCK: u32 = 0x0038_f668;
 
 // --- GP-relative globals. ---------------------------------------------------------------------
 
