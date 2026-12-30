@@ -19,6 +19,7 @@
 
 use crate::abi;
 use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
+use crate::festates_6::fs_rider_characters;
 use crate::ps2f::FpuF32;
 use crate::ui_boundaries::str_hash_bytes;
 use ssx3_ee_rt::Cpu;
@@ -26,6 +27,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
+use ssx3_game_base::gamemode::read_game_mode_man;
 use ssx3_game_base::input::read_input;
 use ssx3_game_base::race::{GameModule, ai_table_word, read_rider};
 use ssx3_game_base::scratch::lend;
@@ -226,8 +228,8 @@ mod app {
     pub const MODULE: u32 = 0x84;
     /// The per-port `InputBinding*` table.
     pub const BINDINGS: u32 = 0xb0;
-    /// The pointer to the front-end settings block whose first word is the rider/event counter.
-    pub const STATS: u32 = 0xc0;
+    /// The game-mode manager (`cGameModeMan`).
+    pub const MODE_MAN: u32 = 0xc0;
 }
 
 /// `FEUIInput` fields.
@@ -1812,10 +1814,10 @@ value_adapter!(
 pub fn freestyle_standings_on_activate(c: &mut Cpu, this: u64) -> Flow {
     call(c, UI_STATE_ON_ACTIVATE, &[this])?;
     let application = c.lw(global(c, APPLICATION_GP));
-    let stats = rd(c, application, app::STATS);
+    let manager = rd(c, application, app::MODE_MAN) as u32;
     let instance = call(c, BE_GET_INSTANCE, &[])?;
     let interface = call(c, BE_GET_INTERFACE, &[instance, 1])?;
-    let events = rd(c, stats, 0);
+    let current = read_game_mode_man(c, manager, |m| sx(m.heat_num as u32));
     let rider = call(c, BE_GET_HUMAN_RIDER, &[interface, 0])?;
     let progress = c.lw(ptr(sx(RIDER_PROGRESS), (rider as u32) << 2) as u32);
     // `slt`: the next heat number, capped at 6.
@@ -1831,7 +1833,7 @@ pub fn freestyle_standings_on_activate(c: &mut Cpu, this: u64) -> Flow {
             &[this, sx(buffer), sx(PULSE_ANIMATION)],
         )
     })?;
-    let run_name = sprintf_guest_format(c, RUN_NAME_FORMAT, &[Arg::Int(events), Arg::Int(heat)]);
+    let run_name = sprintf_guest_format(c, RUN_NAME_FORMAT, &[Arg::Int(current), Arg::Int(heat)]);
     lend_narrow(c, &run_name, |c, buffer| {
         call(
             c,
@@ -2029,12 +2031,12 @@ pub fn finish_ov2_init(c: &mut Cpu, this: u64) -> Flow {
     let scores = backend_interface(c, INTERFACE_SCORES)?;
     let medals = backend_interface(c, INTERFACE_MEDALS)?;
     let application = c.lw(global(c, APPLICATION_GP));
-    let stats = rd(c, application, app::STATS);
+    let mode_man = rd(c, application, app::MODE_MAN) as u32;
     let event_type = c.lb(GAME_SETTINGS + settings::EVENT_TYPE);
     for banner in [RUN_FIRST, RUN_SECOND, RUN_THIRD, RUN_FINAL] {
         show_or_hide(c, this, false, banner)?;
     }
-    let run = rd(c, stats, 0);
+    let run = read_game_mode_man(c, mode_man, |m| sx(m.heat_num as u32));
     if event_type != 6 {
         // Run 2: second banner; below 3 (not negative): the first; run 3: the final one.
         let banner = if run == 2 {
@@ -2126,7 +2128,10 @@ pub fn finish_ov2_init(c: &mut Cpu, this: u64) -> Flow {
         true
     } else {
         let class = c.lb(GAME_SETTINGS + settings::EVENT_CLASS);
-        class == 9 || class == 10 || class == 11 || (run == 1 && rd(c, stats, 0x70) == 3)
+        class == 9
+            || class == 10
+            || class == 11
+            || (run == 1 && read_game_mode_man(c, mode_man, |m| m.next_heat) == 3)
     };
     if hide_data {
         show_or_hide(c, this, false, SCREEN_DATA)?;
@@ -2280,8 +2285,9 @@ pub fn freestyle_standings_init(c: &mut Cpu, this: u64) -> Result<u64, Unwound> 
     let character_interface = backend_interface(c, 2)?;
     let event_type = c.lb(GAME_SETTINGS + settings::EVENT_TYPE);
     let application = c.lw(global(c, APPLICATION_GP));
-    let data = rd(c, application, app::STATS);
-    let state = rd(c, data, 0);
+    let data = rd(c, application, app::MODE_MAN);
+    let manager = data as u32;
+    let state = read_game_mode_man(c, manager, |m| sx(m.heat_num as u32));
 
     // The title: `"<location> - <caption of the event type>"`.
     let hash = call(c, STR_HASH, &[sx(TRACK_EVENT_NAME)])?;
@@ -2334,8 +2340,7 @@ pub fn freestyle_standings_init(c: &mut Cpu, this: u64) -> Result<u64, Unwound> 
         let id = call(c, STR_HASH, &[sx(KEY_SCORE_COLON)])?;
         call(c, UI_SET_TEXT_ID, &[heat_one, id])?;
     }
-    // The player wins the standings in heat one with a final-round score of 3.
-    let is_win = state == 1 && rd(c, data, 0x70) == 3;
+    let is_win = state == 1 && read_game_mode_man(c, manager, |m| m.next_heat) == 3;
 
     // The rows.
     let human = call(c, BE_GET_HUMAN_RIDER, &[race_interface, 0])?;
@@ -2344,10 +2349,9 @@ pub fn freestyle_standings_init(c: &mut Cpu, this: u64) -> Result<u64, Unwound> 
     let flag_of = |rider: u64| HEAT_FLAGS.wrapping_add((rider as u32) << 2);
     let mut any_dnf = false;
     let mut row: u64 = 1;
-    while (row as i64) < (sx((rd(c, data, 0x10) as u32).wrapping_add(2)) as i64) {
+    while (row as i64) < (read_game_mode_man(c, manager, |m| m.number_ai.wrapping_add(2)) as i64) {
         let index = row - 1;
         let order = c.lw(HEAT_ORDER.wrapping_add((index as u32) << 2));
-        let entry = ptr(data, (order as u32) << 2);
         let rider_object_name = sprintf_guest_format(c, ROW_RIDER_FORMAT, &[Arg::Int(row)]);
         let rider_object = find_named(c, this, &rider_object_name)?;
         // The row belongs to the player (or, in two-player mode, the second player) with a flag.
@@ -2358,8 +2362,7 @@ pub fn freestyle_standings_init(c: &mut Cpu, this: u64) -> Result<u64, Unwound> 
         {
             flagged = c.lw(flag_of(second)) != 0;
         }
-        let rider_id = rd(c, entry, 0x18);
-        let outfit = rd(c, entry, 0x40);
+        let (rider_id, outfit) = fs_rider_characters(c, manager, order as u32);
         let rider_text = call(
             c,
             CHARACTER_OUTFIT_NAME,
@@ -2451,7 +2454,7 @@ pub fn freestyle_standings_init(c: &mut Cpu, this: u64) -> Result<u64, Unwound> 
         let key = c.lw(OPTION_KEYS.wrapping_add((id as u32) << 2));
         let hash = call(c, STR_HASH, &[key])?;
         call(c, UI_SET_TEXT_ID, &[option, hash])?;
-        if i == 0 && id == 1 && rd(c, data, 0x70) == 3 {
+        if i == 0 && id == 1 && read_game_mode_man(c, manager, |m| m.next_heat) == 3 {
             let hash = call(c, STR_HASH, &[sx(KEY_FINAL_ROUND)])?;
             call(c, UI_SET_TEXT_ID, &[option, hash])?;
         }
@@ -3808,6 +3811,11 @@ mod tests {
                     c.bus.write64(JOURNAL + 8 * n, h);
                 }
             }
+            // `OnActivate`: the two animation names.
+            OVERLAY_PLAY_ANIM if c.bus.read32(ENTRY_WORD) == 0x001e_64c8 => {
+                let h = text_hash(c, a1 as u32);
+                c.bus.write64(JOURNAL + 8 * n, h);
+            }
             // `FinishOv2_Init`: the localisation getter answers the format text; the text
             // setter's argument is journalled by content (the buffer is stack scratch).
             t if t == fakes::FAKE + 0x130
@@ -4479,6 +4487,11 @@ mod tests {
                 }
             }
             _ => {}
+        }
+        // The manager is held typed, as in the game: a raw read of its words goes wrong.
+        if matches!(entry, 0x001e_64c8 | 0x001e_5b80 | 0x001e_8200) {
+            c.bus.write32(APP + app::MODE_MAN, STATS);
+            crate::difftest::adopt_stale::<ssx3_game_base::gamemode::GameModeMan>(c, STATS);
         }
     }
 

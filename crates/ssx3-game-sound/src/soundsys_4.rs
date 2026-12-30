@@ -25,7 +25,8 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{read_audio, with_audio};
-use ssx3_game_base::race::{Ai, read_rider};
+use ssx3_game_base::gamemode::read_game_mode_man;
+use ssx3_game_base::race::{Ai, read_metrix, read_rider};
 use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
@@ -84,11 +85,16 @@ const SYS_DJ_INTRO_SED: u32 = 0x5778;
 const SYS_SECTION_SPEECH_ACTIVE: u32 = 0x5818;
 #[cfg(test)]
 const RR_POSITION: u32 = 0x5814;
-const TRACK_OBJ_EVENT_ARG: u32 = 0x128;
-const TRACK_OBJ_TRACK_ARG: u32 = 0x114;
-const STATE_FINISHED: u32 = 0x98;
-const STATE_LIMIT: u32 = 0x70;
-const WORLD_RACE: u32 = 0xc0;
+/// `RiderMetrix::totals`: `num_frags` and `num_uber_tricks`.
+#[cfg(test)]
+const METRIX_FRAGS: u32 = 0x128;
+#[cfg(test)]
+const METRIX_UBER_TRICKS: u32 = 0x114;
+#[cfg(test)]
+const MODE_MAN_LAST_HEAT: u32 = 0x98;
+#[cfg(test)]
+const MODE_MAN_NEXT_HEAT: u32 = 0x70;
+const WORLD_MODE_MAN: u32 = 0xc0;
 const RIDER_SPEECH_OBJ: u32 = 0x6c0;
 const VT_DELTA: u32 = 0x38;
 const VT_FN: u32 = 0x3c;
@@ -486,36 +492,38 @@ pub fn ssx_audio_system_reset_race_result_state(c: &mut Cpu, this: u32, flag: u6
 }
 
 /// `void SSXAudioSystem_RecordRaceResult(self)` (0x2a45c0): when the current race event is
-/// live, reset the result state, then record the event's track and timing fields.
+/// live, reset the result state, then store the rider's place, the riders they knocked down (in a
+/// race) and their uber tricks.
 pub fn ssx_audio_system_record_race_result(c: &mut Cpu, this: u64) -> R<()> {
     let world = c.lw(gp(c, GP_WORLD));
-    let state = rd32(c, (world as u32).wrapping_add(WORLD_RACE));
-    let current = c.lw(state);
-    if current == 1 {
+    let manager = rd32(c, (world as u32).wrapping_add(WORLD_MODE_MAN));
+    if read_game_mode_man(c, manager, |m| m.heat_num) == 1 {
         call4(c, RESET_RACE_RESULT_STATE, [this, 0, 0, 0])?;
     }
     let source = c.lw(GLOBAL_RACE_SOURCE);
     let race = call4(c, GET_RACE_MAN, [0, 0, 0, 0])?;
     let rider = sx(c.read_object::<Ai, _>(race as u32, |a| a.riders[0]));
     let event = call4(c, IS_TRACK_GROUP0_EVENT, [this, 0, 0, 0])?;
-    let (a2, a3) = if event == 0 {
-        let track_obj = read_rider(c, rider as u32, |x| sx(x.metrix));
-        let a3 = c.lw((track_obj as u32).wrapping_add(TRACK_OBJ_TRACK_ARG));
-        (0u64, a3)
-    } else {
-        let track_obj = read_rider(c, rider as u32, |x| sx(x.metrix));
-        let a2 = c.lw((track_obj as u32).wrapping_add(TRACK_OBJ_EVENT_ARG));
-        let a3 = c.lw((track_obj as u32).wrapping_add(TRACK_OBJ_TRACK_ARG));
-        (a2, a3)
-    };
+    let metrix = read_rider(c, rider as u32, |x| x.metrix);
+    let (frags, uber_tricks) = read_metrix(c, metrix, |m| {
+        (
+            sx(m.totals.num_frags as u32),
+            sx(m.totals.num_uber_tricks as u32),
+        )
+    });
+    let frags = if event == 0 { 0 } else { frags };
     let t0 = read_rider(c, rider as u32, |x| sx(x.did_not_finish as u32)) ^ 1;
-    call8(c, STORE_RACE_RESULT, [this, source, a2, a3, t0, 0, 0, 0])?;
+    call8(
+        c,
+        STORE_RACE_RESULT,
+        [this, source, frags, uber_tricks, t0, 0, 0, 0],
+    )?;
     Ok(())
 }
 
 /// `void SSXAudioSystem_StoreRaceResult(self, source, add_a, add_b, flags)` (0x2a4660):
-/// accumulate the result timing into `+0x5804`/`+0x5808`, unless a pending faster time makes it
-/// an early exit; otherwise record the track and event state first.
+/// add the heat's knockdowns and uber tricks to the event's (`+0x5804`/`+0x5808`). After the
+/// last heat, or when the next one is not a later one, record the place and the track first.
 pub fn ssx_audio_system_store_race_result(
     c: &mut Cpu,
     this: u32,
@@ -525,20 +533,16 @@ pub fn ssx_audio_system_store_race_result(
     flags: u64,
 ) -> R<()> {
     let world = c.lw(gp(c, GP_WORLD));
-    let state = rd32(c, (world as u32).wrapping_add(WORLD_RACE));
-    let finished = c.lw(state.wrapping_add(STATE_FINISHED));
-    let mut early = false;
-    if finished == 0 {
-        let limit = c.lw(state.wrapping_add(STATE_LIMIT)) as i64;
-        let value = c.lw(state) as i64;
-        early = value < limit;
-    }
+    let manager = rd32(c, (world as u32).wrapping_add(WORLD_MODE_MAN));
+    let (heat, next_heat, last) =
+        read_game_mode_man(c, manager, |m| (m.heat_num, m.next_heat, m.is_last_heat));
+    let early = last == 0 && heat < next_heat;
 
     let base_a: u32 = if early {
         read_audio(c, this, |a| a.event_result_frags) as u32
     } else {
         with_audio(c, this, |a| a.event_result_pending = 1);
-        if flags != 0 && c.lw(state) == 3 {
+        if flags != 0 && heat == 3 {
             with_audio(c, this, |a| a.event_finished = 1);
         }
         with_audio(c, this, |a| a.event_result_place = source as i32);
@@ -981,7 +985,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
 
-    const RIDER_TRACK_OBJ: u32 = 0x790;
+    const RIDER_METRIX: u32 = 0x790;
     const RIDER_EVENT_FLAG: u32 = 0x480;
     const ARCADE_FALL_FIELD: u32 = 0x470;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
@@ -1070,7 +1074,7 @@ mod tests {
     const PTR_STORE: u32 = DATA + 0x34000;
     const MON_BASE: u32 = DATA + 0x35000;
     const VTBL: u32 = DATA + 0x33000;
-    const TRACK_OBJ: u32 = DATA + 0x36000;
+    const METRIX: u32 = DATA + 0x36000;
 
     /// `SPCH_QueueEvent`, the real speech post-hook target installed at `gp + 0x173c`.
     const POST_HOOK: u32 = 0x003d_76f0;
@@ -1778,7 +1782,7 @@ mod tests {
 
     fn record_fixture(c: &mut Cpu, r: &mut Rng, seed: u32) {
         put32(c, GAME_GP.wrapping_add(GP_WORLD), WORLD);
-        put32(c, WORLD + WORLD_RACE, STATE);
+        put32(c, WORLD + WORLD_MODE_MAN, STATE);
         put32(
             c,
             STATE,
@@ -1808,17 +1812,19 @@ mod tests {
         set64(c, CFG_STORE, rand64(r));
         set64(c, CFG_RACE_PTR, RACE_MAN as u64);
         put32(c, RACE_MAN + RACE_MAN_RIDER, RIDER);
-        put32(c, RIDER + RIDER_TRACK_OBJ, TRACK_OBJ);
+        put32(c, RIDER + RIDER_METRIX, METRIX);
         put32(c, RIDER + RIDER_EVENT_FLAG, r.next_u32());
-        put32(c, TRACK_OBJ + TRACK_OBJ_EVENT_ARG, r.next_u32());
-        put32(c, TRACK_OBJ + TRACK_OBJ_TRACK_ARG, r.next_u32());
+        put32(c, METRIX + METRIX_FRAGS, r.next_u32());
+        put32(c, METRIX + METRIX_UBER_TRICKS, r.next_u32());
         let high = if seed % 3 == 0 { 0x1_0000_0000u64 } else { 0 };
         c.g[A0][0] = (SYS as u64) | high;
+        crate::difftest::adopt_stale::<ssx3_game_base::gamemode::GameModeMan>(c, STATE);
+        crate::difftest::adopt_stale::<ssx3_game_base::race::metrix::RiderMetrix>(c, METRIX);
     }
 
     // Branches: current-race line word == 1 (ResetRaceResultState call) or other (skip); track
-    // group 0 event false (StoreRaceResult arg2 0, track-arg only) or true (full 64-bit nonzero
-    // answer, event-arg loaded); T0 is the event flag word XOR 1 (full 64-bit forwarded).
+    // group 0 event false (StoreRaceResult arg2 0) or true (full 64-bit nonzero answer, arg2 the
+    // frags); arg3 the uber tricks; T0 is the event flag word XOR 1 (full 64-bit forwarded).
     #[test]
     fn ssx_audio_system_record_race_result_boundary() {
         run_calls(
@@ -1831,48 +1837,49 @@ mod tests {
 
     fn store_fixture(c: &mut Cpu, r: &mut Rng, seed: u32) {
         put32(c, GAME_GP.wrapping_add(GP_WORLD), WORLD);
-        put32(c, WORLD + WORLD_RACE, STATE);
+        put32(c, WORLD + WORLD_MODE_MAN, STATE);
         fill(c, r, SYS + 0x57f0, 0x10);
         let finished = seed % 3 == 0;
         match seed % 7 {
             0 => {
-                put32(c, STATE + STATE_FINISHED, 1);
+                put32(c, STATE + MODE_MAN_LAST_HEAT, 1);
                 put32(c, STATE, 3);
             }
             1 => {
-                put32(c, STATE + STATE_FINISHED, 0);
+                put32(c, STATE + MODE_MAN_LAST_HEAT, 0);
                 put32(c, STATE, 1);
-                put32(c, STATE + STATE_LIMIT, 2);
+                put32(c, STATE + MODE_MAN_NEXT_HEAT, 2);
             }
             2 => {
-                put32(c, STATE + STATE_FINISHED, 0);
+                put32(c, STATE + MODE_MAN_LAST_HEAT, 0);
                 put32(c, STATE, 2);
-                put32(c, STATE + STATE_LIMIT, 2);
+                put32(c, STATE + MODE_MAN_NEXT_HEAT, 2);
             }
             3 => {
-                put32(c, STATE + STATE_FINISHED, 0);
+                put32(c, STATE + MODE_MAN_LAST_HEAT, 0);
                 put32(c, STATE, 3);
-                put32(c, STATE + STATE_LIMIT, 1);
+                put32(c, STATE + MODE_MAN_NEXT_HEAT, 1);
             }
             4 => {
-                put32(c, STATE + STATE_FINISHED, 0);
+                put32(c, STATE + MODE_MAN_LAST_HEAT, 0);
                 put32(c, STATE, 0xffff_ffff);
-                put32(c, STATE + STATE_LIMIT, 0);
+                put32(c, STATE + MODE_MAN_NEXT_HEAT, 0);
             }
             5 => {
-                put32(c, STATE + STATE_FINISHED, 0);
+                put32(c, STATE + MODE_MAN_LAST_HEAT, 0);
                 put32(c, STATE, 0);
-                put32(c, STATE + STATE_LIMIT, 0xffff_ffff);
+                put32(c, STATE + MODE_MAN_NEXT_HEAT, 0xffff_ffff);
             }
             _ => {
-                put32(c, STATE + STATE_FINISHED, 0);
+                put32(c, STATE + MODE_MAN_LAST_HEAT, 0);
                 put32(c, STATE, r.next_u32());
-                put32(c, STATE + STATE_LIMIT, r.next_u32());
+                put32(c, STATE + MODE_MAN_NEXT_HEAT, r.next_u32());
             }
         }
         if finished {
-            put32(c, STATE + STATE_FINISHED, 1);
+            put32(c, STATE + MODE_MAN_LAST_HEAT, 1);
         }
+        crate::difftest::adopt_stale::<ssx3_game_base::gamemode::GameModeMan>(c, STATE);
         set64(c, CFG_BE_LIB, DATA as u64 + 0x31000);
         set64(c, CFG_IFACE, DATA as u64 + 0x31400);
         set64(c, CFG_TRACK_PTR, TRACK_INFO as u64);
