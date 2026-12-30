@@ -77,9 +77,10 @@ trait Store: Sized + 'static {
 
 /// List the `S` at `addr` as live, or no longer (arrays own no bytes and are not listed), and own
 /// or release its guarded ranges.
-fn own<S: Store>(bus: &mut Bus, spans: &mut Spans, addr: u32, on: bool) {
+fn own<S: Store>(bus: &mut Bus, spans: &mut Spans, addr: u32, on: bool) -> u32 {
     let ranges = S::guard_ranges();
-    if let Some(len) = ranges.iter().map(|&(o, n)| o.saturating_add(n)).max() {
+    let extent = ranges.iter().map(|&(o, n)| o.saturating_add(n)).max();
+    if let Some(len) = extent {
         let id = TypeId::of::<S>();
         spans.set(
             Span {
@@ -95,6 +96,8 @@ fn own<S: Store>(bus: &mut Bus, spans: &mut Spans, addr: u32, on: bool) {
             bus.guard.own(addr.wrapping_add(o), n, on);
         }
     }
+    // A loan without guarded ranges can still be freed at its base.
+    extent.unwrap_or(1)
 }
 
 /// A view of the `T` at `addr` loaded for one access (no object lives there). The bulk copy
@@ -253,7 +256,11 @@ impl<S: Store> Table for Objects<S> {
 
     fn take_back(&mut self, bus: &mut Bus, spans: &mut Spans, addr: u32) {
         let _hush = crate::census::Hush::new();
-        if let Some(v) = S::reload(bus, addr) {
+        // A typed callee may already have adopted this address and changed
+        // the new object without writing those changes to guest memory.
+        if !self.0.contains_key(&addr)
+            && let Some(v) = S::reload(bus, addr)
+        {
             own::<S>(bus, spans, addr, true);
             self.0.insert(addr, v);
         }
@@ -379,6 +386,8 @@ pub struct State {
     map: ById<Box<dyn Any>>,
     objects: ById<Box<dyn Table>>,
     spans: Spans,
+    /// Objects out of their tables during whole loans, innermost call last.
+    whole: Vec<Vec<Span>>,
     /// Every live allocation: start address to size.
     blocks: BTreeMap<u32, u32>,
     /// Bumped by [`Cpu::wake`]: the frame driver polls the jobs again while it changes.
@@ -535,7 +544,7 @@ impl Cpu {
 
     /// Lend the typed object of type `T` at `addr` to a callee that reads or writes its block
     /// through a pointer into it (`f`): the view is written back and the bytes are the callee's
-    /// while `f` runs, then the object is loaded again with whatever the callee left there.
+    /// while `f` runs. The same lifetime rules apply as for [`Cpu::lend_whole`].
     /// Without a live object `f` just runs.
     pub fn lend_object<T: GuestObject, R>(
         &mut self,
@@ -545,14 +554,17 @@ impl Cpu {
         let Some(v) = self.table::<Obj<T>>().remove(&addr) else {
             return f(self);
         };
-        own::<Obj<T>>(&mut self.bus, &mut self.state.spans, addr, false);
+        let len = own::<Obj<T>>(&mut self.bus, &mut self.state.spans, addr, false);
         {
             let _hush = crate::census::Hush::new();
             v.put(&mut self.bus, addr);
         }
-        let r = f(self);
-        self.object::<T>(addr);
-        r
+        let held = Span {
+            base: addr,
+            id: TypeId::of::<Obj<T>>(),
+            len,
+        };
+        self.with_loan(vec![held], f)
     }
 
     /// Run `f`, raw code that reads or writes guest bytes through pointers (ones it was given or
@@ -583,24 +595,37 @@ impl Cpu {
         self.with_windows([(addr, len)], false, f)
     }
 
-    /// Run `f`, raw code that may read or write all of the typed objects holding `addrs` and
-    /// use typed accessors on them too: the objects are written back and out of their tables
-    /// while `f` runs (typed accessors inside see the block), then loaded again.
+    /// Write back the objects holding `addrs` and remove them from their tables
+    /// so `f` can use their guest bytes. Restore them on return unless
+    /// the allocation was freed or reused. A typed access that adopts an object
+    /// during the loan makes that object authoritative again.
     pub fn lend_whole<R>(&mut self, addrs: &[u32], f: impl FnOnce(&mut Cpu) -> R) -> R {
         let mut held = Vec::new();
         for &addr in addrs {
             let found: Vec<Span> = self.state.spans.overlapping(addr, 1).collect();
-            for Span { base, id, .. } in found {
+            for span @ Span { base, id, .. } in found {
                 // What raw code wrote in windows open around this goes to the object first.
                 self.sync_in(id, base);
                 if let Some(t) = self.state.objects.get_mut(&id) {
                     t.lend(&mut self.bus, &mut self.state.spans, base);
-                    held.push((id, base));
+                    held.push(span);
                 }
             }
         }
+        if held.is_empty() {
+            return f(self);
+        }
+        self.with_loan(held, f)
+    }
+
+    fn with_loan<R>(&mut self, held: Vec<Span>, f: impl FnOnce(&mut Cpu) -> R) -> R {
+        let depth = self.state.whole.len();
+        self.state.whole.push(held);
         let r = f(self);
-        for &(id, base) in &held {
+        // A panic caught inside `f` leaves the lists of the calls it cut short.
+        self.state.whole.truncate(depth + 1);
+        let held = self.state.whole.pop().expect("open whole loan");
+        for &Span { id, base, .. } in &held {
             if let Some(t) = self.state.objects.get_mut(&id) {
                 t.take_back(&mut self.bus, &mut self.state.spans, base);
                 // Windows still open on it (a lend around this one) stay open to raw code.
@@ -617,11 +642,25 @@ impl Cpu {
         // The reopened windows hold what the objects took back.
         for i in 0..self.state.windows.len() {
             let w = self.state.windows[i];
-            if held.contains(&(w.id, w.base)) {
+            if held.iter().any(|s| s.id == w.id && s.base == w.base) {
                 self.keep(w);
             }
         }
         r
+    }
+
+    /// A new allocation can cover only part of a lent object. Even one
+    /// overwritten byte invalidates the old object's claim to the block.
+    fn cancel_loans(&mut self, start: u32, len: u32) {
+        if self.state.whole.is_empty() || len == 0 {
+            return;
+        }
+        let end = u64::from(start) + u64::from(len);
+        for held in &mut self.state.whole {
+            held.retain(|s| {
+                u64::from(s.base) >= end || u64::from(s.base) + u64::from(s.len) <= u64::from(start)
+            });
+        }
     }
 
     /// Open the parts of typed objects in `spans` (`(addr, len)`) to raw code while `f` runs;
@@ -841,15 +880,8 @@ impl Cpu {
     /// The block at `start` is being freed: every object in it is written back and dropped, and
     /// the block is no longer live.
     pub fn free_block(&mut self, start: u32) {
-        match self.state.blocks.remove(&start) {
-            Some(len) => {
-                let end = start.saturating_add(len.max(1));
-                for t in self.state.objects.values_mut() {
-                    t.release(&mut self.bus, &mut self.state.spans, start, end);
-                }
-            }
-            None => self.release_object(start),
-        }
+        let len = self.state.blocks.remove(&start).unwrap_or(1);
+        self.release_range(start, len);
     }
 
     /// Write every guest object's view into its block (before RAM is read as a whole: the
@@ -872,6 +904,7 @@ impl Cpu {
 
     /// Write the view of the object at `addr` back and drop it (before a guest callee reads or
     /// writes the block itself; the next typed access loads it again).
+    /// A handoff to raw code does not end a loan because the allocation is still live.
     pub fn release_object(&mut self, addr: u32) {
         for t in self.state.objects.values_mut() {
             t.release(
@@ -894,6 +927,7 @@ impl Cpu {
     /// The range `[start, start + len)` of a sub-allocator's block is being freed: every object
     /// based in it is written back and dropped, as [`Cpu::free_block`] does for a noted block.
     pub fn release_range(&mut self, start: u32, len: u32) {
+        self.cancel_loans(start, len.max(1));
         let end = start.saturating_add(len.max(1));
         for t in self.state.objects.values_mut() {
             t.release(&mut self.bus, &mut self.state.spans, start, end);
@@ -902,6 +936,7 @@ impl Cpu {
 
     /// A block `[start, start + len)` was just allocated: no object lives there any more.
     pub fn forget_objects(&mut self, start: u32, len: u32) {
+        self.cancel_loans(start, len);
         let end = start.saturating_add(len);
         for t in self.state.objects.values_mut() {
             t.forget(&mut self.bus, &mut self.state.spans, start, end);
@@ -1248,19 +1283,160 @@ mod tests {
     }
 
     #[test]
+    fn whole_loan_ends_at_free() {
+        let mut c = Cpu::detached();
+        let a = 0x10_0000;
+        for size in [Some(8), Some(0), None] {
+            if let Some(len) = size {
+                c.note_block(a, len);
+            }
+            c.object::<Pair>(a).0 = [1, 2];
+            c.lend_whole(&[a + 4], |c| c.free_block(a));
+            assert!(c.live_object::<Pair>(a).is_none(), "{size:?}");
+            assert_eq!(c.bus.read32(a + 4), 2);
+        }
+    }
+
+    #[test]
+    fn object_loan_ends_before_raw_reuse() {
+        let mut c = Cpu::detached();
+        let a = 0x10_0000;
+        c.note_block(a, 8);
+        c.object::<Pair>(a).0 = [1, 2];
+        c.lend_object::<Pair, _>(a, |c| c.free_block(a));
+        c.bus.write32(a, 77);
+        c.flush_objects();
+        assert_eq!(c.bus.read32(a), 77);
+        assert!(c.live_object::<Pair>(a).is_none());
+    }
+
+    #[test]
+    fn whole_loan_does_not_reclaim_reused_bytes() {
+        let mut c = Cpu::detached();
+        let a = 0x10_0000;
+        c.note_block(a, 8);
+        c.object::<Pair>(a).0 = [1, 2];
+        c.lend_whole(&[a], |c| {
+            c.free_block(a);
+            c.note_block(a, 8);
+            c.bus.write32(a + 4, 77);
+        });
+        assert!(c.live_object::<Pair>(a).is_none());
+        c.bus.write32(a, 99);
+        c.flush_objects();
+        assert_eq!((c.bus.read32(a), c.bus.read32(a + 4)), (99, 77));
+    }
+
+    #[test]
+    fn whole_loan_keeps_a_typed_write() {
+        let mut c = Cpu::detached();
+        let a = 0x10_0000;
+        c.object::<Pair>(a).0 = [1, 2];
+        // Adoption alone can make the RAM copy stale.
+        c.lend_whole(&[a], |c| c.object::<Pair>(a).0[0] = 5);
+        assert_eq!(c.object::<Pair>(a).0, [5, 2]);
+    }
+
+    #[test]
+    fn whole_loan_keeps_reused_pair() {
+        let mut c = Cpu::detached();
+        let a = 0x10_0000;
+        c.object::<Pair>(a).0 = [1, 2];
+        c.lend_whole(&[a], |c| {
+            c.release_range(a, 8);
+            c.object::<Pair>(a).0 = [3, 4];
+        });
+        assert_eq!(c.object::<Pair>(a).0, [3, 4]);
+    }
+
+    #[test]
+    fn whole_loan_keeps_reused_word() {
+        let mut c = Cpu::detached();
+        let a = 0x10_0000;
+        c.object::<Pair>(a).0 = [1, 2];
+        c.lend_whole(&[a], |c| {
+            c.release_range(a, 8);
+            c.object::<Word>(a).0 = 9;
+        });
+        assert!(c.live_object::<Pair>(a).is_none());
+        assert_eq!(c.object::<Word>(a).0, 9);
+    }
+
+    #[test]
+    fn nested_whole_loans_drop_only_overlaps() {
+        let mut c = Cpu::detached();
+        let a = 0x10_0000;
+        let b = a + 8;
+        let d = b + 8;
+        for at in [a, b, d] {
+            c.object::<Pair>(at).0 = [1, 2];
+        }
+        c.lend_whole(&[a, d], |c| {
+            c.lend_whole(&[a, b], |c| {
+                // The tail of a, the start of b, and no byte of d.
+                c.forget_objects(a + 4, 8);
+                c.bus.write32(d, 8);
+            });
+            assert!(c.live_object::<Pair>(b).is_none());
+        });
+        assert!(c.live_object::<Pair>(a).is_none());
+        assert_eq!(c.live_object::<Pair>(d).unwrap().0, [8, 2]);
+    }
+
+    #[test]
+    fn whole_loan_keeps_both_neighbors() {
+        let mut c = Cpu::detached();
+        let a = 0x10_0000;
+        let b = a + 8;
+        let d = b + 8;
+        for addr in [a, b, d] {
+            c.object::<Pair>(addr).0 = [1, 2];
+        }
+        c.lend_whole(&[a, b, d], |c| c.release_range(b, 8));
+        assert!(c.live_object::<Pair>(a).is_some());
+        assert!(c.live_object::<Pair>(b).is_none());
+        assert!(c.live_object::<Pair>(d).is_some());
+    }
+
+    #[test]
+    fn outer_loan_survives_caught_inner_panic() {
+        let mut c = Cpu::detached();
+        let a = 0x10_0000;
+        let b = a + 8;
+        c.object::<Pair>(a).0 = [1, 2];
+        c.object::<Pair>(b).0 = [3, 4];
+        c.lend_whole(&[a], |c| {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                c.lend_whole(&[b], |_| panic!("inner loan"));
+            }));
+            assert!(result.is_err());
+            c.bus.write32(a, 6);
+        });
+        assert!(c.state.whole.is_empty());
+        assert_eq!(c.live_object::<Pair>(a).unwrap().0, [6, 2]);
+        assert!(c.live_object::<Pair>(b).is_none());
+        assert_eq!(c.bus.read32(b), 3);
+    }
+
+    #[test]
     fn whole_lends_meet_the_windows_around_them() {
         let mut c = Cpu::detached();
         let at = 0x10_0000;
         c.object::<Pair>(at).0 = [1, 2];
-        c.lend_span(at, 8, |c| {
+        let next = at + 8;
+        c.object::<Pair>(next).0 = [6, 7];
+        c.lend_span(at, 16, |c| {
             c.bus.write32(at, 3);
-            c.lend_whole(&[at], |c| {
+            c.lend_whole(&[at, next], |c| {
+                c.bus.write32(next, 8);
                 assert_eq!(c.bus.read32(at), 3);
                 c.bus.write32(at + 4, 4);
             });
             // The window has the block as the object took it back: this change is newer.
             c.live_object::<Pair>(at).expect("back").0[1] = 5;
+            c.live_object::<Pair>(next).expect("back").0[0] = 9;
         });
+        assert_eq!(c.read_object::<Pair, _>(next, |p| p.0), [9, 7]);
         assert_eq!(c.read_object::<Pair, _>(at, |p| p.0), [3, 5]);
     }
 
