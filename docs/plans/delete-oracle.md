@@ -74,11 +74,12 @@ changes them, and it changes nothing else.
      `vectors.py rekey`, `docs/porting/oracle-vectors.md`): the macro-built adapters added 3,216
      signatures and changed 2,248 tests; counting argument-register writes as no reads added 601
      and changed 1,964; signing every argument an adapter reads, the helpers it calls included,
-     changed 1,092 (12,777 signatures). An adapter that hands a0..a3 on unwritten to a
-     register-level call (`call_ptr`) has those lanes as `p` (87 ports): digested whole, never a
+     changed 1,092. A float register a site hands whole to a direct call (`c.f[12]`) is the
+     register passed on as it is, as through `gcall`, and no read (12,788 signatures). An adapter that hands a0..a3 on unwritten to a
+     register-level call (`call_ptr`) has those lanes as `p`: digested whole, never a
      parameter of the direct call, which may drop only a 0 there.
    - (b, c) **Done for the calls a script can convert.** `tools/direct_calls.py` writes
-     `call_<name>` beside the adapter of each callee with a signature (3,012 wrappers; float
+     `call_<name>` beside the adapter of each callee with a signature (3,036 wrappers; float
      lanes are parameters, folded from the `c.f[12..15] = value;` lines above a site): the
      adapter's body on the arguments, run as `gcall` runs it, recorded through `ports::Direct`
      with the declared lanes. It still writes the argument registers `gcall` wrote, for
@@ -87,7 +88,8 @@ changes them, and it changes nothing else.
      is a fixture's own (`funcs::PortSlot::rehooked`), the call goes through the slot.
      `SSX3_DIRECT=0` (or a list of hex addresses) turns direct calls off, to compare or bisect.
      A site drops the arguments its callee does not declare when they are 0 or have no effect.
-     Constant-target `gcall` sites outside the wrappers: 4,030 before the last round, 1,748 now.
+     Constant-target `gcall` sites outside the wrappers: 4,030 before the last two rounds,
+     1,673 now. A site under a `// Stays on `gcall`: reason` line is left alone.
      - The audit modules (`ssx3-game/src/game/native_audit_*`) moved to the crates that own
        their functions, and the C library helpers to a new `ssx3-game-libc`, so their callers
        can depend on them.
@@ -102,15 +104,14 @@ changes them, and it changes nothing else.
        `fakes::fall_back_from(c, fake)`. `prev_cell` and the `PREV_*` statics are gone; tests no
        longer write slots.
      - The last round was re-keyed in two steps (signatures with the call sites unchanged, then
-       the conversions against that table; `docs/porting/oracle-vectors.md`). About 105 sites
-       stay on `gcall` because a test fake or a fixture's stand-in target writes the argument
+       the conversions against that table; `docs/porting/oracle-vectors.md`). 111 sites
+       stay on `gcall` (marked) because a test fake or a fixture's stand-in target writes the argument
        they would drop into guest RAM: the recorded outcome would change with nothing in the
        game changed, and there is no oracle to record it again.
      - Left (#412): 759 calls into a crate that is not a dependency (cycles: `sys` to `misc`
        and `seg`, `util` to `fe`, `ai` to `misc`, `animation` to `ai`, ...), 742 into callees
        with no signature (they read argument registers themselves: variadics, floats past f15,
-       forwarding fixtures), about 200 that could convert (the held fixture sites and about 95
-       newly possible), 107 that pass a `t` lane the signature leaves out, 22 that pass a
+       forwarding fixtures), the 111 held sites, 107 that pass a `t` lane the signature leaves out, 22 that pass a
        nonzero value in a `p` lane, 22 with a computed argument list, and the four
        `cLunoTable` functions of `direct_calls.py`'s `DENY` (an unexplained difference in a
        typed view's refcount).

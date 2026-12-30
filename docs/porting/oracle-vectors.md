@@ -105,8 +105,8 @@ game gates catch the rest (a call into address 0, a race that ends early).
 A test fake that writes an argument register into guest RAM (a journal of its calls) records that
 argument whether the real callee reads it or not, and so does a fixture's stand-in virtual target
 whose port takes every lane. Dropping such an argument changes the recorded outcome without
-changing the game. There is no oracle to record it again, so such a call site stays on `gcall`
-(to find which sites a failing test runs: `#[track_caller]` on the wrappers and a log of
+changing the game. There is no oracle to record it again, so such a call site stays on `gcall`,
+under a `// Stays on `gcall`: reason` line that `direct_calls.py` skips (to find which sites a failing test runs: `#[track_caller]` on the wrappers and a log of
 `Location::caller()`, then compare with `SSX3_VECTORS_TRACE`).
 
 ## Failures
