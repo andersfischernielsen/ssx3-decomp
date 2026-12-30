@@ -740,6 +740,7 @@ pub fn rider_base_load_state(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
         let model = read_rider(c, part, |r| r.anim_model);
         ssx3_game_animation::skeleton::call_build_matrices(c, model)?;
         let part = vbase(c, at(this, R_PART));
+        // Stays on `gcall`: a test's fake records the argument a direct call would drop.
         gcall(c, UPDATE_SPHERE_TREE, [part])?;
         Ok(())
     })

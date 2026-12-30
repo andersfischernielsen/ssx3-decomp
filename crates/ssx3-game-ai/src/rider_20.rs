@@ -665,6 +665,7 @@ pub fn rider_apply_script_track(
         wrq(c, at, p);
         gcall(c, UPDATE_BOUNDS, [rider, at])
     })?;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     gcall(c, UPDATE_SPHERE_TREE, [rider])?;
     Ok(())
 }

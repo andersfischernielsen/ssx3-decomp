@@ -454,6 +454,7 @@ pub fn rider_check_race_finish(c: &mut Cpu, r: u32) -> R<bool> {
             break 'finish;
         }
         let inst = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+        // Stays on `gcall`: a test's fake records the argument a direct call would drop.
         gcall(c, BE_GET_INTERFACE, [inst, 0])?;
         if c.lb(BE_RACE_STATE) == 4 {
             break 'finish;
@@ -477,6 +478,7 @@ pub fn rider_check_race_finish(c: &mut Cpu, r: u32) -> R<bool> {
                 };
                 let per = lit(c, LIT_PER_SECOND);
                 c.f[12] = (f * per).0;
+                // Stays on `gcall`: a test's fake records the argument a direct call would drop.
                 let whole = gcall(c, FIXUNSSFSI, [secs, settings])?;
                 if (whole as i32).wrapping_mul(60) < limit as i32 {
                     with_rider(c, r, |x| x.did_not_finish = 1);

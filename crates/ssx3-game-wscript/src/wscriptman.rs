@@ -2234,6 +2234,7 @@ pub fn wscript_man_collect_set_add_items(c: &mut Cpu, pool: u32, ids: u32, n: u3
             if c.lbu(GAME_PATH_BYTE) == 0 {
                 let (count, pool_id) =
                     read_collect_pool(c, pool, |p| (p.num_inst_ids as u32, p.pool_id));
+                // Stays on `gcall`: a test's fake records the argument a direct call would drop.
                 gcall(c, MISSION_IS_COLLECTED, [iface, 0, count, pool_id])?;
                 if v0_64(c) != 0 {
                     let id = rd32(c, ids);

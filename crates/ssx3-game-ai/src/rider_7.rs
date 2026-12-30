@@ -405,6 +405,7 @@ pub fn rider_update_skeleton(c: &mut Cpu, r: u32) -> R<()> {
             floats(pos),
         ];
     });
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     gcall(c, UPDATE_SPHERE_TREE, [r])?;
     Ok(())
 }
