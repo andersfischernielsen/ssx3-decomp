@@ -46,6 +46,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::input::read_input;
+use ssx3_game_base::inseq_state::read_script_player_entity;
 use ssx3_game_base::race::rider_owner::read_player_fields;
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::scratch::lend;
@@ -268,9 +269,6 @@ const HUD_STATE_NAME: u32 = 0x004a_34a0;
 /// The skip button's input id.
 const INPUT_SKIP: u32 = 0x6f;
 
-// A block channel (`InSeqChannel`).
-const CH_BASE: u32 = 0x4;
-const CH_TABLE: u32 = 0x14;
 /// A block shorter than this has no payload; the payload follows the 8-byte header.
 const BLOCK_MIN: u32 = 9;
 const BLOCK_HEADER: u32 = 8;
@@ -343,13 +341,12 @@ fn gcall_t(c: &mut Cpu, f: u32, a: [u32; 4], t: [u32; 4]) -> R<u32> {
     gcall(c, f, a)
 }
 
-// --- The block channel. ------------------------------------------------------------------------
+// --- The script entity. ------------------------------------------------------------------------
 
-/// `void* InSeq_ChannelGetBlockPayload(InSeqChannel* self, int block)` (0x2742e0): the payload of
-/// block `block` (`base + table[block] + 8`) when the block is at least nine bytes, else null.
+/// `void* InSeq_ChannelGetBlockPayload(cScriptPlayerEntity* self, int block)` (0x2742e0): the
+/// payload of block `block` (`data + variation_table[block] + 8`) when the block is at least nine bytes, else null.
 pub fn inseq_channel_get_block_payload(c: &mut Cpu, this: u32, block: u32) -> u32 {
-    let table = rd32(c, this.wrapping_add(CH_TABLE));
-    let base = rd32(c, this.wrapping_add(CH_BASE));
+    let (table, base) = read_script_player_entity(c, this, |e| (e.variation_table, e.data));
     let offset = rd32(c, (block << 2).wrapping_add(table));
     let block_at = base.wrapping_add(offset);
     let size = c.lhu(block_at) as u32;
@@ -1526,6 +1523,7 @@ mod tests {
     use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng};
     use ssx3_game_base::input::Input;
+    use ssx3_game_base::inseq_state::ScriptPlayerEntity;
     use ssx3_game_base::script_engine::GP_SCRIPT_ENGINE;
     use std::sync::atomic::AtomicUsize;
 
@@ -1543,7 +1541,7 @@ mod tests {
     const HASHV: u32 = 0x5eed_5eed;
 
     /// The engine, the list arrays, the world and its manager, the rider table, the listener's
-    /// vtable, the riders (0x1000 apart), their input maps, the movie list, the block channel.
+    /// vtable, the riders (0x1000 apart), their input maps, the movie list, the script entity.
     const ENGINE: u32 = DATA + 0x1000;
     const LISTS_A: u32 = DATA + 0x2000;
     const LISTS_B: u32 = DATA + 0x2400;
@@ -1923,14 +1921,15 @@ mod tests {
             &|c, seed| {
                 let mut r = fakes::machine(c, seed, 0x5d00_0ce5 ^ 0x2742e0, 0);
                 c.pc = 0x0027_42e0;
-                put32(c, CH + CH_TABLE, TBL);
-                put32(c, CH + CH_BASE, BASE);
+                put32(c, CH + 0x14, TBL); // variation_table
+                put32(c, CH + 0x4, BASE); // data
                 for k in 0..4 {
                     let off = pick(&mut r, &[0x10, 0x40, 0x80, 0xc0]);
                     put32(c, TBL + 4 * k, off);
                     let size = pick(&mut r, &[0, 8, 9, 0x40, 0xffff]);
                     c.bus.write16(BASE + off, size as u16);
                 }
+                crate::difftest::adopt_stale::<ScriptPlayerEntity>(c, CH);
                 let block = pick(&mut r, &[0, 1, 2, 3]);
                 args8(c, &mut r, &[CH, block]);
             },

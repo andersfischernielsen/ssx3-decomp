@@ -247,7 +247,8 @@ fn eye_offset(c: &mut Cpu, view: u32, pos: u32) -> EyeOffset {
     let eye = c
         .read_object::<GameCamera, _>(view.wrapping_sub(0x20), |g| g.eye)
         .map(VuF32);
-    let pos = vec_lanes(Addr(pos & !0xf).read_vec4(c));
+    // Usually a rider's position, which is typed.
+    let pos = c.peek_span(pos & !0xf, 16, |c| vec_lanes(Addr(pos & !0xf).read_vec4(c)));
     EyeOffset {
         eye,
         pos,
@@ -848,7 +849,8 @@ mod tests {
     const RIDER_LOCAL: u32 = 0x87c;
     const RIDER_HEADING: u32 = 0x4cc;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill, store32};
+    use ssx3_game_base::race::Rider;
     use ssx3_game_base::vbase::VbPtr;
 
     /// This module's gate word and magic (`target/gate/native/n20/gates.tsv` row `soundsys_13`).
@@ -890,6 +892,7 @@ mod tests {
     const CFG_VIEW_SPLIT: u32 = 0x68;
     const CFG_VIEW_RESULT2: u32 = 0x6c;
     const CFG_HOOK_N: u32 = 0x70;
+    const CFG_MOVE: u32 = 0x74;
 
     // Fixture objects: DATA + 0x20000 .. 0x30000 (the rider spans +0x21000..+0x218a0).
     const SYS: u32 = DATA + 0x20000;
@@ -899,7 +902,9 @@ mod tests {
     const VT: u32 = DATA + 0x21a00;
     const VIEW0: u32 = DATA + 0x21b00;
     const VIEW1: u32 = DATA + 0x21c00;
-    const POS: u32 = DATA + 0x21d00;
+    /// `Rider::position` of a rider of its own.
+    const POS: u32 = POS_RIDER + 0x110;
+    const POS_RIDER: u32 = DATA + 0x26000;
     const TRACK: u32 = DATA + 0x21e00;
 
     // `RiderSay207D` fixture: two riders with their own scripting vtables and direction
@@ -985,6 +990,10 @@ mod tests {
             let v = c
                 .bus
                 .read32(CFG + if index == 0 { CFG_VIEW0 } else { CFG_VIEW1 });
+            // The position is read again after this call.
+            if index == 1 && c.bus.read32(CFG + CFG_MOVE) != 0 {
+                store32(c, POS, 8.0f32.to_bits());
+            }
             answer(c, v);
         }
     );
@@ -1378,10 +1387,13 @@ mod tests {
             let w = r.next_u32();
             for (base, d) in [
                 (POS, 0u32),
-                (VIEW0, [0u32, 1, 2, 3, 0x8000_0000, 4][(seed % 6) as usize]),
+                (
+                    VIEW0,
+                    [0.0f32, 1.0, 2.0, 3.0, -0.0, -4.0][(seed % 6) as usize].to_bits(),
+                ),
                 (
                     VIEW1,
-                    [0u32, 2, 1, 3, 0x8000_0000, 5][(seed / 6 % 6) as usize],
+                    [0.0f32, 2.0, 1.0, 3.0, -0.0, 5.0][(seed / 6 % 6) as usize].to_bits(),
                 ),
             ] {
                 put32(c, base, d);
@@ -1403,8 +1415,11 @@ mod tests {
             );
             put32(c, CFG + CFG_VIEW0, VIEW0);
             put32(c, CFG + CFG_VIEW1, VIEW1);
+            put32(c, CFG + CFG_MOVE, (seed % 3 == 0) as u32);
+            adopt_stale::<Rider>(c, POS_RIDER);
             c.g[A0][0] = sx(SYS);
-            c.g[A1][0] = sx(POS);
+            // The load drops the low four bits.
+            c.g[A1][0] = sx(POS + if seed % 7 == 0 { 4 } else { 0 });
             c.g[A2][0] = 0;
             c.g[A3][0] = 0;
             c.bus.write64(RES, 0);
