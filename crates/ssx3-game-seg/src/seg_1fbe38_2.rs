@@ -25,7 +25,7 @@
 //! No function is held out of `TYPED`.
 
 use crate::abi::{arg64, ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
@@ -39,7 +39,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const MEM_COPY: u32 = 0x003e_6574;
 const LUNO_REGISTER_AS_INT: u32 = 0x0022_6610;
 const MOVE_ADD_SPLINE: u32 = 0x0035_5ad0;
 const MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
@@ -278,11 +277,7 @@ pub fn wscript_fn_add_spline_modifier(
             c.sw(gp.wrapping_add(SPLINE_INIT_FLAG), 1);
         }
         let mut rec = read_words(c, SPLINE_TEMPLATE, SPLINE_WORDS);
-        gcall(
-            c,
-            MEM_COPY,
-            &[buf_ptr, SPLINE_TEMPLATE, SPLINE_COPY_LEN][..],
-        )?;
+        ssx3_game_libc::mem::call_ea_mem_copy(c, buf_ptr, SPLINE_TEMPLATE, SPLINE_COPY_LEN)?;
         fill_record(c, &mut rec, count, params, SPLINE_KINDS, SPLINE_FILL_HEAD);
 
         let instance = lookup_instance(c, rec[0]);
@@ -324,7 +319,7 @@ pub fn world_obj_factory_hide(c: &mut Cpu, out_full: u64, count: u64, params: u6
         }
         let src = gp.wrapping_add(HIDE_TEMPLATE);
         let mut rec = read_words(c, src, HIDE_WORDS);
-        gcall(c, MEM_COPY, &[buf_ptr, src, HIDE_COPY_LEN][..])?;
+        ssx3_game_libc::mem::call_ea_mem_copy(c, buf_ptr, src, HIDE_COPY_LEN)?;
         fill_record(
             c,
             &mut rec,
@@ -387,11 +382,7 @@ pub fn wscript_fn_mission_command(c: &mut Cpu, out_full: u64, count: u64, params
             c.sw(gp.wrapping_add(MISSION_INIT_FLAG), 1);
         }
         let mut rec = read_words(c, MISSION_TEMPLATE, MISSION_WORDS);
-        gcall(
-            c,
-            MEM_COPY,
-            &[buf_ptr, MISSION_TEMPLATE, MISSION_COPY_LEN][..],
-        )?;
+        ssx3_game_libc::mem::call_ea_mem_copy(c, buf_ptr, MISSION_TEMPLATE, MISSION_COPY_LEN)?;
         fill_record(
             c,
             &mut rec,
@@ -432,10 +423,11 @@ pub fn wscript_fn_object_exists(c: &mut Cpu, out_full: u64, count: u64, params: 
             c.sw(gp.wrapping_add(OBJECT_EXISTS_INIT_FLAG), 1);
         }
         let mut rec = read_words(c, OBJECT_EXISTS_IDS, OBJECT_EXISTS_WORDS);
-        gcall(
+        ssx3_game_libc::mem::call_ea_mem_copy(
             c,
-            MEM_COPY,
-            &[buf_ptr, OBJECT_EXISTS_IDS, OBJECT_EXISTS_COPY_LEN][..],
+            buf_ptr,
+            OBJECT_EXISTS_IDS,
+            OBJECT_EXISTS_COPY_LEN,
         )?;
         fill_record(
             c,
@@ -475,7 +467,7 @@ pub fn wscript_fn_get_progress_flag_bit(
         }
         let src = gp.wrapping_add(PROGRESS_BLOCK);
         let mut rec = read_words(c, src, PROGRESS_WORDS);
-        gcall(c, MEM_COPY, &[buf_ptr, src, PROGRESS_COPY_LEN][..])?;
+        ssx3_game_libc::mem::call_ea_mem_copy(c, buf_ptr, src, PROGRESS_COPY_LEN)?;
         fill_record(
             c,
             &mut rec,
@@ -516,7 +508,7 @@ pub fn wscript_fn_add_rail_modifier(c: &mut Cpu, out_full: u64, count: u64, para
             c.sw(gp.wrapping_add(RAIL_INIT_FLAG), 1);
         }
         let mut rec = read_words(c, RAIL_TEMPLATE, RAIL_WORDS);
-        gcall(c, MEM_COPY, &[buf_ptr, RAIL_TEMPLATE, RAIL_COPY_LEN][..])?;
+        ssx3_game_libc::mem::call_ea_mem_copy(c, buf_ptr, RAIL_TEMPLATE, RAIL_COPY_LEN)?;
         fill_record(c, &mut rec, count, params, RAIL_KINDS, RAIL_FILL_HEAD);
 
         let instance = lookup_instance(c, rec[0]);

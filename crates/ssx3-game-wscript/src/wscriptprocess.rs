@@ -54,7 +54,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-
 // --- Guest data. -------------------------------------------------------------------------------
 
 // A process (`cWScriptProcess`) and a task (`cWScriptTask`, 0x44 bytes) are typed

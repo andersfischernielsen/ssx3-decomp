@@ -21,7 +21,7 @@
 //! function is held out of `TYPED`.
 
 use crate::abi::arg64;
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
@@ -58,7 +58,6 @@ fn ai_rider(c: &mut Cpu, ai: u32, being: u32) -> u32 {
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const MEM_COPY: u32 = 0x003e_6574;
 const LUNO_REGISTER_AS_INT: u32 = 0x0022_6610;
 const WSCRIPT_MAN_GET_COLLECTED_COUNT: u32 = 0x0030_ba80;
 const WSCRIPT_MAN_JUMP_TO_TASK: u32 = 0x0030_a6d8;
@@ -303,7 +302,9 @@ fn prepare_bind_block(c: &mut Cpu, gp: u32, b: &BindBlock, count: u64, params: u
         block[i] = rd32(c, src.wrapping_add(4 * i as u32));
     }
     let len = 4 * b.words as u32;
-    lend(c, len, |c, dst| gcall(c, MEM_COPY, &[dst, src, len][..]))?;
+    lend(c, len, |c, dst| {
+        ssx3_game_libc::mem::call_ea_mem_copy(c, dst, src, len)
+    })?;
     fill_block(c, gp, b, &mut block, count, params);
     Ok(block)
 }

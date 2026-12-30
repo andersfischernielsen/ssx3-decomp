@@ -621,11 +621,7 @@ pub fn world_obj_factory_avalanche(c: &mut Cpu, out_full: u64, count: u64, param
         c.f[13] = block[25 + i];
         c.f[14] = block[33 + i];
         c.f[15] = block[41 + i];
-        gcall(
-            c,
-            AVALANCHE_ADD_NODE,
-            &[block[0], inst as u32, block[9 + i]][..],
-        )?;
+        gcall(c, AVALANCHE_ADD_NODE, [block[0], inst as u32, block[9 + i]])?;
         if i < 7 && event_due(c) {
             deliver_event_here(c, AVA_NODE_LOOP_HEAD);
         }
@@ -669,7 +665,7 @@ pub fn wscript_start_avalanche(c: &mut Cpu, out_full: u64, count: u64, params: u
         START_FILL_HEAD,
     );
     if rd32(c, gp.wrapping_add(GP_AVALANCHE_BAD_COOKIE)) == 0 {
-        gcall(c, AVALANCHE_TRIGGER, &[block[0]][..])?;
+        gcall(c, AVALANCHE_TRIGGER, [block[0]])?;
     }
     write_nil(c, out);
     Ok(out_full)
@@ -735,11 +731,7 @@ pub fn wscript_add_ava_spline_modifier(
             let this = sx(node_low.wrapping_add(delta));
             let movable = call_full(c, target, [this, 0, 0, 0, 0, 0, 0, 0])?;
             if movable != 0 {
-                gcall(
-                    c,
-                    MOVE_NODE_ADD_AVA_SPLINE,
-                    &[node as u32, instance as u32][..],
-                )?;
+                gcall(c, MOVE_NODE_ADD_AVA_SPLINE, [node as u32, instance as u32])?;
             }
         }
     }

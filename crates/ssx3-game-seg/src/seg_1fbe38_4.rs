@@ -29,7 +29,7 @@
 //! Kernel services: none. No function is held out of `TYPED`.
 
 use crate::abi::arg64;
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
@@ -45,7 +45,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const MEM_COPY: u32 = 0x003e_6574;
 const MOVE_NODE_ADD_MAGNET: u32 = 0x0035_59f8;
 const MULTI_PARTICLE_ADD_INST: u32 = 0x0035_7ae8;
 const MULTI_PARTICLE_REM_INST: u32 = 0x0035_7b10;
@@ -267,7 +266,7 @@ pub fn wscript_fn_add_magnet_modifier(
     let mut block = [0u32; 4];
     copy_template(c, MAGNET_TEMPLATE, &mut block);
     lend(c, MAGNET_COPY_LEN, |c, buf| {
-        gcall(c, MEM_COPY, &[buf, MAGNET_TEMPLATE, MAGNET_COPY_LEN][..])
+        ssx3_game_libc::mem::call_ea_mem_copy(c, buf, MAGNET_TEMPLATE, MAGNET_COPY_LEN)
     })?;
     fill_record(c, &mut block, count, params, MAGNET_TYPES, MAGNET_FILL_HEAD)?;
     let obj = lookup_instance(c, block[0]);
@@ -316,10 +315,11 @@ pub fn wscript_fn_multi_particle_control(
     let mut block = [0u32; 4];
     copy_template(c, MULTI_PARTICLE_TEMPLATE, &mut block);
     lend(c, MULTI_PARTICLE_COPY_LEN, |c, buf| {
-        gcall(
+        ssx3_game_libc::mem::call_ea_mem_copy(
             c,
-            MEM_COPY,
-            &[buf, MULTI_PARTICLE_TEMPLATE, MULTI_PARTICLE_COPY_LEN][..],
+            buf,
+            MULTI_PARTICLE_TEMPLATE,
+            MULTI_PARTICLE_COPY_LEN,
         )
     })?;
     fill_record(
@@ -376,11 +376,7 @@ pub fn wscript_fn_add_parent_modifier_rev(
     let mut block = [0u32; 7];
     copy_template(c, PARENT_REV_TEMPLATE, &mut block);
     lend(c, PARENT_REV_COPY_LEN, |c, buf| {
-        gcall(
-            c,
-            MEM_COPY,
-            &[buf, PARENT_REV_TEMPLATE, PARENT_REV_COPY_LEN][..],
-        )
+        ssx3_game_libc::mem::call_ea_mem_copy(c, buf, PARENT_REV_TEMPLATE, PARENT_REV_COPY_LEN)
     })?;
     fill_record(
         c,
@@ -454,11 +450,7 @@ pub fn wscript_fn_stop_object_loop(c: &mut Cpu, out_full: u64, count: u64, param
     let mut block = [0u32; 4];
     copy_template(c, STOP_LOOP_TEMPLATE, &mut block);
     lend(c, STOP_LOOP_COPY_LEN, |c, buf| {
-        gcall(
-            c,
-            MEM_COPY,
-            &[buf, STOP_LOOP_TEMPLATE, STOP_LOOP_COPY_LEN][..],
-        )
+        ssx3_game_libc::mem::call_ea_mem_copy(c, buf, STOP_LOOP_TEMPLATE, STOP_LOOP_COPY_LEN)
     })?;
     fill_record(
         c,
@@ -499,11 +491,7 @@ pub fn wscript_fn_rand_range(c: &mut Cpu, self_full: u64, count: u64, params: u6
     let mut block = [0u32; 3];
     copy_template(c, RAND_RANGE_TEMPLATE, &mut block);
     lend(c, RAND_RANGE_COPY_LEN, |c, buf| {
-        gcall(
-            c,
-            MEM_COPY,
-            &[buf, RAND_RANGE_TEMPLATE, RAND_RANGE_COPY_LEN][..],
-        )
+        ssx3_game_libc::mem::call_ea_mem_copy(c, buf, RAND_RANGE_TEMPLATE, RAND_RANGE_COPY_LEN)
     })?;
     let kinds = gp.wrapping_add(GP_RAND_KINDS);
     fill_record(c, &mut block, count, params, kinds, RAND_RANGE_FILL_HEAD)?;
@@ -540,10 +528,11 @@ pub fn wscript_fn_rider_command(c: &mut Cpu, out_full: u64, count: u64, params: 
     let mut block = [0u32; 4];
     copy_template(c, RIDER_COMMAND_TEMPLATE, &mut block);
     lend(c, RIDER_COMMAND_COPY_LEN, |c, buf| {
-        gcall(
+        ssx3_game_libc::mem::call_ea_mem_copy(
             c,
-            MEM_COPY,
-            &[buf, RIDER_COMMAND_TEMPLATE, RIDER_COMMAND_COPY_LEN][..],
+            buf,
+            RIDER_COMMAND_TEMPLATE,
+            RIDER_COMMAND_COPY_LEN,
         )
     })?;
     fill_record(

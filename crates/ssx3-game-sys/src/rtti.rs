@@ -433,8 +433,6 @@ const VT_PTR: u32 = 0x004a_0000 - 0x6438;
 
 /// `__dynamic_cast` (0x415840) stays a `gcall` by address.
 const DYNAMIC_CAST: u32 = 0x0041_5840;
-/// `__tfv` (0x4158f0): the `void` type info getter, called by address.
-const TFV: u32 = 0x0041_58f0;
 /// The `__tf*` getters whose function addresses `__dynamic_cast` takes as the target type.
 const TF16_FUNC_TYPE_INFO: u32 = 0x0041_5df8;
 const TF16_ATTR_TYPE_INFO: u32 = 0x0041_5ed8;
@@ -680,7 +678,7 @@ pub fn throw_type_match_rtti_2(c: &mut Cpu, catch_t: u32, thrown: u32, objptr: u
     if call_type_info_eq(c, subto, subfr)? != 0 {
         return Ok(objptr);
     }
-    let void = gcall(c, TFV, &[][..])?;
+    let void = call_tfv(c)?;
     if call_type_info_eq(c, subto, void)? != 0
         && (subfr == 0 || dyn_cast(c, subfr, TF16_FUNC_TYPE_INFO)? == 0)
     {
@@ -1349,6 +1347,35 @@ pub fn call_throw_type_match_rtti_2(
         let ra = c.g[RA][0];
         let r = throw_type_match_rtti_2(c, x0, x1, x2);
         done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// __tfv called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_tfv(c: &mut Cpu) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x004158f0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_tfv)
+    {
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = tfv(c);
+        set_ret(c, v);
+        ret(c);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)

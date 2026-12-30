@@ -24,7 +24,7 @@
 //! Kernel services: none. No function is held out of `TYPED`.
 
 use crate::abi::arg64;
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
@@ -61,8 +61,6 @@ fn ai_rider(c: &mut Cpu, ai: u32, being: u32) -> u32 {
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-/// `MEM_copy` (`0x003e6574`).
-const MEM_COPY: u32 = 0x003e_6574;
 /// `cRailManNode_addRail` (`0x00358b28`).
 const RAIL_ADD: u32 = 0x0035_8b28;
 /// `cSSXScriptEngine_AddToNISListByScriptHashID` (`0x00278ed0`).
@@ -292,7 +290,7 @@ fn prepare_block(c: &mut Cpu, gp: u32, b: &ScriptBlock, count: u64, params: u64)
         if b.prefill {
             c.sw(dst, 0xffff_ffffu64);
         }
-        gcall(c, MEM_COPY, &[dst, src, b.len][..])
+        ssx3_game_libc::mem::call_ea_mem_copy(c, dst, src, b.len)
     })?;
 
     if (count as i64) > 0 {

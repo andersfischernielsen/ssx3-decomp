@@ -60,7 +60,6 @@ fn ai_rider(c: &mut Cpu, ai: u32, being: u32) -> u32 {
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const MEM_COPY: u32 = 0x003e_6574;
 const WSCRIPT_MAN_PROCESS_COMMAND: u32 = 0x0030_a728;
 const WSCRIPT_MAN_MISSION_COMMAND: u32 = 0x0030_a868;
 const WSCRIPT_MAN_GET_EVENT_ARG: u32 = 0x0030_af08;
@@ -290,7 +289,7 @@ fn prepare_bind_block(c: &mut Cpu, gp: u32, b: &BindBlock, count: u64, params: u
     let src = gp.wrapping_add(b.src);
     let mut block = [rd32(c, src), rd32(c, src.wrapping_add(4)), 0, 0];
     lend(c, 0x10, |c, dst| {
-        crate::call::gcall(c, MEM_COPY, &[dst, src, 8][..])
+        ssx3_game_libc::mem::call_ea_mem_copy(c, dst, src, 8)
     })?;
 
     if (count as i64) > 0 {
