@@ -50,7 +50,6 @@ const NO_ARGS: [u32; 0] = [];
 
 const TICK_STUB: u32 = 0x003c_2438;
 const PAN_FIX_QUADRANT: u32 = 0x003c_3780;
-const EE_VOICE_SET_VOLUME: u32 = 0x003c_8560;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -616,7 +615,7 @@ pub fn channel_apply_volume(c: &mut Cpu, index: u32) -> R<()> {
                 let send = gain * g;
                 c.f[12] = send.0;
                 let local = (voice as u32).wrapping_sub(base.wrapping_add(ee_base));
-                gcall(c, EE_VOICE_SET_VOLUME, [local, k])?;
+                crate::snd_ee::call_voice_set_volume(c, local, k, c.f[12])?;
                 k += 1;
                 if k >= outputs {
                     break;
@@ -1284,7 +1283,6 @@ pub fn restore_vu0_flags(_c: &mut Cpu, _status: u32) {}
 
 const RUN_SERVICE_CALLBACKS: u32 = 0x003c_60e0;
 const EE_VOICE_START: u32 = 0x003c_8158;
-const EE_VOICE_SET_AUX_SEND: u32 = 0x003c_8598;
 const PARSE_PT_HEADER: u32 = 0x003b_bda0;
 const PLAY_PATCH: u32 = 0x003b_b588;
 
@@ -1993,7 +1991,7 @@ pub fn channel_apply_send(c: &mut Cpu, index: u32, send: u32) -> R<()> {
         let voice = rds16(c, ch + CH_VOICES + 2 * i) as u32;
         c.f[12] = scaled.0;
         let local = voice.wrapping_sub(base.wrapping_add(ee_base));
-        gcall(c, EE_VOICE_SET_AUX_SEND, [local, send])?;
+        crate::snd_ee::call_voice_set_aux_send(c, local, send, c.f[12])?;
         i += 1;
         if i >= rd8(c, ch + CH_VOICE_COUNT) {
             return Ok(());

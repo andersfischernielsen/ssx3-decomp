@@ -2586,6 +2586,7 @@ adapter!(a_channel_set_listener, |c| {
 use ssx3_game_base::tick;
 
 const IN_SEQ_INSTANCE_GET_LENGTH: u32 = 0x0027_4c70;
+#[cfg(test)]
 const IN_SEQ_INSTANCE_TICK: u32 = 0x0027_4de0;
 #[cfg(test)]
 const IN_SEQ_INSTANCE_RESTART: u32 = 0x0027_4810;
@@ -2874,21 +2875,21 @@ pub fn in_seq_instance_update(c: &mut Cpu, this: u32) -> R<()> {
         }
         let target = FpuF32::from_i32(target as i32);
         if state == PLAY_PENDING {
-            gcall(c, IN_SEQ_INSTANCE_TICK, [this])?;
+            call_a5_instance_tick(c, this, c.f[12], c.f[13])?;
         }
         let pos = read_script_player(c, this, |p| fpu(p.curr_frame));
         if !target.eq_s(pos) {
             if target.lt(pos) {
                 crate::replaycache_6::call_instance_stop(c, this)?;
                 crate::replaycache_8::call_instance_restart(c, this)?;
-                gcall(c, IN_SEQ_INSTANCE_TICK, [this])?;
+                call_a5_instance_tick(c, this, c.f[12], c.f[13])?;
             }
             let (pos, speed) =
                 read_script_player(c, this, |p| (fpu(p.curr_frame), fpu(p.play_speed)));
             let to_next = FpuF32::from_i32(pos.to_i32().wrapping_add(1)) - pos;
             if to_next.lt(FpuF32::ONE) {
                 with_script_player(c, this, |p| p.play_speed = field(to_next));
-                gcall(c, IN_SEQ_INSTANCE_TICK, [this])?;
+                call_a5_instance_tick(c, this, c.f[12], c.f[13])?;
             }
             with_script_player(c, this, |p| p.play_speed = field(FpuF32::ONE));
             loop {
@@ -2898,7 +2899,7 @@ pub fn in_seq_instance_update(c: &mut Cpu, this: u32) -> R<()> {
                     with_script_player(c, this, |p| p.play_speed = field(speed));
                     break;
                 }
-                gcall(c, IN_SEQ_INSTANCE_TICK, [this])?;
+                call_a5_instance_tick(c, this, c.f[12], c.f[13])?;
             }
         }
         with_script_player(c, this, |p| {
@@ -2921,7 +2922,7 @@ pub fn in_seq_instance_update(c: &mut Cpu, this: u32) -> R<()> {
             let mut left = steps as u32;
             loop {
                 left = left.wrapping_sub(1);
-                gcall(c, IN_SEQ_INSTANCE_TICK, [this])?;
+                call_a5_instance_tick(c, this, c.f[12], c.f[13])?;
                 let done = with_script_player(c, this, |p| {
                     if p.play_state == 0 {
                         Some(p.num_paused)
@@ -2947,7 +2948,7 @@ pub fn in_seq_instance_update(c: &mut Cpu, this: u32) -> R<()> {
     }
     if need_tick {
         let scaled = script_speed_for_rate(c, this);
-        gcall(c, IN_SEQ_INSTANCE_TICK, [this])?;
+        call_a5_instance_tick(c, this, c.f[12], c.f[13])?;
         if let Some((speed, tick_speed)) = scaled {
             script_speed_restore(c, this, speed, tick_speed);
         }
@@ -5831,6 +5832,55 @@ pub fn call_a5_instance_get_remaining_steps(
         let r: R<u32> = {
             let a = x0;
             in_seq_instance_get_remaining_steps(c, a)
+        };
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// InSeq_InstanceTick called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_a5_instance_tick(
+    c: &mut Cpu,
+    x0: u32,
+    f0: u32,
+    f1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00274de0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a5_instance_tick)
+    {
+        c.f[12] = f0;
+        c.f[13] = f1;
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter_f(
+        AT,
+        [x0 as u64, 0, 0, 0, 0, 0, 0, 0],
+        [f0, f1, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.f[12] = f0;
+    c.f[13] = f1;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r: R<u32> = {
+            let (a, f12, f13) = (
+                x0,
+                ssx3_game_base::ps2f::FpuF32(f0).0,
+                ssx3_game_base::ps2f::FpuF32(f1).0,
+            );
+            in_seq_instance_tick(c, a, f12, f13).map(|_| 0)
         };
         done(c, ra, r);
     })(c);

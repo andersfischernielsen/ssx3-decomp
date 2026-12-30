@@ -25,7 +25,7 @@
 //! MAC/status flags and the `v0` leftovers of void functions. Kernel services: none.
 
 use crate::abi::arg;
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
 use crate::ps2f::{FpuF32, Vec4, VuF32, mul4, sub4, vu0_scratch};
 use crate::sound_state::{WorldSoundList, WorldTriggerInstance, WorldTriggerManager};
 use ssx3_ee_rt::Cpu;
@@ -40,8 +40,6 @@ use ssx3_game_intersect::cell_walk::cells_at;
 type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
-
-const WORLD_TRIGGER_MANAGER_ADD_TRIGGER: u32 = 0x002b_5c68;
 
 // --- Guest layouts. ----------------------------------------------------------------------------
 
@@ -280,10 +278,8 @@ fn add_trigger(
     let object = rd32(c, source.wrapping_add(EMITTER_OBJECT));
     scratch::lend(c, 0x10, |c, pos_ptr| -> R<()> {
         put_vec3(c, pos_ptr, pos);
-        gcall(
-            c,
-            WORLD_TRIGGER_MANAGER_ADD_TRIGGER,
-            [manager, object, index, a2, id, flag, pos_ptr],
+        crate::worldtriggermanager::call_world_trigger_manager_add_trigger(
+            c, manager, object, index, a2, id, flag, pos_ptr, c.f[12],
         )?;
         Ok(())
     })

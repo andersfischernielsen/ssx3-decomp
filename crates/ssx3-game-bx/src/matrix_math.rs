@@ -14,6 +14,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::scratch::lend;
 
+#[cfg(test)]
 const DET2: u32 = 0x0031_b088;
 #[cfg(test)]
 const DETERMINANT: u32 = 0x0031_b178;
@@ -61,7 +62,7 @@ fn a_det2(c: &mut Cpu) {
 
 fn minor(c: &mut Cpu, values: [Float; 4]) -> ResultOf<Float> {
     c.f[12..16].copy_from_slice(&values.map(|v| v.0));
-    gcall(c, DET2, [])?;
+    call_det2(c, c.f[12], c.f[13], c.f[14], c.f[15])?;
     Ok(Float(c.f[0]))
 }
 
@@ -494,6 +495,55 @@ pub fn call_to_pos_quat(
         leave_from_matrix(c, q, diagonal);
         c.g[V0] = [out, halves(position)[1]];
         c.g[V1] = halves(q);
+        abi::ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// Math_Det2x2 called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_det2(
+    c: &mut Cpu,
+    f0: u32,
+    f1: u32,
+    f2: u32,
+    f3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0031b088;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_det2)
+    {
+        c.f[12] = f0;
+        c.f[13] = f1;
+        c.f[14] = f2;
+        c.f[15] = f3;
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter_f(AT, [0, 0, 0, 0, 0, 0, 0, 0], [f0, f1, f2, f3]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.f[12] = f0;
+    c.f[13] = f1;
+    c.f[14] = f2;
+    c.f[15] = f3;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let value = det2([
+            ssx3_game_base::ps2f::FpuF32(f0),
+            ssx3_game_base::ps2f::FpuF32(f1),
+            ssx3_game_base::ps2f::FpuF32(f2),
+            ssx3_game_base::ps2f::FpuF32(f3),
+        ]);
+        abi::set_fret(c, value);
         abi::ret(c);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;

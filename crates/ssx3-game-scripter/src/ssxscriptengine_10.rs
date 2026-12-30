@@ -108,6 +108,7 @@ const CAM_SET_ENTITY: u32 = 0x0027_d688;
 #[cfg(test)]
 const CAM_SET_MANAGER: u32 = 0x0027_d680;
 /// `cTransitionMan_ScriptAdvanceTimer(transition, dt in f12)`.
+#[cfg(test)]
 const TRANSITION_ADVANCE_TIMER: u32 = 0x0028_2d30;
 /// `ScriptObj_dtor(obj, flags)`.
 #[cfg(test)]
@@ -290,8 +291,7 @@ fn node_cameras(c: &mut Cpu, this: u32, node: u32) -> R<(u32, u32)> {
 /// count (its guest header).
 fn advance_transition(c: &mut Cpu, this: u32, dt: FpuF32) -> R<u32> {
     let transition = read_cam_mgr(c, this, |m| m.transition_object);
-    c.f[12] = dt.0;
-    gcall(c, TRANSITION_ADVANCE_TIMER, [transition])?;
+    crate::bxscriptengine::call_transition_advance_timer(c, transition, dt.0)?;
     let transition = read_cam_mgr(c, this, |m| m.transition_object);
     Ok(rd32(c, transition.wrapping_add(TR_IN_USE)))
 }

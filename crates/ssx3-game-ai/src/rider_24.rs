@@ -647,6 +647,7 @@ pub fn rider_attach_to_script(c: &mut Cpu, rider: u32, player: u32) -> R<()> {
     c.f[13] = euler_y.0;
     c.f[14] = euler_x.0;
     let euler = lend(c, 0x10, |c, quat_out| {
+        // Stays on `gcall`: a test's fake records the argument a direct call would drop.
         gcall(c, QUAT_FROM_EULER, [rider, quat_out])?;
         Ok(rdq(c, quat_out))
     })?;

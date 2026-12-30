@@ -73,8 +73,6 @@ const BE_GET_ATTRIB2_FACTOR: u32 = 0x0014_9690;
 const BE_GET_RIDER_CHAR_ID: u32 = 0x0014_7398;
 const BE_GET_ALT_CHARACTER: u32 = 0x0014_7410;
 const BE_GET_VIBRATION: u32 = 0x0014_74e8;
-/// `AnimController_RotateRoots(ctrl)` (`f12` = angle), `Math_SinCos(&sin, &cos)` (`f12` = angle).
-const ANIM_ROTATE_ROOTS: u32 = 0x0031_1b48;
 const MATH_SIN_COS: u32 = 0x0031_be50;
 
 // --- Guest data. -------------------------------------------------------------------------------
@@ -569,7 +567,7 @@ pub fn rider_toggle_stance(c: &mut Cpu, rider: u32) -> R<()> {
     c.f[12] = lit(c, LIT_PI).0;
     let (flag, ctrl) = read_rider(c, rider, |r| (r.is_riding_fakie as u32 ^ 1, r.rider_anim));
     with_rider(c, rider, |r| r.is_riding_fakie = flag as i32);
-    gcall(c, ANIM_ROTATE_ROOTS, [ctrl])?;
+    ssx3_game_animation::root_rotation::call_rotate_roots(c, ctrl, c.f[12])?;
 
     // The root transform.
     let (switch, ctrl) = read_rider(c, rider, |r| (r.is_riding_fakie != 0, r.rider_anim));

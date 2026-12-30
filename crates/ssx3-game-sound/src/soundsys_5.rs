@@ -15,7 +15,7 @@
 //! read `a0` only, and `f12` for remove-all-sources). Kernel services: none.
 
 use crate::abi::{arg, arg64};
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -24,8 +24,6 @@ use ssx3_ee_rt::funcs::GuestFn;
 type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
-
-const CROWD_AUDIO_INSTANCE_REMOVE_ALL_SOURCES: u32 = 0x002a_6430;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
 
@@ -77,8 +75,7 @@ fn free_sample_list(c: &mut Cpu, list: u32) -> R<()> {
 /// instance when `flags & 1`.
 pub fn crowd_audio_destroy_instance(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
     crate::soundsys_7::call_crowd_audio_instance_stop_sound(c, this)?;
-    c.f[12] = 0;
-    gcall(c, CROWD_AUDIO_INSTANCE_REMOVE_ALL_SOURCES, [this])?;
+    crate::soundsys_7::call_crowd_audio_instance_remove_all_sources(c, this, 0)?;
     if flags & 1 != 0 {
         ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }

@@ -32,8 +32,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. -------------------------------------------------
 
-const SSX_AUDIO_SYSTEM_STOP_LOADING_SCREEN_LOOP: u32 = 0x0028_fa98;
-
 const BANK_MONITOR_ADD_TIMER: u32 = 0x002a_dca0;
 
 // --- Guest data. -------------------------------------------------------------------------------
@@ -656,12 +654,12 @@ pub fn ssx_audio_system_on_event_select_exit(c: &mut Cpu, self_: u32, resume: u3
     }
     c.f[12] = 0x3f80_0000;
     if resumed {
-        gcall(c, SSX_AUDIO_SYSTEM_STOP_LOADING_SCREEN_LOOP, [self_])?;
+        ssx3_game_fe::festateloadscreen::call_ssx_audio_system_stop_loading_screen_loop_adapter(
+            c, self_, c.f[12],
+        )?;
     } else {
-        gcall(
-            c,
-            SSX_AUDIO_SYSTEM_STOP_LOADING_SCREEN_LOOP,
-            [self_, resume],
+        ssx3_game_fe::festateloadscreen::call_ssx_audio_system_stop_loading_screen_loop_adapter(
+            c, self_, c.f[12],
         )?;
     }
     if resume == 0 {

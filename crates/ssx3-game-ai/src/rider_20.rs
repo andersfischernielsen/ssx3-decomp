@@ -55,6 +55,7 @@ const MODEL_ROOT_XFORM: u32 = 0x0030_ecd8;
 #[cfg(test)]
 const CHANGE_ORIENT_OFFSET: u32 = 0x0031_1bf0;
 /// `void cRiderAnimBase_changeHeadingOffset(void* self, float heading)`.
+#[cfg(test)]
 const CHANGE_HEADING_OFFSET: u32 = 0x0031_1b48;
 /// `void cRiderAnimBase_playFromAnimID(void* anim, int id, tAnimID animId, float t)`.
 #[cfg(test)]
@@ -96,6 +97,7 @@ const GATE_CHARGE_ANGLE: u32 = 0x0011_5ab0;
 #[cfg(test)]
 const START_POSE_ANGLE: u32 = 0x0011_5b08;
 /// `void cRider::EulerToQuat(tQuaternion* out, float rx, float ry, float rz)`.
+#[cfg(test)]
 const QUAT_FROM_EULER: u32 = 0x0012_41c0;
 /// `void cRider_updateAnimation(cRider*, float dt)` (`Rider_TickAnimation`).
 #[cfg(test)]
@@ -441,7 +443,7 @@ fn new_animation(c: &mut Cpu, rider: u32, info: MainAnim, curr: FpuF32) -> R<()>
     if flipped != read_rider(c, rider, |r| r.was_flipped as u32) {
         c.f[12] = if flipped != 0 { lit(c, LIT_PI).0 } else { 0 };
         let anim = read_rider(c, rider, |r| r.rider_anim);
-        gcall(c, CHANGE_HEADING_OFFSET, [anim])?;
+        ssx3_game_animation::root_rotation::call_rotate_roots(c, anim, c.f[12])?;
         with_rider(c, rider, |r| r.was_flipped = flipped as i32);
     }
 
@@ -536,7 +538,7 @@ fn follow_track(c: &mut Cpu, rider: u32, frame: u32, dt: FpuF32) -> R<()> {
     c.f[13] = (new_y - old_y).0;
     c.f[14] = (new_x - old_x).0;
     let turn = lend(c, 0x10, |c, at| {
-        gcall(c, QUAT_FROM_EULER, [rider, at])?;
+        crate::rider_12::call_quat_from_euler(c, at, c.f[12], c.f[13], c.f[14])?;
         Ok(rdq(c, at))
     })?;
     with_rider(c, rider, |r| {

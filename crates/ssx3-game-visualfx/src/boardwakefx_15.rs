@@ -47,7 +47,6 @@ const PLAYER_PULSE_FX_RESET: u32 = 0x002e_3930;
 const SPEED_BOOST_FX_RESET: u32 = 0x002e_6640;
 const TRANSITION_MAN_STOP: u32 = 0x002e_4578;
 const GAME_PROCESS_CTOR: u32 = 0x0035_4648;
-const SNOW_BOX_CTOR: u32 = 0x002e_4d88;
 
 // --- Rider-wrapper layouts and static vtable tables. -------------------------------------------
 
@@ -367,8 +366,10 @@ fn place_snow_box(
     for (i, f) in floats.into_iter().enumerate() {
         c.f[12 + i] = f.0;
     }
-    let made = gcall(c, SNOW_BOX_CTOR, [snow_box, a1, a2])?;
-    c.object::<SnowFall>(this).boxes[index] = made as u32;
+    let made = crate::boardwakefx_4::call_snow_box_ctor(
+        c, snow_box, a1, a2, c.f[12], c.f[13], c.f[14], c.f[15],
+    )?;
+    c.object::<SnowFall>(this).boxes[index] = made;
     Ok(())
 }
 

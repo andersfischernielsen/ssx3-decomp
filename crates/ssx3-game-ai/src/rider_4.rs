@@ -51,9 +51,6 @@ const NO_ARGS: [u32; 0] = [];
 
 /// `int AI_GetFrameCounter()`.
 const FRAME_COUNTER: u32 = 0x0012_98c8;
-/// `void Rider_ResolveRiderCollision(Rider*, Rider* other, Vec4* dir, int knock)`, the impulse in
-/// `f12`.
-const RESOLVE_RIDER_COLLISION: u32 = 0x0010_7e70;
 /// `BELibrary* BELibrary_GetInstance()`.
 const BE_GET_INSTANCE: u32 = 0x0014_dc80;
 /// `BEInterface* BELibrary_GetInterface(BELibrary*, int)`.
@@ -486,7 +483,7 @@ fn pair_knock_down(c: &mut Cpu, p: Pair) -> R<()> {
     };
     lend(c, 0x10, |c, at| {
         wrq(c, at, knock_dir);
-        gcall(c, RESOLVE_RIDER_COLLISION, [other, r, at, 1])
+        crate::rider_17::call_rider_resolve_rider_collision(c, other, r, at, 1, c.f[12])
     })?;
     let t = gcall(c, FRAME_COUNTER, NO_ARGS)?;
     with_rider(c, other, |x| x.relations[slot].punch_tick = t as i32);

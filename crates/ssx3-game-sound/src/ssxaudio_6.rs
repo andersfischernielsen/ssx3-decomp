@@ -29,8 +29,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const SSX_AUDIO_SYSTEM_SET_CHANNEL_VOLUME: u32 = 0x0028_7700;
-
 /// `SSXAudioSystem_HandleUserChunk` / callback address passed to `SNDSYS_removeuserdataclient`
 /// (`0x290000 - 0x69b0`).
 const USERDATA_CALLBACK: u32 = 0x0028_9650;
@@ -100,7 +98,7 @@ fn set_channel(c: &mut Cpu, this: u32, channel: u32, f12: Option<u32>) -> R<()> 
     if let Some(bits) = f12 {
         c.f[12] = bits;
     }
-    gcall(c, SSX_AUDIO_SYSTEM_SET_CHANNEL_VOLUME, [this, channel])?;
+    ssx3_game_fe::music_abi_closure::call_volume_adapter(c, this, channel, c.f[12])?;
     Ok(())
 }
 

@@ -508,7 +508,7 @@ pub fn default_2_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> 
                 (12, FpuF32::ZERO),
             ],
         );
-        gcall(c, 0x0016_33b0, [this, info])?;
+        crate::chase_distance::call_apply_fov(c, this, info, c.f[12], c.f[13], c.f[14], c.f[15])?;
 
         setf!(
             c,
@@ -554,7 +554,7 @@ pub fn default_2_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> 
         crate::camera_7::call_chase_camera_algorithm_apply_air_swing(c, this, info, c.f[12])?;
 
         setf!(c, [(12, lit(c, 0x6140)), (13, lit(c, 0x613c))]);
-        gcall(c, 0x0016_46a0, [this, info])?;
+        crate::chase_holds::call_apply_rail_align(c, this, info, c.f[12], c.f[13])?;
 
         setf!(
             c,
@@ -575,7 +575,7 @@ pub fn default_2_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> 
                 (14, FpuF32(0x3fc0_0000)),
             ],
         );
-        gcall(c, 0x0016_43a8, [this, info])?;
+        crate::chase_holds::call_apply_low_speed_hold(c, this, info, c.f[12], c.f[13], c.f[14])?;
         Ok(())
     })
 }

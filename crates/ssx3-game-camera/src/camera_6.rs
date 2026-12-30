@@ -77,7 +77,6 @@ const GATHER_RIDER_STATE: u32 = 0x0016_2568;
 /// `ChaseCameraAlgorithm_ResetForRider(this, id)` (`id` is 64 bits) and
 /// `ChaseCameraAlgorithm_InitFromRider(this, f12, f13)`.
 const ALGORITHM_RESET_FOR_RIDER: u32 = 0x0016_6c60;
-const ALGORITHM_INIT_FROM_RIDER: u32 = 0x0016_6550;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -717,8 +716,7 @@ pub fn idle_chase_camera_algorithm_reset_for_rider(c: &mut Cpu, this: u32, id: u
         with_chase(c, this, |a| a.position = uq(eye));
         algorithm_reset_for_rider(c, this, id)?;
         c.f[12] = lit(c, 0x6b2c).0;
-        c.f[13] = 0x4396_0000;
-        gcall(c, ALGORITHM_INIT_FROM_RIDER, [this])?;
+        crate::chase_view::call_init_from_rider(c, this, c.f[12], 0x4396_0000)?;
         gvcall(c, this, CA_VTABLE, SLOT_NOTIFY, &NO_ARGS)?;
     }
     Ok(())
@@ -866,7 +864,7 @@ pub fn look_back_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> 
                 (15, lit(c, 0x66f8)),
             ],
         );
-        gcall(c, 0x0016_33b0, [this, info])?;
+        crate::chase_distance::call_apply_fov(c, this, info, c.f[12], c.f[13], c.f[14], c.f[15])?;
         setf!(
             c,
             [
@@ -886,7 +884,7 @@ pub fn look_back_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> 
                 (14, FpuF32(0x3fc0_0000)),
             ],
         );
-        gcall(c, 0x0016_43a8, [this, info])?;
+        crate::chase_holds::call_apply_low_speed_hold(c, this, info, c.f[12], c.f[13], c.f[14])?;
         setf!(c, [(12, lit(c, 0x66e0)), (13, lit(c, 0x66dc))]);
         gcall(c, 0x0016_3158, [this, info])?;
         // Push the eye back along the eye-to-target line.
@@ -971,7 +969,7 @@ pub fn mid_right_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> 
                 (15, lit(c, 0x6664)),
             ],
         );
-        gcall(c, 0x0016_33b0, [this, info])?;
+        crate::chase_distance::call_apply_fov(c, this, info, c.f[12], c.f[13], c.f[14], c.f[15])?;
         setf!(
             c,
             [
@@ -1012,7 +1010,7 @@ pub fn mid_right_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> 
         setf!(c, [(12, lit(c, 0x6624))]);
         crate::camera_7::call_chase_camera_algorithm_apply_air_swing(c, this, info, c.f[12])?;
         setf!(c, [(12, lit(c, 0x6620)), (13, lit(c, 0x661c))]);
-        gcall(c, 0x0016_46a0, [this, info])?;
+        crate::chase_holds::call_apply_rail_align(c, this, info, c.f[12], c.f[13])?;
         setf!(
             c,
             [
@@ -1031,7 +1029,7 @@ pub fn mid_right_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> 
                 (14, FpuF32(0x3fc0_0000)),
             ],
         );
-        gcall(c, 0x0016_43a8, [this, info])?;
+        crate::chase_holds::call_apply_low_speed_hold(c, this, info, c.f[12], c.f[13], c.f[14])?;
         setf!(c, [(12, lit(c, 0x6618)), (13, lit(c, 0x6614))]);
         gcall(c, 0x0016_3158, [this, info])?;
         Ok(())
@@ -1094,7 +1092,7 @@ pub fn mid_left_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> {
                 (15, lit(c, 0x65a0)),
             ],
         );
-        gcall(c, 0x0016_33b0, [this, info])?;
+        crate::chase_distance::call_apply_fov(c, this, info, c.f[12], c.f[13], c.f[14], c.f[15])?;
         setf!(
             c,
             [
@@ -1135,7 +1133,7 @@ pub fn mid_left_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> {
         setf!(c, [(12, lit(c, 0x6560))]);
         crate::camera_7::call_chase_camera_algorithm_apply_air_swing(c, this, info, c.f[12])?;
         setf!(c, [(12, lit(c, 0x655c)), (13, lit(c, 0x6558))]);
-        gcall(c, 0x0016_46a0, [this, info])?;
+        crate::chase_holds::call_apply_rail_align(c, this, info, c.f[12], c.f[13])?;
         setf!(
             c,
             [
@@ -1154,7 +1152,7 @@ pub fn mid_left_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> {
                 (14, FpuF32(0x3fc0_0000)),
             ],
         );
-        gcall(c, 0x0016_43a8, [this, info])?;
+        crate::chase_holds::call_apply_low_speed_hold(c, this, info, c.f[12], c.f[13], c.f[14])?;
         setf!(c, [(12, lit(c, 0x6554)), (13, lit(c, 0x6550))]);
         gcall(c, 0x0016_3158, [this, info])?;
         Ok(())

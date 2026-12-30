@@ -46,8 +46,6 @@ const SPIN_SUB_POSE: u32 = 0x230;
 const MATH_ASIN: u32 = 0x0031_c128;
 /// `void Math_SinCos(float angle /*f12*/, float* sin, float* cos)`.
 const MATH_SIN_COS: u32 = 0x0031_be50;
-/// `void Rider_SolveLegIK(Rider*, LegDesc*, Xform* target)`, the weight in `f12`.
-const SOLVE_LEG_IK: u32 = 0x0011_f3d8;
 /// `void Rider_UpdateSphereTree(Rider*)`.
 const UPDATE_SPHERE_TREE: u32 = 0x0010_6828;
 
@@ -567,7 +565,7 @@ fn leg(c: &mut Cpu, r: u32, model: u32, pelvis_bone: u32, desc: u32) -> R<()> {
         wrq(c, target + 0x20, pos);
         wrq(c, target + 0x30, rot);
         wrq(c, target + 0x40, pos);
-        gcall(c, SOLVE_LEG_IK, [r, r.wrapping_add(desc), target])
+        crate::rider_8::call_rider_solve_leg_ik(c, r, r.wrapping_add(desc), target, c.f[12])
     })?;
     Ok(())
 }

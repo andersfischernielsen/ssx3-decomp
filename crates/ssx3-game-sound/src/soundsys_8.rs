@@ -46,8 +46,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const SSX_AUDIO_STOP_LOOP_SFX: u32 = 0x0029_d678;
-
 // --- Guest data and offsets. -------------------------------------------------------------------
 
 /// `PS2SoundManager`: vtable (`+0`), owned buffer (`+4`), the two unused words cleared by the
@@ -775,7 +773,7 @@ pub fn ssx_audio_system_update_race_loop_sfx(c: &mut Cpu, this: u32) -> R<()> {
         let _ = crate::soundsys_2::call_start_loop_sfx(c, this)?;
     } else {
         c.lwc1(12, gp_sub(c, GP_LOOP_FADE));
-        let _ = gcall(c, SSX_AUDIO_STOP_LOOP_SFX, [this, race_state])?;
+        let _ = crate::soundsys_2::call_stop_loop_sfx(c, this, c.f[12])?;
         stop_event_bank(c, this, EVENT_A, GP_BANK_A_FADE)?;
         stop_event_bank(c, this, EVENT_B, GP_BANK_B_FADE)?;
     }

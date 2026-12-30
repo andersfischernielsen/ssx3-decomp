@@ -46,8 +46,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-const SEQ_LIST_PUSH: u32 = 0x0031_4518;
-const SEQ_LIST_PUSH_LOOPING: u32 = 0x0031_4588;
 /// `AnimController_PlayAnimImpl(this, list, anim, clip, keep, user)` with the blend in `f12`.
 const PLAY_ANIM_IMPL: u32 = 0x0031_1f00;
 /// `AnimTable_GetEntry(anim)`: the table entry of an animation.
@@ -705,9 +703,9 @@ pub fn anim_controller_play_anim_impl(
     c.f[12] = 0;
     let seq;
     if ty == TYPE_LOOPING {
-        seq = gcall(c, SEQ_LIST_PUSH_LOOPING, [list, anim, clip])?;
+        seq = crate::animsequencer::call_list_push_looping_anim(c, list, anim, clip, c.f[12])?;
     } else {
-        seq = gcall(c, SEQ_LIST_PUSH, [list, anim, clip])?;
+        seq = crate::animsequencer::call_list_push_anim(c, list, anim, clip, c.f[12])?;
         let entry = gcall(c, TABLE_GET_ENTRY, [anim])?;
         let ty = rd32(c, entry.wrapping_add(ENTRY_TYPE));
         let mut trigger = ty == 0;

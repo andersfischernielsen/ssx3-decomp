@@ -58,7 +58,6 @@ type V4 = [VuF32; 4];
 /// `AnimController_GetLayerAnimEntry(ctrl, layer)` (a 64-bit answer),
 /// `GetLayerSequence(ctrl, layer)` and `FadeOutLayer(ctrl, layer)` (blend in `f12`).
 const ANIM_LAYER_ENTRY: u32 = 0x0031_1ae8;
-const ANIM_FADE_OUT_LAYER: u32 = 0x0031_1e88;
 /// `SSXAudioSystem_GetInstance()`, `SpeechWipeoutRecover(audio, rider)` and
 /// `ResetWipeoutSfx(audio, rider)`.
 const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
@@ -263,7 +262,7 @@ fn exit_fade(c: &mut Cpu, this: u32, rider_at: u32, blend: u32) -> R<()> {
     let blend = lit(c, blend);
     c.f[12] = blend.0;
     let anim = rider_anim(c, rider);
-    gcall(c, ANIM_FADE_OUT_LAYER, [anim, 0])?;
+    ssx3_game_animation::anim_layers::call_anim_fade_out_layer(c, anim, 0, c.f[12])?;
     let anim = rider_anim(c, rider);
     let seq =
         ssx3_game_animation::anim_layers::call_anim_get_layer_sequence(c, anim, LAYER_CRUISE)?;
@@ -501,7 +500,7 @@ pub fn rider_spin_sub_exit(c: &mut Cpu, this: u32) -> R<()> {
     c.f[12] = fade.0;
     let rider = vbase(c, this + SPIN_RIDER);
     let anim = rider_anim(c, rider);
-    gcall(c, ANIM_FADE_OUT_LAYER, [anim, 1])?;
+    ssx3_game_animation::anim_layers::call_anim_fade_out_layer(c, anim, 1, c.f[12])?;
     let init = lit(c, LIT_EXIT_INIT).to_f32();
     with_rider(c, rider, |r| {
         for i in [15, 16] {

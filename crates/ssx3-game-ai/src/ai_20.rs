@@ -60,7 +60,6 @@ const RIDER_TRY_ENTER_FINISH_LINE: u32 = 0x0011_6378;
 const RIDER_CHECK_RESET_PATH: u32 = 0x0011_6120;
 const RIDER_TRY_START_RAILSLIDE: u32 = 0x0010_6848;
 const RIDER_TRY_ENTER_PREWIND: u32 = 0x0011_62c8;
-const RIDER_SET_SLEW5: u32 = 0x0011_3f38;
 const RIDER_SET_SLEW0: u32 = 0x0011_3e80;
 /// The press sub-state's own functions, all `(self, input)`.
 const PRESS_HANDLE_AIRBORNE: u32 = 0x0012_fff8;
@@ -389,7 +388,7 @@ pub fn rider_board_press_sub_handle_input(c: &mut Cpu, this: u32, input: u32) ->
         } else {
             MINUS_HALF.0
         };
-        gcall(c, RIDER_SET_SLEW5, [rider])?;
+        crate::rider_4::call_rider_set_slew5_target(c, rider, c.f[12])?;
     } else {
         // Slew 0 follows the press stick (bits 18..23) up to what is left of 0.5 around the
         // current slew value.

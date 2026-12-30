@@ -20,7 +20,7 @@
 //! that ignore them, and FPU leftovers. Kernel services: none.
 
 use crate::abi::arg64;
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -38,8 +38,6 @@ const STATIC_INIT_DESTROY: u32 = 0x0024_e8d8;
 
 /// `MenuSysPage_ctor(this)` (0x2caa58).
 const PAGE_CTOR: u32 = 0x002c_aa58;
-/// `cFloatMenuItem_ctor(item, index, &gp[var], name)` with bounds in `f12`/`f13` (0x2cdce8).
-const FLOAT_ITEM_CTOR: u32 = 0x002c_dce8;
 /// `MenuSysPage_InsertItem(this, item, -1)` (0x2cbcc8).
 const PAGE_ADD_ITEM: u32 = 0x002c_bcc8;
 
@@ -580,7 +578,7 @@ fn float_item(
     c.f[12] = min;
     c.f[13] = max;
     let var = (c.g[GP][0] as u32).wrapping_add(var);
-    gcall(c, FLOAT_ITEM_CTOR, [item, index, var, name])?;
+    ssx3_game_util::menu::call_float_item_ctor_2(c, item, index, var, name, c.f[12], c.f[13])?;
     Ok(())
 }
 

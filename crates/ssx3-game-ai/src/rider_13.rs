@@ -50,7 +50,6 @@ const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
 const AUDIO_START_BOOST_SOUND: u32 = 0x0029_8d90;
 const AUDIO_PLAY_BOOST_EMPTY_SOUND: u32 = 0x0029_9368;
 const AUDIO_STOP_BOOST_SOUND: u32 = 0x0029_92d8;
-const FADE_OUT_LAYER: u32 = 0x0031_1e88;
 
 // --- Offsets and constants. --------------------------------------------------------------------
 
@@ -400,7 +399,7 @@ fn fade_out(c: &mut Cpu, r: u32, lit_off: u32) -> R<()> {
     c.f[12] = t.0;
     with_sequence(c, seq, |s| s.time_scale = f32::from_bits(0x3f80_0000));
     let a = anim(c, r);
-    gcall(c, FADE_OUT_LAYER, [a, 0])?;
+    ssx3_game_animation::anim_layers::call_anim_fade_out_layer(c, a, 0, c.f[12])?;
     Ok(())
 }
 

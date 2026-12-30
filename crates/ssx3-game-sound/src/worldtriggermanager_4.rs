@@ -25,7 +25,7 @@
 //! void functions. Kernel services: none (the sound lock calls are guest calls).
 
 use crate::abi::{arg, farg, ret, set_ret};
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
@@ -43,8 +43,6 @@ use ssx3_game_base::vbase::vbase;
 type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
-
-const CROWD_AUDIO_REMOVE_SOURCE: u32 = 0x002a_72d8;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
 
@@ -619,8 +617,7 @@ pub fn world_trigger_instance_stop(c: &mut Cpu, this: u32) -> R<()> {
         if handle != WTI_NO_HANDLE {
             let audio = crate::asyncsys::call_ssx_audio_system_get_instance(c)?;
             let handle = c.read_object::<Wti, _>(this, |i| i.audio_handle);
-            c.f[12] = FADE_QUARTER;
-            gcall(c, CROWD_AUDIO_REMOVE_SOURCE, [audio, handle])?;
+            crate::soundsys_7::call_crowd_audio_remove_source(c, audio, handle, FADE_QUARTER)?;
         }
     } else {
         let handle = c.read_object::<Wti, _>(this, |i| i.audio_handle);

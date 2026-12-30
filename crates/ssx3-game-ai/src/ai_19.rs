@@ -26,7 +26,7 @@
 
 use crate::abi::arg;
 use crate::ai::{RiderList, list_count, list_get, list_set};
-use crate::call::{Unwound, gcall, gvcall};
+use crate::call::{Unwound, gvcall};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -39,8 +39,6 @@ type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
-
-const RIDER_PLACE: u32 = 0x0011_d660;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -422,7 +420,14 @@ pub fn ai_place_riders_at_path_start(c: &mut Cpu, ai: u32, which: u32) -> R<()> 
                     place_direction(c, buf, ai, j);
                     c.f[12] = 0;
                     let rider = list_get(c, ai, RiderList::Roster, j);
-                    gcall(c, RIDER_PLACE, [rider, buf + 0x10, buf + 0x20, PLACE_FLAGS])?;
+                    crate::rider_23::call_rider_place(
+                        c,
+                        rider,
+                        buf + 0x10,
+                        buf + 0x20,
+                        PLACE_FLAGS,
+                        c.f[12],
+                    )?;
                 }
                 j += 1;
                 if (j as i32) >= list_count(c, ai, RiderList::Roster) {
@@ -493,7 +498,14 @@ pub fn ai_place_riders_staggered(c: &mut Cpu, ai: u32, count: u32) -> R<()> {
                 c.f[12] = 0;
                 let rider = list_get(c, ai, RiderList::Roster, j);
                 j += 1;
-                gcall(c, RIDER_PLACE, [rider, buf + 0x10, buf + 0x20, PLACE_FLAGS])?;
+                crate::rider_23::call_rider_place(
+                    c,
+                    rider,
+                    buf + 0x10,
+                    buf + 0x20,
+                    PLACE_FLAGS,
+                    c.f[12],
+                )?;
                 if (j as i32) >= list_count(c, ai, RiderList::Roster) {
                     return Ok(());
                 }

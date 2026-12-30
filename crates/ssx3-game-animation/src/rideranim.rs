@@ -59,8 +59,6 @@ type R<T> = Result<T, Unwound>;
 
 /// `AnimTable_GetEntry(id)`.
 const ANIM_TABLE_GET_ENTRY: u32 = 0x0031_15c8;
-/// `AnimSequence_SetTrackWeight(seq, track, weight)`.
-const SET_TRACK_WEIGHT: u32 = 0x0031_3d28;
 /// `AIAnimEventMap_PickAnim(map, event, flags)`.
 const PICK_ANIM: u32 = 0x0031_1710;
 /// `RiderAnim_BlendSeq2`, `RiderAnim_BlendSeq4`, `RiderAnim_ScrubSeq`,
@@ -605,9 +603,9 @@ pub fn blend_seq2(
 
     // Weights 1 - w and w, track 0 loops.
     set_f12(c, FpuF32::ONE - w);
-    gcall(c, SET_TRACK_WEIGHT, [seq, 0, id, a3])?;
+    crate::animsequencer::call_set_track_weight(c, seq, 0, c.f[12])?;
     set_f12(c, w);
-    gcall(c, SET_TRACK_WEIGHT, [seq, 1, id, a3])?;
+    crate::animsequencer::call_set_track_weight(c, seq, 1, c.f[12])?;
     crate::animsequencer::call_set_track_loop(c, seq, 0, 1)?;
 
     // Advance track 0 by dt seconds.
@@ -696,9 +694,9 @@ pub fn blend_seq4(
     let to_id = bank_id(c, bank, to);
     crate::track_blend::call_set_track_anim(c, seq, 1, to_id)?;
     set_f12(c, w);
-    gcall(c, SET_TRACK_WEIGHT, [seq, 0, to_id, a3])?;
+    crate::animsequencer::call_set_track_weight(c, seq, 0, c.f[12])?;
     set_f12(c, FpuF32::ONE - w);
-    gcall(c, SET_TRACK_WEIGHT, [seq, 1, to_id, a3])?;
+    crate::animsequencer::call_set_track_weight(c, seq, 1, c.f[12])?;
     crate::animsequencer::call_set_track_loop(c, seq, 0, 1)?;
 
     // Advance by dt seconds.
@@ -1211,9 +1209,9 @@ pub fn update_seq_type0b(
     // Track 0 gets 1 - w, track 1 gets w.
     let w = m * FpuF32(0x3f40_0000) + FpuF32(0x3e80_0000);
     set_f12(c, FpuF32::ONE - w);
-    gcall(c, SET_TRACK_WEIGHT, [seq, 0, 1, a3])?;
+    crate::animsequencer::call_set_track_weight(c, seq, 0, c.f[12])?;
     set_f12(c, w);
-    gcall(c, SET_TRACK_WEIGHT, [seq, 1, 1, a3])?;
+    crate::animsequencer::call_set_track_weight(c, seq, 1, c.f[12])?;
 
     // Track 0 is positioned by m, track 1 advances by dt.
     let speed = seq_length0(c, seq);

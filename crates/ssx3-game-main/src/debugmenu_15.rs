@@ -24,7 +24,7 @@
 //! and the other FPU register leftovers. Kernel services: none.
 
 use crate::abi::{arg64, ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -35,7 +35,6 @@ type R<T> = Result<T, Unwound>;
 
 const PAGE_CTOR: u32 = 0x002c_aa58;
 const PAGE_ADD_ITEM: u32 = 0x002c_bcc8;
-const FLOAT_ITEM_CTOR: u32 = 0x002c_dce8;
 
 // --- Guest data and constants. -----------------------------------------------------------------
 
@@ -181,7 +180,7 @@ fn float_item(
     c.f[12] = min;
     c.f[13] = max;
     let var = (c.g[GP][0] as u32).wrapping_add(var);
-    gcall(c, FLOAT_ITEM_CTOR, [item, index, var, name])?;
+    ssx3_game_util::menu::call_float_item_ctor_2(c, item, index, var, name, c.f[12], c.f[13])?;
     Ok(())
 }
 

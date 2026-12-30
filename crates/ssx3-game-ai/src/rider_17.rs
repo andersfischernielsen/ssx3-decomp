@@ -51,8 +51,6 @@ type V4 = [VuF32; 4];
 
 /// `void RiderBase_RecordCheatCodeInput(RiderBase*, int code)`.
 const RECORD_CHEAT_CODE_INPUT: u32 = 0x002f_6ac8;
-/// `void RiderHandplantSub_Init(HandplantSub*, RailHit*, int flag)`, the speed factor in `f12`.
-const HANDPLANT_SUB_INIT: u32 = 0x0013_29b0;
 /// `void Rider_StartWipeout(Rider*, int anim, int flag, int 0, HitInfo* /*t0*/)`.
 const START_WIPEOUT: u32 = 0x0010_eb30;
 /// `void Rider_ReportRiderHit0..3(Rider*, Rider* other)`.
@@ -365,7 +363,9 @@ pub fn rider_try_start_handplant(c: &mut Cpu, r: u32) -> R<u32> {
             read_handplant_motion(c, ai.wrapping_add(HANDPLANT_MOTION), |m| m.is_toeside) as u32;
         let sub = ai.wrapping_add(HANDPLANT_CONTROL);
         c.f[12] = factor.0;
-        c.lend_at(&[sub], |c| gcall(c, HANDPLANT_SUB_INIT, [sub, out, flag]))?;
+        c.lend_at(&[sub], |c| {
+            crate::ai_18::call_rider_handplant_control_init(c, sub, out, flag, c.f[12])
+        })?;
         crate::rider_main_state::call_rider_set_sub_state(c, r, SUB_STATE_HANDPLANT)?;
         crate::rider_main_state::call_rider_set_main_state(c, r, MAIN_STATE_HANDPLANT)?;
         Ok(1)

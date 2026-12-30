@@ -36,9 +36,6 @@ type V4 = [VuF32; 4];
 
 /// `void cReplay_eventReset(void* replay, int key)` (`Replay_OnRiderReset`).
 const REPLAY_ON_RIDER_RESET: u32 = 0x0027_0970;
-/// `void cRider_putAt(cRider*, const Vec4* pos, const Vec4* dir, int mode, float t /*f12*/)`
-/// (`Rider_Place`).
-const RIDER_PLACE: u32 = 0x0011_d660;
 
 // --- Guest data and struct offsets. ------------------------------------------------------------
 
@@ -140,7 +137,7 @@ pub fn rider_place_at_matrix(c: &mut Cpu, r: u32, m: u32) -> R<()> {
     lend(c, PLACE_BLOCK, |c, buf| {
         wrq(c, buf + F_POS, row3);
         wrq(c, buf + F_DIR, dir);
-        gcall(c, RIDER_PLACE, [r, buf + F_POS, buf + F_DIR, PLACE_MODE])
+        crate::rider_23::call_rider_place(c, r, buf + F_POS, buf + F_DIR, PLACE_MODE, c.f[12])
     })?;
 
     let fx = read_rider(c, r, |x| x.rider_handler);

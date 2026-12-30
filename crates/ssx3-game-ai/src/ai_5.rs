@@ -49,13 +49,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `RiderSpinSub_UpdateTrick(self, trick, held)` (answers whether a trick plays),
-/// `RiderSpinSub_TryReverse(self)`, `RiderSpinSub_SetSpinDirection(self)` (`f12` = flip,
-/// `f13` = spin).
-const UPDATE_TRICK: u32 = 0x0013_52a8;
-const SET_SPIN_DIRECTION: u32 = 0x0013_5b30;
-/// `Input_QuantizeStickDirection(rider, &flip, &spin)` (`f12`, `f13` = the angle and zero).
-const INPUT_QUANTIZE_STICK_DIRECTION: u32 = 0x0011_58b8;
 /// `Math_Atan(f12)` (answers in `f0`).
 const MATH_ATAN: u32 = 0x0031_c228;
 
@@ -1026,7 +1019,9 @@ pub fn rider_spin_sub_handle_input(c: &mut Cpu, this: u32, pad: u32) -> R<()> {
 
     // The trick update; a parked hold mode ends once no trick plays.
     let held = ((rd32(c, pad + PAD_BUTTONS) as i32) >> 14) as u32 & 1;
-    let busy = on_spin_sub(c, this, |c| gcall(c, UPDATE_TRICK, [this, trick, held]))?;
+    let busy = on_spin_sub(c, this, |c| {
+        crate::ai_8::call_rider_spin_sub_update_trick(c, this, trick, held, c.f[12])
+    })?;
     if busy == 0 && geti(c, this, G_MODE) == 3 {
         seti(c, this, S_MODE, 0);
     }
@@ -1076,12 +1071,21 @@ pub fn rider_spin_sub_handle_input(c: &mut Cpu, this: u32, pad: u32) -> R<()> {
         (flip, spin) = ssx3_game_base::scratch::lend(c, 8, |c, buf| -> R<(FpuF32, FpuF32)> {
             wrf(c, buf, flip);
             wrf(c, buf + 4, spin);
-            gcall(c, INPUT_QUANTIZE_STICK_DIRECTION, [rider, buf, buf + 4])?;
+            crate::rider_motion::call_quantize_stick_direction(
+                c,
+                rider,
+                buf,
+                buf + 4,
+                c.f[12],
+                c.f[13],
+            )?;
             Ok((rdf(c, buf), rdf(c, buf + 4)))
         })?;
         c.f[12] = flip.0;
         c.f[13] = spin.0;
-        on_spin_sub(c, this, |c| gcall(c, SET_SPIN_DIRECTION, [this]))?;
+        on_spin_sub(c, this, |c| {
+            crate::ai_11::call_rider_spin_sub_set_spin_direction(c, this, c.f[12], c.f[13])
+        })?;
         let start_spin = lit(c, L_START_SPIN_RATE);
         setf(c, this, S_FLIP_AMOUNT, ZERO);
         setf(c, this, S_SPIN_AMOUNT, ZERO);

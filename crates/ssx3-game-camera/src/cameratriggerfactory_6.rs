@@ -43,12 +43,9 @@ type V4 = [VuF32; 4];
 const RIDER_GET_MOTION_STATE: u32 = 0x0011_fe98;
 const APPLY_3_3010: u32 = 0x0016_3010;
 const APPLY_3_3270: u32 = 0x0016_3270;
-const APPLY_3_33B0: u32 = 0x0016_33b0;
 const APPLY_3_3450: u32 = 0x0016_3450;
 const APPLY_3_2B90: u32 = 0x0016_2b90;
-const APPLY_3_46A0: u32 = 0x0016_46a0;
 const APPLY_3_41C0: u32 = 0x0016_41c0;
-const APPLY_3_43A8: u32 = 0x0016_43a8;
 /// `Serialize_ReadU32_2(reader, dst)`, `EA_MemAllocNamed(size, name, flags, 0)` and the four
 /// action readers.
 const READ_U32_2: u32 = 0x002d_2558;
@@ -435,7 +432,7 @@ pub fn default_3_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> 
                 (12, FpuF32::ZERO),
             ],
         );
-        gcall(c, APPLY_3_33B0, [this, info])?;
+        crate::chase_distance::call_apply_fov(c, this, info, c.f[12], c.f[13], c.f[14], c.f[15])?;
 
         setf!(
             c,
@@ -481,7 +478,7 @@ pub fn default_3_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> 
         crate::camera_7::call_chase_camera_algorithm_apply_air_swing(c, this, info, c.f[12])?;
 
         setf!(c, [(12, lit(c, 0x6084)), (13, lit(c, 0x6080))]);
-        gcall(c, APPLY_3_46A0, [this, info])?;
+        crate::chase_holds::call_apply_rail_align(c, this, info, c.f[12], c.f[13])?;
 
         setf!(
             c,
@@ -502,7 +499,7 @@ pub fn default_3_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> 
                 (14, FpuF32(0x3fc0_0000)),
             ],
         );
-        gcall(c, APPLY_3_43A8, [this, info])?;
+        crate::chase_holds::call_apply_low_speed_hold(c, this, info, c.f[12], c.f[13], c.f[14])?;
         Ok(())
     })
 }

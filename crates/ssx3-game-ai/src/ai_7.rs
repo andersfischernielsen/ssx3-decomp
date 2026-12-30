@@ -44,8 +44,6 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `Input_QuantizeStickDirection(rider, &slew5.value, &slew0.value, f12, f13)`.
-const QUANTIZE_STICK_DIRECTION: u32 = 0x0011_58b8;
 /// `Rider_LaunchIntoAir(rider, speed in f12)`, `Rider_EmptyStanceHook(rider)`.
 const RIDER_LAUNCH_INTO_AIR: u32 = 0x0011_4298;
 /// `SSXAudioSystem_PlayTakeoffSound(audio, rider)`.
@@ -178,11 +176,14 @@ fn clamp_half(v: FpuF32) -> FpuF32 {
 /// `+0x220`, main state 1, the take-off sound); the slews are zeroed and sub-state 5 entered.
 fn prewind_release(c: &mut Cpu, this: u32, rider: u32) -> R<()> {
     c.f[12] = lit(c, -0x7790).0;
-    c.f[13] = lit(c, -0x778c).0;
-    gcall(
+    let f13 = lit(c, -0x778c).0;
+    crate::rider_motion::call_quantize_stick_direction(
         c,
-        QUANTIZE_STICK_DIRECTION,
-        [rider, rider + R_SLEW5_VALUE, rider + R_SLEW0_VALUE],
+        rider,
+        rider + R_SLEW5_VALUE,
+        rider + R_SLEW0_VALUE,
+        c.f[12],
+        f13,
     )?;
     let dir = prewind_dir(c, rider);
     if dir.wrapping_sub(3) < 2 {

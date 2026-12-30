@@ -30,8 +30,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `ChaseCamController_SetAlgorithm(ctrl, kind, ctx, float blend)`.
-const CHASE_CAM_SET_ALGORITHM: u32 = 0x0015_d078;
 const SPLASH_RESET_FOR_CAMERA: u32 = 0x002f_41a8;
 
 // --- Guest data. -------------------------------------------------------------------------------
@@ -280,8 +278,7 @@ pub fn chase_cam_controller_set_algorithm_immediate(
     kind: u32,
     ctx: u32,
 ) -> R<()> {
-    c.f[12] = ONE_BITS;
-    gcall(c, CHASE_CAM_SET_ALGORITHM, [ctrl, kind, ctx])?;
+    crate::cameraalgorithms::call_chase_cam_controller_set_algorithm(c, ctrl, kind, ctx, ONE_BITS)?;
     Ok(())
 }
 

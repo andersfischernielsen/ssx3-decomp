@@ -258,6 +258,7 @@ const PLAY_SCRIPT_INSTANCE: u32 = 0x0027_9720;
 #[cfg(test)]
 const MAKE_TRANSITION: u32 = 0x0027_a4a0;
 const TRANSITION_START: u32 = 0x002e_4370;
+#[cfg(test)]
 const TRANSITION_SCREEN_GRAB: u32 = 0x002e_4540;
 #[cfg(test)]
 const TRANSITION_TIME_LEFT: u32 = 0x002e_4678;
@@ -1184,7 +1185,9 @@ pub fn script_list_start(c: &mut Cpu, this: u32, fade: u32, notify: u32, a3: u32
                     a1 = 2;
                     _a2 = grab;
                     a3 = 0;
-                    gcall(c, TRANSITION_SCREEN_GRAB, [tm, 2, grab, 0])?;
+                    ssx3_game_visualfx::boardwakefx_4::call_c_transition_man_start_captured(
+                        c, tm, 2, grab, 0, c.f[12],
+                    )?;
                 }
             }
             if (rd(c, this, NL_WAIT_FRAMES) as i32) > 0 {

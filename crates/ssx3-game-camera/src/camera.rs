@@ -1445,11 +1445,9 @@ fn a_camera_wobble_get_offset(c: &mut Cpu) {
 // --- List n6-camera-camera-2: the chase algorithms' constructors and rider resets, the relative
 // chase update, and the chase controller. ---------------------------------------------------------
 
-const ALGORITHM_INIT_FROM_RIDER: u32 = 0x0016_6550;
 /// `ChaseCameraAlgorithm_GatherRiderState(this, info)` (f12..f19 tuning) and the base destructor
 /// `ChaseCameraAlgorithm_dtor(this, flags)`.
 const GATHER_RIDER_STATE: u32 = 0x0016_2568;
-const CHASE_SET_ALGORITHM: u32 = 0x0015_d078;
 /// `GameCamera_SetCollisionFlag4a4()`.
 const SET_COLLISION_FLAG: u32 = 0x0015_dac0;
 /// `Rider_GetMainState(rider)`.
@@ -1835,8 +1833,13 @@ pub fn chase_cam_controller_clear_override(c: &mut Cpu, this: u32) -> R<()> {
         mode = rd32(c, this + CC_DEFAULT);
     }
     gcall(c, SET_COLLISION_FLAG, NO_ARGS)?;
-    c.f[12] = FpuF32::ONE.0;
-    gcall(c, CHASE_SET_ALGORITHM, [this, mode, 0])?;
+    crate::cameraalgorithms::call_chase_cam_controller_set_algorithm(
+        c,
+        this,
+        mode,
+        0,
+        FpuF32::ONE.0,
+    )?;
     Ok(())
 }
 
@@ -1866,8 +1869,13 @@ pub fn chase_cam_controller_enter_spoke_mode(c: &mut Cpu, this: u32) -> R<()> {
             step = lit(c, 0x6b1c);
         }
         let scale = lit(c, 0x6b18);
-        c.f[12] = (step * scale).0;
-        gcall(c, CHASE_SET_ALGORITHM, [this, 0x42, 0])?;
+        crate::cameraalgorithms::call_chase_cam_controller_set_algorithm(
+            c,
+            this,
+            0x42,
+            0,
+            (step * scale).0,
+        )?;
     }
     Ok(())
 }
@@ -1882,7 +1890,9 @@ pub fn chase_cam_controller_exit_spoke_mode(c: &mut Cpu, this: u32) -> R<()> {
         let raw = lit(c, 0x6b14);
         c.f[12] = blend_rate_60(c, raw).0;
         let default = rd32(c, this + CC_DEFAULT);
-        gcall(c, CHASE_SET_ALGORITHM, [this, default, 0])?;
+        crate::cameraalgorithms::call_chase_cam_controller_set_algorithm(
+            c, this, default, 0, c.f[12],
+        )?;
     }
     Ok(())
 }
@@ -1893,8 +1903,8 @@ pub fn chase_cam_controller_exit_spoke_mode(c: &mut Cpu, this: u32) -> R<()> {
 pub fn chase_cam_start_post_race_camera(c: &mut Cpu, this: u32) -> R<()> {
     if rd32(c, this + CC_FLAGS) & 1 == 0 {
         let raw = lit(c, 0x6b10);
-        c.f[12] = blend_rate_60(c, raw).0;
-        gcall(c, CHASE_SET_ALGORITHM, [this, 0x44, 0])?;
+        let rate = blend_rate_60(c, raw).0;
+        crate::cameraalgorithms::call_chase_cam_controller_set_algorithm(c, this, 0x44, 0, rate)?;
     }
     Ok(())
 }
@@ -2292,8 +2302,7 @@ fn chase_reset_for_rider_300(c: &mut Cpu, this: u32, id: u32, f12_off: u32) -> R
     }
     call_chase_camera_algorithm_reset_for_rider(c, this, id)?;
     c.f[12] = lit(c, f12_off).0;
-    c.f[13] = 0x4396_0000;
-    gcall(c, ALGORITHM_INIT_FROM_RIDER, [this])?;
+    crate::chase_view::call_init_from_rider(c, this, c.f[12], 0x4396_0000)?;
     gvcall(c, this, 0x10, 5, &NO_ARGS)?;
     Ok(())
 }

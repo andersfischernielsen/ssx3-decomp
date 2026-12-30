@@ -74,6 +74,7 @@ const RIDER_GET_MAIN_STATE: u32 = 0x0011_fe98;
 const RIDER_GET_SUB_STATE: u32 = 0x0011_fee8;
 /// `void cRider_putAt(cRider*, const Vec4* pos, const Vec4* dir, int mode, float t /*f12*/)`
 /// (`Rider_Place`).
+#[cfg(test)]
 const RIDER_PLACE: u32 = 0x0011_d660;
 /// `void cRider_cancelRiderTransitions(cRider*)` (`Rider_StopTransition`).
 #[cfg(test)]
@@ -549,7 +550,7 @@ pub fn rider_reset_at_matrix(c: &mut Cpu, r: u32, m: u32) -> R<()> {
         let dir_at = pos_at.wrapping_add(0x10);
         wrq(c, pos_at, pos);
         wrq(c, dir_at, dir);
-        gcall(c, RIDER_PLACE, [r, pos_at, dir_at, 5])
+        crate::rider_23::call_rider_place(c, r, pos_at, dir_at, 5, c.f[12])
     })?;
 
     let front = lanes(read_rider(c, r, |x| x.matrix[1]));

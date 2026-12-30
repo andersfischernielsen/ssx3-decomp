@@ -54,8 +54,6 @@ const MATH_ATAN: u32 = 0x0031_c228;
 const RAND_NEXT_GAME: u32 = 0x0031_7810;
 /// `int AI_GetFrameCounter()`: the AI tick counter.
 const AI_GET_FRAME_COUNTER: u32 = 0x0012_98c8;
-/// `Rider_Place(Rider*, Vec4* pos, Vec4* dir, int type)`, the snap radius in `f12`.
-const PLACE: u32 = 0x0011_d660;
 /// `void WScriptMan_PostResetEvent(WScriptMan*)`.
 const POST_RESET_EVENT: u32 = 0x0030_99f8;
 
@@ -488,10 +486,13 @@ pub fn rider_place_at_marker(c: &mut Cpu, this: u32, id: u32, kind: u32) -> R<()
         for (i, w) in dir.iter().enumerate() {
             wr32(c, buf + FR_PLACE_DIR + 4 * i as u32, *w);
         }
-        gcall(
+        crate::rider_23::call_rider_place(
             c,
-            PLACE,
-            [this, buf + FR_PLACE_POS, buf + FR_PLACE_DIR, PLACE_TYPE],
+            this,
+            buf + FR_PLACE_POS,
+            buf + FR_PLACE_DIR,
+            PLACE_TYPE,
+            c.f[12],
         )?;
         Ok(())
     })

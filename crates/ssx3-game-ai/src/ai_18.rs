@@ -56,8 +56,6 @@ const NO_ARGS: [u32; 0] = [];
 /// `Math_Atan(x in f12)` (answers in `f0`), `Math_SinCos(&sin, &cos, angle in f12)`.
 const MATH_ATAN: u32 = 0x0031_c228;
 const MATH_SIN_COS: u32 = 0x0031_be50;
-const ANIM_FADE_OUT_LAYER: u32 = 0x0031_1e88;
-const ANIM_ROTATE_ROOTS: u32 = 0x0031_1b48;
 /// `SSXAudioSystem_GetInstance()`, `SSXAudioSystem_PlayHandplantSfx(audio, rider)`.
 const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
 const AUDIO_PLAY_HANDPLANT_SFX: u32 = 0x0029_dc48;
@@ -583,11 +581,11 @@ pub fn rider_handplant_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
     with_handplant_control(c, this, |h| h.cur_balance = 0.0);
     let rider = vbase(c, this + HP_RIDER);
     let anim_ctrl = read_rider(c, rider, |x| x.rider_anim);
-    gcall(c, ANIM_FADE_OUT_LAYER, [anim_ctrl, 1])?;
+    ssx3_game_animation::anim_layers::call_anim_fade_out_layer(c, anim_ctrl, 1, c.f[12])?;
     let rider = vbase(c, this + HP_RIDER);
     c.f[12] = blend.0;
     let anim_ctrl = read_rider(c, rider, |x| x.rider_anim);
-    gcall(c, ANIM_FADE_OUT_LAYER, [anim_ctrl, 0])?;
+    ssx3_game_animation::anim_layers::call_anim_fade_out_layer(c, anim_ctrl, 0, c.f[12])?;
     Ok(())
 }
 
@@ -635,7 +633,7 @@ pub fn rider_handplant_sub_play_anim(c: &mut Cpu, this: u32, mode: u32, ty: u32)
         let rider = vbase(c, this + HP_RIDER);
         c.f[12] = gp_word(c, LIT_HALF_TURN);
         let anim_ctrl = read_rider(c, rider, |x| x.rider_anim);
-        gcall(c, ANIM_ROTATE_ROOTS, [anim_ctrl])?;
+        ssx3_game_animation::root_rotation::call_rotate_roots(c, anim_ctrl, c.f[12])?;
     }
     let rider = vbase(c, this + HP_RIDER);
     let id = rd32(c, row);
@@ -747,11 +745,11 @@ pub fn rider_uber_grind_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
     let rider = vbase(c, this + UG_RIDER);
     c.f[12] = blend.0;
     let anim_ctrl = read_rider(c, rider, |x| x.rider_anim);
-    gcall(c, ANIM_FADE_OUT_LAYER, [anim_ctrl, 1])?;
+    ssx3_game_animation::anim_layers::call_anim_fade_out_layer(c, anim_ctrl, 1, c.f[12])?;
     let rider = vbase(c, this + UG_RIDER);
     c.f[12] = blend.0;
     let anim_ctrl = read_rider(c, rider, |x| x.rider_anim);
-    gcall(c, ANIM_FADE_OUT_LAYER, [anim_ctrl, 0])?;
+    ssx3_game_animation::anim_layers::call_anim_fade_out_layer(c, anim_ctrl, 0, c.f[12])?;
     Ok(())
 }
 
@@ -889,6 +887,50 @@ pub fn call_rider_handplant_sub_play_anim(
         let ra = c.g[RA][0];
         let r = rider_handplant_sub_play_anim(c, x0, x1, x2);
         done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// RiderHandplantSub_Init called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_handplant_control_init(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    f0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x001329b0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_handplant_control_init)
+    {
+        c.f[12] = f0;
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter_f(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0],
+        [f0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.f[12] = f0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let (this, hit, flag) = (x0, x1, x2);
+        let enter = ssx3_game_base::ps2f::FpuF32(f0).0;
+        rider_handplant_control_init(c, this, hit, flag, enter);
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)

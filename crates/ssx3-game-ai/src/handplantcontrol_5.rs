@@ -62,8 +62,6 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `RiderGroundState_ComputeBoostAccel(gs, surface)`: the lateral force.
-const LATERAL_FORCE: u32 = 0x0013_c948;
 /// `Math_SinCos(&sin, &cos)` (the angle in `f12`).
 const SIN_COS: u32 = 0x0031_be50;
 /// `Math_Asin(x)` (the argument in `f12`, the result in `f0`).
@@ -453,7 +451,9 @@ pub fn rider_ground_state_update(c: &mut Cpu, gs: u32) -> R<()> {
         )
     })?;
     let mut n = FpuF32(c.f[0]);
-    c.lend_at(&[gs], |c| gcall(c, LATERAL_FORCE, [gs, surf]))?;
+    c.lend_at(&[gs], |c| {
+        crate::handplantcontrol_6::call_rider_ground_state_compute_boost_accel(c, gs, surf, c.f[12])
+    })?;
     let lateral = FpuF32(c.f[0]);
     let gravity = FpuF32::from_f32(row.gravity);
     c.f[12] = v_side.0;
