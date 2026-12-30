@@ -815,6 +815,17 @@ impl Words<'_> {
         }
     }
 
+    pub(super) fn copy(&mut self, bus: &mut Bus, at: u32, samples: &[u32]) {
+        if let Some(dst) = &mut self.samples {
+            let i = (at.wrapping_sub(self.base) >> 2) as usize;
+            dst[i..i + samples.len()].copy_from_slice(samples);
+        } else {
+            for (i, &v) in samples.iter().enumerate() {
+                bus.write32(at.wrapping_add(4 * i as u32), v);
+            }
+        }
+    }
+
     #[inline]
     pub(super) fn get(&self, bus: &mut Bus, at: u32) -> u32 {
         match &self.samples {

@@ -2,30 +2,20 @@
 //! stream decoders that drive them (`SND_DecUtk_*`, `SND_DecEaxa_*`), plus the allocator
 //! thunks the decoders use.
 //!
-//! The decoder state keeps its address and layout (other register-level code reads it): the UTK
-//! state is the C++ `UTALKSTATE_CODA` (bit reader at 0x0, `mode`, `voicing_threshold`,
-//! `stepval[64]`, `coeff[12]`, `output[12]`, `history[324]`, `data[432]`) followed by the
-//! `CMTBLKDecf` fields at 0xd44.., the EA-XA decoder is the `CEAXABLKDecf` with its `xap`
-//! predictor state at 0x94... Those are accessed through the named offsets in [`utk`] and
-//! [`eaxa`].
+//! Codec state keeps its guest address and layout. MicroTalk uses a bit reader, gains,
+//! filter coefficients, 324 history samples and a 432-sample frame followed by the
+//! `CMTBLKDecf` fields at 0xd44. EA-XA still reads and writes guest memory.
+//! Each MicroTalk entry uses a temporary view of the guest block.
 //!
-//! The UTK bit reader, interpolation and synthesis helpers (`SND_UtkReadBits`, `SND_UtkSkipBits`,
-//! `SND_UtkInterpolate`, `SND_UtkRcToLpc`, `SND_UtkSynthesize`) and `SND_DecUtk_DecodeMem` are
-//! native here too (they were register-level ports in `ssx3-game`, charging cycles inside the
-//! sound pass's mix). The decoders' own copies and clears are local helpers ([`mem_copy`],
-//! [`mem_zero`]) instead of calls of newlib's `memcpy`/`memset`: every caller of a decoder is
-//! native and reads only `v0`, so the registers those bodies left (`a0 = -1`, `v1`, the upper
-//! halves of `v0`/`v1`) reach no one. The helpers that are not native (the stream pops, ...)
-//! stay `gcall`s by address, in the order and with the arguments of the old bodies. Buffers the
-//! old bodies kept in their stack frames and that a callee reads or writes (the excitation
-//! scratch, the `{0, 0, 1}` decoder state, the output cursor) are lent below `sp`
-//! (`scratch::lend`) for the length of the call; the frame decoder's coefficient deltas are a
-//! Rust array.
+//! Helpers called through guest ports see the current state and the original guest
+//! addresses. Buffers passed by address (excitation scratch, saved state and output
+//! cursor) are lent below `sp` for the duration of the call. Private temporaries such
+//! as the frame's coefficient deltas stay in Rust. Copies and clears are local because
+//! the callers only use the decoder's return value.
 //!
 //! Float arithmetic is the PS2 FPU's (`FpuF32`: truncating, no NaN/inf, flushed denormals): the
-//! samples reach guest memory. The old `SND_UtkLpcFilter` could switch to host `f32` with
-//! `SSX3_FAST_MATH=1` (`ssx3_render::render_math`); this crate does not depend on the renderer,
-//! so that opt-in is not reproduced here (the orchestrator can route it through a hook).
+//! samples reach guest memory. The LPC filter uses these operations independently of the
+//! renderer's `SSX3_FAST_MATH` option.
 //!
 //! Not reproduced on purpose: cycle charges, event delivery at the loops' back edges, the stack
 //! frames and the scratch registers of the old bodies. The callee-saved `f20`/`f21` that
@@ -39,7 +29,7 @@ use crate::ps2f::FpuF32;
 use crate::snd_ee::{Scratch, Words, native_port, scratch_base};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::{Bus, Cpu};
+use ssx3_ee_rt::{Bus, Cpu, guest_struct::GuestField};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -50,6 +40,7 @@ type R<T> = Result<T, Unwound>;
 const CODA_NEW: u32 = 0x0051_7604;
 const CODA_DELETE: u32 = 0x0051_7608;
 
+const UTK_SET_INPUT: u32 = 0x003c_dde8;
 const PCM16_TO_FLOAT: u32 = 0x003c_9e50;
 #[cfg(test)]
 const PCM16_SCALAR: u32 = 0x003c_9da0;
@@ -66,40 +57,435 @@ const EAXA_COEFS: u32 = 0x0044_e8a0;
 const UTK_SYMBOLS: u32 = 0x0044_e9e8;
 const UTK_CODES: u32 = 0x0044_ebe8;
 
-/// `UTALKSTATE_CODA` and `CMTBLKDecf` field offsets.
 mod utk {
-    /// The bit reader: source pointer, shift register, bits left in it.
-    pub const DATAPTR: u32 = 0x0;
-    pub const SHIFTREG: u32 = 0x4;
-    pub const BITCOUNT: u32 = 0x8;
-    /// Reduced-bandwidth flag, voiced threshold, `float stepval[64]`, `float coeff[12]`,
-    /// `float output[12]`, `float history[324]`, `float data[432]`.
-    pub const MODE: u32 = 0xc;
-    pub const VOICING_THRESHOLD: u32 = 0x10;
-    pub const STEPVAL: u32 = 0x14;
     pub const COEFF: u32 = 0x114;
     pub const OUTPUT: u32 = 0x144;
-    pub const HISTORY: u32 = 0x174;
     pub const DATA: u32 = 0x684;
-    /// `data[108]`: the part of a frame kept as the next frame's history.
-    pub const DATA_KEEP: u32 = DATA + 108 * 4;
-    /// `CMTBLKDecf`: samples left in `data`, the input, the output cursor, the patch count and
-    /// start (`short`s), samples left in the stream, the fed size, the whole-init flag, the
-    /// "next frame carries a PCM patch" flag, the codec version.
-    pub const BUFFRAMES: u32 = 0xd44;
-    pub const SRC: u32 = 0xd48;
-    pub const DST: u32 = 0xd4c;
-    pub const RAWFRAMES: u32 = 0xd50;
-    pub const OFFSET: u32 = 0xd52;
-    pub const REMAINING: u32 = 0xd54;
-    pub const SAMPLE_DATA_SIZE: u32 = 0xd58;
-    pub const DO_WHOLE_INIT: u32 = 0xd5c;
-    pub const HAS_PCM: u32 = 0xd60;
-    pub const CODEC_VERSION: u32 = 0xd64;
-    /// Samples per decoded frame.
     pub const FRAME: u32 = 432;
-    /// Samples per subframe.
     pub const SUBFRAME: u32 = 108;
+}
+
+ssx3_ee_rt::guest_record! {
+    /// The private MicroTalk decoder. Input and output are guest cursors.
+    struct UtkDecoder: 0xd68 {
+        0 => ptr: u32,
+        4 => shift: u32,
+        8 => bits: u32,
+        0xc => mode: u32,
+        0x10 => threshold: u32,
+        0x14 => gains: [u32; 64],
+        0x114 => coeff: [u32; 12],
+        0x144 => output: [u32; 12],
+        0x174 => /// The adaptive codebook (324 words) followed by the decoded frame (432).
+        samples: [u32; 756],
+        0xd44 => buffered: u32,
+        0xd48 => src: u32,
+        0xd4c => dst: u32,
+        0xd50 => raw_frames: u16,
+        0xd52 => offset: u16,
+        0xd54 => remaining: u32,
+        0xd58 => size: u32,
+        0xd5c => whole: u32,
+        0xd60 => patch: u32,
+        0xd64 => version: u32,
+    }
+}
+
+fn feed_utk(c: &mut Cpu, decoder: u32, data: u32, count: u32) -> R<u32> {
+    call_utk_set_input(c, decoder, data, count << 2, count)
+}
+
+// At guest entry points the helper calls themselves are observable.
+// Use the kernel with the real ports and guest scratch.
+trait DecoderIo {
+    fn bus(&mut self) -> &mut Bus;
+    fn ports(&mut self) -> Option<Ports<'_>>;
+}
+
+impl DecoderIo for Bus {
+    fn bus(&mut self) -> &mut Bus {
+        self
+    }
+    fn ports(&mut self) -> Option<Ports<'_>> {
+        None
+    }
+}
+
+struct Ports<'a> {
+    c: &'a mut Cpu,
+    at: u32,
+    exc: u32,
+}
+
+impl DecoderIo for Ports<'_> {
+    fn bus(&mut self) -> &mut Bus {
+        &mut self.c.bus
+    }
+    fn ports(&mut self) -> Option<Ports<'_>> {
+        Some(Ports {
+            c: self.c,
+            at: self.at,
+            exc: self.exc,
+        })
+    }
+}
+
+impl Ports<'_> {
+    // Publish the temporary state for the call and read back changes
+    // even if the guest unwound.
+    fn call<T, S: DecoderView>(
+        &mut self,
+        state: &mut S,
+        f: impl FnOnce(&mut Cpu, u32) -> R<T>,
+    ) -> R<T> {
+        state.save(&mut self.c.bus, self.at);
+        let r = f(self.c, self.at);
+        *state = S::load(&mut self.c.bus, self.at);
+        r
+    }
+}
+
+fn with_utk<T>(c: &mut Cpu, at: u32, f: impl FnOnce(&mut Bus, &mut UtkDecoder) -> T) -> T {
+    UtkDecoder::view(&mut c.bus, at, f)
+}
+
+fn with_utk_ports<T>(
+    c: &mut Cpu,
+    at: u32,
+    exc: u32,
+    f: impl FnOnce(&mut Ports<'_>, &mut UtkDecoder) -> T,
+) -> T {
+    crate::snd_ee::lend_mix_buffers(c, &[at], |c| {
+        UtkDecoder::view(&mut Ports { c, at, exc }, at, f)
+    })
+}
+
+// Guest-only entries can be handed just the inner reader or predictor.
+// Keep their helper calls observable, writing only changed bytes before
+// each call.
+trait DecoderView: GuestField {
+    fn original(&self) -> &[u8];
+
+    fn load(bus: &mut Bus, at: u32) -> Self {
+        Self::from_le(&bus.read_bytes(at, Self::SIZE))
+    }
+
+    // A decoder view can cover more than the reader passed to a leaf
+    // entry. Do not write untouched bytes over a neighbouring buffer.
+    fn save(&self, bus: &mut Bus, at: u32) {
+        let mut bytes = self.original().to_vec();
+        self.to_le(&mut bytes);
+        for (i, byte) in bytes.into_iter().enumerate() {
+            if self.original()[i] != byte {
+                bus.write8(at.wrapping_add(i as u32), byte);
+            }
+        }
+    }
+
+    #[inline]
+    fn view<I: DecoderIo, T>(io: &mut I, at: u32, f: impl FnOnce(&mut I, &mut Self) -> T) -> T {
+        let mut state = Self::load(io.bus(), at);
+        let r = f(io, &mut state);
+        state.save(io.bus(), at);
+        r
+    }
+}
+impl DecoderView for UtkDecoder {
+    fn original(&self) -> &[u8] {
+        &self.raw
+    }
+}
+
+impl UtkDecoder {
+    #[inline]
+    fn bits(&mut self, io: &mut impl DecoderIo, n: u32) -> R<u32> {
+        if let Some(mut p) = io.ports() {
+            return p.call(self, |c, u| call_utk_read_bits(c, u, n));
+        }
+        Ok(self.read(io.bus(), n))
+    }
+
+    #[inline]
+    fn discard(&mut self, io: &mut impl DecoderIo, n: u32) -> R<()> {
+        if let Some(mut p) = io.ports() {
+            p.call(self, |c, u| call_utk_skip_bits(c, u, n))?;
+        } else {
+            self.skip(io.bus(), n);
+        }
+        Ok(())
+    }
+
+    #[inline]
+    fn skip(&mut self, bus: &mut Bus, n: u32) {
+        self.shift >>= n & 31;
+        self.bits = self.bits.wrapping_sub(n);
+        if (self.bits as i32) < 8 {
+            self.shift |= (bus.read8(self.ptr) as u32) << (self.bits & 31);
+            self.ptr = self.ptr.wrapping_add(1);
+            self.bits = self.bits.wrapping_add(8);
+        }
+    }
+
+    #[inline]
+    fn read(&mut self, bus: &mut Bus, n: u32) -> u32 {
+        let value = self.shift & bus.read32(UTK_BIT_MASKS.wrapping_add(n << 2));
+        self.skip(bus, n);
+        value
+    }
+
+    fn start(&mut self, io: &mut impl DecoderIo, data: u32, whole: u32) -> R<()> {
+        self.ptr = data.wrapping_add(1);
+        self.shift = io.bus().read8(data) as u32;
+        self.bits = 8;
+        if whole != 0 {
+            self.mode = self.bits(io, 1)?;
+            self.threshold = 32u32.wrapping_sub(self.bits(io, 4)?);
+            let mut gain = utof(self.bits(io, 4)?.wrapping_add(1)) * FpuF32(0x4100_0000);
+            self.gains[0] = gain.0;
+            let ratio = utof(self.bits(io, 6)?) * FpuF32(0x3a83_126f) + FpuF32(0x3f85_1eb8);
+
+            for g in &mut self.gains[1..] {
+                gain = gain * ratio;
+                *g = gain.0;
+            }
+            self.coeff.fill(0);
+            self.output.fill(0);
+            self.samples[..324].fill(0);
+        }
+        Ok(())
+    }
+
+    fn feed(&mut self, bus: &mut Bus, data: u32, size: u32, count: u32) -> Option<u32> {
+        if self.remaining != 0 {
+            return None;
+        }
+        self.remaining = count;
+        self.size = size;
+        self.buffered = 0;
+        self.src = data;
+        let marked = self.version == 1;
+        if marked {
+            self.patch = u32::from(bus.read8(data) == 0xee);
+        }
+        Some(data.wrapping_add(u32::from(marked)))
+    }
+
+    fn excitation(
+        &mut self,
+        io: &mut impl DecoderIo,
+        voiced: bool,
+        dst: &mut [u32],
+        stride: usize,
+    ) -> R<()> {
+        if !voiced {
+            for v in dst.iter_mut().step_by(stride) {
+                let (sample, skip) = match self.shift & 3 {
+                    1 => (0xc000_0000, 2),
+                    3 => (0x4000_0000, 2),
+                    _ => (0, 1),
+                };
+                *v = sample;
+                self.discard(io, skip)?;
+            }
+            return Ok(());
+        }
+        let mut state = 0;
+        let mut pos = 0;
+        while pos < dst.len() {
+            let sym = io.bus().read8(
+                UTK_SYMBOLS
+                    .wrapping_add(state << 8)
+                    .wrapping_add(self.shift & 255),
+            );
+            let entry = UTK_CODES + u32::from(sym) * 12;
+            let bits = io.bus().read32(entry + 4);
+            state = io.bus().read32(entry);
+            self.discard(io, bits)?;
+            dst[pos] = match sym {
+                0 | 1 => {
+                    let mut magnitude = 7i32;
+                    while self.bits(io, 1)? == 1 {
+                        magnitude = magnitude.wrapping_add(1);
+                    }
+                    let signed = if self.bits(io, 1)? == 1 {
+                        magnitude
+                    } else {
+                        magnitude.wrapping_neg()
+                    };
+                    FpuF32::from_i32(signed).0
+                }
+                2 | 3 => {
+                    // The excitation starts cleared. Clip the run at the subframe boundary.
+                    pos += (self.bits(io, 6)? as usize + 7) * stride;
+                    continue;
+                }
+                _ => io.bus().read32(entry + 8),
+            };
+            pos += stride;
+        }
+        Ok(())
+    }
+
+    fn subframe(&mut self, io: &mut impl DecoderIo, voiced: bool, i: usize) -> R<()> {
+        let lag = self.bits(io, 8)? as usize;
+        let pitch = utof(self.bits(io, 4)?) * FpuF32(0x3d88_8889);
+        let gain = self.bits(io, 6)? as usize;
+        let mut fixed = FpuF32(self.gains[gain]);
+        let mut exc = [0u32; 118];
+        let (align, stride, interpolate) = if self.mode == 0 {
+            (0, 1, false)
+        } else {
+            (self.bits(io, 1)? as usize, 2, self.bits(io, 1)? == 0)
+        };
+        if let Some(mut p) = io.ports() {
+            let base = p.exc;
+            p.call(self, |c, u| {
+                call_utk_decode_excitation(
+                    c,
+                    u,
+                    voiced as u32,
+                    base + 4 * (5 + align as u32),
+                    stride,
+                )?;
+                if interpolate {
+                    for i in 0..5 {
+                        ww(c, base + 4 * i, 0);
+                        ww(c, base + 4 * (113 + i), 0);
+                    }
+                    call_utk_interpolate(c, base + 4 * (6 - align as u32))?;
+                }
+                for j in 5..113 {
+                    if stride == 1 || interpolate || (j - 5) % 2 == align {
+                        exc[j] = rw(c, base + 4 * j as u32);
+                    }
+                }
+                Ok(())
+            })?;
+        } else {
+            self.excitation(io, voiced, &mut exc[5 + align..113], stride as usize)?;
+            if interpolate {
+                for j in (6usize - align..113).step_by(2) {
+                    exc[j] = interpolated(|k| FpuF32(exc[j.wrapping_add_signed(k as isize)])).0;
+                }
+            }
+        }
+        if interpolate {
+            fixed = fixed * FpuF32(0x3f00_0000);
+        }
+
+        // The pitch source can straddle history and this frame's earlier subframes.
+        // Even lag 0 ends immediately before the first sample we are producing.
+        let (past, rest) = self.samples.split_at_mut(324 + i * 108);
+        let mut edge: [u32; 147];
+        let src = if let Some(start) = past.len().checked_sub(108 + lag) {
+            &past[start..start + 108]
+        } else {
+            // First subframe, lag 217..255. The guest reads up to 39
+            // words before history, reaching the end of the gain table.
+            edge = [0; 147];
+            edge[..15].copy_from_slice(&self.gains[49..]);
+            edge[15..27].copy_from_slice(&self.coeff);
+            edge[27..39].copy_from_slice(&self.output);
+            edge[39..].copy_from_slice(&past[..108]);
+            &edge[255 - lag..363 - lag]
+        };
+        for ((v, &h), &e) in rest[..108].iter_mut().zip(src).zip(&exc[5..113]) {
+            *v = (pitch * FpuF32(h) + fixed * FpuF32(e)).0;
+        }
+        Ok(())
+    }
+
+    fn frame(&mut self, io: &mut impl DecoderIo) -> R<()> {
+        let mut delta = [FpuF32::ZERO; 12];
+        let mut voiced = false;
+        for (j, d) in delta.iter_mut().enumerate() {
+            let idx = if j < 4 {
+                self.bits(io, 6)?
+            } else {
+                self.bits(io, 5)? + 16
+            };
+            if j == 0 {
+                voiced = (idx as i32) < self.threshold as i32;
+            }
+            let target = FpuF32(io.bus().read32(RC_TABLE + 4 * idx));
+            *d = (target - FpuF32(self.coeff[j])) * FpuF32(0x3e80_0000);
+        }
+        for i in 0..4 {
+            self.subframe(io, voiced, i)?;
+        }
+        // Carry the excitation before filtering the current frame.
+        self.samples.copy_within(432..756, 0);
+        let mut y = [FpuF32::ZERO; 24];
+        for (slot, &v) in y[..12].iter_mut().rev().zip(&self.output) {
+            *slot = FpuF32(v);
+        }
+        for (start, stop) in [(324, 336), (336, 348), (348, 360), (360, 756)] {
+            for (r, d) in self.coeff.iter_mut().zip(delta) {
+                *r = (FpuF32(*r) + d).0;
+            }
+            if let Some(mut p) = io.ports() {
+                p.call(self, |c, u| {
+                    call_utk_synthesize(c, u, (start - 324) as u32, ((stop - start) / 12) as u32)
+                })?;
+                continue;
+            }
+            let a = lpc_taps(&mut self.coeff, |rc, k| FpuF32(rc[k]), |_, _, _| {});
+            for chunk in self.samples[start..stop].as_chunks_mut::<12>().0 {
+                let x = chunk.map(FpuF32);
+                filter_block(&a, &mut y, x);
+                for (out, v) in chunk.iter_mut().zip(y.iter()) {
+                    *out = v.0;
+                }
+            }
+        }
+        if io.ports().is_none() {
+            self.output = std::array::from_fn(|k| y[11 - k].0);
+        }
+        Ok(())
+    }
+
+    // A patch is normally entirely inside data. A corrupt extent needs
+    // guest addressing, including stores beyond the end of this object.
+    fn header(&mut self, bus: &mut Bus, u: u32) -> Option<Resume> {
+        let header = self.ptr.wrapping_sub(1);
+        self.src = header;
+        if self.patch != 0 {
+            self.offset = be(bus, header);
+            self.raw_frames = be(bus, header.wrapping_add(2));
+            let start = self.offset as i16 as usize;
+            let count = self.raw_frames as i16 as i32;
+            self.src = header.wrapping_add((count as u32) << 1).wrapping_add(4);
+            self.ptr = self.src.wrapping_add(1);
+            if count > 0 {
+                let mut p = header.wrapping_add(4);
+                let Some(dst) =
+                    self.samples[324..].get_mut(start..start.saturating_add(count as usize))
+                else {
+                    return Some(Resume::Patch {
+                        src: p,
+                        dst: u.wrapping_add(utk::DATA).wrapping_add((start as u32) << 2),
+                        count: count as u32,
+                    });
+                };
+                for sample in dst {
+                    *sample = FpuF32::from_i32(be(bus, p) as i16 as i32).0;
+                    p = p.wrapping_add(2);
+                }
+            }
+        }
+        self.restart(bus);
+        None
+    }
+
+    fn restart(&mut self, bus: &mut Bus) {
+        self.patch = 0;
+        if bus.read8(self.src) == 0xee {
+            self.patch = 1;
+        }
+        self.bits = 8;
+        self.shift = bus.read8(self.ptr) as u32;
+        self.ptr = self.ptr.wrapping_add(1);
+    }
 }
 
 /// `CEAXABLKDecf` field offsets (the stream state at 0x4.., the predictor state at 0x94..).
@@ -188,17 +574,19 @@ fn idiv(n: i32, d: i32) -> i32 {
 /// `void SND_UtkSetState(Utk *self, UtkState *s)` (0x3ce0b8): restore the resumable state
 /// `{shiftreg, bufframes, doWholeInit}` that `SND_UtkGetState` returns.
 pub fn utk_set_state(c: &mut Cpu, this: u32, state: u32) {
-    let shiftreg = rw(c, state);
-    ww(c, this.wrapping_add(utk::SHIFTREG), shiftreg);
-    let whole_init = rw(c, state.wrapping_add(8));
-    ww(c, this.wrapping_add(utk::DO_WHOLE_INIT), whole_init);
-    let bufframes = rw(c, state.wrapping_add(4));
-    ww(c, this.wrapping_add(utk::BUFFRAMES), bufframes);
+    let shift = rw(c, state);
+    let whole = rw(c, state.wrapping_add(8));
+    let buffered = rw(c, state.wrapping_add(4));
+    with_utk(c, this, |_, u| {
+        u.shift = shift;
+        u.whole = whole;
+        u.buffered = buffered;
+    });
 }
 
 /// `void SND_UtkSetMode(Utk *self, int version)` (0x3ce0d8): the codec version.
 pub fn utk_set_mode(c: &mut Cpu, this: u32, version: u32) {
-    ww(c, this.wrapping_add(utk::CODEC_VERSION), version);
+    with_utk(c, this, |_, u| u.version = version);
 }
 
 /// `void SND_EaxaSetHistory(Eaxa *self, float h[2])` (0x3cd190): the predictor history
@@ -272,41 +660,7 @@ pub fn dec_utk_free(c: &mut Cpu, this: u32) -> R<Option<u32>> {
 /// gains (`1.04 + 6 bits * 0.001`), and clear the reflection coefficients, the filter history
 /// and the adaptive codebook.
 pub fn utk_parse_header(c: &mut Cpu, data: u32, st: u32, whole_init: u32) -> R<()> {
-    ww(c, st.wrapping_add(utk::BITCOUNT), 8);
-    ww(c, st.wrapping_add(utk::DATAPTR), data.wrapping_add(1));
-    let first = rb(c, data);
-    ww(c, st.wrapping_add(utk::SHIFTREG), first);
-    if whole_init == 0 {
-        return Ok(());
-    }
-    let mode = call_utk_read_bits(c, st, 1)?;
-    ww(c, st.wrapping_add(utk::MODE), mode);
-    let threshold = call_utk_read_bits(c, st, 4)?;
-    ww(
-        c,
-        st.wrapping_add(utk::VOICING_THRESHOLD),
-        0x20u32.wrapping_sub(threshold),
-    );
-    let n = call_utk_read_bits(c, st, 4)?.wrapping_add(1);
-    let base = utof(n) * FpuF32(0x4100_0000);
-    wf(c, st.wrapping_add(utk::STEPVAL), base);
-    let step = call_utk_read_bits(c, st, 6)?;
-    let ratio = utof(step) * FpuF32(0x3a83_126f) + FpuF32(0x3f85_1eb8);
-    // stepval[i] = stepval[i - 1] * ratio, i = 1..63.
-    let mut at = st.wrapping_add(utk::STEPVAL + 4);
-    for _ in 0..63 {
-        let g = rf(c, at.wrapping_sub(4)) * ratio;
-        wf(c, at, g);
-        at = at.wrapping_add(4);
-    }
-    for k in 0..12 {
-        ww(c, st.wrapping_add(utk::COEFF + 4 * k), 0);
-        ww(c, st.wrapping_add(utk::OUTPUT + 4 * k), 0);
-    }
-    for k in 0..324 {
-        ww(c, st.wrapping_add(utk::HISTORY + 4 * k), 0);
-    }
-    Ok(())
+    with_utk_ports(c, st, 0, |p, u| u.start(p, data, whole_init))
 }
 
 /// `int SND_UtkSetInput(Utk *st, u8 *data, int size, int count)` (0x3cdde8,
@@ -317,23 +671,12 @@ pub fn utk_set_input(c: &mut Cpu, st: u32, data: u32, size: u32, count: u32) -> 
     if data == 0 {
         return Ok(u32::MAX);
     }
-    if rw(c, st.wrapping_add(utk::REMAINING)) != 0 {
+    let Some((at, whole)) = with_utk(c, st, |bus, u| {
+        u.feed(bus, data, size, count).map(|at| (at, u.whole))
+    }) else {
         return Ok(u32::MAX);
-    }
-    let version = rw(c, st.wrapping_add(utk::CODEC_VERSION));
-    ww(c, st.wrapping_add(utk::REMAINING), count);
-    ww(c, st.wrapping_add(utk::SAMPLE_DATA_SIZE), size);
-    ww(c, st.wrapping_add(utk::BUFFRAMES), 0);
-    ww(c, st.wrapping_add(utk::SRC), data);
-    if version == 1 {
-        let marked = rb(c, data) == 0xee;
-        ww(c, st.wrapping_add(utk::HAS_PCM), marked as u32);
-        let whole_init = rw(c, st.wrapping_add(utk::DO_WHOLE_INIT));
-        call_utk_parse_header(c, data.wrapping_add(1), st, whole_init)?;
-    } else {
-        let whole_init = rw(c, st.wrapping_add(utk::DO_WHOLE_INIT));
-        call_utk_parse_header(c, data, st, whole_init)?;
-    }
+    };
+    call_utk_parse_header(c, at, st, whole)?;
     Ok(0)
 }
 
@@ -341,8 +684,33 @@ pub fn utk_set_input(c: &mut Cpu, st: u32, data: u32, size: u32, count: u32) -> 
 
 /// `float exc[118]` (the excitation of one subframe, `exc[5..113]`): lent guest memory, the
 /// excitation decoder and the interpolation write it.
-const FRAME_EXC: u32 = 0x0;
 const EXC_BYTES: u32 = 118 * 4;
+
+#[inline]
+fn filter_block(a: &[FpuF32; 12], y: &mut [FpuF32; 24], x: [FpuF32; 12]) -> FpuF32 {
+    const LAST: usize = LPC_ORDER - 1;
+    const NEWEST: usize = 2 * LPC_ORDER - 1;
+    let zero = FpuF32::ZERO;
+    let term =
+        |acc, y: &[FpuF32; NEWEST + 1], n: usize, k: usize| FpuF32::madd(acc, a[k], y[n - 1 - k]);
+    let acc = (0..LPC_ORDER).fold(x[0] + zero, |acc, k| term(acc, y, LPC_ORDER, k));
+    y[LPC_ORDER] = FpuF32::madd(acc, zero, zero);
+    for j in (1..LAST).step_by(2) {
+        let n = LPC_ORDER + j;
+        let (mut first, mut second) = (x[j] + zero, x[j + 1] + zero);
+        for k in 1..LPC_ORDER {
+            first = term(first, y, n, k);
+            second = term(second, y, n + 1, k);
+        }
+        y[n] = FpuF32::madd(term(first, y, n, 0), zero, zero);
+        y[n + 1] = FpuF32::madd(term(second, y, n + 1, 0), zero, zero);
+    }
+    let acc = (1..LPC_ORDER).fold(x[LAST] + zero, |acc, k| term(acc, y, NEWEST, k));
+    let acc = term(acc, y, NEWEST, 0);
+    y[NEWEST] = FpuF32::madd(acc, zero, zero);
+    y.copy_within(LPC_ORDER.., 0);
+    acc
+}
 
 /// `void SND_UtkLpcFilter(int blocks, float a[12], float hist[12], float *x)` (0x3ce410,
 /// `lpcSynthesisFilter`): the 12-tap all-pole synthesis filter, in place over `blocks` (at least
@@ -362,30 +730,13 @@ pub fn utk_lpc_filter(c: &mut Cpu, blocks: u32, coefs: u32, hist: u32, x: u32) {
     for k in 0..LPC_ORDER {
         y[LAST - k] = rf(c, hist.wrapping_add(4 * k as u32));
     }
-    let term =
-        |acc, y: &[FpuF32; NEWEST + 1], n: usize, k: usize| FpuF32::madd(acc, a[k], y[n - 1 - k]);
     let mut left = blocks as i32;
     let mut x_at = x;
     let (last, acc) = loop {
         left = left.wrapping_sub(1);
         let x: [FpuF32; LPC_ORDER] =
             std::array::from_fn(|j| rf(c, x_at.wrapping_add(4 * j as u32)));
-        let acc = (0..LPC_ORDER).fold(x[0] + zero, |acc, k| term(acc, &y, LPC_ORDER, k));
-        y[LPC_ORDER] = FpuF32::madd(acc, zero, zero);
-        for j in (1..LAST).step_by(2) {
-            let n = LPC_ORDER + j;
-            let (mut first, mut second) = (x[j] + zero, x[j + 1] + zero);
-            for k in 1..LPC_ORDER {
-                first = term(first, &y, n, k);
-                second = term(second, &y, n + 1, k);
-            }
-            y[n] = FpuF32::madd(term(first, &y, n, 0), zero, zero);
-            y[n + 1] = FpuF32::madd(term(second, &y, n + 1, 0), zero, zero);
-        }
-        let acc = (1..LPC_ORDER).fold(x[LAST] + zero, |acc, k| term(acc, &y, NEWEST, k));
-        let acc = term(acc, &y, NEWEST, 0);
-        y[NEWEST] = FpuF32::madd(acc, zero, zero);
-        y.copy_within(LPC_ORDER.., 0);
+        let acc = filter_block(&a, &mut y, x);
         for (j, y) in y[..LPC_ORDER].iter().enumerate() {
             wf(c, x_at.wrapping_add(4 * j as u32), *y);
         }
@@ -413,30 +764,26 @@ const LPC_ORDER: usize = 12;
 /// register (masked with `UTK_BIT_MASKS[n]`), which then moves `n` bits on; below 8 bits left it
 /// takes the next input byte in above them.
 pub fn utk_read_bits(c: &mut Cpu, st: u32, n: u32) -> u32 {
-    let mask = rw(c, UTK_BIT_MASKS.wrapping_add(n << 2));
-    let value = rw(c, st.wrapping_add(utk::SHIFTREG)) & mask;
-    utk_skip_bits(c, st, n);
-    value
+    with_utk(c, st, |bus, u| u.read(bus, n))
 }
 
 /// `void SND_UtkSkipBits(Utk *st, int n)` (0x3cd260, `discardbits`): drop `n` bits; below 8 bits
 /// left the next input byte goes in above the rest.
 pub fn utk_skip_bits(c: &mut Cpu, st: u32, n: u32) {
-    let rest = rw(c, st.wrapping_add(utk::SHIFTREG)) >> (n & 31);
-    let left = rw(c, st.wrapping_add(utk::BITCOUNT)).wrapping_sub(n);
-    ww(c, st.wrapping_add(utk::SHIFTREG), rest);
-    ww(c, st.wrapping_add(utk::BITCOUNT), left);
-    if (left as i32) < 8 {
-        let p = rw(c, st.wrapping_add(utk::DATAPTR));
-        let byte = rb(c, p);
-        ww(c, st.wrapping_add(utk::BITCOUNT), left.wrapping_add(8));
-        ww(c, st.wrapping_add(utk::DATAPTR), p.wrapping_add(1));
-        ww(
-            c,
-            st.wrapping_add(utk::SHIFTREG),
-            rest | (byte << (left & 31)),
-        );
-    }
+    with_utk(c, st, |bus, u| u.skip(bus, n));
+}
+
+#[inline]
+fn interpolated(mut x: impl FnMut(i32) -> FpuF32) -> FpuF32 {
+    let (c1, c3, c5) = (
+        FpuF32(0x3f18_ee49),
+        FpuF32(0xbdea_aefb),
+        FpuF32(0x3c93_b945),
+    );
+    let near = (x(-1) + x(1)) * c1;
+    let mid = (x(-3) + x(3)) * c3;
+    let far = (x(-5) + x(5)) * c5;
+    near + mid + far
 }
 
 /// `void SND_UtkInterpolate(float *p)` (0x3cd518): fill the 54 samples (every other one of a
@@ -444,18 +791,10 @@ pub fn utk_skip_bits(c: &mut Cpu, st: u32, n: u32) {
 /// `(p[2i-1] + p[2i+1]) * 0.5974 + (p[2i-3] + p[2i+3]) * -0.1146 + (p[2i-5] + p[2i+5]) * 0.0180`,
 /// in that order of operations.
 pub fn utk_interpolate(c: &mut Cpu, p: u32) {
-    let (c1, c3, c5) = (
-        FpuF32(0x3f18_ee49),
-        FpuF32(0xbdea_aefb),
-        FpuF32(0x3c93_b945),
-    );
     for i in 0..utk::SUBFRAME / 2 {
         let at = p.wrapping_add(8 * i);
-        let x = |c: &mut Cpu, k: i32| rf(c, at.wrapping_add((4 * k) as u32));
-        let near = (x(c, -1) + x(c, 1)) * c1;
-        let mid = (x(c, -3) + x(c, 3)) * c3;
-        let far = (x(c, -5) + x(c, 5)) * c5;
-        wf(c, at, near + mid + far);
+        let value = interpolated(|k| rf(c, at.wrapping_add((4 * k) as u32)));
+        wf(c, at, value);
     }
 }
 
@@ -466,8 +805,19 @@ pub fn utk_interpolate(c: &mut Cpu, p: u32) {
 /// already stored back from `lpc`; each is written once and nothing else writes there, so the
 /// taps are kept in a local copy as well.
 pub fn utk_rc_to_lpc(c: &mut Cpu, rc: u32, lpc: u32) {
+    lpc_taps(
+        c,
+        |c, k| rf(c, rc.wrapping_add(4 * k as u32)),
+        |c, t, v| wf(c, lpc.wrapping_add(4 * t as u32), v),
+    );
+}
+
+fn lpc_taps<T>(
+    c: &mut T,
+    rc_at: impl Fn(&mut T, usize) -> FpuF32,
+    store: impl Fn(&mut T, usize, FpuF32),
+) -> [FpuF32; LPC_ORDER] {
     const LAST: usize = LPC_ORDER - 1;
-    let rc_at = |c: &mut Cpu, k: usize| rf(c, rc.wrapping_add(4 * k as u32));
     // tmp[0] = 1, tmp[1..=LAST] = rc[0..LAST]; w[t] is the step's value before the correction.
     let mut tmp = [FpuF32::ZERO; LPC_ORDER];
     for k in (0..LAST).rev() {
@@ -489,8 +839,9 @@ pub fn utk_rc_to_lpc(c: &mut Cpu, rc: u32, lpc: u32) {
             acc = acc - a[j] * w[t - 1 - j];
         }
         a[t] = acc;
-        wf(c, lpc.wrapping_add(4 * t as u32), acc);
+        store(c, t, acc);
     }
+    a
 }
 
 /// `void SND_UtkSynthesize(Utk *u, int index, int blocks)` (0x3cd690, `filter`): the frame's
@@ -599,77 +950,15 @@ pub fn utk_decode_excitation(
     out: u32,
     stride: u32,
 ) -> R<()> {
-    let stride_i = stride as i32;
-    let mut pos: i32 = 0;
-    if voiced == 0 {
-        let mut at = out;
-        loop {
-            let bits = rw(c, reader.wrapping_add(utk::SHIFTREG));
-            let skip = match bits & 3 {
-                1 => {
-                    ww(c, at, 0xc000_0000);
-                    2
-                }
-                3 => {
-                    ww(c, at, 0x4000_0000);
-                    2
-                }
-                _ => {
-                    ww(c, at, 0);
-                    1
-                }
-            };
-            call_utk_skip_bits(c, reader, skip)?;
-            pos = pos.wrapping_add(stride_i);
-            at = at.wrapping_add(stride << 2);
-            if pos >= utk::SUBFRAME as i32 {
-                return Ok(());
-            }
-        }
+    let mut samples = [0; utk::SUBFRAME as usize];
+    let stride = stride as usize;
+    with_utk_ports(c, reader, 0, |p, u| {
+        u.excitation(p, voiced != 0, &mut samples, stride)
+    })?;
+    for i in (0..samples.len()).step_by(stride) {
+        ww(c, out.wrapping_add(4 * i as u32), samples[i]);
     }
-    let mut state: u32 = 0;
-    let mut peek = rb(c, reader.wrapping_add(utk::SHIFTREG));
-    loop {
-        let sym = rb(c, UTK_SYMBOLS.wrapping_add(state << 8).wrapping_add(peek));
-        let entry = UTK_CODES.wrapping_add(sym.wrapping_mul(12));
-        let bits = rw(c, entry.wrapping_add(4));
-        state = rw(c, entry);
-        call_utk_skip_bits(c, reader, bits)?;
-        if sym >= 4 {
-            let value = rw(c, entry.wrapping_add(8));
-            ww(c, out.wrapping_add((pos as u32) << 2), value);
-            pos = pos.wrapping_add(stride_i);
-        } else if sym >= 2 {
-            let n = call_utk_read_bits(c, reader, 6)?.wrapping_add(7) as i32;
-            let span = stride_i.wrapping_mul(n);
-            let n = if span.wrapping_add(pos) >= 109 {
-                idiv(108 - pos, stride_i)
-            } else {
-                n
-            };
-            for _ in 0..n.max(0) {
-                ww(c, out.wrapping_add((pos as u32) << 2), 0);
-                pos = pos.wrapping_add(stride_i);
-            }
-        } else {
-            let mut magnitude: u32 = 7;
-            while call_utk_read_bits(c, reader, 1)? == 1 {
-                magnitude = magnitude.wrapping_add(1);
-            }
-            let sign = call_utk_read_bits(c, reader, 1)?;
-            let value = if sign != 1 {
-                FpuF32::from_i32((magnitude as i32).wrapping_neg())
-            } else {
-                FpuF32::from_i32(magnitude as i32)
-            };
-            wf(c, out.wrapping_add((pos as u32) << 2), value);
-            pos = pos.wrapping_add(stride_i);
-        }
-        if pos >= utk::SUBFRAME as i32 {
-            return Ok(());
-        }
-        peek = rb(c, reader.wrapping_add(utk::SHIFTREG));
-    }
+    Ok(())
 }
 
 /// `void SND_UtkDecodeFrame(Utk *u)` (0x3cd878, `decodemut`): decode one 432-sample MicroTalk
@@ -684,191 +973,124 @@ pub fn utk_decode_excitation(
 /// samples become the next history, then four steps of `rc += delta` each followed by the
 /// synthesis filter over 12, 12, 12 and 396 samples.
 pub fn utk_decode_frame(c: &mut Cpu, u: u32) -> R<()> {
-    // The callees clobber the callee-saved f20/f21 the old body saved and restored.
     let (f20, f21) = (c.f[20], c.f[21]);
-    lend(c, EXC_BYTES, |c, s| decode_frame_body(c, u, s))?;
+    lend(c, EXC_BYTES, |c, exc| {
+        with_utk_ports(c, u, exc, |p, state| state.frame(p))
+    })?;
     c.f[20] = f20;
     c.f[21] = f21;
     Ok(())
 }
 
-fn decode_frame_body(c: &mut Cpu, u: u32, s: u32) -> R<()> {
-    let quarter = FpuF32(0x3e80_0000);
-    let rc = u.wrapping_add(utk::COEFF);
-    let mut delta = [FpuF32::ZERO; 12];
-    let target = |idx: u32| RC_TABLE.wrapping_add(idx << 2);
-
-    // The 12 deltas: 4 6-bit indices, then 8 5-bit ones (the table's second half).
-    let first = call_utk_read_bits(c, u, 6)?;
-    let t0 = rf(c, target(first));
-    let r0 = rf(c, rc);
-    delta[0] = (t0 - r0) * quarter;
-    let threshold = rw(c, u.wrapping_add(utk::VOICING_THRESHOLD));
-    let voiced = (first as i32) < (threshold as i32);
-    for j in 1..4u32 {
-        let idx = call_utk_read_bits(c, u, 6)?;
-        let t = rf(c, target(idx));
-        let r = rf(c, rc.wrapping_add(4 * j));
-        delta[j as usize] = (t - r) * quarter;
-    }
-    for j in 4..12u32 {
-        let idx = call_utk_read_bits(c, u, 5)?;
-        let t = rf(c, target(idx.wrapping_add(16)));
-        let r = rf(c, rc.wrapping_add(4 * j));
-        delta[j as usize] = (t - r) * quarter;
-    }
-
-    // The four subframes.
-    let exc5 = s.wrapping_add(FRAME_EXC + 5 * 4);
-    for i in 0..4u32 {
-        let lag = call_utk_read_bits(c, u, 8)?;
-        let pos = (i + 2).wrapping_mul(utk::SUBFRAME).wrapping_sub(lag);
-        let gain_bits = call_utk_read_bits(c, u, 4)?;
-        let pitch = utof(gain_bits) * FpuF32(0x3d88_8889);
-        let gain_idx = call_utk_read_bits(c, u, 6)?;
-        let mut fixed = rf(c, u.wrapping_add(utk::STEPVAL).wrapping_add(gain_idx << 2));
-        if rw(c, u.wrapping_add(utk::MODE)) == 0 {
-            call_utk_decode_excitation(c, u, voiced as u32, exc5, 1)?;
-        } else {
-            let align = call_utk_read_bits(c, u, 1)?;
-            let zero = call_utk_read_bits(c, u, 1)?;
-            let coded = exc5.wrapping_add(align << 2);
-            call_utk_decode_excitation(c, u, voiced as u32, coded, 2)?;
-            // exc[6 - align + 2 m] are the samples that were not coded.
-            let first_gap = s.wrapping_add(FRAME_EXC + 6 * 4).wrapping_sub(align << 2);
-            if zero != 0 {
-                for m in 0..54u32 {
-                    ww(c, first_gap.wrapping_add(8 * m), 0);
-                }
-            } else {
-                for k in 0..5u32 {
-                    ww(c, s.wrapping_add(FRAME_EXC + 4 * k), 0);
-                    ww(c, s.wrapping_add(FRAME_EXC + 113 * 4 + 4 * k), 0);
-                }
-                call_utk_interpolate(c, first_gap)?;
-                fixed = fixed * FpuF32(0x3f00_0000);
-            }
-        }
-        let history = u.wrapping_add(utk::HISTORY).wrapping_add(pos << 2);
-        let dst = u
-            .wrapping_add(utk::DATA)
-            .wrapping_add(i * utk::SUBFRAME * 4);
-        for j in 0..utk::SUBFRAME {
-            let h = rf(c, history.wrapping_add(4 * j));
-            let e = rf(c, exc5.wrapping_add(4 * j));
-            wf(c, dst.wrapping_add(4 * j), pitch * h + fixed * e);
-        }
-    }
-
-    // The last 324 samples are the next frame's history.
-    for k in 0..324u32 {
-        let v = rw(c, u.wrapping_add(utk::DATA_KEEP + 4 * k));
-        ww(c, u.wrapping_add(utk::HISTORY + 4 * k), v);
-    }
-
-    // Four steps: rc += delta, then synthesize from sample `index`.
-    for (index, blocks) in [(0u32, 1u32), (12, 1), (24, 1), (36, 33)] {
-        for (j, d) in (0..12u32).zip(delta) {
-            let r = rf(c, rc.wrapping_add(4 * j));
-            wf(c, rc.wrapping_add(4 * j), r + d);
-        }
-        call_utk_synthesize(c, u, index, blocks)?;
-    }
-    Ok(())
+// Only these operations need to interrupt a borrowed decode. Resume
+// delivery at the same sample once the pointers are back in Rust.
+enum Resume {
+    Frame,
+    Patch { src: u32, dst: u32, count: u32 },
+    Copy { src: u32, dst: u32, words: u32 },
+    Done,
 }
 
-/// After a frame of a codec-1 stream: apply a pending raw-sample patch from the header at
-/// `dataptr - 1` (start and count big-endian `s16`s, then `count` big-endian `s16` samples
-/// replacing `data[start..]`), note an 0xee tag after it (the next frame has a patch), and
-/// restart the bit reader on the byte after the header.
-fn frame_header(c: &mut Cpu, u: u32) {
-    let ptr = rw(c, u.wrapping_add(utk::DATAPTR));
-    let pending = rw(c, u.wrapping_add(utk::HAS_PCM));
-    ww(c, u.wrapping_add(utk::SRC), ptr.wrapping_sub(1));
-    if pending != 0 {
-        let b = rb(c, ptr);
-        c.bus.write8(u.wrapping_add(utk::OFFSET), b as u8);
-        let b = rb(c, ptr.wrapping_sub(1));
-        c.bus.write8(u.wrapping_add(utk::OFFSET + 1), b as u8);
-        let b = rb(c, ptr.wrapping_add(2));
-        c.bus.write8(u.wrapping_add(utk::RAWFRAMES), b as u8);
-        let b = rb(c, ptr.wrapping_add(1));
-        c.bus.write8(u.wrapping_add(utk::RAWFRAMES + 1), b as u8);
-        let count = c.bus.read16(u.wrapping_add(utk::RAWFRAMES)) as i16 as i32;
-        let start = c.bus.read16(u.wrapping_add(utk::OFFSET)) as i16 as i32;
-        let header = rw(c, u.wrapping_add(utk::SRC));
-        let tag = header.wrapping_add((count as u32) << 1);
-        ww(c, u.wrapping_add(utk::SRC), tag.wrapping_add(4));
-        ww(c, u.wrapping_add(utk::DATAPTR), tag.wrapping_add(5));
-        let dst = u.wrapping_add((start as u32) << 2).wrapping_add(utk::DATA);
-        let mut src = ptr.wrapping_add(3);
-        for i in 0..count.max(0) as u32 {
-            let hi = rb(c, src);
-            let lo = rb(c, src.wrapping_add(1));
-            src = src.wrapping_add(2);
-            let sample = ((hi << 8) | lo) as u16 as i16 as i32;
-            wf(c, dst.wrapping_add(4 * i), FpuF32::from_i32(sample));
-        }
-        ww(c, u.wrapping_add(utk::HAS_PCM), 0);
-    }
-    let header = rw(c, u.wrapping_add(utk::SRC));
-    if rb(c, header) == 0xee {
-        ww(c, u.wrapping_add(utk::HAS_PCM), 1);
-    }
-    let p = rw(c, u.wrapping_add(utk::DATAPTR));
-    ww(c, u.wrapping_add(utk::BITCOUNT), 8);
-    let byte = rb(c, p);
-    ww(c, u.wrapping_add(utk::DATAPTR), p.wrapping_add(1));
-    ww(c, u.wrapping_add(utk::SHIFTREG), byte);
+fn be(bus: &mut Bus, p: u32) -> u16 {
+    u16::from_be_bytes([bus.read8(p), bus.read8(p.wrapping_add(1))])
 }
 
 /// `int SND_UtkDecode(Utk *u, float **dst, int n)` (0x3cde68, `CMTBLKDecf_Decode`): hand out up
 /// to `n` samples (no more than the stream has left) to `*dst`: what is left of the decoded
 /// frame first, further 432-sample frames as needed; a codec-1 stream has a byte-aligned header
-/// after each frame (`frame_header`). Returns the number of samples (0 at the end of the
+/// after each frame (`UtkDecoder::header`). Returns the number of samples (0 at the end of the
 /// stream). The caller advances `*dst` itself.
 pub fn utk_decode(c: &mut Cpu, u: u32, dst_pp: u32, n: u32) -> R<u32> {
-    let left = rw(c, u.wrapping_add(utk::REMAINING)) as i32;
-    if left == 0 {
-        return Ok(0);
-    }
-    let dst0 = rw(c, dst_pp);
-    let n = n as i32;
-    let total = if n < left { n } else { left };
-    ww(c, u.wrapping_add(utk::DST), dst0);
-    let mut todo = total;
-    if total > 0 {
-        let mut take = rw(c, u.wrapping_add(utk::BUFFRAMES)) as i32;
-        loop {
-            if todo < take {
-                take = todo;
+    let base = scratch_base(c);
+    let mut request: Option<(u32, u32)> = None;
+    let mut framed = false;
+    loop {
+        let step = c.with_live::<Scratch, _>(base, |bus, mut scratch| {
+            UtkDecoder::view(bus, u, |bus, state| {
+                let (total, todo) = request.get_or_insert_with(|| {
+                    let left = state.remaining as i32;
+                    if left == 0 {
+                        return (0, 0);
+                    }
+                    let total = (n as i32).min(left);
+                    state.dst = bus.read32(dst_pp);
+                    (total as u32, total.max(0) as u32)
+                });
+                while *todo != 0 {
+                    if framed || state.buffered == 0 {
+                        if framed {
+                            framed = false;
+                        } else {
+                            return Ok::<_, Unwound>(Resume::Frame);
+                        }
+                        state.buffered = utk::FRAME;
+                        if state.version == 1
+                            && let Some(patch) = state.header(bus, u)
+                        {
+                            return Ok(patch);
+                        }
+                    }
+                    let take = (*todo).min(state.buffered);
+                    let dst = state.dst;
+                    let offset = dst.wrapping_sub(base);
+                    let bytes = take << 2;
+                    *todo -= take;
+                    if state.buffered > utk::FRAME
+                        || dst.wrapping_sub(u) < UtkDecoder::SIZE as u32
+                        || u.wrapping_sub(dst) < bytes
+                        || (scratch.is_some()
+                            && offset < Scratch::SIZE
+                            && (offset & 3 != 0 || bytes > Scratch::SIZE - offset))
+                    {
+                        let first = utk::FRAME.wrapping_sub(state.buffered);
+                        return Ok(Resume::Copy {
+                            src: u.wrapping_add(utk::DATA).wrapping_add(first << 2),
+                            dst,
+                            words: take,
+                        });
+                    }
+                    let first = 756 - state.buffered as usize;
+                    let samples = &state.samples[first..first + take as usize];
+                    Words {
+                        base,
+                        samples: scratch
+                            .as_deref_mut()
+                            .filter(|_| offset < Scratch::SIZE)
+                            .map(|s| &mut s.samples[..]),
+                    }
+                    .copy(bus, dst, samples);
+                    state.dst = dst.wrapping_add(bytes);
+                    state.buffered -= take;
+                }
+                state.remaining = state.remaining.wrapping_sub(*total);
+                Ok(Resume::Done)
+            })
+        })?;
+        match step {
+            Resume::Done => return Ok(request.unwrap().0),
+            Resume::Frame => {
+                call_utk_decode_frame(c, u)?;
+                framed = true;
             }
-            let dst = rw(c, u.wrapping_add(utk::DST));
-            let avail = rw(c, u.wrapping_add(utk::BUFFRAMES));
-            let first = utk::FRAME.wrapping_sub(avail);
-            let bytes = (take as u32) << 2;
-            let src = u.wrapping_add(utk::DATA).wrapping_add(first << 2);
-            todo = todo.wrapping_sub(take);
-            mem_copy(c, dst, src, take as u32);
-            let dst = rw(c, u.wrapping_add(utk::DST)).wrapping_add(bytes);
-            let avail = rw(c, u.wrapping_add(utk::BUFFRAMES)).wrapping_sub(take as u32);
-            ww(c, u.wrapping_add(utk::DST), dst);
-            ww(c, u.wrapping_add(utk::BUFFRAMES), avail);
-            if todo <= 0 {
-                break;
+            Resume::Patch { src, dst, count } => {
+                c.lend_whole(&[u, base], |c| {
+                    for i in 0..count {
+                        let sample = be(&mut c.bus, src.wrapping_add(2 * i)) as i16 as i32;
+                        wf(c, dst.wrapping_add(4 * i), FpuF32::from_i32(sample));
+                    }
+                });
+                with_utk(c, u, |bus, state| state.restart(bus));
             }
-            take = utk::FRAME as i32;
-            call_utk_decode_frame(c, u)?;
-            let version = rw(c, u.wrapping_add(utk::CODEC_VERSION));
-            ww(c, u.wrapping_add(utk::BUFFRAMES), utk::FRAME);
-            if version == 1 {
-                frame_header(c, u);
+            Resume::Copy { src, dst, words } => {
+                // A forward copy can overwrite its own source or the cursors.
+                c.lend_whole(&[u, base], |c| mem_copy(c, dst, src, words));
+                with_utk(c, u, |_, state| {
+                    state.dst = state.dst.wrapping_add(words << 2);
+                    state.buffered = state.buffered.wrapping_sub(words);
+                });
             }
         }
     }
-    let rest = rw(c, u.wrapping_add(utk::REMAINING)).wrapping_sub(total as u32);
-    ww(c, u.wrapping_add(utk::REMAINING), rest);
-    Ok(total as u32)
 }
 
 // --- The UTK stream decoder. ---------------------------------------------------------------
@@ -914,7 +1136,7 @@ pub fn dec_utk_decode_loop(c: &mut Cpu, d: u32, n: u32, out: u32) -> R<u32> {
                     let decoder = rw(c, d.wrapping_add(DU_DECODER));
                     let data = rw(c, d.wrapping_add(DU_DATA));
                     let count = end.wrapping_sub(start).wrapping_add(1);
-                    call_utk_set_input(c, decoder, data, count << 2, count)?;
+                    feed_utk(c, decoder, data, count)?;
                 }
                 if n <= 0 {
                     break;
@@ -943,27 +1165,14 @@ pub fn dec_utk_init_mem(c: &mut Cpu, this: u32, cfg: u32) -> R<()> {
     // The old body passed `a1 = 0x3c9358` and `a2 = count` along with the size.
     let memory = call_utk_alloc(c, 0xd68, 0x003c_9358, count, 0)?;
     let state = call_utk_reset(c, memory)?;
-    ww(c, this.wrapping_add(0x28), state);
-    lend(c, 0x20, |c, s| -> R<()> {
-        // GetState writes `{shiftreg, bufframes, doWholeInit}` at s + 0x10; SetState reads the
-        // same two words and a whole-init flag of 1 at s.
-        call_utk_get_state(c, s.wrapping_add(0x10), state)?;
-        let w0 = rw(c, s.wrapping_add(0x10));
-        let w1 = rw(c, s.wrapping_add(0x14));
-        ww(c, s, w0);
-        ww(c, s.wrapping_add(4), w1);
-        ww(c, s.wrapping_add(8), 1);
-        let decoder = rw(c, this.wrapping_add(0x28));
-        call_utk_set_state(c, decoder, s)?;
-        Ok(())
-    })?;
+    init_utk_state(c, this.wrapping_add(0x28), state)?;
     let version = rw(c, this.wrapping_add(0x24));
     let decoder = rw(c, this.wrapping_add(0x28));
-    call_utk_set_mode(c, decoder, ((version as i32) >= 3) as u32)?;
+    call_utk_set_mode(c, decoder, u32::from((version as i32) >= 3))?;
     let count = rw(c, this.wrapping_add(0x1c));
     let decoder = rw(c, this.wrapping_add(0x28));
     let input = rw(c, cfg);
-    call_utk_set_input(c, decoder, input, count << 2, count)?;
+    feed_utk(c, decoder, input, count)?;
     Ok(())
 }
 
@@ -1215,15 +1424,16 @@ fn wh(c: &mut Cpu, a: u32, v: u32) {
 /// `Utk *SND_UtkReset(Utk *self)` (0x3cddb8, `CMTBLKDecf_CMTBLKDecf`): a fresh decoder: nothing
 /// buffered, codec version 1, no input, no patch. Returns `self`.
 pub fn utk_reset(c: &mut Cpu, this: u32) -> u32 {
-    let at = |o: u32| this.wrapping_add(o);
-    ww(c, at(utk::BUFFRAMES), 0);
-    ww(c, at(utk::CODEC_VERSION), 1);
-    ww(c, at(utk::REMAINING), 0);
-    ww(c, at(utk::SAMPLE_DATA_SIZE), 0);
-    wh(c, at(utk::RAWFRAMES), 0);
-    wh(c, at(utk::OFFSET), 0);
-    ww(c, at(utk::DO_WHOLE_INIT), 0);
-    ww(c, at(utk::HAS_PCM), 0);
+    with_utk(c, this, |_, u| {
+        u.buffered = 0;
+        u.version = 1;
+        u.remaining = 0;
+        u.size = 0;
+        u.raw_frames = 0;
+        u.offset = 0;
+        u.whole = 0;
+        u.patch = 0;
+    });
     this
 }
 
@@ -1231,12 +1441,10 @@ pub fn utk_reset(c: &mut Cpu, this: u32) -> u32 {
 /// `{shiftreg, bufframes, doWholeInit}` of `self` (words `+4`, `+0xd44`, `+0xd5c`) stored at
 /// `out`. Returns `out`.
 pub fn utk_get_state(c: &mut Cpu, out: u32, this: u32) -> u32 {
-    let shiftreg = rw(c, this.wrapping_add(utk::SHIFTREG));
-    let bufframes = rw(c, this.wrapping_add(utk::BUFFRAMES));
-    let whole_init = rw(c, this.wrapping_add(utk::DO_WHOLE_INIT));
-    ww(c, out, shiftreg);
-    ww(c, out.wrapping_add(4), bufframes);
-    ww(c, out.wrapping_add(8), whole_init);
+    let words = with_utk(c, this, |_, u| [u.shift, u.buffered, u.whole]);
+    for (i, word) in words.into_iter().enumerate() {
+        ww(c, out.wrapping_add(4 * i as u32), word);
+    }
     out
 }
 
@@ -1358,24 +1566,11 @@ pub fn dec_utk_init_loop(c: &mut Cpu, this: u32, cfg: u32) -> R<()> {
     ww(c, at(DU_LOOP_END), end);
     let memory = call_utk_alloc(c, 0xd68, 0, 0, 0)?;
     let state = call_utk_reset(c, memory)?;
-    ww(c, at(DU_DECODER), state);
-    lend(c, 0x20, |c, s| -> R<()> {
-        // GetState writes `{shiftreg, bufframes, doWholeInit}` at s + 0x10; SetState reads the
-        // same two words and a whole-init flag of 1 at s.
-        call_utk_get_state(c, s.wrapping_add(0x10), state)?;
-        let w0 = rw(c, s.wrapping_add(0x10));
-        let w1 = rw(c, s.wrapping_add(0x14));
-        ww(c, s, w0);
-        ww(c, s.wrapping_add(4), w1);
-        ww(c, s.wrapping_add(8), 1);
-        let decoder = rw(c, at(DU_DECODER));
-        call_utk_set_state(c, decoder, s)?;
-        Ok(())
-    })?;
+    init_utk_state(c, at(DU_DECODER), state)?;
     let count = rw(c, at(DU_LOOP_START));
     let decoder = rw(c, at(DU_DECODER));
     let input = rw(c, cfg.wrapping_add(CFG_INPUT));
-    call_utk_set_input(c, decoder, input, count << 2, count)?;
+    feed_utk(c, decoder, input, count)?;
     ww(c, cfg.wrapping_add(CFG_GET_POS), 0x003c_9518);
     Ok(())
 }
@@ -1499,11 +1694,15 @@ pub fn dec_utk_init_stream(c: &mut Cpu, d: u32, desc: u32) -> R<()> {
     Ok(())
 }
 
-/// Restart the MicroTalk decoder on a freshly popped block: its state with the whole-init flag
-/// set when `first` (the block starts a sound; from codec 3 up the buffered frames are dropped
-/// then too) and cleared otherwise, then the codec mode (0 below version 3, 1 from it). `s` is
-/// scratch for two states (the new one at `s`, the current at `s + 0x10`).
-fn utk_restart(c: &mut Cpu, decoder: u32, s: u32, first: bool, from_v3: bool) -> R<()> {
+enum Restart {
+    Resume,
+    First,
+    FirstV3,
+}
+
+/// Copy the current shift register and frame count into a restart state.
+/// A fresh stream block from codec 3 up discards buffered frames.
+fn restart_state(c: &mut Cpu, decoder: u32, s: u32, restart: Restart) -> R<()> {
     let cur = s.wrapping_add(0x10);
     call_utk_get_state(c, cur, decoder)?;
     let shiftreg = rw(c, cur);
@@ -1512,11 +1711,43 @@ fn utk_restart(c: &mut Cpu, decoder: u32, s: u32, first: bool, from_v3: bool) ->
     ww(
         c,
         s.wrapping_add(4),
-        if first && from_v3 { 0 } else { bufframes },
+        if matches!(restart, Restart::FirstV3) {
+            0
+        } else {
+            bufframes
+        },
     );
-    ww(c, s.wrapping_add(8), first as u32);
+    ww(
+        c,
+        s.wrapping_add(8),
+        u32::from(!matches!(restart, Restart::Resume)),
+    );
+    Ok(())
+}
+
+// GetState may replace the decoder in the memory or loop node.
+fn init_utk_state(c: &mut Cpu, slot: u32, decoder: u32) -> R<()> {
+    ww(c, slot, decoder);
+    lend(c, 0x20, |c, s| {
+        restart_state(c, decoder, s, Restart::First)?;
+        let decoder = rw(c, slot);
+        call_utk_set_state(c, decoder, s)?;
+        Ok(())
+    })
+}
+
+fn utk_restart(c: &mut Cpu, decoder: u32, s: u32, first: bool, version: i32) -> R<()> {
+    let from_v3 = version >= 3;
+    let restart = if !first {
+        Restart::Resume
+    } else if from_v3 {
+        Restart::FirstV3
+    } else {
+        Restart::First
+    };
+    restart_state(c, decoder, s, restart)?;
     call_utk_set_state(c, decoder, s)?;
-    call_utk_set_mode(c, decoder, from_v3 as u32)?;
+    call_utk_set_mode(c, decoder, u32::from(from_v3))?;
     Ok(())
 }
 
@@ -1574,14 +1805,14 @@ pub fn dec_utk_decode_stream(c: &mut Cpu, d: u32, n: u32, out: u32) -> R<u32> {
                 continue;
             }
             wh(c, at(DS_CURRENT), 0);
-            let from_v3 = (rw(c, at(DS_VERSION)) as i32) >= 3;
+            let version = rw(c, at(DS_VERSION)) as i32;
             let first = rw(c, last) == 0;
             let decoder = rw(c, at(DS_DECODER));
-            utk_restart(c, decoder, s, first, from_v3)?;
+            utk_restart(c, decoder, s, first, version)?;
             let frames = rw(c, at(DS_TOTAL));
             let decoder = rw(c, at(DS_DECODER));
             let block = rw(c, at(DS_PSAMPLE));
-            call_utk_set_input(c, decoder, block.wrapping_add(1), frames << 2, frames)?;
+            feed_utk(c, decoder, block.wrapping_add(1), frames)?;
         }
         Ok(total)
     })
@@ -3199,7 +3430,10 @@ pub fn call_utk_decode_frame(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
         .rehooked(a_utk_decode_frame)
     {
-        return ssx3_game_base::call::gcall(c, AT, [x0]);
+        // Added by hand so a replacement sees the decoder state.
+        return crate::snd_ee::lend_mix_buffers(c, &[x0], |c| {
+            ssx3_game_base::call::gcall(c, AT, [x0])
+        });
     }
     let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
     // The argument registers `gcall` leaves, for register-level code below the callee.
@@ -3488,7 +3722,10 @@ pub fn call_utk_parse_header(
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
         .rehooked(a_utk_parse_header)
     {
-        return ssx3_game_base::call::gcall(c, AT, [0, x1, x2, x3]);
+        // Added by hand so a replacement sees the decoder state.
+        return crate::snd_ee::lend_mix_buffers(c, &[x2], |c| {
+            ssx3_game_base::call::gcall(c, AT, [0, x1, x2, x3])
+        });
     }
     let _call =
         ssx3_game_base::ports::Direct::enter(AT, [0, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0]);
@@ -3573,7 +3810,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         "SND_DecEaxa_DecodeStream",
     ),
     (0x003c_d6f0, a_utk_parse_header, "SND_UtkParseHeader"),
-    (0x003c_dde8, a_utk_set_input, "SND_UtkSetInput"),
+    (UTK_SET_INPUT, a_utk_set_input, "SND_UtkSetInput"),
     (0x003c_9420, a_dec_utk_init_mem, "SND_DecUtk_InitMem"),
     (0x003c_e0b8, a_utk_set_state, "SND_UtkSetState"),
     (0x003c_7cc0, a_dec_alloc_thunk, "SND_DecAllocThunk"),
@@ -3666,6 +3903,21 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    mod utk {
+        pub use super::super::utk::*;
+        pub const DATAPTR: u32 = 0;
+        pub const SHIFTREG: u32 = 4;
+        pub const BITCOUNT: u32 = 8;
+        pub const MODE: u32 = 12;
+        pub const VOICING_THRESHOLD: u32 = 16;
+        pub const STEPVAL: u32 = 0x14;
+        pub const HISTORY: u32 = 0x174;
+        pub const BUFFRAMES: u32 = 0xd44;
+        pub const REMAINING: u32 = 0xd54;
+        pub const DO_WHOLE_INIT: u32 = 0xd5c;
+        pub const HAS_PCM: u32 = 0xd60;
+        pub const CODEC_VERSION: u32 = 0xd64;
+    }
     use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, elf_image};
     use ssx3_ee_rt::cpu::sx;
@@ -3727,6 +3979,15 @@ mod tests {
         assert_eq!(data[4 + expected.len()], 77);
     }
 
+    fn utk_tail(c: &mut Cpu, slot: u32) {
+        ww(c, OBJ + slot, U);
+        ww(c, U + utk::REMAINING, 2);
+        ww(c, U + utk::BUFFRAMES, 2);
+        let last = U + utk::DATA + 430 * 4;
+        ww(c, last, 9.0f32.to_bits());
+        ww(c, last + 4, (-5.0f32).to_bits());
+    }
+
     macro_rules! scratch_test {
         ($name:ident, $c:ident, $body:block) => {
             #[test]
@@ -3738,6 +3999,23 @@ mod tests {
             }
         };
     }
+
+    scratch_test!(scratch_utk_mem, c, {
+        ww(c, OBJ + DM_END, 2);
+        utk_tail(c, DM_DECODER);
+        decode(c, 0x003c_9360, 3, 1, &[9., -5., 0.]);
+    });
+
+    scratch_test!(scratch_utk_loop, c, {
+        utk_tail(c, DU_DECODER);
+        decode(c, 0x003c_9520, 2, 1, &[9., -5.]);
+    });
+
+    scratch_test!(scratch_utk_stream, c, {
+        utk_tail(c, DS_DECODER);
+        decode(c, 0x003c_96f0, 2, 2, &[9., -5.]);
+        assert_eq!(rw(c, OBJ + DS_PREV), 2);
+    });
 
     // Each child replaces one stage or writer and checks the mixer's render block.
     fn resample_with_hook(c: &mut Cpu, stage: u32) {
@@ -3874,7 +4152,7 @@ mod tests {
     );
     gated!(
         fake_utk_set_input,
-        0x003c_dde8,
+        UTK_SET_INPUT,
         ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
@@ -4182,7 +4460,7 @@ mod tests {
     /// on and off.
     #[test]
     fn utk_set_input_boundary() {
-        run(a_utk_set_input, 0x003c_dde8, SEEDS, &|c, r, seed| {
+        run(a_utk_set_input, UTK_SET_INPUT, SEEDS, &|c, r, seed| {
             utk_obj(c, r, U, IN);
             word(c, U + utk::REMAINING, if seed % 4 == 0 { 7 } else { 0 });
             word(c, U + utk::CODEC_VERSION, pick(r, &[0, 1, 1, 2]));
