@@ -1,0 +1,161 @@
+# The native SND mixer (#403, the sound area)
+
+The EA SND library's EE software mixer (`snd_ee.rs`), its DSP node library (`snd_dsp.rs`) and its
+decoders (`snd_dec.rs`) work on the driver's guest heap (`mSoundHeap`, 41% of the game's
+guest-RAM traffic) through nodes linked by guest pointers and called through guest function
+pointers (`gcall(node + 0)`). This rewrite moves all of that into owned Rust state: one `Mixer`
+in `c.state::<Mixer>()`, a node arena, enums instead of function pointers, `Vec` buffers instead
+of heap blocks. The design follows `docs/plans/roadmap.md` ("What is PS2-shaped today") and the
+area approach of #403: the subsystem becomes native as a whole, verified by its output.
+
+## What stays a boundary
+
+- **The mixer's guest entry points** (`SND_EeVoiceStart`, `SND_EeVoiceSetPitch`, ...,
+  `SND_EeMix`, `SND_EeMixerInit`): the channel layer (`snd.rs`, `snd_handles.rs`,
+  `snd_chan.rs`, still over guest memory) calls them by address or through their `call_*`
+  wrappers with a voice number and plain values. Their addresses, `TYPED` rows and argument lists
+  stay; their bodies become thin calls into the native mixer.
+- **The tag buffer** (0x512b80): the output stage of each bus writes its s16 samples to the plane
+  pointers `SND_EeMix` gets (guest addresses in the tag buffer), which the native IOP driver
+  (`ssx3-snd`) reads after the SIF DMA. That stays guest memory in this step.
+- **Sample input**: EE bank images and stream rings stay guest memory (file images are their own
+  step of #403). Decoders read their input bytes from guest RAM (`c.bus` / `c.lw`, or a copy of
+  the bytes they need) and `SNDSTRM_PopBlock` stays a call.
+- **The channel table, bank table, `sndgs`, SYNC** stay guest memory (later sound PRs).
+
+## The shape
+
+```
+crates/ssx3-game-sys/src/snd/
+  mod.rs      shared types (orchestrator): DecoderParams, Buf, re-exports
+  graph.rs    Graph (node arena), Node, NodeId, Dsp enum, process dispatch, connect/remove,
+              and the small node kinds: Clip16, Distortion, Gain, Sum, BlockDelay,
+              BufferSource, PassThru; the mix helpers (mix_scaled, mix_add_ramp16, mix_declick16,
+              mix_scale_wet_bus)
+  filters.rs  Resample, Lowpass, Fir (highpass, lowpass, bandpass: fir_design/reset/process),
+              Resonator, Allpass, sinf/cosf/sqrt_1p_series
+  stretch.rs  Stretch (the time-stretch node and its helpers)
+  utk.rs      Utk: the MicroTalk decoder state (UTALKSTATE_CODA + CMTBLKDecf) and the three
+              voice decoders (mem, loop, stream)
+  eaxa.rs     Eaxa: the EA-XA decoder state and its three voice decoders
+  pcm16.rs    Pcm16: the PCM16 voice decoders
+  mixer.rs    Mixer (sndmix, the voices, the buses, the FX send buffer, the FX bank), the voice
+              API, mix / mix_block, mixer init/shutdown/mode, the FX bank
+```
+
+### Node graph (graph.rs)
+
+```rust
+pub struct NodeId(pub u32);                       // index into Graph::nodes
+pub struct Node {
+    pub dsp: Dsp,
+    pub inputs: [Option<NodeId>; 2],              // C++ +0x8 / +0xc ("next", the upstream)
+    pub outputs: [Option<NodeId>; 2],             // C++ +0x10 / +0x14 ("prev")
+    pub requester: u8,                            // +0x1a
+    pub order: u16,                               // +0x18
+    pub clean: bool,                              // +0x1b
+}
+pub struct Graph { nodes: Vec<Option<Node>> }
+pub enum Dsp {
+    Decoder(Decoder),                             // see "Decoders"
+    Stretch(Box<stretch::Stretch>),
+    Resample(filters::Resample),
+    Lowpass(filters::Lowpass),
+    FirHighpass(Box<filters::Fir>), FirLowpass(Box<filters::Fir>), FirBandpass(Box<filters::Fir>),
+    Resonator(filters::Resonator),
+    Allpass(Box<filters::Allpass>),
+    Clip16(Clip16), Distortion(Distortion), Gain(Gain), Sum(Sum),
+    BlockDelay(Box<BlockDelay>), BufferSource(BufferSource), PassThru,
+}
+impl Graph {
+    pub fn add(&mut self, node: Node) -> NodeId;            // reuses a free slot
+    pub fn remove(&mut self, id: NodeId) -> Option<Node>;   // the C++ restore callback = Drop
+    pub fn node(&self, id: NodeId) -> &Node; pub fn node_mut(&mut self, id: NodeId) -> &mut Node;
+    pub fn connect(&mut self, src: NodeId, dst: NodeId, out_slot: u32, in_slot: u32) -> i32;
+    /// The node's process method: `n` samples, output into `b` (the C++ fourth argument).
+    pub fn process(&mut self, c: &mut Cpu, id: NodeId, n: u32, a: &mut Buf, b: &mut Buf) -> R<i32>;
+    /// `call_upstream`: run input 0 (if any) with the buffers as given; `None` without an input,
+    /// `Some(r)` with its result (callers return a result `<= 0` at once, as the C++ does).
+    pub fn upstream(&mut self, c: &mut Cpu, id: NodeId, n: u32, a: &mut Buf, b: &mut Buf) -> R<Option<i32>>;
+}
+```
+
+`process` takes the node out of its slot while it runs (`self.nodes[i].take()`), calls the kind's
+`process`, and puts it back, so a kind can call `g.upstream(...)` on the graph.
+
+Every kind has the same method:
+
+```rust
+pub fn process(&mut self, c: &mut Cpu, g: &mut Graph, inputs: [Option<NodeId>; 2],
+               n: u32, a: &mut Buf, b: &mut Buf) -> R<i32>
+```
+
+with the C++ convention: an upstream stage runs first with the two buffers swapped
+(`g.upstream(c, inputs[0], n, b, a)`), then the kind works from `a` into `b`. Kinds that never
+call upstream or touch the machine ignore `c`/`g`. Setters (`set_rate`, `set_params`, ...) are
+plain methods of the kind; init functions are constructors (`Lowpass::new()`).
+
+### Decoders
+
+```rust
+pub enum Decoder { Utk(Box<utk::UtkVoice>), Eaxa(Box<eaxa::EaxaVoice>), Pcm16(pcm16::Pcm16Voice) }
+```
+
+Each voice decoder type has
+
+```rust
+pub fn start(c: &mut Cpu, kind: Variant, p: &DecoderParams) -> R<Self>;  // the SND_Dec*_Init*
+pub fn process(&mut self, c, g, inputs, n, a, b) -> R<i32>;              // the get-frame function
+pub fn position(&self, c: &mut Cpu) -> R<u32>;                          // the get-position fn
+```
+
+`Variant` is `Mem`, `Loop` or `Stream` (the three init/decode/free triples of each format).
+`DecoderParams` (mod.rs) is the C++ `UNPACKINITPARAMS` block `SND_EeVoiceStart` lent the start
+function, by offset: `w00`, `w04`, `w08`, `w0c`, `w10`, `w14`, `out16` (+0x18, always 1),
+`voice` (+0x1c), `resample_mode` (+0x20), `version` (+0x24). The start function's result slot
+(+0x28, the get-position function) becomes `position`.
+
+### The mixer (mixer.rs)
+
+```rust
+#[derive(Default)]
+pub struct Mixer { /* sndmix fields by their C++ names, voices: Vec<Voice>, graph: Graph,
+                     tempbuf: [Vec<FpuF32>; 2], mixbuf: Vec<Vec<FpuF32>>, fx_send: Vec<FpuF32>,
+                     fx bank state, the decoder registrations, ... */ }
+pub struct Voice { /* SNDMIXVOICE fields; the chain as Option<NodeId> per slot (filter head,
+                     decoder, stretch, resampler, clip, lowpass, highpass) */ }
+```
+
+The mixer lives in `c.state::<Mixer>()`. Code that needs the mixer and the machine at once takes
+it out (`let mut m = Mixer::take(c)`) and puts it back (`m.put(c)`) **before every call that can
+reach a mixer entry point again** (the channel-over callback `voice_finish` reports through, the
+post-mix hook if it is a guest function, any `gcall`/`icall` into the channel layer or game
+code). `take` marks the mixer as out; an entry point that finds it out panics with
+"SND mixer re-entered while taken" rather than working on an empty mixer.
+
+## Rules for the writers
+
+- **Exact arithmetic.** The WAV capture of every event must stay bit-identical. Keep every
+  `FpuF32` operation, its operands and its order exactly as the current body has them (the PS2
+  FPU's rounding is in `FpuF32`); only the storage changes. Integer wrapping, clamping and
+  rounding stay as they are. Do not "simplify" a formula.
+- **Same behaviour, native storage.** Each function you rewrite does what its current body does
+  (the current Rust body in `snd_dsp.rs` / `snd_dec.rs` / `snd_ee.rs` is the authority; the C++
+  in `../devvydont-ssx3` and `python3 tools/refsrc.py NAME` are reading aids), with guest
+  fields replaced by struct fields, guest pointers by `NodeId`/references/indices, guest
+  function pointers by enum dispatch, `SND_MemAlloc` blocks by owned values (`Box`, `Vec`),
+  restore/free callbacks by `Drop` or explicit methods.
+- **Keep doc comments** (the C++ name and address of each function, what it does), adapted to
+  the new form.
+- **Edit only your files.** Never edit `lib.rs`, `mod.rs` (the orchestrator's), another
+  writer's file, `Cargo.toml`, `overrides.txt`, or the old files (`snd_dsp.rs`, `snd_dec.rs`):
+  the orchestrator deletes what moved. The mixer writer also owns `snd_ee.rs` and `snd_fx.rs`.
+- **Never run cargo, never commit.**
+- **Names from other files** are as in this document; if you need something another file does
+  not define, use the name you expect and list it in your report.
+- **Tests:** a few native unit tests in your file for what can be checked without the game (an
+  impulse through a filter against its formula, a hand-made EA-XA block, graph linking). No
+  fixtures over guest memory, no `difftest` boundary tests (the old ones are retired with the
+  old bodies; the WAV gate is the check).
+- **Report:** per function, rewritten or left (and why); the types and methods you defined; what
+  you assumed about other files; anything uncertain.
