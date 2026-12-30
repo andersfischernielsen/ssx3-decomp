@@ -654,15 +654,13 @@ pub mod hook {
     pub const FIRMWARE: u32 = 0xfff0_0006;
 }
 
-/// Puts the gated test fake `fake` in the slot of the function at `addr`, remembering in `prev`
-/// what the slot held (the body the fake runs when its gate is off).
+/// Intercepts calls of the function at `addr` with the gated test fake `fake`
+/// ([`crate::ports::intercept`]): with its gate off, the fake hands the call on with
+/// [`fall_back`], to the fake below it or to the port.
 ///
-/// Each fake is hooked once per process: later calls do nothing. A fake that
-/// re-records `prev` after another fake was chained on top of it would make
-/// the two fall back to each other, and a test reaching the slot with neither
-/// gate set would loop forever. Hooked once, every chain follows install
-/// order and ends at the generated body. Never put the old body back on drop
-/// either (a fake chained on top meanwhile would be lost or loop).
+/// Each fake is hooked once per process: later calls do nothing, so every chain follows install
+/// order and ends at the port. Interceptions are never taken away (a fake chained on top
+/// meanwhile would be lost).
 pub fn hook(addr: u32, fake: fn(&mut Cpu), prev: &std::sync::atomic::AtomicUsize) {
     // The port is in the slot before a fake chains onto it.
     super::install_ports();
@@ -676,9 +674,11 @@ pub fn hook(addr: u32, fake: fn(&mut Cpu), prev: &std::sync::atomic::AtomicUsize
     {
         return;
     }
-    let old = crate::ports::get(addr).unwrap_or_else(|| panic!("no function starts at {addr:#x}"));
-    prev.store(old as usize, std::sync::atomic::Ordering::Relaxed);
-    crate::ports::set(addr, fake);
+    let _ = prev;
+    assert!(
+        crate::ports::intercept(addr, fake),
+        "no function starts at {addr:#x}"
+    );
 }
 
 fn record_hook(c: &mut Cpu, rec: [u64; 7]) -> u64 {
@@ -1139,13 +1139,11 @@ pub fn vtable(c: &mut Cpu, r: &mut Rng, slots: &[u32]) -> u32 {
     vt
 }
 
-/// What a gated fake runs with its gate off: the body [`hook`] found in the slot (`prev`).
+/// What a gated fake runs with its gate off: the fake below it, or the port
+/// ([`crate::ports::fall_back`]).
 pub fn fall_back(c: &mut Cpu, prev: &std::sync::atomic::AtomicUsize) {
-    let p = prev.load(std::sync::atomic::Ordering::Relaxed);
-    assert!(p != 0, "a fake that was never hooked");
-    // SAFETY: `hook` stored a `fn(&mut Cpu)` read from a slot.
-    let f = unsafe { std::mem::transmute::<usize, fn(&mut Cpu)>(p) };
-    f(c)
+    let _ = prev;
+    crate::ports::fall_back(c)
 }
 
 /// The `prev` cell of a fake that has no static of its own (fakes a macro

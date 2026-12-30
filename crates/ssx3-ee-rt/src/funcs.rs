@@ -164,6 +164,15 @@ mod game {
         pub(super) table: Table,
         /// Per function: `None` without a slot, else the port in it (0: none yet).
         slots: Box<[Option<AtomicUsize>]>,
+        /// Per function: 0, or its interceptions (a leaked `Vec<GuestFn>`, the last one put
+        /// there on top). Only tests intercept ([`super::intercept`]).
+        fakes: Box<[AtomicUsize]>,
+    }
+
+    /// What a call to a function with a slot runs.
+    pub(super) enum Runs {
+        Port(GuestFn),
+        Fakes(&'static [GuestFn]),
     }
 
     pub(super) fn game() -> &'static Game {
@@ -185,19 +194,73 @@ mod game {
                 });
                 slots.push(slot.then(|| AtomicUsize::new(0)));
             }
+            let fakes = slots.iter().map(|_| AtomicUsize::new(0)).collect();
             Game {
                 table: Table::new(Box::leak(entries.into_boxed_slice())),
                 slots: slots.into_boxed_slice(),
+                fakes,
             }
         })
     }
 
     impl Game {
+        /// The number of the function with a slot that starts at `addr`.
+        fn slotted(&self, addr: u32) -> Option<usize> {
+            let i = self.table.index(addr)?;
+            (self.table.funcs[i].start == addr && self.slots[i].is_some()).then_some(i)
+        }
+
         /// The slot of the function that starts at `addr`.
         pub(super) fn slot(&self, addr: u32) -> Option<&AtomicUsize> {
-            let i = self.table.index(addr)?;
-            (self.table.funcs[i].start == addr).then_some(())?;
-            self.slots[i].as_ref()
+            self.slots[self.slotted(addr)?].as_ref()
+        }
+
+        /// The slot of the function that starts at `addr` and its interceptions.
+        pub(super) fn cells(&self, addr: u32) -> Option<(&AtomicUsize, &AtomicUsize)> {
+            let i = self.slotted(addr)?;
+            Some((self.slots[i].as_ref()?, &self.fakes[i]))
+        }
+
+        /// Put `fake` on top of the interceptions of the function at `addr`.
+        pub(super) fn intercept(&self, addr: u32, fake: GuestFn) -> bool {
+            use std::sync::{Mutex, PoisonError};
+            static PUSH: Mutex<()> = Mutex::new(());
+            let Some(i) = self.slotted(addr) else {
+                return false;
+            };
+            let _push = PUSH.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut stack = self.fakes_at(i).to_vec();
+            stack.push(fake);
+            let leaked: &'static Vec<GuestFn> = Box::leak(Box::new(stack));
+            self.fakes[i].store(std::ptr::from_ref(leaked) as usize, Ordering::Release);
+            true
+        }
+
+        fn fakes_at(&self, i: usize) -> &'static [GuestFn] {
+            let p = self.fakes[i].load(Ordering::Acquire);
+            // SAFETY: 0 or a `Vec` that `intercept` leaked, never written again.
+            unsafe { (p as *const Vec<GuestFn>).as_ref() }.map_or(&[], |v| v.as_slice())
+        }
+
+        /// What a call to the function with a slot at `addr` runs.
+        pub(super) fn runs(&self, addr: u32) -> Runs {
+            let Some(i) = self.slotted(addr) else {
+                return Runs::Port(no_port);
+            };
+            match self.fakes_at(i) {
+                [] => Runs::Port(self.port_at(i)),
+                stack => Runs::Fakes(stack),
+            }
+        }
+
+        fn port_at(&self, i: usize) -> GuestFn {
+            let p = self.slots[i].as_ref().map_or(0, |s| s.load(Ordering::Relaxed));
+            // SAFETY: only `set` writes a slot, and it writes a `GuestFn`.
+            if p == 0 {
+                no_port
+            } else {
+                unsafe { std::mem::transmute::<usize, GuestFn>(p) }
+            }
         }
 
         pub(super) fn set(&self, addr: u32, port: GuestFn) -> bool {
@@ -207,29 +270,30 @@ mod game {
         }
 
         pub(super) fn get(&self, addr: u32) -> Option<GuestFn> {
-            let p = self.slot(addr)?.load(Ordering::Relaxed);
-            // SAFETY: only `set` writes a slot, and it writes a `GuestFn`.
-            Some(if p == 0 {
-                no_port
-            } else {
-                unsafe { std::mem::transmute::<usize, GuestFn>(p) }
-            })
+            Some(self.port_at(self.slotted(addr)?))
+        }
+
+        /// The interceptions of the function with a slot at `addr`.
+        pub(super) fn fakes(&self, addr: u32) -> &'static [GuestFn] {
+            self.slotted(addr).map_or(&[], |i| self.fakes_at(i))
         }
     }
 
-    /// The entry of every function with a slot: records the call, then runs the slot of the
-    /// function the call entered ([`Cpu::entered`]).
+    /// The entry of every function with a slot: records the call, then runs the top
+    /// interception of the function the call entered ([`Cpu::entered`]), else its slot.
     fn entry(c: &mut Cpu) {
         let start = c.entered;
         crate::prof::enter(c, start);
         crate::census::enter(start);
-        let port = game().get(start).unwrap_or(no_port);
-        port(c);
+        match game().runs(start) {
+            Runs::Port(port) => port(c),
+            Runs::Fakes(stack) => super::run_fake(c, start, stack, stack.len() - 1),
+        }
         crate::census::exit();
     }
 
     #[cold]
-    fn no_port(c: &mut Cpu) {
+    pub(super) fn no_port(c: &mut Cpu) {
         panic!("no port in the slot of {:#x} (pc {:#x})", c.entered, c.pc)
     }
 
@@ -250,18 +314,21 @@ pub fn game_functions() -> &'static [FnEntry] {
 #[derive(Clone, Copy)]
 pub struct PortSlot {
     slot: &'static AtomicUsize,
+    fakes: &'static AtomicUsize,
     start: u32,
 }
 
 impl PortSlot {
     /// The slot holds something other than `mine`, the adapter the direct caller would run (a
-    /// fake, a plugin, or another copy of the same crate: a crate's own tests link the library
-    /// copy that installed the slots beside the test build), the registered function table is not
-    /// the game's (a fixture's own table), or direct calls are off (`SSX3_DIRECT=0`: every direct
-    /// caller goes through the slot, to compare or bisect).
+    /// plugin, or another copy of the same crate: a crate's own tests link the library copy that
+    /// installed the slots beside the test build), a test intercepts the function
+    /// ([`intercept`]), the registered function table is not the game's (a fixture's own
+    /// table), or direct calls are off (`SSX3_DIRECT=0`: every direct caller goes through the
+    /// slot, to compare or bisect).
     #[inline]
     pub fn rehooked(self, mine: GuestFn) -> bool {
         self.slot.load(Ordering::Relaxed) != mine as usize
+            || self.fakes.load(Ordering::Relaxed) != 0
             || !GAME_TABLE.load(Ordering::Relaxed)
             || !direct_calls(self.start)
     }
@@ -290,9 +357,11 @@ fn direct_calls(start: u32) -> bool {
 
 /// [`PortSlot`] of the function that starts at `addr`, if it has a slot.
 pub fn port_slot(addr: u32) -> Option<PortSlot> {
-    game::game()
-        .slot(addr)
-        .map(|slot| PortSlot { slot, start: addr })
+    game::game().cells(addr).map(|(slot, fakes)| PortSlot {
+        slot,
+        fakes,
+        start: addr,
+    })
 }
 
 /// Put `port` in the slot of the game function at `addr`. False when no function with a slot
@@ -305,6 +374,44 @@ pub fn set_port(addr: u32, port: GuestFn) -> bool {
 /// empty), if a function with a slot starts there.
 pub fn port(addr: u32) -> Option<GuestFn> {
     game::game().get(addr)
+}
+
+thread_local! {
+    /// The function whose interception is running and its place in the stack
+    /// ([`run_fake`]); `usize::MAX` outside one.
+    static INTERCEPTING: std::cell::Cell<(u32, usize)> =
+        const { std::cell::Cell::new((0, usize::MAX)) };
+}
+
+/// Run interception `i` of the function at `start`.
+fn run_fake(c: &mut Cpu, start: u32, stack: &'static [GuestFn], i: usize) {
+    let was = INTERCEPTING.replace((start, i));
+    stack[i](c);
+    INTERCEPTING.set(was);
+}
+
+/// Put `fake` on top of the interceptions of the game function at `addr`: a call to it runs
+/// `fake`, which may hand the call on with [`fall_back`]. The slot keeps its port. Only tests
+/// intercept. False when no function with a slot starts there.
+pub fn intercept(addr: u32, fake: GuestFn) -> bool {
+    game::game().intercept(addr, fake)
+}
+
+/// The interceptions of the game function at `addr`, the top last.
+pub fn interceptions(addr: u32) -> &'static [GuestFn] {
+    game::game().fakes(addr)
+}
+
+/// Hand the call the running interception got on: to the interception below it, or under the
+/// last one to the port in the slot. Panics outside an interception.
+pub fn fall_back(c: &mut Cpu) {
+    let (start, i) = INTERCEPTING.get();
+    assert!(i != usize::MAX, "fall_back outside an interception");
+    if i == 0 {
+        game::game().get(start).unwrap_or(game::no_port)(c)
+    } else {
+        run_fake(c, start, game::game().fakes(start), i - 1)
+    }
 }
 
 /// Run the game function at `addr` as a guest call to it does: the call recorded, then its slot.

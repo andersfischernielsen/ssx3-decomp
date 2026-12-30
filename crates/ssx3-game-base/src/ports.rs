@@ -1,6 +1,7 @@
 //! The port slots by address: one entry per function of the game, holding the port that runs
-//! when a guest call reaches its address. `ssx3_game::install` fills them at boot; tests put
-//! fakes in them ([`crate::difftest::fakes::hook`]).
+//! when a guest call reaches its address. `ssx3_game::install` fills them at boot. Tests
+//! intercept calls with fakes ([`intercept`], [`crate::difftest::fakes::hook`]); the slots keep
+//! their ports.
 //!
 //! Everything outside this module names a function by its address, so the slot storage can
 //! change without touching the callers.
@@ -20,6 +21,19 @@ pub fn set(addr: u32, port: Port) -> bool {
 /// panics with "no port" while the slot is empty).
 pub fn get(addr: u32) -> Option<Port> {
     funcs::port(addr)
+}
+
+/// Put the test fake `fake` on top of the interceptions of the function at `addr`: a guest call
+/// to it runs `fake`, which may hand it on with [`fall_back`]. The slot keeps its port. False
+/// when no function starts there.
+pub fn intercept(addr: u32, fake: Port) -> bool {
+    funcs::intercept(addr, fake)
+}
+
+/// Hand the call the running interception got on: to the interception below it, else to the
+/// port in the slot.
+pub fn fall_back(c: &mut Cpu) {
+    funcs::fall_back(c)
 }
 
 /// Every function's `[start, end)` and its entry (which runs the slot).
