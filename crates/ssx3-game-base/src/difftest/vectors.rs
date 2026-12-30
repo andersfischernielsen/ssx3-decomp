@@ -65,7 +65,8 @@ fn parse_signatures(text: &str) -> Signatures {
 }
 
 /// The argument lanes the port at `start` declares (`signatures.tsv`, `tools/signatures.py`):
-/// a0..a3 and t0..t3 as `b'w'` (32 bits), `b'd'` (64 bits) or `b'-'`, f12..f15 as `b'f'` or
+/// a0..a3 and t0..t3 as `b'w'` (32 bits), `b'd'` (64 bits), `b'p'` (handed on as it is to a
+/// register-level call: the whole register) or `b'-'`, f12..f15 as `b'f'` or
 /// `b'-'`. `None` for a function with no row: every lane at full width.
 pub fn signature(start: u32) -> Option<&'static ([u8; 8], [u8; 4])> {
     static TABLE: OnceLock<Signatures> = OnceLock::new();
@@ -220,7 +221,7 @@ fn declared(
     let float_lanes = [k.args[5], k.args[6], k.extra[4], k.extra[5]];
     let int = |i: usize| match ints[i] {
         b'w' => Some(value_or_stack(int_lanes[i] as u32 as u64, stack)),
-        b'd' => Some(value_or_stack(int_lanes[i], stack)),
+        b'd' | b'p' => Some(value_or_stack(int_lanes[i], stack)),
         _ => None,
     };
     let float = |i: usize| (floats[i] == b'f').then_some(float_lanes[i] as u32 as u64);
