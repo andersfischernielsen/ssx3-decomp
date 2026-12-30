@@ -85,7 +85,29 @@ python3 tools/vectors.py replay                               # the new digests 
 
 The re-key replay fails where a recorded digest does not match by the old signatures: then the
 typed behaviour changed too, and that change has to go first. Change signatures and call sites in
-separate steps.
+separate steps:
+
+1. Sign the callees (adapters, `signatures.py`) with every call site still on `gcall`, and re-key
+   against the committed table. Commit.
+2. Convert the call sites (`direct_calls.py --write`), and re-key against the table of step 1.
+
+A call that drops an argument its callee does not read only checks against a table in which that
+callee already leaves the lane out: in one step, a callee that was unsigned before takes all its
+lanes in the old digest, and every drop fails. The same holds along a chain (a caller that no
+longer forwards a register because its callee stopped reading it): another step per link.
+
+A digest misses what no fixture observes, so a passing re-key does not show that a dropped
+argument was unread. An adapter that hands a0..a3 on unwritten to a register-level call
+(`call_ptr`: `Replay_FindSnapshot` passes the frame on in a1) has that lane as `p` in the table:
+digested whole, never a parameter of its wrapper, and `direct_calls.py` drops only a 0 there. The
+game gates catch the rest (a call into address 0, a race that ends early).
+
+A test fake that writes an argument register into guest RAM (a journal of its calls) records that
+argument whether the real callee reads it or not, and so does a fixture's stand-in virtual target
+whose port takes every lane. Dropping such an argument changes the recorded outcome without
+changing the game. There is no oracle to record it again, so such a call site stays on `gcall`
+(to find which sites a failing test runs: `#[track_caller]` on the wrappers and a log of
+`Location::caller()`, then compare with `SSX3_VECTORS_TRACE`).
 
 ## Failures
 

@@ -73,17 +73,21 @@ changes them, and it changes nothing else.
      changed. A later signature change is re-keyed the same way (`SSX3_VECTORS_REKEY`,
      `vectors.py rekey`, `docs/porting/oracle-vectors.md`): the macro-built adapters added 3,216
      signatures and changed 2,248 tests; counting argument-register writes as no reads added 601
-     and changed 1,964.
-   - (b, c) **Started.** `tools/direct_calls.py` writes `call_<name>` beside the adapter of
-     each callee with a signature and no float lanes (2,209 so far): the adapter's body on the
-     arguments, run as `gcall` runs it, recorded through `ports::Direct` with the declared
-     lanes. It still writes the argument registers `gcall` wrote, for register-level code
-     below the callee (a callee with no signature reads them, and the digest takes all its
-     lanes). When the slot holds anything but that adapter (a fake, a plugin, the other copy
-     of the crate in its own test binary), or the function table is a fixture's own
-     (`funcs::PortSlot::rehooked`), the call goes through the slot. `SSX3_DIRECT=0` (or a list
-     of hex addresses) turns direct calls off, to compare or bisect. About 5,700 of 9,800
-     constant-target `gcall` sites are direct now.
+     and changed 1,964; signing every argument an adapter reads, the helpers it calls included,
+     changed 1,092 (12,777 signatures). An adapter that hands a0..a3 on unwritten to a
+     register-level call (`call_ptr`) has those lanes as `p` (87 ports): digested whole, never a
+     parameter of the direct call, which may drop only a 0 there.
+   - (b, c) **Done for the calls a script can convert.** `tools/direct_calls.py` writes
+     `call_<name>` beside the adapter of each callee with a signature (3,012 wrappers; float
+     lanes are parameters, folded from the `c.f[12..15] = value;` lines above a site): the
+     adapter's body on the arguments, run as `gcall` runs it, recorded through `ports::Direct`
+     with the declared lanes. It still writes the argument registers `gcall` wrote, for
+     register-level code below the callee. When the slot holds anything but that adapter (a
+     fake, a plugin, the other copy of the crate in its own test binary), or the function table
+     is a fixture's own (`funcs::PortSlot::rehooked`), the call goes through the slot.
+     `SSX3_DIRECT=0` (or a list of hex addresses) turns direct calls off, to compare or bisect.
+     A site drops the arguments its callee does not declare when they are 0 or have no effect.
+     Constant-target `gcall` sites outside the wrappers: 4,030 before the last round, 1,748 now.
      - The audit modules (`ssx3-game/src/game/native_audit_*`) moved to the crates that own
        their functions, and the C library helpers to a new `ssx3-game-libc`, so their callers
        can depend on them.
@@ -97,13 +101,19 @@ changes them, and it changes nothing else.
        intercepted. 49 places that ran what is below another fake use
        `fakes::fall_back_from(c, fake)`. `prev_cell` and the `PREV_*` statics are gone; tests no
        longer write slots.
-     - Left: 603 calls into a crate that is not a dependency (cycles: `sys` to `misc` and
-       `seg`, `util` to `fe`, `ai` to `misc`, `animation` to `ai`, ...; and `ai` to `sound`,
-       2.2 s longer), 1,866 into callees with no signature (they read argument registers
-       themselves, or take float lanes), 1,217 that pass a nonzero argument the callee does
-       not declare, 421 with a computed argument list, 50 that pass a `t` lane the
-       signature leaves out, and the four `cLunoTable` functions of `direct_calls.py`'s
-       `DENY` (an unexplained difference in a typed view's refcount).
+     - The last round was re-keyed in two steps (signatures with the call sites unchanged, then
+       the conversions against that table; `docs/porting/oracle-vectors.md`). About 105 sites
+       stay on `gcall` because a test fake or a fixture's stand-in target writes the argument
+       they would drop into guest RAM: the recorded outcome would change with nothing in the
+       game changed, and there is no oracle to record it again.
+     - Left (#412): 759 calls into a crate that is not a dependency (cycles: `sys` to `misc`
+       and `seg`, `util` to `fe`, `ai` to `misc`, `animation` to `ai`, ...), 742 into callees
+       with no signature (they read argument registers themselves: variadics, floats past f15,
+       forwarding fixtures), about 200 that could convert (the held fixture sites and about 95
+       newly possible), 107 that pass a `t` lane the signature leaves out, 22 that pass a
+       nonzero value in a `p` lane, 22 with a computed argument list, and the four
+       `cLunoTable` functions of `direct_calls.py`'s `DENY` (an unexplained difference in a
+       typed view's refcount).
 5. **Indirect calls.** Guest function pointers stay in RAM until #403, so a static
    address-to-function table stays (about 1,300 sites), with an erased typed ABI in place of
    registers; an unwind becomes an error value.
