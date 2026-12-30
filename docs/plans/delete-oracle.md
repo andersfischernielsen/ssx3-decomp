@@ -119,6 +119,26 @@ changes them, and it changes nothing else.
 5. **Indirect calls.** Guest function pointers stay in RAM until #403, so a static
    address-to-function table stays (about 1,300 sites), with an erased typed ABI in place of
    registers; an unwind becomes an error value.
+   - Measured on main after #420 (production code): 513 `gvcall` and 7 `typed_vcall` (virtual
+     methods), 626 `gcall` with a computed target, 701 `call_ptr` with a variable target (536 of
+     them in the local call helpers of about 525 files: `call`, `call_full`, ...), 16
+     `call_indirect`, 7 `Callee`, and the 759 constant calls of stage 4 into crates that are not
+     dependencies.
+   - (a) The erased ABI (`ssx3_game_base::icall`): `Args` (a0..a3, t0..t3 as 64-bit lanes,
+     f12..f15 as bits, and which t and f lanes the call sets, as `gcall` and the helpers set
+     them) and `Ret` (v0, v1, f0). `icall(c, target, &args) -> Result<Ret, Unwound>` calls the
+     function at a guest address, `ivcall` a virtual method (the vtable stays in guest RAM). An
+     unwind is the `Err` the callee returns.
+   - (b) Until stage 6 every table entry is the port's register adapter, reached through one
+     shim inside `icall` that writes the lanes `Args` sets, runs the slot and reads `Ret`: the
+     recorded calls, the RAM and the digests stay as they are. The call sites stop touching
+     registers: they build `Args` and read `Ret`.
+   - (c) The call sites move to `icall`/`ivcall`: scripted where the pattern is regular (`gcall`
+     and `gvcall` with literal argument lists, the local helpers), writers for the rest. The
+     constant calls into crates that are not dependencies become `icall` by address.
+   - Stage 6 then gives each port a typed erased entry (`fn(&mut Cpu, &Args) -> Result<Ret,
+     Unwound>`, the typed function on the declared lanes) in place of its register adapter,
+     and the shim and the register file go when no adapter is left.
 6. **The register file.** `g`, `hi`, `lo`, `sa`, `f`, `fcr31`, `cop0`, `pc`, `cycles` leave `Cpu`,
    and so do `mmi.rs`, `fpu.rs`, `cop2.rs`, `vu0.rs`, the `abi` helpers and the about 8,700
    adapters (15,450 production `c.g[` sites). Fakes take typed arguments. Writers, many waves.
