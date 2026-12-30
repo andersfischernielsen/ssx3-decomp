@@ -355,7 +355,7 @@ def rows(why=None):
     return out
 
 
-ADAPT = re.compile(r"\{\s*(?:[\w:]*::)?adapt\(\s*c\s*,\s*(\w+)\s*\)\s*\}\s*$")
+ADAPT = re.compile(r"\{\s*(?:[\w:]*::)?adapt\(\s*c\s*,\s*(\w+)\s*,?\s*\)\s*\}\s*$")
 LANE = re.compile(r"\b(?:a|args)\.([wdf])\((\d+)\)")
 
 
