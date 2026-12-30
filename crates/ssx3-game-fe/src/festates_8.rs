@@ -27,6 +27,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SsxAudio, read_audio};
 use ssx3_game_base::gamemode::read_game_mode_man;
 use ssx3_game_base::race::{GameCamera, GameModule};
+use ssx3_game_base::replay::{read_replay, replay_state, with_replay};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::view_man::{view_camera, view_count};
 use ssx3_game_sys::wprintf::{WArg, ustr_sprintf_checked, ustr_sprintf_guest_format};
@@ -2779,14 +2780,14 @@ pub const REPLAY_SET_STATE: u32 = 0x0026_f4a0;
 pub const AUDIO_ON_REPLAY_END: u32 = 0x0028_f2c0;
 
 /// `Replay` object fields.
+#[cfg(test)]
 pub mod replay {
     /// The state (14 and 15: the playback is already over).
     pub const STATE: u32 = 0x0;
-    pub const RESTORE_STATE: u32 = 0x608;
-    pub const FLAG_60C: u32 = 0x60c;
-    pub const INSTANT_REPLAY: u32 = 0x61c;
-    pub const INSTANT_REPLAY_B: u32 = 0x620;
-    pub const FIELD_624: u32 = 0x624;
+    pub const LOADED: u32 = 0x608;
+    pub const END_REPLAY: u32 = 0x60c;
+    pub const AUTO_REPLAY: u32 = 0x61c;
+    pub const INSTANT_REPLAY: u32 = 0x620;
 }
 
 /// `Replay_EndPlayback(this)`: for a replay that is not already over, cancels an instant replay,
@@ -2795,7 +2796,8 @@ pub mod replay {
 /// the state (13 when the flag at `+0x60c` is set, else 0). Leaves 0 (already over), the
 /// pending restore word or the state call's answer in the result register.
 pub fn replay_end_playback(c: &mut Cpu, this: u64) -> R<u64> {
-    let state = sx((rd(c, this, replay::STATE) as u32).wrapping_sub(0xe));
+    let replay = this as u32;
+    let state = sx(replay_state(c, replay).wrapping_sub(0xe));
     if state < 2 {
         return Ok(0);
     }
@@ -2804,24 +2806,26 @@ pub fn replay_end_playback(c: &mut Cpu, this: u64) -> R<u64> {
     // `Replay_RestoreGameCameras`, `Replay_RestoreResumeSnapshot`, `SSXAudioSystem_OnReplayEnd`
     // `a3`, FIXED).
     call_keep(c, REPLAY_CANCEL_INSTANT_REPLAY, &[this])?;
-    if rd(c, this, replay::INSTANT_REPLAY) == 0 && rd(c, this, replay::INSTANT_REPLAY_B) == 0 {
+    if read_replay(c, replay, |r| r.auto_replay == 0 && r.instant_replay == 0) {
         let audio = call_keep(c, AUDIO_GET_INSTANCE, &[])?;
         call_keep(c, AUDIO_ON_REPLAY_END, &[audio])?;
     }
-    let pending = rd(c, this, replay::RESTORE_STATE);
-    wr(c, this, replay::INSTANT_REPLAY, 0);
-    wr(c, this, replay::INSTANT_REPLAY_B, 0);
-    wr(c, this, replay::FIELD_624, 0);
+    let pending = with_replay(c, replay, |r| {
+        r.auto_replay = 0;
+        r.instant_replay = 0;
+        r.start_instant_replay = 0;
+        sx(r.loaded)
+    });
     if pending != 0 {
         return Ok(pending);
     }
     call_keep(c, REPLAY_RESTORE_RESUME_SNAPSHOT, &[this])?;
-    if rd(c, this, replay::INSTANT_REPLAY_B) == 0 {
+    if read_replay(c, replay, |r| r.instant_replay) == 0 {
         call_keep(c, REPLAY_RESTORE_GAME_CAMERAS, &[this])?;
     } else {
         call_keep(c, REPLAY_RESTORE_INSTANT_REPLAY_CAMERAS, &[this])?;
     }
-    if rd(c, this, replay::FLAG_60C) == 0 {
+    if read_replay(c, replay, |r| r.end_replay) == 0 {
         call(c, REPLAY_SET_STATE, &[this, 0])
     } else {
         call(c, REPLAY_SET_STATE, &[this, 0xd])
@@ -4348,6 +4352,7 @@ mod tests {
     use crate::difftest::{self, GAME_GP, Rng, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
     use ssx3_game_base::gamemode::GameModeMan;
+    use ssx3_game_base::replay::Replay;
     use ssx3_game_base::view_man::GameViewMan;
 
     const GATE: u32 = 0x015c_f000;
@@ -4462,9 +4467,7 @@ mod tests {
     /// What a callee may change behind the caller's back (live reloads must see it).
     fn mutate(c: &mut Cpu, h: u64) {
         match (h >> 56) % 6 {
-            0 => c
-                .bus
-                .write32(THIS + 4 * ((h >> 8) as u32 % 0x400), word_of(h)),
+            0 => difftest::store32(c, THIS + 4 * ((h >> 8) as u32 % 0x400), word_of(h)),
             1 => c.bus.write32(
                 obj((h >> 12) as u32) + 4 * ((h >> 20) as u32 % 0x100),
                 word_of(h),
@@ -5371,10 +5374,16 @@ mod tests {
         if target == REPLAY_RESTORE_RESUME_SNAPSHOT {
             // The snapshot restore may leave an instant replay running.
             let knob = c.bus.read32(KNOB);
-            c.bus.write32(
-                (regs[0] as u32).wrapping_add(replay::INSTANT_REPLAY_B),
-                knob & 1,
-            );
+            with_replay(c, regs[0] as u32, |r| r.instant_replay = knob & 1);
+        }
+        if matches!(
+            target,
+            REPLAY_RESTORE_GAME_CAMERAS | REPLAY_RESTORE_INSTANT_REPLAY_CAMERAS
+        ) {
+            // The state set last depends on the flag as the cameras leave it.
+            with_replay(c, regs[0] as u32, |r| {
+                r.end_replay = u32::from(r.end_replay == 0)
+            });
         }
         if target == GALLERY_FIND_TEXTURE_BY_NAME {
             // The lent text: its characters up to the terminator (eight at most).
@@ -6875,10 +6884,12 @@ mod tests {
                 &[0, 0xd, 0xe, 0xf, 0x10, 5, 0xffff_fff0, 0xffff_ffff],
             ),
         );
-        this_pool(c, seed, 152, replay::INSTANT_REPLAY, &[0, 0, 1]);
-        this_pool(c, seed, 153, replay::INSTANT_REPLAY_B, &[0, 0, 1]);
-        this_pool(c, seed, 154, replay::RESTORE_STATE, &[0, 0, 3]);
-        this_pool(c, seed, 155, replay::FLAG_60C, &[0, 1]);
+        this_pool(c, seed, 152, replay::AUTO_REPLAY, &[0, 0, 1]);
+        this_pool(c, seed, 153, replay::INSTANT_REPLAY, &[0, 0, 1]);
+        this_pool(c, seed, 154, replay::LOADED, &[0, 0, 3, 0x8000_0000]);
+        this_pool(c, seed, 155, replay::END_REPLAY, &[0, 1]);
+        // Half the seeds hold the replay typed, with its block stale.
+        difftest::maybe_stale::<Replay>(c, &mut r, THIS);
         set_arg(c, 0, wide(THIS, seed, 1));
     }
 

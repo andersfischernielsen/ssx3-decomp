@@ -27,6 +27,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
 use ssx3_game_base::race::GameModule;
+use ssx3_game_base::replay::read_replay;
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -4249,6 +4250,8 @@ mod pd {
     pub const APP: i32 = -0x848;
     /// gp word: the graphics manager.
     pub const GFX: i32 = -0x854;
+    /// gp word: the length of the replay time line (315.0).
+    pub const TIME_LINE_LENGTH: i32 = -0x54f8;
     /// The game module's replay word (typed `GameModule` read).
     pub fn game_replay(c: &mut Cpu, game: u64) -> u64 {
         sx(c.read_object::<GameModule, _>(game as u32, |g| g.replay))
@@ -4298,15 +4301,6 @@ mod pd {
         pub const MAX_Y: u32 = 0xb0;
         /// A loaded replay (no Save Replay item).
         pub const LOADED: u32 = 0xb4;
-    }
-
-    /// The replay's fields the menu reads.
-    pub mod replay {
-        pub const PAD: u32 = 0x28;
-        pub const END_TICK: u32 = 0x3cc;
-        pub const PLAYBACK_TICK: u32 = 0x484;
-        pub const LOADED: u32 = 0x608;
-        pub const CAMERA: u32 = 0x630;
     }
 
     /// UI widget fields.
@@ -4758,7 +4752,7 @@ mod pd {
             let app = gpw(c, APP);
             let game = rd(c, app, APP_GAME);
             let replay = game_replay(c, game);
-            if rd(c, replay, replay::LOADED) != 0 {
+            if read_replay(c, replay as u32, |r| r.loaded) != 0 {
                 call(c, QUIT_TO_LOAD_SCREEN, &[game, 0])?;
             }
             pause_pop(c);
@@ -4969,7 +4963,7 @@ pub fn replay_menu_on_widget_created(c: &mut Cpu, widget: u64) -> R<u64> {
         let app = gpw(c, pd::APP);
         let game = rd(c, app, pd::APP_GAME);
         let replay = pd::game_replay(c, game);
-        let loaded = rd(c, replay, pd::replay::LOADED);
+        let loaded = sx(read_replay(c, replay as u32, |r| r.loaded));
         if loaded == 0 {
             return Ok(loaded);
         }
@@ -5010,7 +5004,7 @@ pub fn replay_menu_handle_input(c: &mut Cpu, this: u64, input: u64) -> R<u64> {
     let replay = pd::game_replay(c, game);
     let engine_sound = rd(c, engine, 0x14);
     let pad = c.lbu(at(input, 4));
-    let replay_pad = rd(c, replay, pd::replay::PAD);
+    let replay_pad = sx(read_replay(c, replay as u32, |r| r.pad_num));
     if engine_sound != 0 {
         sound = engine_sound;
     }
@@ -5160,7 +5154,7 @@ pub fn replay_menu_update_camera_text(c: &mut Cpu, this: u64) -> R<u64> {
     }
     let game = rd(c, app, pd::APP_GAME);
     let replay = pd::game_replay(c, game);
-    let camera = rd(c, replay, pd::replay::CAMERA);
+    let camera = sx(read_replay(c, replay as u32, |r| r.current_replay_cam_index) as u32);
     lend(c, 0x30, |c, buffer| {
         if camera < 9 {
             let (source, length) = NAMES[camera as usize];
@@ -5199,14 +5193,13 @@ pub fn replay_menu_update_progress_bar(c: &mut Cpu, this: u64) -> R<u64> {
     let app = gpw(c, pd::APP);
     let game = rd(c, app, pd::APP_GAME);
     let replay = pd::game_replay(c, game);
-    let end = rd(c, replay, pd::replay::END_TICK);
-    let fraction = if (end as i64) > 0 {
-        let playback = FpuF32::from_i32(rd(c, replay, pd::replay::PLAYBACK_TICK) as u32 as i32);
-        playback.div(FpuF32::from_i32(end as u32 as i32))
+    let (end, playback) = read_replay(c, replay as u32, |r| (r.end_record_tick, r.playback_tick));
+    let fraction = if end > 0 {
+        FpuF32::from_i32(playback).div(FpuF32::from_i32(end))
     } else {
         FpuF32::ZERO
     };
-    let width = FpuF32(gpw(c, -0x54f8) as u32);
+    let width = FpuF32(gpw(c, pd::TIME_LINE_LENGTH) as u32);
     let x = fraction * width + FpuF32(0x432a_0000);
     // The old body reloads the doubleword it just wrote (`ldl`/`ldr` v0 from its stack copy: the new
     // x in the low word over the old upper word) and returns that, not the replay.
@@ -9920,6 +9913,7 @@ mod tests {
                     let end = [0u32, u32::MAX, 1, 7, 100, 0x7fff_ffff, 1000, 0x8000_0000][s % 8];
                     let playback =
                         [0u32, 1, 50, 99, 100, 101, u32::MAX, 12345, 0x7fff_ffff, 3][(s / 8) % 10];
+                    c.bus.write32(gp_word(pd::TIME_LINE_LENGTH), fb(315.0));
                     c.bus.write32(REPLAY + 0x3cc, end);
                     c.bus.write32(REPLAY + 0x484, playback);
                 }
@@ -9973,6 +9967,12 @@ mod tests {
                 }
                 E_CTOR_LI | E_CLEAR | E_CTOR_MENU => {}
                 _ => unreachable!("entry {entry:#x}"),
+            }
+            if matches!(
+                entry,
+                E_WIDGET_CREATED | E_PROGRESS | E_CAMERA | E_HANDLE_INPUT
+            ) {
+                difftest::adopt_stale::<ssx3_game_base::replay::Replay>(c, REPLAY);
             }
         }
 

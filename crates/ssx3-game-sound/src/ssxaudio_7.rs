@@ -30,6 +30,7 @@ use ssx3_game_base::audio::{
     BANK_MANAGER as ASYNC_SYS, CircBuffer, SsxAudio, read_audio, read_audio_base, with_audio,
     with_audio_base,
 };
+use ssx3_game_base::gamemode::read_game_mode_man;
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
 use ssx3_game_base::vbase::vbase;
 
@@ -211,11 +212,6 @@ const GP_STEP_UP: i32 = -0x4628;
 const GP_STEP_DOWN: i32 = -0x4624;
 /// The `tMonitorCallback` member-function pointer in the image for the trigger timer.
 const TRIGGER_CALLBACK: u32 = 0x004a_3600;
-
-/// A signed 32-bit load, as `lw` leaves it in a register.
-fn lw32(c: &mut Cpu, a: u32) -> i32 {
-    rd32(c, a) as i32
-}
 
 // --- SSXAudioSystem::ExitGame. ------------------------------------------------------------------
 
@@ -709,9 +705,8 @@ pub fn ssx_audio_system_on_rider_finish_2(c: &mut Cpu, this: u32, rider: u32) ->
     crate::rider_events::call_stop_trick_meter_sound(c, this, rider)?;
 
     let app = rd32(c, gp(c).wrapping_add(GP_APP as u32));
-    let cfg = rd32(c, app.wrapping_add(0xc0));
-    let heat = lw32(c, cfg);
-    let next_heat = lw32(c, cfg.wrapping_add(0x70));
+    let manager = rd32(c, app.wrapping_add(0xc0));
+    let (heat, next_heat) = read_game_mode_man(c, manager, |m| (m.heat_num, m.next_heat));
     let _be = gcall(c, BE_GET_BE, NO_ARGS)?;
     ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
     let mode = c.lb(NEW_RACE.wrapping_add(NEW_RACE_GAME_MODE)) as u32;
@@ -719,7 +714,7 @@ pub fn ssx_audio_system_on_rider_finish_2(c: &mut Cpu, this: u32, rider: u32) ->
     let music = this.wrapping_add(MUSIC_SYS);
     let mut flag = 1u32;
     if in_race_mode
-        && (heat as i64) < (next_heat as i64)
+        && heat < next_heat
         && crate::bankmanager::call_ssx_audio_system_is_game_music_enabled(c, this)? != 0
     {
         gvcall(c, music, MUSIC_VPTR - MUSIC_SYS, 4, &[0x24])?;
@@ -1895,13 +1890,10 @@ mod tests {
         put32(c, GAME_GP.wrapping_add(GP_APP as u32), WORLD);
         put32(c, WORLD + 0xc0, CFG);
         let a = [0u32, 2, 3, 5][((seed / 6) % 4) as usize];
-        let b = if (seed / 24) % 2 == 0 {
-            a.wrapping_add(1)
-        } else {
-            a.wrapping_sub(1)
-        };
+        let b = a.wrapping_add([1, u32::MAX, 0][((seed / 24) % 3) as usize]);
         put32(c, CFG, a);
         put32(c, CFG + 0x70, b);
+        adopt_stale::<ssx3_game_base::gamemode::GameModeMan>(c, CFG);
         c.bus
             .write8(0x0053_5c10, [2u8, 3, 0, 1][((seed / 48) % 4) as usize]);
         c.bus

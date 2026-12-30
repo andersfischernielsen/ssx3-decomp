@@ -34,7 +34,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::obj_node::{node_sort_index, with_frame_matrix};
+use ssx3_game_base::obj_node::{node_sort_index, read_box, with_frame_matrix};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_intersect::mod_state::{ModifierBlock, tex_flip_of, uv_scroll_of};
 use ssx3_game_intersect::uv_scroll::UvScrollModifier;
@@ -296,16 +296,17 @@ fn rail_owner_call(c: &mut Cpu, this: u32, slot: u32) -> R<u64> {
 /// `void RailModifier_UpdateBounds(RailModifier* self)` (0x35c040): if the owner's object says
 /// it has bounds (v-table `+0x160`), copy its bounding box (v-table `+0x168`: min, max) into
 /// `self+0x10` / `+0x20`, grown by 100 units on x, y and z. Both owner/object/v-table words are
-/// re-read for each virtual call.
+/// re-read for each virtual call. The box is never the modifier's own, so it is read whole.
 pub fn rail_modifier_update_bounds(c: &mut Cpu, this_full: u64) -> R<()> {
     let this = this_full as u32;
     let has_bounds = rail_owner_call(c, this, OWNER_HAS_BOUNDS)?;
     if has_bounds != 0 {
         let bounds = rail_owner_call(c, this, OWNER_GET_BOUNDS)?;
-        let bounds_at = bounds as u32;
-        let min = rdq(c, bounds_at);
+        let (min, max) = read_box(c, bounds as u32 & !0xf, |b| {
+            let lanes = |v: [f32; 4]| v.map(|x| VuF32(x.to_bits()));
+            (lanes(b.min), lanes(b.max))
+        });
         wrq(c, this.wrapping_add(RAIL_BOX_MIN), min);
-        let max = rdq(c, bounds_at.wrapping_add(0x10));
         wrq(c, this.wrapping_add(RAIL_BOX_MAX), max);
         let pad = [VuF32(MARGIN), VuF32(MARGIN), VuF32(MARGIN), VuF32::ZERO];
         let min = rdq(c, this.wrapping_add(RAIL_BOX_MIN));
@@ -995,10 +996,10 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
-    use crate::difftest::maybe_stale;
-    use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill, maybe_stale, put_vec};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::obj_node::BoundBox;
 
     /// The typed words as the guest lays them out.
     const BLOCK_UV_SCROLL: u32 = 0x4;
@@ -1449,7 +1450,13 @@ mod tests {
             );
             put32(c, vt.wrapping_add(OWNER_GET_BOUNDS + 4), fakes::FAKE + 0x10);
             put64(c, CFG + CFG_HAS_RET, 1);
-            put64(c, CFG + CFG_BOUNDS, high_bits(&mut r, seed) | bounds as u64);
+            // The loads drop the low four bits.
+            let low = if seed % 5 == 1 { 7 } else { 0 };
+            put64(
+                c,
+                CFG + CFG_BOUNDS,
+                high_bits(&mut r, seed) | (bounds + low) as u64,
+            );
             for k in 0..2u32 {
                 put_vec(
                     c,
@@ -1457,6 +1464,7 @@ mod tests {
                     [r.edge_f32(), r.edge_f32(), r.edge_f32(), r.next_u32()],
                 );
             }
+            adopt_stale::<BoundBox>(c, bounds);
             c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
             c.g[A1][0] = full64(&mut r);
             c.g[A2][0] = full64(&mut r);

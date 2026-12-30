@@ -32,6 +32,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{SPEECH_SYS, read_audio_base, with_audio_base};
 use ssx3_game_base::pathfinder::{read_player, read_request, with_player, with_request};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::snd_util::get_sound_info_value;
@@ -86,9 +87,6 @@ const GP_SPEECH_FLUSH: u32 = 0x6cc;
 
 /// `SpeechSystem` fields.
 const SPEECH_SYS_VTABLE: u32 = 0x1bc;
-const SPEECH_SYS_INSTANCES: u32 = 0x4;
-const SPEECH_SYS_CALLBACK: u32 = 0xc;
-const SPEECH_SYS_CALLBACK_INSTANCE: u32 = 0x10;
 
 /// `SpeechInstance` fields: stream slot (`+4`), bank list (`+0xec/+0xf0/+0xf4`), the
 /// pointer-pair tables (`+0xcc/+0xd0` and the two words at `+0x8d4` per entry), and the
@@ -148,9 +146,14 @@ fn copy_qwords(c: &mut Cpu, src: u32, dst: u32, count: u32) {
     }
 }
 
+/// The array of speech instances of `this`, 0 for none.
+fn speech_instances(c: &mut Cpu, this: u32) -> u32 {
+    read_audio_base(c, this, SPEECH_SYS, |a| a.speech_instance)
+}
+
 /// The speech instance in channel `index` of `this`, read anew at the old body's load points.
 fn speech_instance_at(c: &mut Cpu, this: u32, slot_off: u32) -> u32 {
-    let array = rd32(c, this.wrapping_add(SPEECH_SYS_INSTANCES));
+    let array = speech_instances(c, this);
     rd32(c, array.wrapping_add(slot_off))
 }
 
@@ -598,7 +601,7 @@ pub fn speech_system_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
                 orig_bank.wrapping_add(delta) as u64,
             );
         }
-        let instance = rd32(c, this.wrapping_add(SPEECH_SYS_INSTANCES));
+        let instance = speech_instances(c, this);
         if instance != 0 {
             ssx3_game_mem::delete::call_ea_mem_free_a(c, instance)?;
         }
@@ -626,7 +629,7 @@ pub fn speech_system_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
 /// (0x2b0f10): call `SpeechInstance_LoadSpeechInf(inst, index, section, 0)` for channel
 /// `index` when it holds an instance (`a2` is a passed-through argument lane).
 pub fn speech_system_load_speech_inf(c: &mut Cpu, this: u32, index: u32, section: u32) -> R<()> {
-    let array = rd32(c, this.wrapping_add(SPEECH_SYS_INSTANCES));
+    let array = speech_instances(c, this);
     let instance = rd32(c, array.wrapping_add(index.wrapping_shl(2)));
     if instance != 0 {
         crate::speech_config::call_load_speech_inf(c, instance, index, section, 0)?;
@@ -642,7 +645,7 @@ pub fn speech_system_set_instance_param8c4(
     index: u32,
     value: u32,
 ) -> R<()> {
-    let array = rd32(c, this.wrapping_add(SPEECH_SYS_INSTANCES));
+    let array = speech_instances(c, this);
     let instance = rd32(c, array.wrapping_add(index.wrapping_shl(2)));
     if instance != 0 {
         call_speech_instance_set_param8c4(c, instance, value)?;
@@ -658,7 +661,7 @@ pub fn speech_system_set_instance_param_8c8(
     index: u32,
     value: u32,
 ) -> R<()> {
-    let array = rd32(c, this.wrapping_add(SPEECH_SYS_INSTANCES));
+    let array = speech_instances(c, this);
     let instance = rd32(c, array.wrapping_add(index.wrapping_shl(2)));
     if instance != 0 {
         call_speech_instance_set_param8c8(c, instance, value)?;
@@ -683,7 +686,7 @@ pub fn speech_system_request_event(
     radius: FpuF32,
 ) -> R<()> {
     let slot_off = index.wrapping_shl(2);
-    let array = rd32(c, this.wrapping_add(SPEECH_SYS_INSTANCES));
+    let array = speech_instances(c, this);
     let instance = rd32(c, array.wrapping_add(slot_off));
     if instance == 0 {
         return Ok(());
@@ -696,13 +699,17 @@ pub fn speech_system_request_event(
     let inst = speech_instance_at(c, this, slot_off);
     wr32(c, inst.wrapping_add(SPEECH_INST_USER_INFO), volume_arg);
     if callback != 0 {
-        wr32(c, this.wrapping_add(SPEECH_SYS_CALLBACK), callback as u32);
-        wr32(c, this.wrapping_add(SPEECH_SYS_CALLBACK_INSTANCE), index);
+        with_audio_base(c, this, SPEECH_SYS, |a| {
+            a.speech_callback = callback as u32;
+            a.speech_callback_instance = index as i32;
+        });
     }
     ssx3_game_sys::speech::call_service_channel(c, index)?;
-    let array = rd32(c, this.wrapping_add(SPEECH_SYS_INSTANCES));
-    wr32(c, this.wrapping_add(SPEECH_SYS_CALLBACK_INSTANCE), u32::MAX);
-    wr32(c, this.wrapping_add(SPEECH_SYS_CALLBACK), 0);
+    let array = speech_instances(c, this);
+    with_audio_base(c, this, SPEECH_SYS, |a| {
+        a.speech_callback = 0;
+        a.speech_callback_instance = -1;
+    });
     let inst = rd32(c, array.wrapping_add(slot_off));
     wr32(c, inst.wrapping_add(SPEECH_INST_RADIUS), 0);
     let inst = speech_instance_at(c, this, slot_off);
@@ -716,7 +723,7 @@ pub fn speech_system_request_event(
 /// holds an instance, set the flush flag (`gp+0x6cc`), call `SpeechSystem_RequestEvent(this,
 /// index, 0, 0, 0)` with a zero `f12` four times, then clear the flag.
 pub fn speech_system_flush_instance(c: &mut Cpu, this: u32, index: u32) -> R<()> {
-    let array = rd32(c, this.wrapping_add(SPEECH_SYS_INSTANCES));
+    let array = speech_instances(c, this);
     let instance = rd32(c, array.wrapping_add(index.wrapping_shl(2)));
     if instance == 0 {
         return Ok(());
@@ -741,7 +748,7 @@ pub fn speech_system_flush_instance(c: &mut Cpu, this: u32, index: u32) -> R<()>
 /// `bool SpeechSystem_IsInstancePlaying(SpeechSystem* this, int index)` (0x2b11e8): whether the
 /// channel holds an instance that is playing (0 when the channel is empty).
 pub fn speech_system_is_instance_playing(c: &mut Cpu, this: u32, index: u32) -> R<u32> {
-    let array = rd32(c, this.wrapping_add(SPEECH_SYS_INSTANCES));
+    let array = speech_instances(c, this);
     let slot = array.wrapping_add(index.wrapping_shl(2));
     let instance = rd32(c, slot);
     if instance == 0 {
@@ -1191,9 +1198,10 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
     use crate::driver_fakes::{self, BASE, LOCK, OBJECT, Row, Script, UNLOCK};
     use crate::path_fakes;
+    use ssx3_game_base::audio::SsxAudio;
 
     const GATE: u32 = DATA + 0x2260;
     const MAGIC: u32 = 0x5e20_0017;
@@ -1211,6 +1219,12 @@ mod tests {
     const CFG_ALT_INST: u32 = 0x1c;
 
     const FIX: u32 = DATA + 0x30000;
+    /// Past the audio system the speech system at `FIX` is a part of.
+    const PAST_AUDIO: u32 = FIX + 0x3000;
+    /// The callback and its instance at the service call.
+    const SERVICE_SAW: u32 = PAST_AUDIO + 0x2800;
+    /// `speech_instance`, from the speech system.
+    const SPEECH_SYS_INSTANCES: u32 = 0x4;
 
     // Real `.rodata` vtable words (orig/SLUS_207.72) at 0x4838a0 / 0x4838c0.
     const RODATA_SOUNDSYS: [u32; 8] = [
@@ -1305,11 +1319,17 @@ mod tests {
         fake_inst_set8c4 s08 OVERRIDE_002B07E8 f_002b07e8__generated |c| answer(c, 0);
         fake_inst_set8c8 s08 OVERRIDE_002B07F0 f_002b07f0__generated |c| answer(c, 0);
         fake_spch_service s14 OVERRIDE_003D8040 f_003d8040__generated |c| {
+            // What the callback of the real service would find.
+            let speech = c.bus.read32(CFG + CFG_SELF);
+            let (callback, index) = read_audio_base(c, speech, SPEECH_SYS, |a| {
+                (a.speech_callback, a.speech_callback_instance)
+            });
+            c.bus.write32(SERVICE_SAW, callback);
+            c.bus.write32(SERVICE_SAW + 4, index as u32);
             if c.bus.read32(CFG + CFG_MUTATE) != 0 {
-                let speech = c.bus.read32(CFG + CFG_SELF);
                 let alt = c.bus.read32(CFG + CFG_ALT_ARRAY);
                 let inst2 = c.bus.read32(CFG + CFG_ALT_INST);
-                c.bus.write32(speech.wrapping_add(SPEECH_SYS_INSTANCES), alt);
+                crate::difftest::store32(c, speech.wrapping_add(SPEECH_SYS_INSTANCES), alt);
                 for k in 0..4u32 {
                     c.bus.write32(alt.wrapping_add(k.wrapping_mul(4)), inst2);
                 }
@@ -1646,13 +1666,13 @@ mod tests {
     fn speech_system_dtor_boundary() {
         run_calls(a_speech_system_dtor, 0x002b_0ae8, 160, &|c, r, seed| {
             write_dtor_rodata(c);
-            fill(c, r, FIX, 0x3000 / 4);
+            fill(c, r, FIX, 0x5000 / 4);
             let this = FIX;
             let jitter = (seed % 4) * 0x10;
-            let stream = FIX + 0x1000 + jitter;
-            let bank = FIX + 0x1200 + (seed % 5) * 0x20;
-            let sound = FIX + 0x2000 + (seed % 6) * 0x20;
-            let instance = FIX + 0x2200;
+            let stream = PAST_AUDIO + jitter;
+            let bank = PAST_AUDIO + 0x200 + (seed % 5) * 0x20;
+            let sound = PAST_AUDIO + 0x1000 + (seed % 6) * 0x20;
+            let instance = PAST_AUDIO + 0x1200;
             put32(c, this, stream);
             put32(c, stream, bank);
             put32(c, bank + SOUNDSYS_SOUNDSYS_PTR, sound);
@@ -1673,6 +1693,10 @@ mod tests {
                 8 => 0x0000_0000_0000_0002,
                 _ => 0,
             };
+            // Two seeds in three hold the audio system typed, with its block stale.
+            if seed % 3 != 0 {
+                adopt_stale::<SsxAudio>(c, this - SPEECH_SYS);
+            }
             c.g[A0][0] = sx(this);
             c.g[A1][0] = flags;
         });
@@ -1690,18 +1714,19 @@ mod tests {
             120,
             &|c, r, seed| {
                 let this = FIX;
-                let array = FIX + 0x400;
+                let array = PAST_AUDIO + 0x400;
                 fill(c, r, this, 0x20 / 4);
                 put32(c, this + SPEECH_SYS_INSTANCES, array);
                 let idx = (seed % 4) as u32;
                 for i in 0..4u32 {
                     let inst = if i == idx && seed % 2 != 0 {
-                        FIX + 0x800 + 0x40 * i
+                        PAST_AUDIO + 0x800 + 0x40 * i
                     } else {
                         0
                     };
                     put32(c, array + 4 * i, inst);
                 }
+                adopt_stale::<SsxAudio>(c, this - SPEECH_SYS);
                 c.g[A0][0] = sx(this);
                 c.g[A1][0] = sx(idx);
                 c.g[A2][0] = sx(r.next_u32());
@@ -1722,7 +1747,7 @@ mod tests {
             120,
             &|c, r, seed| {
                 let this = FIX;
-                let array = FIX + 0x400;
+                let array = PAST_AUDIO + 0x400;
                 fill(c, r, this, 0x20 / 4);
                 for i in 0..4u32 {
                     put32(c, array + 4 * i, 0);
@@ -1730,8 +1755,9 @@ mod tests {
                 put32(c, this + SPEECH_SYS_INSTANCES, array);
                 let idx = (seed % 4) as u32;
                 if seed % 2 != 0 {
-                    put32(c, array + 4 * idx, FIX + 0x800 + 0x40 * idx);
+                    put32(c, array + 4 * idx, PAST_AUDIO + 0x800 + 0x40 * idx);
                 }
+                adopt_stale::<SsxAudio>(c, this - SPEECH_SYS);
                 c.g[A0][0] = sx(this);
                 c.g[A1][0] = sx(idx);
                 c.g[A2][0] = sx(r.next_u32());
@@ -1747,7 +1773,7 @@ mod tests {
             120,
             &|c, r, seed| {
                 let this = FIX;
-                let array = FIX + 0x400;
+                let array = PAST_AUDIO + 0x400;
                 fill(c, r, this, 0x20 / 4);
                 for i in 0..4u32 {
                     put32(c, array + 4 * i, 0);
@@ -1755,8 +1781,9 @@ mod tests {
                 put32(c, this + SPEECH_SYS_INSTANCES, array);
                 let idx = (seed % 4) as u32;
                 if seed % 2 != 0 {
-                    put32(c, array + 4 * idx, FIX + 0x800 + 0x40 * idx);
+                    put32(c, array + 4 * idx, PAST_AUDIO + 0x800 + 0x40 * idx);
                 }
+                adopt_stale::<SsxAudio>(c, this - SPEECH_SYS);
                 c.g[A0][0] = sx(this);
                 c.g[A1][0] = sx(idx);
                 c.g[A2][0] = sx(r.next_u32());
@@ -1781,10 +1808,10 @@ mod tests {
             200,
             &|c, r, seed| {
                 let this = FIX;
-                let array = FIX + 0x400;
-                let alt_array = FIX + 0x600;
-                let inst = FIX + 0x800;
-                let inst2 = FIX + 0x1800;
+                let array = PAST_AUDIO + 0x400;
+                let alt_array = PAST_AUDIO + 0x600;
+                let inst = PAST_AUDIO + 0x800;
+                let inst2 = PAST_AUDIO + 0x1800;
                 fill(c, r, this, 0x40 / 4);
                 fill(c, r, array, 0x20 / 4);
                 fill(c, r, alt_array, 0x20 / 4);
@@ -1825,6 +1852,7 @@ mod tests {
                 put32(c, CFG + CFG_SELF, this);
                 put32(c, CFG + CFG_ALT_ARRAY, alt_array);
                 put32(c, CFG + CFG_ALT_INST, inst2);
+                adopt_stale::<SsxAudio>(c, this - SPEECH_SYS);
                 c.g[A0][0] = sx(this);
                 c.g[A1][0] = sx(idx);
                 c.g[A2][0] = sx(r.next_u32());
@@ -1847,7 +1875,7 @@ mod tests {
             120,
             &|c, r, seed| {
                 let this = FIX;
-                let array = FIX + 0x400;
+                let array = PAST_AUDIO + 0x400;
                 fill(c, r, this, 0x20 / 4);
                 for i in 0..4u32 {
                     put32(c, array + 4 * i, 0);
@@ -1855,9 +1883,10 @@ mod tests {
                 put32(c, this + SPEECH_SYS_INSTANCES, array);
                 let idx = (seed % 4) as u32;
                 if seed % 2 != 0 {
-                    put32(c, array + 4 * idx, FIX + 0x800 + 0x40 * idx);
+                    put32(c, array + 4 * idx, PAST_AUDIO + 0x800 + 0x40 * idx);
                 }
                 put32(c, GAME_GP + GP_SPEECH_FLUSH, r.next_u32() | 1);
+                adopt_stale::<SsxAudio>(c, this - SPEECH_SYS);
                 c.g[A0][0] = sx(this);
                 c.g[A1][0] = sx(idx);
             },
@@ -1874,7 +1903,7 @@ mod tests {
     fn speech_system_is_instance_playing_boundary() {
         run_calls(new_sys_playing, 0x002b_11e8, 120, &|c, r, seed| {
             let this = FIX;
-            let array = FIX + 0x400;
+            let array = PAST_AUDIO + 0x400;
             fill(c, r, this, 0x20 / 4);
             for i in 0..4u32 {
                 put32(c, array + 4 * i, 0);
@@ -1882,9 +1911,10 @@ mod tests {
             put32(c, this + SPEECH_SYS_INSTANCES, array);
             let idx = (seed % 4) as u32;
             if seed % 2 != 0 {
-                put32(c, array + 4 * idx, FIX + 0x800 + 0x40 * idx);
+                put32(c, array + 4 * idx, PAST_AUDIO + 0x800 + 0x40 * idx);
             }
             put32(c, CFG + CFG_PLAY_RET, r.next_u32());
+            adopt_stale::<SsxAudio>(c, this - SPEECH_SYS);
             c.g[A0][0] = sx(this);
             c.g[A1][0] = sx(idx);
         });

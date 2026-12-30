@@ -28,6 +28,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::gamemode::read_game_mode_man;
 use ssx3_game_base::race::rider_handler::{read_board_press_control, with_board_press_control};
 use ssx3_game_base::race::{Ai, read_rider, with_rider};
 
@@ -44,9 +45,11 @@ const AUDIO_PLAY_TAKEOFF_SOUND: u32 = 0x0029_4170;
 
 /// The value of `gp` the game runs with (globals are addressed relative to it).
 const GP_BASE: u32 = 0x004a_30f0;
-/// `gp - 0x848`: the world (its `+0xc0` the character table); `gp + 0x410`: the audio system.
-const G_WORLD: i32 = -0x848;
+/// `gp - 0x848`: the application; `gp + 0x410`: the audio system.
+const G_APPLICATION: i32 = -0x848;
 const G_AUDIO: i32 = 0x410;
+/// The application's game-mode manager.
+const APP_MODE_MAN: u32 = 0xc0;
 /// The float constants the board press bodies load from the `.lit4` pool, as offsets from `gp`:
 /// the scale of the press axis (a signed six-bit field to a float) and the 1/60 of the slew rate.
 const LIT_PRESS_SCALE: i32 = -0x76a4;
@@ -194,13 +197,21 @@ pub fn ai_setup_mission_rider(c: &mut Cpu, this: u32) -> R<()> {
     Ok(())
 }
 
-/// `int AI_IsRiderInSpecialList(cAI* ai, int idx)` (0x12a1f0): whether the character of
-/// the word `idx` of the table at `world + 0xc0`, from its `+0x18` (`iCharacters[idx]`) is one of the six ranked
-/// characters. 1 or 0.
+/// `int AI_IsRiderInSpecialList(cAI* ai, int idx)` (0x12a1f0): whether the character of rider
+/// `idx` in the game-mode manager is one of the six ranked characters. 1 or 0.
 pub fn ai_is_rider_in_special_list(c: &mut Cpu, idx: u32) -> u32 {
-    let world = gp_word(c, G_WORLD);
-    let table = rd32(c, world.wrapping_add(0xc0));
-    let character = rd32(c, table.wrapping_add(idx << 2).wrapping_add(0x18));
+    let app = gp_word(c, G_APPLICATION);
+    let manager = rd32(c, app.wrapping_add(APP_MODE_MAN));
+    // Past the ten riders, which the game never indexes: the word there, which may be another of
+    // the manager's.
+    let character =
+        match read_game_mode_man(c, manager, |m| m.characters.get(idx as usize).copied()) {
+            Some(character) => character as u32,
+            None => {
+                let at = manager.wrapping_add(idx << 2).wrapping_add(0x18);
+                c.peek_span(at, 4, |c| rd32(c, at))
+            }
+        };
     let mut found = 0;
     for i in 0..CHAR_RANK_COUNT {
         if rd32(c, CHAR_RANK + 4 * i) == character {
@@ -875,19 +886,21 @@ mod tests {
     fn ai_is_rider_in_special_list_boundary() {
         run(typed_special, 0x0012_a1f0, &|c, r, seed| {
             put32(c, GAME_GP.wrapping_sub(0x848), WORLD);
-            put32(c, WORLD + 0xc0, TABLE);
+            put32(c, WORLD + APP_MODE_MAN, TABLE);
             for i in 0..CHAR_RANK_COUNT {
                 let rank = 2 + i;
                 put32(c, CHAR_RANK + 4 * i, rank);
             }
-            let idx = seed % 8;
-            for i in 0..8 {
+            // The last one is past the riders: the first cheat character.
+            let idx = [0, 1, 2, 3, 4, 5, 6, 7, 10][(seed % 9) as usize];
+            for i in 0..11 {
                 let character = match r.next_u32() % 3 {
                     0 => 2 + r.next_u32() % 6,
                     _ => r.next_u32() % 12,
                 };
                 put32(c, TABLE + 0x18 + 4 * i, character);
             }
+            crate::difftest::adopt_stale::<ssx3_game_base::gamemode::GameModeMan>(c, TABLE);
             c.g[A0][0] = sx(AI);
             c.g[A1][0] = sx(idx);
         });

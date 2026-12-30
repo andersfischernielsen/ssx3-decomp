@@ -21,6 +21,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SsxAudio, read_audio, with_audio};
+use ssx3_game_base::gamemode::read_game_mode_man;
 use ssx3_game_base::race::Ai;
 use ssx3_game_base::vbase::vbase;
 
@@ -624,43 +625,21 @@ fn music_event_race_end(c: &mut Cpu, s3: u32) -> R<u32> {
         return Ok(1);
     }
     let mut skip_select = false;
-    if crate::soundsys_4::call_ssx_audio_system_is_event_mode4(c)? == 0 {
-        let race_event =
-            crate::soundsys_4::call_ssx_audio_system_is_track_group0_event(c, s3)? != 0;
-        let p = gp_word(c, GP_GAME_PTR);
-        if race_event {
-            let a0 = rd(c, p.wrapping_add(0xc0));
-            let v1 = rd(c, a0);
-            if (v1 as i32) >= 2 {
-                skip_select = true;
-                crate::bankmanager_4::call_ssx_audio_system_select_random_song(c, s3)?;
-                let monitor = monitor_of(c, s3);
-                gcall_w(
-                    c,
-                    MONITOR_CREATE,
-                    [sx(monitor), 0xa, timer_a, 0, 3, 1, 0, 0],
-                )?;
-            }
-        } else {
-            let slopestyle =
-                crate::soundsys_4::call_ssx_audio_system_is_track_group1_event(c, s3)? != 0;
-            let p2 = gp_word(c, GP_GAME_PTR);
-            if !slopestyle {
-                let _ = p2;
-            } else {
-                let a0 = rd(c, p2.wrapping_add(0xc0));
-                let v1 = rd(c, a0);
-                if (v1 as i32) >= 2 {
-                    skip_select = true;
-                    crate::bankmanager_4::call_ssx_audio_system_select_random_song(c, s3)?;
-                    let monitor = monitor_of(c, s3);
-                    gcall_w(
-                        c,
-                        MONITOR_CREATE,
-                        [sx(monitor), 0xa, timer_a, 0, 3, 1, 0, 0],
-                    )?;
-                }
-            }
+    if crate::soundsys_4::call_ssx_audio_system_is_event_mode4(c)? == 0
+        && (crate::soundsys_4::call_ssx_audio_system_is_track_group0_event(c, s3)? != 0
+            || crate::soundsys_4::call_ssx_audio_system_is_track_group1_event(c, s3)? != 0)
+    {
+        let app = gp_word(c, GP_GAME_PTR);
+        let manager = rd(c, app.wrapping_add(0xc0));
+        if read_game_mode_man(c, manager, |m| m.heat_num) >= 2 {
+            skip_select = true;
+            crate::bankmanager_4::call_ssx_audio_system_select_random_song(c, s3)?;
+            let monitor = monitor_of(c, s3);
+            gcall_w(
+                c,
+                MONITOR_CREATE,
+                [sx(monitor), 0xa, timer_a, 0, 3, 1, 0, 0],
+            )?;
         }
     }
     // Line 539: the transport-track logic.
@@ -886,7 +865,7 @@ mod tests {
     const BE_LIBRARY: u32 = DATA + 0x179b0;
     const GAIN_TMP: u32 = DATA + 0x179d0;
     const P_GAME: u32 = DATA + 0x17a00;
-    const P_GAME2: u32 = P_GAME + 0xc0;
+    const MODE_MAN: u32 = DATA + 0x18000;
     const ANS: u32 = DATA + 0x20000;
     const NANS: u32 = 48;
     const J_CREATE: u32 = DATA + 0x21000;
@@ -1427,8 +1406,8 @@ mod tests {
         }
         put32(c, GAME_GP + 0x530, r.next_u32());
         put32(c, GAME_GP.wrapping_sub(0x848), P_GAME);
-        put32(c, P_GAME + 0xc0, P_GAME2);
-        put32(c, P_GAME2, 0);
+        put32(c, P_GAME + 0xc0, MODE_MAN);
+        put32(c, MODE_MAN, 0);
         put32(c, GAME_GP.wrapping_sub(0x45c8), r.edge_f32());
         c.bus.write8(GAME_MODE_BYTE, 0);
         c.bus.write64(TIMER_A, 0x1122_3344_5566_7788);
@@ -2019,7 +1998,7 @@ mod tests {
                         put32(c, ANS + 4 * ID_ENABLED, 1);
                         put32(c, ANS + 4 * ID_FREERIDE, 0);
                         put32(c, ANS + 4 * ID_RACE_EVT, 1);
-                        put32(c, P_GAME2, 1);
+                        put32(c, MODE_MAN, 1);
                         put32(c, SELF + AUDIO_6284, 0x17);
                         put32(c, ANS + 4 * ID_TRANSPORT, 0);
                     }
@@ -2027,7 +2006,7 @@ mod tests {
                         put32(c, ANS + 4 * ID_ENABLED, 1);
                         put32(c, ANS + 4 * ID_FREERIDE, 0);
                         put32(c, ANS + 4 * ID_RACE_EVT, 1);
-                        put32(c, P_GAME2, 2);
+                        put32(c, MODE_MAN, 2);
                         put32(c, SELF + AUDIO_6284, 5);
                         put32(c, ANS + 4 * ID_TRANSPORT, 0);
                     }
@@ -2044,7 +2023,7 @@ mod tests {
                         put32(c, ANS + 4 * ID_FREERIDE, 0);
                         put32(c, ANS + 4 * ID_RACE_EVT, 0);
                         put32(c, ANS + 4 * ID_SLOPE, 1);
-                        put32(c, P_GAME2, 0xffff_ffff);
+                        put32(c, MODE_MAN, 0xffff_ffff);
                         put32(c, SELF + AUDIO_6284, 0x17);
                         put32(c, ANS + 4 * ID_TRANSPORT, 0);
                     }
@@ -2053,7 +2032,7 @@ mod tests {
                         put32(c, ANS + 4 * ID_FREERIDE, 0);
                         put32(c, ANS + 4 * ID_RACE_EVT, 0);
                         put32(c, ANS + 4 * ID_SLOPE, 1);
-                        put32(c, P_GAME2, 2);
+                        put32(c, MODE_MAN, 2);
                         put32(c, SELF + AUDIO_6284, 3);
                         put32(c, ANS + 4 * ID_TRANSPORT, 1);
                         put32(c, ANS + 4 * ID_DJ_PLAY, 1);
@@ -2075,6 +2054,7 @@ mod tests {
                         put32(c, ANS + 4 * ID_TRANSPORT, 0);
                     }
                 }
+                crate::difftest::adopt_stale::<ssx3_game_base::gamemode::GameModeMan>(c, MODE_MAN);
             },
             fakes::kernel_map,
             &[],

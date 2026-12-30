@@ -33,6 +33,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
+use ssx3_game_base::gamemode::read_game_mode_man;
 use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::printf::{Arg, sprintf_bytes, sprintf_guest_format};
 
@@ -2185,8 +2186,8 @@ mod ls {
 /// `cFELoadScreen_Load` (0x233438): sets the graphics manager's load mode, builds the load screen's
 /// `UIEngine` (package, the application's two words at `+8` / `+0x10`, a 0x1c-byte state manager
 /// block), then the screen's state: the lodge state (front end mode `0x27`), else the one-picture
-/// state (pictures loaded by `LoadPictures(this, 1)`) or, when the application's section word
-/// `+0xc0 -> +0x9c` and the system byte `0x535c11` are both set, the two-picture state
+/// state (pictures loaded by `LoadPictures(this, 1)`) or, when the game-mode
+/// manager's `are_results_locked` and the system byte `0x535c11` are both set, the two-picture state
 /// (`LoadPictures(this, 2)`). Switches to it and resets the texture word. Returns `-1`.
 pub fn fe_load_screen_load(c: &mut Cpu, this: u64) -> R<u64> {
     let gfx = gpw(c, GP_GFX);
@@ -2223,7 +2224,7 @@ pub fn fe_load_screen_load(c: &mut Cpu, this: u64) -> R<u64> {
     }
     wr(c, engine, 0x0c, object);
     let app = gpw(c, GP_APP);
-    let section = rd(c, app, 0xc0);
+    let manager = rd(c, app, 0xc0) as u32;
     let library = call(c, BE_GET_INSTANCE, &[])?;
     call(c, BE_GET_INTERFACE, &[library, 0])?;
     let mode = gpw(c, GP_FE_MODE);
@@ -2238,7 +2239,8 @@ pub fn fe_load_screen_load(c: &mut Cpu, this: u64) -> R<u64> {
         call(c, UISTATE_CTOR, &[state, engine])?;
         wr(c, state, VTABLE, LOAD_STATE_LODGE_VTABLE as u64);
     } else {
-        let two = rd(c, section, 0x9c) != 0 && c.lb(TWO_PLAYER_BYTE) != 0;
+        let two = read_game_mode_man(c, manager, |m| m.are_results_locked) != 0
+            && c.lb(TWO_PLAYER_BYTE) != 0;
         let (name, vtable, pictures) = if two {
             (STR_LOAD_STATE_TWO, LOAD_STATE_TWO_VTABLE, 2)
         } else {
@@ -5179,6 +5181,7 @@ mod tests {
     fn load_screen(c: &mut Cpu, seed: u32) {
         no_unwind(c, seed);
         put(c, SECTION_OBJ, 0x9c, [0, 1, 1, 7][digit(seed, 1, 4)]);
+        crate::difftest::adopt_stale::<ssx3_game_base::gamemode::GameModeMan>(c, SECTION_OBJ);
         gp_word(c, -0x172c, [0x27, 0x27, 0, 5, 0x34][digit(seed, 2, 5)]);
         c.bus
             .write8(TWO_PLAYER_BYTE, [0, 1, 2][digit(seed, 3, 3)] as u8);

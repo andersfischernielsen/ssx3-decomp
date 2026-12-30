@@ -25,6 +25,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::with_font;
+use ssx3_game_base::gamemode::read_game_mode_man;
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
 use ssx3_game_base::scratch::lend;
 
@@ -2188,10 +2189,10 @@ const GP_OV_RANK_SCALE: i32 = -0x5790;
 /// The heads-up text mode the overlay switches the HUD to when nothing else applies.
 const HUD_MODE_FINISH: u64 = 0xe;
 
-/// Whether the overlay shows its alternate text: the rank is 3 or the settings table's mode
-/// byte `+0x4a` is 4.
-fn ov_alternate(c: &mut Cpu, rank: u64) -> bool {
-    rank == 3 || c.lb(SETTINGS_TABLE + 0x4a) == 4
+/// Whether the overlay shows its alternate text: the final heat (3), or the settings table's
+/// mode byte `+0x4a` is 4.
+fn ov_alternate(c: &mut Cpu, heat: u64) -> bool {
+    heat == 3 || c.lb(SETTINGS_TABLE + 0x4a) == 4
 }
 
 /// `OVScreenFinishOv_Init(this, a1, a2, a3)` (0x1e7bb0): add the overlay's screen, set up its
@@ -2215,7 +2216,7 @@ pub fn ov_finish_init(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64) -> R<u6
         wr(c, object, ov::FLAG_WORD, flags);
     }
     let game = gpw(c, GP_GAME_STATE);
-    let ranks = rd(c, game, 0xc0);
+    let manager = rd(c, game, 0xc0) as u32;
     // Four player-record lookups: `GET_PLAYER_FIELD(GET_PLAYER_SLOT(), field)`. Field 0 is not
     // used; field 1 names the player, 8 the plate record, 0xd the text-mode record.
     let slot = call(c, GET_PLAYER_SLOT, &[])?;
@@ -2228,7 +2229,7 @@ pub fn ov_finish_init(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64) -> R<u6
     let mode_record = call(c, GET_PLAYER_FIELD, &[slot, 0xd])?;
     let player = call(c, GET_PLAYER_INDEX, &[player_source, 0])?;
     let player_offset = (player as u32) << 2;
-    let rank = rd(c, ranks, 0);
+    let heat = read_game_mode_man(c, manager, |m| sx(m.heat_num as u32));
     let target_rank = c.lw(OV_RANK_TABLE_B.wrapping_add(player_offset));
     for name in [
         NAME_OV_TEXT_A,
@@ -2274,7 +2275,7 @@ pub fn ov_finish_init(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64) -> R<u6
     })?;
     // The alternate text pass: the mode record's word at +0x14 picks which label set to show.
     let text_mode = rd(c, mode_record, 0x14);
-    let alternate = text_mode == 0 && ov_alternate(c, rank);
+    let alternate = text_mode == 0 && ov_alternate(c, heat);
     let address = gp_addr(c, GP_OV_ALT_FLAG);
     if alternate {
         c.sw(address, 1);
@@ -2289,7 +2290,7 @@ pub fn ov_finish_init(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64) -> R<u6
         (3, NAME_OV_ALT_3),
     ] {
         let current = rd(c, mode_record, 0x14);
-        let target = if current == mode && ov_alternate(c, rank) {
+        let target = if current == mode && ov_alternate(c, heat) {
             UI_SET_TEXT_ALT
         } else {
             UI_SET_TEXT
@@ -2965,6 +2966,7 @@ mod tests {
     const PLAYER_OBJ: u32 = BASE + 0x2_7000;
     const SCREEN_OBJ: u32 = BASE + 0x2_7800;
     const RANKS: u32 = BASE + 0x2_7900;
+    const MODE_MAN: u32 = BASE + 0x2_9e00;
     const DRAW_TARGET: u32 = BASE + 0x2_7a00;
     const UIENG2: u32 = BASE + 0x2_8000;
     const UIENG2_TABLE: u32 = BASE + 0x2_9400;
@@ -3832,7 +3834,13 @@ mod tests {
             }
             // Branches: the first lookup answers zero / an object (the settings and rank tables
             // drive the alternate and finish label branches, the mode record words 0..3).
-            0x001e_7bb0 => {}
+            // The manager is held typed, as in the game: a raw read of its words goes wrong.
+            0x001e_7bb0 => {
+                let heat = c.bus.read32(RANKS);
+                c.bus.write32(MODE_MAN, heat);
+                c.bus.write32(GAME + 0xc0, MODE_MAN);
+                crate::difftest::adopt_stale::<ssx3_game_base::gamemode::GameModeMan>(c, MODE_MAN);
+            }
             // Branches: idle / active, the record flag, the hold time reached or not.
             0x001e_8098 => {
                 let timers = [
