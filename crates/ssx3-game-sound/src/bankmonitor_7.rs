@@ -208,8 +208,6 @@ pub fn bank_monitor_install_tick_callback(c: &mut Cpu) -> R<()> {
 
 const PATH_PLAT_GET_REQUEST_POSITION: u32 = 0x002a_eaa8;
 const PATH_PLAT_QUEUE: u32 = 0x002a_e7a8;
-#[cfg(test)]
-const PATH_PLAT_GET_TRACK_VOLUME: u32 = 0x002a_f428;
 const INT_TO_DOUBLE: u32 = 0x0041_2550;
 const DOUBLE_MUL: u32 = 0x0041_1fd8;
 const DOUBLE_TO_INT: u32 = 0x0041_2608;
@@ -240,30 +238,9 @@ const SYNC_BEAT: u32 = 0x100;
 const SYNC_REPEAT: u32 = 0x200;
 const SYNC_BAR: u32 = 0x300;
 
-/// A PATH track's fields are typed (`ssx3_game_base::pathfinder::PathTrack`); the fixtures write
-/// them at these offsets. Bits 4 to 8 of the flags: how often the node still plays, signed. Bits
-/// 14 to 18 and 19 to 23: the size of the history and where its next entry goes.
-#[cfg(test)]
-const TRACK_FLAGS: u32 = 0x20;
 const TRACK_PLAYS: u32 = 0x1f0;
-/// Set for a track that plays in step with the master track (`PathTrack::streamed`).
-#[cfg(test)]
-const TRACK_IN_STEP: u32 = 0x2f;
-#[cfg(test)]
-const TRACK_NEXT_NODE: u32 = 0x30;
-#[cfg(test)]
-const TRACK_NODE: u32 = 0x36;
-#[cfg(test)]
-const TRACK_LENGTH_MS: u32 = 0x40;
-#[cfg(test)]
-const TRACK_START_TICK: u32 = 0x4c;
 /// The track's name (guest bytes, handed to the platform queue by pointer).
 const TRACK_NAME: u32 = 0x5c;
-#[cfg(test)]
-const TRACK_HISTORY: u32 = 0xfc;
-/// Not to be queued before this tick, unless 0 (`PathTrack::retry_tick`).
-#[cfg(test)]
-const TRACK_RETRY_TICK: u32 = 0x10c;
 
 /// The track must be submitted again later.
 const BUSY: i32 = -9999;
@@ -960,7 +937,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use crate::driver_fakes::{self, OBJECT, OTHER, Row, Script, pick, rand64};
-    use crate::path_fakes::{self, HISTORY, MAP, NODES, OTHER_TRACK, TRACK, node_at};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
 
     /// This module's gate word and magic (`target/gate/native/n20/gates.tsv` row `bankmonitor_7`).
@@ -1212,137 +1188,6 @@ mod tests {
     }
 
     // --- PATH_TrackSubmitQueue. ----------------------------------------------------------------
-
-    const TICK: [u32; 4] = [0, 1000, 0x7fff_fff0, u32::MAX - 2];
-
-    /// A track in or out of step with a master that is missing, itself or another track in any
-    /// state, with every way to start the next node.
-    fn submit_fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
-        path_fakes::map(c, r);
-        path_fakes::player(c, r, s, 5, seed % path_fakes::PLAYER_SHAPES);
-        put32(c, path_fakes::PLAYERS.start + 4 * 6, 0);
-        path_fakes::track(c, r, TRACK, 6);
-        path_fakes::track(c, r, OTHER_TRACK, 5);
-        c.bus.write64(PERCENT, 0.01f64.to_bits());
-        let slot = pick(r, &[3, 3, 3, 3, 0, u32::MAX]);
-        put32(c, MAP + MAP_MASTER, slot);
-        let master = pick(
-            r,
-            &[OTHER_TRACK, OTHER_TRACK, OTHER_TRACK, OTHER_TRACK, TRACK, 0],
-        );
-        for slot in [0, 3] {
-            put32(c, MAP + MAP_TRACKS + 4 * slot, master);
-        }
-        let next = pick(r, &[0, 1, 1, 1]);
-        put32(c, OTHER_TRACK + TRACK_NEXT_NODE, next);
-        let count = pick(r, &[0, 8, NODE_COUNT_ALL, u16::MAX.into()]);
-        c.bus.write16(NODES + NODE_COUNT, count as u16);
-        if r.next_u32() % 12 == 0 {
-            c.bus.write16(TRACK + TRACK_NODE, -3i16 as u16);
-        }
-        let node = u32::from(c.bus.read16(TRACK + TRACK_NODE)) % NODE_COUNT_ALL;
-        let record = node_at(c, node);
-        if r.next_u32() % 2 == 0 {
-            let sync = pick(r, &[SYNC_BEAT, SYNC_REPEAT, SYNC_BAR]);
-            for node in 0..NODE_COUNT_ALL {
-                let at = node_at(c, node) + NODE_NEXT;
-                let word = c.bus.read32(at) & !SYNC_MASK;
-                put32(c, at, word | sync);
-            }
-        }
-        if r.next_u32() % 8 == 0 {
-            c.bus.write16(record, pick(r, &[0, u16::MAX]));
-        }
-        c.bus
-            .write8(TRACK + TRACK_IN_STEP, pick(r, &[0, 1, 1, 0x80]));
-        let history = pick(r, &[0, 1, 3, 31]);
-        let index = r.next_u32() % 32;
-        let flags = c.bus.read32(TRACK + TRACK_FLAGS) & 0xff00_3fff;
-        put32(c, TRACK + TRACK_FLAGS, flags | history << 14 | index << 19);
-        put32(c, TRACK + TRACK_HISTORY, HISTORY);
-        fill(c, r, HISTORY, 0x80);
-        let tick = pick(r, &TICK);
-        put32(c, PATH_TICK, tick);
-        let lead = pick(r, &[0, 0, 0, 1, 4, 5, 6]);
-        let retry = if lead == 0 {
-            0
-        } else {
-            tick.wrapping_add(lead)
-        };
-        put32(c, TRACK + TRACK_RETRY_TICK, retry);
-        let start = pick(r, &[0, 77]);
-        put32(c, TRACK + TRACK_START_TICK, start);
-        let since = pick(r, &[0, 100, 4000, 0x7fff_ffff]);
-        put32(c, PATH_LAST_SYNC, tick.wrapping_sub(since));
-
-        let times: Vec<u64> = (0..32)
-            .map(|_| pick(r, &[0, 0, 3, 100, 0xffff_ff00, -1i64 as u64, 1 << 63 | 5]))
-            .collect();
-        s.answers(PATH_PLAT_GET_REQUEST_POSITION, &times);
-        s.always(
-            DOUBLE_TO_INT,
-            pick(r, &[50, 3, 0, 0x80, 1 << 32 | 5, u64::MAX]),
-        );
-        s.always(
-            PATH_PLAT_QUEUE,
-            pick(r, &[7, 3, 0, 0x7fff_ffff, -5i64 as u64]),
-        );
-        if r.next_u32() % 4 == 0 {
-            let at = pick(r, &[TRACK_FLAGS, TRACK_IN_STEP & !3, TRACK_LENGTH_MS]);
-            s.store_at(r.next_u32() % 40, TRACK + at, r.next_u32() & 0xff07_ffff);
-        }
-        // Where the repeat count did not ask for a position, the game goes by these: the length of
-        // a beat and the time to the next.
-        path_fakes::stale_word(c, 0xec, 0);
-        path_fakes::stale_word(c, 0xe0, u32::MAX);
-        c.g[A0][0] = driver_fakes::pointer(r, TRACK);
-    }
-
-    const NODE_COUNT_ALL: u32 = path_fakes::NODE_COUNT;
-
-    #[test]
-    fn path_track_submit_queue_boundary() {
-        const A: u32 = INT_TO_DOUBLE;
-        const B: u32 = DOUBLE_MUL;
-        const C: u32 = INT_TO_DOUBLE;
-        const D: u32 = DOUBLE_MUL;
-        const E: u32 = DOUBLE_TO_INT;
-        driver_fakes::check(Row {
-            entry: 0x003d_41a8,
-            table: TYPED,
-            seeds: 6000,
-            unwind_seeds: 200,
-            fixture: submit_fixture,
-            exits: &[
-                (&[], Some(0)),
-                (&[A, B, C, D, E, PATH_PLAT_QUEUE], Some(7)),
-                (&[A, B, C, D, E, PATH_PLAT_QUEUE], Some(-5i64 as u64)),
-                (&[A, B, C, D, E], Some(BUSY as i64 as u64)),
-                (
-                    &[
-                        PATH_PLAT_GET_REQUEST_POSITION,
-                        A,
-                        B,
-                        C,
-                        D,
-                        E,
-                        PATH_PLAT_QUEUE,
-                    ],
-                    None,
-                ),
-                (
-                    &[A, B, C, D, E, PATH_PLAT_GET_TRACK_VOLUME, PATH_PLAT_QUEUE],
-                    None,
-                ),
-            ],
-            kept: &[],
-            watch: &[
-                path_fakes::PLAYERS,
-                path_fakes::GLOBALS,
-                PATH_LAST_SYNC..PATH_LAST_SYNC + 4,
-            ],
-        });
-    }
 
     // --- SpeechBank_Load. ----------------------------------------------------------------------
 

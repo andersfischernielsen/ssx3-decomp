@@ -32,8 +32,6 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-#[cfg(test)]
-use ssx3_game_base::abi::arg;
 use ssx3_game_base::audio::{SPEECH_SYS, read_audio_base, with_audio_base};
 use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::pathfinder::{read_player, read_request, with_player, with_request};
@@ -47,8 +45,6 @@ type R<T> = Result<T, Unwound>;
 
 const SND_SYS_LEAVE_CRITICAL: u32 = 0x003b_58d8;
 const SND_TIME_REMAINING: u32 = 0x003b_8ad8;
-#[cfg(test)]
-const SND_GET_VOLUME: u32 = 0x003b_86c0;
 const SNDSTRM_GET_VOLUME: u32 = 0x003b_7f18;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
@@ -60,10 +56,6 @@ const PLAT_PLAYERS: u32 = 0x004d_3e98;
 const PL_HANDLE: u32 = 0x0;
 #[cfg(test)]
 const PL_FX_LEVEL: u32 = 0x10;
-#[cfg(test)]
-const PL_ELAPSED: u32 = 0x48;
-#[cfg(test)]
-const PL_REMAINING: u32 = 0x4c;
 #[cfg(test)]
 const PL_IS_BANK_PLAYER: u32 = 0x64;
 
@@ -1244,8 +1236,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
-    use crate::driver_fakes::{self, BASE, LOCK, OBJECT, Row, Script, UNLOCK};
-    use crate::path_fakes;
     use ssx3_game_base::audio::SsxAudio;
 
     const GATE: u32 = DATA + 0x2260;
@@ -1491,94 +1481,6 @@ mod tests {
     }
 
     // --- PATH_PlatGetTrackStatus. ------------------------------------------------------------
-
-    /// The output words, in fixture memory.
-    const TIMES: u32 = BASE + 0xf000;
-
-    /// Every player of [`path_fakes::player`]; the caller wants both times, or neither.
-    fn track_status_fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
-        let track = driver_fakes::pick(r, &[0, 1, 23]);
-        path_fakes::player(c, r, s, track, seed % path_fakes::PLAYER_SHAPES);
-        fill(c, r, TIMES, 8);
-        fill(c, r, 0, 4);
-        let [elapsed, remaining] = driver_fakes::pick(
-            r,
-            &[
-                [TIMES, TIMES + 4],
-                [TIMES, TIMES + 4],
-                [TIMES, TIMES],
-                [0, TIMES],
-                [TIMES, 0],
-                [0, 0],
-            ],
-        );
-        c.g[A0][0] = driver_fakes::pointer(r, track);
-        c.g[A1][0] = sx(elapsed);
-        c.g[A2][0] = sx(remaining);
-    }
-
-    const TRACK_STATUS: Row = Row {
-        entry: 0x002a_ec58,
-        table: TYPED,
-        seeds: 900,
-        unwind_seeds: 45,
-        fixture: track_status_fixture,
-        exits: &[
-            (&[], Some(-1i64 as u64)),
-            (&[], Some(-2i64 as u64)),
-            (&[LOCK, UNLOCK], Some(0)),
-            // A bank's sound that is unknown, one whose voice is gone, and one that plays.
-            (&[LOCK, SND_GET_VOLUME, UNLOCK], Some(0)),
-            (&[LOCK, LOCK, UNLOCK, SND_TIME_REMAINING, UNLOCK], Some(0)),
-            (
-                &[
-                    LOCK,
-                    LOCK,
-                    UNLOCK,
-                    SND_TIME_REMAINING,
-                    SND_GET_VOLUME,
-                    UNLOCK,
-                ],
-                Some(0),
-            ),
-            (&[LOCK, SNDSTRM_GET_VOLUME, UNLOCK], Some(0)),
-        ],
-        kept: &[],
-        watch: &[path_fakes::PLAYERS, 0..0x10],
-    };
-
-    #[test]
-    fn path_plat_get_track_status_boundary() {
-        driver_fakes::check(TRACK_STATUS);
-    }
-
-    #[test]
-    fn track_position_matches_pointer() {
-        // Outside the memory that is compared.
-        const OUT: [u32; 2] = [BASE + 0x1_0000, BASE + 0x1_0004];
-        for seed in 0..TRACK_STATUS.seeds {
-            let by_value = driver_fakes::run_form(TRACK_STATUS, seed, |c| {
-                let track = arg(c, 0);
-                let position = track_position(c, track).unwrap();
-                [position.elapsed_ms, position.remaining_ms]
-            });
-            let by_pointer = driver_fakes::run_form(TRACK_STATUS, seed, |c| {
-                for at in OUT {
-                    wr32(c, at, 0x5a5a_5a5a);
-                }
-                let track = arg(c, 0);
-                path_plat_get_track_status(c, track, OUT[0], OUT[1]).unwrap();
-                // The player keeps the addresses, for which the value form has 0.
-                for (at, out) in [PL_ELAPSED, PL_REMAINING].into_iter().zip(OUT) {
-                    if rd32(c, OBJECT + at) == out {
-                        wr32(c, OBJECT + at, 0);
-                    }
-                }
-                OUT.map(|at| rd32(c, at))
-            });
-            assert!(by_value == by_pointer, "seed {seed}");
-        }
-    }
 
     // --- SpeechInstance_dtor. ------------------------------------------------------------------
     // Branches: flags bit 0 clear/set (delete); bank count <= 0 / > 0 with null and non-null bank

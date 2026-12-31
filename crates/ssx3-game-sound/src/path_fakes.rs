@@ -9,17 +9,12 @@ use ssx3_ee_rt::cpu::sx;
 use std::ops::Range;
 
 const PLAYER_SLOTS: u32 = 0x004d_3e98;
-const PLAYER_COUNT: u32 = 24;
-/// The pointers to the platform players.
-pub(crate) const PLAYERS: Range<u32> = PLAYER_SLOTS..PLAYER_SLOTS + 4 * PLAYER_COUNT;
 /// PATH's globals.
 pub(crate) const GLOBALS: Range<u32> = 0x0044_f420..0x0044_f440;
 pub(crate) const CURRENT_MAP: u32 = 0x0044_f420;
 
 /// The player [`player`] sets up, and its requests. `MOVED_REQUESTS` are others it may get.
 const PLAYER: u32 = OBJECT;
-const REQUESTS: u32 = OTHER;
-const MOVED_REQUESTS: u32 = OTHER + 0x40;
 
 pub(crate) const MAP: u32 = BASE + 0x5000;
 /// The map's nodes, [`NODE_SIZE`] each, the table of their offsets and the patterns.
@@ -31,57 +26,8 @@ const PATTERNS: u32 = BASE + 0x6800;
 const PATTERN_COUNT: u32 = 8;
 /// Two of the map's tracks.
 pub(crate) const TRACK: u32 = BASE + 0x7000;
-pub(crate) const OTHER_TRACK: u32 = BASE + 0x7200;
 /// For a track's history.
 pub(crate) const HISTORY: u32 = BASE + 0x7400;
-/// What platform track `track` plays, by the digit `0..PLAYER_SHAPES`: there is no player; it has
-/// no sound; it plays a bank's sound without a patch, without a voice, or (twice) with both; or it
-/// plays a stream (three times). One time in two, a call moves the player to other requests, another
-/// sound or another number of requests.
-pub(crate) const PLAYER_SHAPES: u32 = 9;
-pub(crate) fn player(c: &mut Cpu, r: &mut Rng, s: &mut Script, track: u32, shape: u32) {
-    const NO_REQUEST: u32 = 0x8000_0001;
-    driver_fakes::sound_library(r, s);
-    driver_fakes::playing_requests(c, r, s);
-    let random = r.next_u32();
-    let edges = [0, 1, 0x7fff_ffff, 0x8000_0001, u32::MAX, 44_100, random];
-    let samples = pick(r, &edges);
-    let rate = pick(r, &[0, 1, 22_050, 48_000, u16::MAX]);
-    driver_fakes::sound_header(s, rate, samples);
-    fill(c, r, PLAYER_SLOTS, PLAYER_COUNT);
-    fill(c, r, PLAYER, 0x20);
-    fill(c, r, REQUESTS, 0x20);
-    for requests in [REQUESTS, MOVED_REQUESTS] {
-        for at in (4..0x30).step_by(0xc) {
-            let handle = pick(r, &[1, 0x7fff_ff00, NO_REQUEST, 5, 9, 0]);
-            c.bus.write32(requests + at, handle);
-        }
-    }
-    let slot = PLAYER_SLOTS.wrapping_add(track.wrapping_shl(2));
-    c.bus.write32(slot, if shape == 0 { 0 } else { PLAYER });
-    let (sound, patch) = (pick(r, &[7, 7, 3, 0]), pick(r, &[3, 3, 0]));
-    c.bus
-        .write32(PLAYER, if shape == 1 { NO_REQUEST } else { sound });
-    c.bus
-        .write32(PLAYER + 4, if shape == 2 { u32::MAX } else { patch });
-    // `PATH_PlatGetTrackStatus` keeps the addresses of its outputs here.
-    s.stack_addresses(&[PLAYER + 0x48, PLAYER + 0x4c]);
-    let bank = (2..=5).contains(&shape);
-    c.bus.write8(PLAYER + 0x64, if bank { 0xff } else { 0 });
-    let count = pick(r, &[3, 0, 0xff, 1, 2]);
-    c.bus.write8(PLAYER + 0x66, count);
-    c.bus.write32(PLAYER + 0x6c, REQUESTS);
-    match shape {
-        3 => c.bus.write32(REQUESTS + 4, NO_REQUEST),
-        4 | 5 => c.bus.write32(REQUESTS + 4, pick(r, &[4, 4, 0, 1])),
-        _ => {}
-    }
-    let counts = c.bus.read32(PLAYER + 0x64) & 0xff00_ffff | (r.next_u32() & 3) << 16;
-    let (at, word) = pick(r, &[(0x6c, MOVED_REQUESTS), (0, 0x1234), (0x64, counts)]);
-    if r.next_u32() % 2 == 0 {
-        s.store_at(r.next_u32() % 10, PLAYER + at, word);
-    }
-}
 
 /// The current map: random nodes, whose offsets are shuffled, and patterns whose lengths are
 /// often a few seconds and sometimes past the signed range.

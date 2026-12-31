@@ -20,10 +20,6 @@ type R<T> = Result<T, Unwound>;
 
 const SND_SET_CONFIG: u32 = 0x003b_4fc0;
 
-/// `PS2SoundManager.mModeGroup`: how the library puts sound out, 1 PCM or 2 S/PDIF (the game's
-/// DTS). The tests' fixtures place it by offset.
-#[cfg(test)]
-const OUTPUT: u32 = 0x8;
 const OUTPUT_PCM: u8 = 1;
 const OUTPUT_SPDIF: u8 = 2;
 
@@ -167,74 +163,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::difftest::{Rng, fill};
-    use crate::driver_fakes::{
-        OBJECT, Row, Script, check_folded, pick, pointer, rand64, record, saw,
-    };
-    use ssx3_game_sys::snd::CONFIG_SIZE;
-
-    const DEFAULT_CONFIG: u32 = 0x003c_0c90;
-    /// The library's settings, and whether they were set to the defaults.
-    const CONFIG: u32 = 0x0050_a8e8;
-    const DEFAULTS_SET: u32 = 0x0044_c45c;
-    /// The four modes, and others, of which the game looks at the whole register.
-    const MODES: [u64; 7] = [0, 1, 2, 3, 4, u64::MAX, 1 << 32 | 2];
-
-    fn fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
-        fill(c, r, CONFIG, 0x80);
-        fill(c, r, OBJECT, 0x10);
-        c.bus.write32(DEFAULTS_SET, pick(r, &[0, 1, 1]));
-        let mode = seed % 7;
-        let before = pick(r, &[0, 1, 1, 2, 3]);
-        c.bus.write32(OBJECT + OUTPUT, before);
-        saw(u64::from(mode << 4 | before));
-        s.answers(DEFAULT_CONFIG, &[rand64(r)]);
-        s.effect(SND_SET_CONFIG, |c, _| {
-            let at = c.g[A0][0] as u32;
-            let lent = (at..).step_by(4).take(CONFIG_SIZE / 4);
-            record(lent.map(|at| c.bus.read32(at)).collect::<Vec<_>>());
-        });
-        // A callee may change the output word, but not from DTS: `old` must know it beforehand.
-        if before != 2 {
-            s.store_at(r.next_u32() % 3, OBJECT + OUTPUT, pick(r, &[0, 1]));
-        }
-        c.g[A0][0] = pointer(r, OBJECT);
-        c.g[A1][0] = MODES[mode as usize];
-        c.g[A2][0] = rand64(r);
-    }
-
-    /// `SNDENC_InstallDts`, which the game's mode 3 calls and the typed side leaves out: its
-    /// calls are not compared, and the hook words it sets are put back (into the typed hooks the
-    /// install adopts).
-    const INSTALL_DTS: u32 = 0x003b_c930;
-
-    #[test]
-    fn set_output_mode_boundary() {
-        let cases: Vec<u64> = (0..7)
-            .flat_map(|mode| [0, 1, 2, 3].map(move |before| mode << 4 | before))
-            .collect();
-        check_folded(
-            Row {
-                entry: 0x002a_8d90,
-                table: TYPED,
-                seeds: 700,
-                unwind_seeds: 70,
-                fixture,
-                exits: &[
-                    (&[SND_SET_CONFIG], Some(2)),
-                    (&[DEFAULT_CONFIG, SND_SET_CONFIG], Some(2)),
-                    (&[], Some(1)),
-                    (&[DEFAULT_CONFIG], Some(1)),
-                ],
-                kept: &[],
-                watch: &[],
-            },
-            &[INSTALL_DTS],
-            &cases,
-        );
-    }
-
     #[test]
     fn five_speakers_set_up_and_rebuild_like_dts() {
         use super::{Change, FIVE_ONE, change};

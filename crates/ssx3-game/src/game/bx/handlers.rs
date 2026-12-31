@@ -13,9 +13,7 @@ pub type Handler = fn(&mut Cpu, u32, u32) -> u32;
 
 /// `SND_VBlankHandler` (0x3c1980): one more VBlank for the sound library.
 fn snd_vblank(c: &mut Cpu, _cause: u32, _arg: u32) -> u32 {
-    const VBLANKS: u32 = 0x0050_a8e8 + 0x1c0;
-    let n = c.lw(VBLANKS) as u32;
-    c.sw(VBLANKS, n.wrapping_add(1) as u64);
+    ssx3_game_sys::snd::driver::bump_vblank_counter(c);
     0
 }
 
@@ -160,9 +158,9 @@ mod tests {
     #[test]
     fn snd_vblank_counts() {
         let mut c = fresh();
-        c.sw(0x0050_aaa8, 41);
+        ssx3_game_sys::snd::state::snd(&mut c).driver.update_tick = 41;
         assert_eq!(snd_vblank(&mut c, 2, 0), 0);
-        assert_eq!(c.lw(0x0050_aaa8) as u32, 42);
+        assert_eq!(ssx3_game_sys::snd::driver::update_tick(&mut c), 42);
     }
 
     #[test]

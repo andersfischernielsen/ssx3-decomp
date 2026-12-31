@@ -6,8 +6,7 @@
 //!
 //! What stays guest memory: the tag buffer the output stage writes (the plane pointers
 //! `SND_EeMix` gets), the effect bank image (records and links are read where the bank lies), the
-//! game's constant tables (record sizes, routes, output slots), the channel table of `sndgs`
-//! (the voice queries), the effect-send destination of the IOP route (`SND_EeSetOutputBuffer`) and
+//! game's constant tables (record sizes, routes, output slots), the effect-send destination of the IOP route (`SND_EeSetOutputBuffer`) and
 //! the fast-RAM pool's "bytes left" word (0x515d24, read by `SND_IopInit`).
 //!
 //! The guest entry points stay in `snd_ee.rs` (their addresses, adapters and `call_*` wrappers)
@@ -15,8 +14,8 @@
 //! ([`Mixer::take`], or [`Mixer::with`]) and puts it back before anything that can reach a mixer
 //! entry point again: the channel-over callback a finished voice is reported through is called
 //! with the mixer in place. The voice queries ([`voice_get_master_channel`],
-//! [`voice_get_sub_index`]) read only the channel table: decoders call them while the mixer is
-//! taken.
+//! [`voice_get_sub_index`]) read only the channel table (`snd(c).channels`, the typed state of
+//! [`crate::snd::state`]): decoders call them while the mixer is taken.
 //!
 //! Not reproduced on purpose: the `SND_MemAlloc` blocks of nodes and buffers (owned values; the
 //! fast-RAM pool is only counted), the decoder allocator installers (`CODASetNew` /
@@ -29,6 +28,7 @@ use super::graph::{self, BufferSource, Clip16, Distortion, Dsp, Gain, Graph, Nod
 use super::stretch::Stretch;
 use super::{Buf, Decoder, DecoderParams, FpuF32, R, Unwound, Variant, eaxa, pcm16, utk};
 use crate::call::gcall;
+use crate::snd::state::snd;
 use crate::snd_state::{output_rate, read_set, voices_iop, voices_spu};
 use ssx3_ee_rt::Cpu;
 
@@ -51,16 +51,9 @@ const FX_IDLE_SLICES: u32 = 3000;
 /// The fast-RAM pool's bytes left after the mixer's buffers (`sndmix + 0x1e4`), which
 /// `SND_IopInit` reads to size the encoder buffer.
 const POOL_LEFT: u32 = 0x0051_5d24;
-/// The resampler's mode byte (`D_0050AA62`), handed to the decoders.
-const RESAMPLE_MODE: u32 = 0x0050_aa62;
-
-/// The driver state (`sndgs`): the channel array; a channel record (`0x8c` bytes) has the
-/// sub-voice indices (`+6`, five halfwords) and the master channel (`+0x28`, -1 for none).
-const SND_STATE: u32 = 0x0050_a8e8;
-const S_CHANNELS: u32 = 0x1f0;
-const CHANNEL_SIZE: u32 = 0x8c;
-const CH_SUBVOICES: u32 = 0x6;
-const CH_MASTER: u32 = 0x28;
+// The resampler's mode byte handed to the decoders (`sndgs` +0x17a, `D_0050AA62`) and the
+// channel table (`sndgs` +0x1f0: a channel's sub-voices `+6` and master `+0x28`) are
+// `snd(c)` (`crate::snd::state`).
 
 /// The game's effect tables: bytes per record kind, the route table and the output-slot table.
 const FX_RECORD_SIZES: u32 = 0x0044_e870;
@@ -79,10 +72,6 @@ fn rd8(c: &mut Cpu, a: u32) -> u32 {
 
 fn rd8s(c: &mut Cpu, a: u32) -> i32 {
     c.lb(a) as u8 as i8 as i32
-}
-
-fn rd16s(c: &mut Cpu, a: u32) -> i32 {
-    c.lh(a) as u16 as i16 as i32
 }
 
 fn wr32(c: &mut Cpu, a: u32, v: u32) {
@@ -594,7 +583,7 @@ impl Mixer {
                 w14: p.f,
                 out16: 1,
                 voice: p.id,
-                resample_mode: rd8(c, RESAMPLE_MODE),
+                resample_mode: snd(c).driver.resample_mode as u32,
                 version: p.e,
             };
             let decoder = start_decoder(c, codec, variant, &params)?;
@@ -1204,13 +1193,9 @@ fn channel_index(c: &mut Cpu, voice: u32) -> u32 {
     voice.wrapping_add(a).wrapping_add(b)
 }
 
-/// The master channel of channel `index` (a halfword, -1 for none).
+/// The master channel of channel `index` (`masterchan`, -1 for none).
 fn channel_master(c: &mut Cpu, index: u32) -> i32 {
-    let chans = rd32(c, SND_STATE + S_CHANNELS);
-    rd16s(
-        c,
-        chans.wrapping_add(index.wrapping_mul(CHANNEL_SIZE)) + CH_MASTER,
-    )
+    snd(c).channels[index as usize].master as i32
 }
 
 // --- The entry points (called by `snd_ee.rs`). -----------------------------------------------
@@ -1414,12 +1399,9 @@ pub fn voice_get_sub_index(c: &mut Cpu, voice: u32) -> u32 {
     if master == -1 {
         return 0;
     }
-    let chans = rd32(c, SND_STATE + S_CHANNELS);
-    let subs = chans
-        .wrapping_add((master as u32).wrapping_mul(CHANNEL_SIZE))
-        .wrapping_add(CH_SUBVOICES);
-    for slot in 1..=5u32 {
-        if rd16s(c, subs.wrapping_add(2 * (slot - 1))) == index as i32 {
+    let ch = snd(c).channels[master as u32 as usize];
+    for (slot, &sub) in (1..=5u32).zip(ch.sub_voices()) {
+        if sub as i32 == index as i32 {
             return slot;
         }
     }
@@ -1854,6 +1836,42 @@ mod tests {
         let mut c = crate::difftest::fresh();
         let _m = Mixer::take(&mut c);
         let _again = Mixer::take(&mut c);
+    }
+
+    /// The voice queries read the channel table: voice `v` is channel `v` past the SPU and IOP
+    /// voices; a channel without a master is its own, a linked one names its master and its
+    /// 1-based slot among the master's sub-voices (0 when it is not listed).
+    #[test]
+    fn voice_queries_read_the_channel_table() {
+        use crate::snd::state::Channel;
+        let mut c = crate::difftest::fresh();
+        crate::snd_state::with_set(&mut c, |s| {
+            s.voices_spu = 2;
+            s.voices_iop_cpu = 1;
+        });
+        let mut chans = vec![
+            Channel {
+                master: -1,
+                ..Channel::default()
+            };
+            8
+        ];
+        chans[4].voices = [4, 3, 6, -1, -1, -1];
+        for i in [3, 6, 7] {
+            chans[i].master = 4;
+        }
+        snd(&mut c).channels = chans;
+        let ask = |c: &mut Cpu, voice| {
+            (
+                voice_get_master_channel(c, voice),
+                voice_get_sub_index(c, voice),
+            )
+        };
+        assert_eq!(ask(&mut c, 1), (4, 0));
+        assert_eq!(ask(&mut c, 0), (4, 1));
+        assert_eq!(ask(&mut c, 3), (4, 2));
+        assert_eq!(ask(&mut c, 4), (4, 0));
+        assert_eq!(ask(&mut c, 2), (5, 0));
     }
 
     /// What is put back is what the next take gets.

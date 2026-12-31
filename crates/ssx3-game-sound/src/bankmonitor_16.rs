@@ -263,15 +263,6 @@ pub fn path_get_track_status(c: &mut Cpu, id: u64) -> R<i32> {
     Ok(status as i32)
 }
 
-/// A PATH track (`PathTrack`): the fields the fixture writes. `stop_at` is the tick to start at
-/// (or 0), `word100` the status the track keeps.
-#[cfg(test)]
-const PT_LEAD_MS: u32 = 0x24;
-#[cfg(test)]
-const PT_NODE: u32 = 0x36;
-#[cfg(test)]
-const PT_START_TICK: u32 = 0x4c;
-
 const STATUS_NO_TRACK: i32 = 1;
 const STATUS_IDLE: u32 = 2;
 const STATUS_WAITING: u32 = 3;
@@ -1205,8 +1196,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::driver_fakes::{self, LOCK, Row, Script, UNLOCK};
-    use crate::path_fakes::{self, TRACK};
     use ssx3_ee_rt::cpu::reg::{A0, V0};
 
     /// This module's gate word and magic (`target/gate/native/n20/gates.tsv`).
@@ -2093,53 +2082,4 @@ mod tests {
     }
 
     // --- PATH_TrackGetStatus. ------------------------------------------------------------------
-
-    /// No track; one that waits for its start tick or is due, in none or in a node, with leads
-    /// around the time its position has left.
-    fn track_status_fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
-        path_fakes::map(c, r);
-        path_fakes::player(c, r, s, 5, seed % path_fakes::PLAYER_SHAPES);
-        path_fakes::track(c, r, TRACK, 5);
-        let tick = r.next_u32();
-        put32(c, PATH_TICK, tick);
-        let start = pick(
-            r,
-            &[0, 0, 0, 0, tick, tick.wrapping_add(1), tick.wrapping_sub(1)],
-        );
-        put32(c, TRACK + PT_START_TICK, start);
-        if r.next_u32() % 8 == 0 {
-            c.bus.write16(TRACK + PT_NODE, -2i16 as u16);
-        }
-        let random = r.next_u32() % 0x4000;
-        put32(c, TRACK + PT_LEAD_MS, pick(r, &[0, 100, random, u32::MAX]));
-        put32(c, path_fakes::MAP + MAP_LEAD_MS, pick(r, &[0, 1, 2000]));
-        c.g[A0][0] = if seed % 16 == 0 {
-            0
-        } else {
-            driver_fakes::pointer(r, TRACK)
-        };
-    }
-
-    #[test]
-    fn path_track_get_status_boundary() {
-        driver_fakes::check(Row {
-            entry: 0x003d_0cc8,
-            table: TYPED,
-            seeds: 2700,
-            unwind_seeds: 45,
-            fixture: track_status_fixture,
-            exits: &[
-                (&[], Some(1)),
-                (&[], Some(2)),
-                (&[], Some(3)),
-                (&[], Some(4)),
-                (&[], Some(5)),
-                (&[], Some(7)),
-                (&[LOCK, 0x003b_7f18, UNLOCK], Some(5)),
-                (&[LOCK, 0x003b_7f18, UNLOCK], Some(7)),
-            ],
-            kept: &[],
-            watch: &[path_fakes::PLAYERS, path_fakes::GLOBALS],
-        });
-    }
 }

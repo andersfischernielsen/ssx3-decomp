@@ -58,8 +58,6 @@ const SND_AFTER_MIXER: u32 = 0x003c_8018;
 
 // --- Addresses of game data. ------------------------------------------------------------------
 
-/// The SND state block (`sndgs`; its settings are typed, `snd_state`).
-const SNDGS: u32 = 0x0050_a8e8;
 /// The SND driver state (`SNDDRV_state`).
 const SND_DRV: u32 = 0x0050_ad00;
 /// Set once the SND driver has started (survives a shutdown).
@@ -342,7 +340,6 @@ pub fn snd_iop_init(c: &mut Cpu) -> R<u32> {
 
 fn snd_iop_init_in(c: &mut Cpu, sp: u32) -> R<u32> {
     let drv = SND_DRV;
-    let g = SNDGS;
     wr16(c, drv + 0x1aae, 0);
     gcall(c, SND_LOCK, NO_ARGS)?;
     // The channel table (voices * 4 bytes) and the IOP command size for the sample rate.
@@ -535,13 +532,16 @@ fn snd_iop_init_in(c: &mut Cpu, sp: u32) -> R<u32> {
     if read_set(c, |s| s.update_period.to_bits()) == 0xbf80_0000 {
         let mode = gcall(c, GET_VIDEO_MODE, NO_ARGS)?;
         let m = c.bus.read16(mode.wrapping_add(2)) as i16;
-        wr32(c, g + 0x1c4, if m != 2 { 0x41a0_0000 } else { 0x4185_7780 });
+        crate::snd::driver::set_update_period_ms(
+            c,
+            crate::ps2f::FpuF32(if m != 2 { 0x41a0_0000 } else { 0x4185_7780 }),
+        );
         disable_intc(c, 2)?;
         let id = (c.hooks.add_handler)(c, false, 2, 0x003c_1980, 0);
         wr32(c, drv + 0x1aa8, id as u32);
         enable_intc(c, 2)?;
     } else {
-        wr32(c, g + 0x1c4, 0x412a_aaab);
+        crate::snd::driver::set_update_period_ms(c, crate::ps2f::FpuF32(0x412a_aaab));
         wr32(c, drv + 0x1aa8, u32::MAX);
     }
     // The init request (0x80303) to the IOP driver.
@@ -588,12 +588,11 @@ fn snd_iop_init_a_entry(c: &mut Cpu, _: &Args) -> Done {
 /// for a later signal does nothing. Returns 0.
 pub fn snd_iop_shutdown(c: &mut Cpu) -> R<u32> {
     let drv = SND_DRV;
-    let g = SNDGS;
     let mut n = 0;
-    if rd8(c, g + 0x176) != 0 {
+    if crate::snd::driver::lock_depth(c) != 0 {
         loop {
             gcall(c, SND_UNLOCK, NO_ARGS)?;
-            if rd8(c, g + 0x176) == 0 {
+            if crate::snd::driver::lock_depth(c) == 0 {
                 break;
             }
             if spun(
@@ -607,14 +606,14 @@ pub fn snd_iop_shutdown(c: &mut Cpu) -> R<u32> {
         }
     }
     // (An unsigned compare of the sign-extended words, as the old body does.)
-    let target = sx(rd32(c, g + 0x180).wrapping_add(0xa));
-    if sx(rd32(c, g + 0x180)) < target {
+    let target = sx(crate::snd::driver::audio_tick(c).wrapping_add(0xa));
+    if sx(crate::snd::driver::audio_tick(c)) < target {
         // Over the whole wait: signals that keep coming during the passes must not hold it here.
         let mut passes = 0;
         let mut round = 0;
         loop {
             gcall(c, SND_RUN_SERVICE_CALLBACKS, NO_ARGS)?;
-            if sx(rd32(c, g + 0x180)) >= target {
+            if sx(crate::snd::driver::audio_tick(c)) >= target {
                 break;
             }
             if !wait_round(
@@ -3895,12 +3894,6 @@ mod tests {
     /// Not 0: the service callbacks leave the sound tick alone, and `SND_Service` counts it
     /// ([`BY_SERVICE`]) or signals the thread again without counting ([`NEVER_DONE`]).
     const TICK_BY_THREAD: u32 = GATE + 4;
-    const BY_SERVICE: u32 = 1;
-    const NEVER_DONE: u32 = 2;
-    /// How often the driver thread is signalled (cycles), when next, and the signals so far.
-    const SIGNAL_EVERY: u32 = GATE + 8;
-    const SIGNAL_DUE: u32 = GATE + 0xc;
-    const SIGNALLED: u32 = GATE + 0x10;
     const FORCE: u32 = 0x00a2_0000;
 
     thread_local! {
@@ -4023,9 +4016,9 @@ mod tests {
     fn fake_leaf(c: &mut Cpu, addr: u32) {
         if addr == 0x003b_58d8 {
             // SND_Unlock: one level of the lock.
-            let b = c.bus.read8(SNDGS + 0x176);
+            let b = crate::snd::driver::lock_depth(c);
             if b > 0 {
-                c.bus.write8(SNDGS + 0x176, b - 1);
+                crate::snd::driver::set_lock_depth(c, b - 1);
             }
         }
         if addr == 0x0042_c940 {
@@ -4034,8 +4027,8 @@ mod tests {
         }
         if addr == 0x003c_60e0 && c.bus.read32(TICK_BY_THREAD) == 0 {
             // SND_RunServiceCallbacks: the tick advances ten.
-            let t = c.bus.read32(SNDGS + 0x180).wrapping_add(10);
-            c.bus.write32(SNDGS + 0x180, t);
+            let t = crate::snd::driver::audio_tick(c).wrapping_add(10);
+            crate::snd::driver::set_audio_tick(c, t);
         }
         let forced = c.bus.read32(FORCE + ((addr >> 2) & 0xfff) * 4);
         let mut v0 = if forced != 0 {
@@ -4808,151 +4801,6 @@ mod tests {
         assert_eq!(FATAL.with(|f| f.get()), 2);
     }
 
-    fn snd_init_setup(c: &mut Cpu, seed: u32) {
-        let mut r = st(c, seed, 0x3c1b80);
-        c.pc = 0x003c_1b80;
-        gate(c, &[]);
-        let g = SNDGS;
-        let x = r.next_u32();
-        let rates = [0x5dc0u32, 0x8ca0, 0xbb80, 0xac44];
-        c.bus.write16(g + 0x28, 1 + (x & 7) as u16);
-        c.bus.write16(g + 0x2a, rates[(x >> 3) as usize & 3] as u16);
-        c.bus.write16(g + 0x2c, 48000u32 as u16);
-        c.bus.write8(g + 0x2e, 2);
-        c.bus.write8(g + 0x2f, 8);
-        c.bus.write32(
-            g + 0x34,
-            if (x >> 5) & 1 != 0 {
-                0xbf80_0000
-            } else {
-                0x4120_0000
-            },
-        );
-        c.bus.write8(g + 0x3f, ((x >> 6) & 1) as u8);
-        c.bus.write8(g + 0x41, 3);
-        c.bus.write8(g + 0x43, 5);
-        c.bus
-            .write8(g + 0x47, [1u8, 2, 4, 5][(x >> 7) as usize & 3]);
-        c.bus.write8(g + 0x48, 2);
-        c.bus.write8(g + 0x49, ((x >> 9) & 3) as u8);
-        c.bus.write8(g + 0x4a, 1);
-        c.bus.write8(g + 0x4c, ((x >> 11) & 3) as u8);
-        for i in 0..4 {
-            c.bus.write16(
-                g + 0x4e + 2 * i,
-                if (x >> (13 + i)) & 1 != 0 { 4 } else { 0 },
-            );
-        }
-        if (x >> 17) & 1 != 0 {
-            c.bus.write32(g + 0x64, 0x100);
-            c.bus
-                .write32(g + 0x68, if (x >> 18) & 1 != 0 { 0x40000 } else { 0x20 });
-        }
-        c.bus.write32(g + 0x6c, DATA + 0x4000);
-        c.bus.write32(SND_DRV + 0xcb0, DATA + 0x1000);
-        c.bus.write32(SND_DRV + 0xca4, 1);
-        c.bus.write32(SND_STARTED, (x >> 19) & 1);
-        c.bus.write32(0x0050_c840, FAKE);
-        c.bus.write32(0x0050_c844, FAKE);
-        c.bus.write32(0x0051_5d24, (x >> 20) & 0x3f);
-        c.bus.write32(0x0050_c7d8, 0x1234);
-        c.cop0[12] = 0x1_0000 | 0x1000;
-    }
-
-    /// Encoder on/off, every format, preset states, started or not (module loading, the SIF
-    /// command channel, the RPC bind), external sync or fixed period (the VBlank handler),
-    /// mixer formats. The semaphore id word, the job id word and the kernel parameter blocks are
-    /// not compared; the failing module loads and the failing bind (-1) are not reached (the
-    /// fakes answer with pointers).
-    #[test]
-    fn snd_iop_init_matches() {
-        install_fakes();
-        boundary_mapped(
-            snd_iop_init_a,
-            64,
-            &snd_init_setup,
-            kmap,
-            &[
-                SND_DRV + 0x1aa4..SND_DRV + 0x1aa8,
-                0x0051_2b20..0x0051_2b24,
-                0x0050_acb0..0x0050_acc0,
-                // The SND thread's `ThreadParam` (only `CreateThread` read it).
-                0x0050_ac80..0x0050_aca0,
-            ],
-        );
-    }
-
-    /// `SND_Service` for [`TICK_BY_THREAD`].
-    fn fake_service(c: &mut Cpu) {
-        match c.bus.read32(TICK_BY_THREAD) {
-            BY_SERVICE => {
-                let t = c.bus.read32(SNDGS + 0x180);
-                c.bus.write32(SNDGS + 0x180, t + 1);
-            }
-            NEVER_DONE => {
-                c.state::<SndSync>().signals += 1;
-                // Thousands of passes: do not let the fakes' log run over the fixture.
-                c.bus.write32(crate::difftest::fakes::LOG_NEXT, 0);
-            }
-            _ => {
-                return fall_back(c);
-            }
-        }
-        abi::ret(c);
-    }
-
-    /// Events only signal the driver thread; its passes count the tick, one for each signal, all
-    /// of them before the next event. Ten ticks end the wait. Without a signal it halts, and also
-    /// when every pass brings the next signal.
-    #[test]
-    fn snd_iop_shutdown_runs_the_driver_thread() {
-        use crate::waits::testing::{LINE, watch};
-        const NEVER: u32 = u32::MAX;
-        install_fakes();
-        let shut_down = |tick_by, waiting, every| {
-            let mut c = crate::difftest::fresh();
-            st(&mut c, 0, 0x3c2268);
-            c.cycles = 0;
-            gate(&mut c, &[]);
-            crate::snd_ee::tests::fake_mixing_pass(&mut c);
-            hook(0x003b_5540, fake_service);
-            c.bus.write32(TICK_BY_THREAD, tick_by);
-            c.state::<SndSync>().signals = waiting;
-            c.bus.write8(SNDGS + 0x176, 0);
-            c.bus.write32(SNDGS + 0x180, 0x100);
-            c.bus.write32(SND_DRV + 0x1aa8, u32::MAX);
-            c.bus.write32(SIGNAL_EVERY, every);
-            c.bus.write32(SIGNAL_DUE, every);
-            // A pass asks for an event as well (it enables interrupts): only a due one signals.
-            let signal = |c: &mut Cpu, _: usize| {
-                let due = c.bus.read32(SIGNAL_DUE);
-                if c.cycles < due as u64 {
-                    return;
-                }
-                let every = c.bus.read32(SIGNAL_EVERY);
-                c.bus.write32(SIGNAL_DUE, due + every);
-                let so_far = c.bus.read32(SIGNALLED);
-                assert_eq!(c.state::<SndSync>().signals, 0);
-                assert_eq!(c.bus.read32(SNDGS + 0x180), 0x100 + so_far);
-                let burst = if so_far == 3 { 3 } else { 1 };
-                c.state::<SndSync>().signals = burst;
-                c.bus.write32(SIGNALLED, so_far + burst);
-            };
-            let w = watch(&mut c, LINE, signal, |c| {
-                assert!(snd_iop_shutdown(c).is_ok())
-            });
-            let halts: Vec<_> = w.halts.into_iter().map(|h| h.2).collect();
-            let ticks = c.bus.read32(SNDGS + 0x180) - 0x100;
-            (c.bus.read32(SIGNALLED), ticks, halts)
-        };
-        let every = 3 * LINE as u32;
-        assert_eq!(shut_down(BY_SERVICE, 0, every), (10, 10, vec![]));
-        let still = "SND_IopShutdown: the sound tick does not advance".to_string();
-        assert_eq!(shut_down(BY_SERVICE, 0, NEVER), (0, 0, vec![still]));
-        let behind = "SND_IopShutdown: the sound thread never catches up".to_string();
-        assert_eq!(shut_down(NEVER_DONE, 1, NEVER), (0, 0, vec![behind]));
-    }
-
     #[test]
     fn snd_iop_shutdown_leaves_the_renderers_pending_swap_running() {
         use ssx3_game::game::bx::handlers::HANDLERS;
@@ -4987,62 +4835,6 @@ mod tests {
         ssx3_ps2::m!(&mut c).hw.raise(2);
         service(&mut c);
         assert_eq!(c.bus.read32(SWAP_STATE), 5);
-    }
-
-    #[test]
-    fn snd_iop_shutdown_matches() {
-        install_fakes();
-        boundary_mapped(
-            snd_iop_shutdown_a,
-            32,
-            &|c, seed| {
-                let mut r = st(c, seed, 0x3c2268);
-                c.pc = 0x003c_2268;
-                gate(c, &[]);
-                c.state::<crate::difftest::fakes::RemoveResult>().0 = (seed % 3) as i32 - 1;
-                let x = r.next_u32();
-                c.bus.write8(SNDGS + 0x176, (x & 3) as u8);
-                c.bus.write32(
-                    SNDGS + 0x180,
-                    if (x >> 2) & 1 != 0 {
-                        0x100
-                    } else {
-                        0x7fff_fff8
-                    },
-                );
-                c.bus.write32(
-                    SND_DRV + 0x1aa8,
-                    if seed >= 3 && (x >> 3) & 1 != 0 {
-                        u32::MAX
-                    } else {
-                        0x1234
-                    },
-                );
-                c.bus.write32(
-                    SND_DRV + 0x1ad4,
-                    if (x >> 4) & 1 != 0 { DATA + 0x100 } else { 0 },
-                );
-                c.bus.write32(SND_DRV + 0x1ad8, 77);
-                c.bus.write32(
-                    SND_DRV + 0x1af8,
-                    if (x >> 5) & 1 != 0 { DATA + 0x200 } else { 0 },
-                );
-                c.bus.write32(
-                    SND_DRV + 0x1b38,
-                    if (x >> 6) & 1 != 0 { DATA + 0x300 } else { 0 },
-                );
-                c.bus.write32(SND_DRV + 0xe8c, DATA + 0x400);
-                c.bus.write32(SND_DRV + 0x1aa0, DATA + 0x500);
-                c.bus.write32(0x0051_2b20, 0x41);
-                c.cop0[12] = if (x >> 7) & 1 != 0 {
-                    0x1_0000 | 0x1000
-                } else {
-                    0x1000
-                };
-            },
-            kmap,
-            &[],
-        );
     }
 
     // ----- The libkernel syscall stubs (list n3-w1-kernel). The default `kernel_map` maps the

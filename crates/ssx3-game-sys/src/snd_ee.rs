@@ -23,6 +23,7 @@ use crate::snd::mixer::{
     voice_set_highpass, voice_set_lowpass, voice_set_pitch, voice_set_time_stretch,
     voice_set_volume, voice_start, voice_stop,
 };
+use crate::snd::state::snd;
 use crate::snd_state::{output_channels, read_hooks, spdif_mode};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -44,14 +45,10 @@ const RUN_STREAM_CALLBACKS: u32 = 0x003c_7080;
 
 // --- Guest data. ---------------------------------------------------------------------------------
 
-/// The driver state (`sndgs`, 0x50a8e8): the thread's hooks, its missed-frame counter and the
-/// tag word (its settings, the output rate, the voice counts and the fast-RAM pool are typed:
-/// `snd_state`).
-const SND_STATE: u32 = 0x0050_a8e8;
-const S_TICKS: u32 = 0x1c0;
-const S_HOOK_A: u32 = 0x328;
-const S_HOOK_B: u32 = 0x32c;
-const S_TAG_WORD: u32 = 0x330;
+// The driver state the thread uses (`sndgs` +0x1c0 the update tick it counts missed frames in,
+// +0x328 / +0x32c the profile hooks, +0x330 the server tick it publishes as the tag word) and
+// the lock hooks it calls first and last (`gMutexLockFn` 0x44c46c, `gMutexUnlockFn` 0x44c470)
+// are `snd(c).driver` (`crate::snd::state`).
 
 /// The second driver block (0x50ad00): the thread's flags and its output buffers.
 const SND_SYNC: u32 = 0x0050_ad00;
@@ -69,9 +66,7 @@ const Y_STATUS_SRC: u32 = 0xa40;
 const Y_STATUS_BYTES: u32 = 0x240;
 const Y_SWAP_A: u32 = 0xcb4;
 const Y_SWAP_B: u32 = 0xcb8;
-/// Globals: the pre-mix hook, the last hook, the tag buffer.
-const PRE_MIX_HOOK: u32 = 0x0044_c46c;
-const LAST_HOOK: u32 = 0x0044_c470;
+/// The tag buffer.
 const TAG_BUFFER: u32 = 0x0050_c800;
 
 // --- Helpers. --------------------------------------------------------------------------------------
@@ -123,16 +118,16 @@ pub fn ee_thread_pass(c: &mut Cpu) -> R<()> {
     if rd8s(c, SND_SYNC + Y_MIX_FLAG) == 0 {
         return Ok(());
     }
-    let pre = rd32(c, PRE_MIX_HOOK);
+    let pre = snd(c).driver.lock_hook;
     gcall(c, pre, NO_ARGS)?;
-    let hook = rd32(c, SND_STATE + S_HOOK_A);
+    let hook = snd(c).driver.profile_enter;
     if hook != 0 {
         gcall(c, hook, NO_ARGS)?;
     }
     crate::snd_handles::call_service(c, 0x5eu32)?;
     if (rd32(c, SND_SYNC + Y_SERVICE_FLAG) as i32) < 0 {
-        let n = rd32(c, SND_STATE + S_TICKS).wrapping_add(1);
-        wr32(c, SND_STATE + S_TICKS, n);
+        let d = &mut snd(c).driver;
+        d.update_tick = d.update_tick.wrapping_add(1);
     }
     gcall(c, RUN_CHANGE_CALLBACKS, NO_ARGS)?;
     let status = [
@@ -167,22 +162,23 @@ pub fn ee_thread_pass(c: &mut Cpu) -> R<()> {
     }
     gcall(c, RUN_STREAM_CALLBACKS, NO_ARGS)?;
     // The two buffer words get the tag word.
-    let tag = rd32(c, SND_STATE + S_TAG_WORD);
+    let tag = snd(c).driver.server_tick;
     let a = rd32(c, SND_SYNC + Y_SWAP_A);
     wr32(c, a, tag);
     let b = rd32(c, SND_SYNC + Y_SWAP_B);
-    let tag = rd32(c, SND_STATE + S_TAG_WORD);
+    // (The old body loaded the tag again here: the store through `a` could have changed the
+    // guest word. The field is out of the store's reach.)
     wr32(c, b, tag);
     crate::kernel::call_cache_nothing_a_424020(c)?;
     // The tag buffer's SIF DMA goes out with interrupts off.
     c.di();
     crate::sif::call_sce_sif_set_dma_a(c, TAG_BUFFER, 1)?;
     c.ei();
-    let hook = rd32(c, SND_STATE + S_HOOK_B);
+    let hook = snd(c).driver.profile_leave;
     if hook != 0 {
         gcall(c, hook, NO_ARGS)?;
     }
-    let last = rd32(c, LAST_HOOK);
+    let last = snd(c).driver.unlock_hook;
     gcall(c, last, NO_ARGS)?;
     Ok(())
 }
@@ -1258,134 +1254,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::*;
-    use crate::difftest::DATA;
-    use crate::difftest::fakes::{self};
-    use ssx3_ee_rt::cpu::sx;
-
-    /// Fixture data (clear of the addresses the fakes return, `DATA .. DATA + 0x40000`).
-    const BASE: u32 = DATA + 0x20_0000;
-    /// While `GATE` holds `MAGIC` the callees (reached through their override slots, or through
-    /// the `miss` hook for addresses with no function) are fakes: they log the call and answer.
-    const GATE: u32 = DATA + 0x30_0000;
-    const MAGIC: u32 = 0x5d_ee_0001;
-    /// Forced answers of the fake call targets `FAKE + 0x10 * k` (`0xffff_fffe`: answer 0).
-    const BY_TARGET: u32 = GATE + 0x100;
-
-    fn fake_target(k: u32) -> u32 {
-        fakes::FAKE + 0x10 * k
-    }
-
-    /// The gated callee: log the call, then answer.
-    fn callee(c: &mut Cpu, target: u32) {
-        fakes::fake_call(c, target);
-        let forced = match target {
-            t if (fakes::FAKE..fakes::FAKE + 0x400).contains(&t) => {
-                c.bus.read32(BY_TARGET + (t - fakes::FAKE) / 4)
-            }
-            _ => 0,
-        };
-        match forced {
-            0 => {}
-            0xffff_fffe => c.g[V0][0] = 0,
-            v => c.g[V0][0] = sx(v),
-        }
-    }
-
-    fn miss_hook(c: &mut Cpu, target: u32) {
-        callee(c, target);
-    }
-
-    macro_rules! slots {
-        ($($name:ident $addr:literal $shard:ident $slot:ident $gen:ident;)*) => {
-            $(
-                fn $name(c: &mut Cpu) {
-                    if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c);
-                    }
-                    callee(c, $addr);
-                }
-            )*
-            fn install() {
-                $(
-                    fakes::hook(
-                        ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
-                        $name);
-                )*
-                fakes::hook(
-                    0x0042_3de0,
-                    fake_wait);
-            }
-        };
-    }
-
-    /// The mark of a pass that is over.
-    const END_OF_PASS: u32 = 0xdead_0000;
-
-    /// `WaitSema`: the old thread's wait for the next tick ends the old body (the pass is over).
-    fn fake_wait(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c);
-        }
-        callee(c, 0x0042_3de0);
-        c.pc = END_OF_PASS;
-    }
-
-    slots! {
-        f_mem_alloc 0x003b_5c60 s13 OVERRIDE_003B5C60 f_003b5c60__generated;
-        f_mem_free 0x003b_5e98 s13 OVERRIDE_003B5E98 f_003b5e98__generated;
-        f_lock 0x003b_58a0 s13 OVERRIDE_003B58A0 f_003b58a0__generated;
-        f_unlock 0x003b_58d8 s13 OVERRIDE_003B58D8 f_003b58d8__generated;
-        f_service 0x003b_5540 s13 OVERRIDE_003B5540 f_003b5540__generated;
-        f_change_callbacks 0x003b_54e0 s13 OVERRIDE_003B54E0 f_003b54e0__generated;
-        f_mem_copy 0x003c_51e8 s13 OVERRIDE_003C51E8 f_003c51e8__generated;
-        f_release_voices 0x003c_1298 s13 OVERRIDE_003C1298 f_003c1298__generated;
-        f_save_vu0 0x003c_0858 s13 OVERRIDE_003C0858 f_003c0858__generated;
-        f_restore_vu0 0x003c_08f8 s13 OVERRIDE_003C08F8 f_003c08f8__generated;
-        f_save_spr 0x003c_09b8 s13 OVERRIDE_003C09B8 f_003c09b8__generated;
-        f_restore_spr 0x003c_0a60 s13 OVERRIDE_003C0A60 f_003c0a60__generated;
-        f_stream_callbacks 0x003c_7080 s13 OVERRIDE_003C7080 f_003c7080__generated;
-        f_insert_sorted 0x003c_8f48 s14 OVERRIDE_003C8F48 f_003c8f48__generated;
-        f_dsp_remove 0x003c_8fb0 s14 OVERRIDE_003C8FB0 f_003c8fb0__generated;
-        f_resample_init 0x003c_bb28 s14 OVERRIDE_003CBB28 f_003cbb28__generated;
-        f_resample_rate 0x003c_b538 s14 OVERRIDE_003CB538 f_003cb538__generated;
-        f_lowpass_init 0x003c_a870 s14 OVERRIDE_003CA870 f_003ca870__generated;
-        f_lowpass_params 0x003c_a8a0 s14 OVERRIDE_003CA8A0 f_003ca8a0__generated;
-        f_highpass_init 0x003c_a990 s14 OVERRIDE_003CA990 f_003ca990__generated;
-        f_highpass_cutoff 0x003c_a9d8 s14 OVERRIDE_003CA9D8 f_003ca9d8__generated;
-        f_dist_init 0x003c_b528 s14 OVERRIDE_003CB528 f_003cb528__generated;
-        f_dist_amount 0x003c_b4a8 s14 OVERRIDE_003CB4A8 f_003cb4a8__generated;
-        f_stretch_ratio 0x003c_b110 s14 OVERRIDE_003CB110 f_003cb110__generated;
-        f_stretch_init 0x003c_b280 s14 OVERRIDE_003CB280 f_003cb280__generated;
-        f_clip16_init 0x003c_a7a0 s14 OVERRIDE_003CA7A0 f_003ca7a0__generated;
-        f_declick 0x003c_7600 s14 OVERRIDE_003C7600 f_003c7600__generated;
-        f_add_ramp 0x003c_7828 s14 OVERRIDE_003C7828 f_003c7828__generated;
-        f_mix_ramp 0x003c_7ab0 s14 OVERRIDE_003C7AB0 f_003c7ab0__generated;
-        f_finish 0x003c_8430 s14 OVERRIDE_003C8430 f_003c8430__generated;
-        f_stop 0x003c_8468 s14 OVERRIDE_003C8468 f_003c8468__generated;
-        f_mix_block 0x003c_85d0 s14 OVERRIDE_003C85D0 f_003c85d0__generated;
-        f_mix 0x003c_8968 s14 OVERRIDE_003C8968 f_003c8968__generated;
-        f_dec_alloc 0x003c_c918 s14 OVERRIDE_003CC918 f_003cc918__generated;
-        f_dec_free 0x003c_c928 s14 OVERRIDE_003CC928 f_003cc928__generated;
-        f_reg_pcm16 0x003c_9268 s14 OVERRIDE_003C9268 f_003c9268__generated;
-        f_reg_eaxa 0x003c_92b0 s14 OVERRIDE_003C92B0 f_003c92b0__generated;
-        f_reg_utk 0x003c_92f8 s14 OVERRIDE_003C92F8 f_003c92f8__generated;
-        f_init_mix_func 0x003c_8128 s14 OVERRIDE_003C8128 f_003c8128__generated;
-        f_memset 0x0041_6210 s15 OVERRIDE_00416210 f_00416210__generated;
-        f_sif_set_dma 0x0042_4160 s15 OVERRIDE_00424160 f_00424160__generated;
-    }
 
     // -- 0x3c19a8 SND_EeThread ---------------------------------------------------------------------
-
-    /// Let [`ee_thread_pass`] mix on `c`, with every function it calls a fake.
-    pub(crate) fn fake_mixing_pass(c: &mut Cpu) {
-        install();
-        c.hooks.miss = miss_hook;
-        c.bus.write32(GATE, MAGIC);
-        c.bus.write8(SND_SYNC + Y_MIX_FLAG, 1);
-        c.bus.write32(PRE_MIX_HOOK, fake_target(1));
-        c.bus.write32(LAST_HOOK, fake_target(2));
-        c.bus.write32(SND_SYNC + Y_SWAP_A, BASE + 0x300);
-        c.bus.write32(SND_SYNC + Y_SWAP_B, BASE + 0x310);
-    }
 }

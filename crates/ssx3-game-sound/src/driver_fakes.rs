@@ -133,12 +133,6 @@ impl Script {
         self.lanes.insert(target, lanes);
     }
 
-    /// The game may leave an address in its own stack frame in the words at `at`, which nobody
-    /// follows. The typed side has no such address and must store 0 instead.
-    pub(crate) fn stack_addresses(&mut self, at: &[u32]) {
-        self.stack_addresses.extend(at);
-    }
-
     /// Both sides must have the same in `v0` before a last call that leaves it alone.
     pub(crate) fn compare_kept_v0(&mut self) {
         self.compares_kept_v0 = true;
@@ -633,10 +627,6 @@ const FIND_REQUEST: u32 = 0x003b_7a70;
 const UDIV: u32 = 0x003c_64a8;
 const BUFFERED_BYTES: u32 = 0x003c_6c98;
 const CHANNEL_BYTES: u32 = 0x003e_14c8;
-const BANK_VALIDATE: u32 = 0x003b_64d8;
-const BANK_GET_PATCH: u32 = 0x003c_6540;
-const PARSE_HEADER: u32 = 0x003b_b820;
-const TIME_REMAINING: u32 = 0x003b_8ad8;
 const FROM_HANDLE: u32 = 0x003d_ef70;
 const WAIT_REQUEST: u32 = 0x003d_d1d8;
 pub(crate) const GET_APP: u32 = 0x0028_b1c0;
@@ -1103,57 +1093,6 @@ pub(crate) fn big_file(c: &mut Cpu, r: &mut Rng, wanted: u32) -> u32 {
     }
     c.bus.write32(name, 0x0041_4141 + 0x0001_0101 * wanted);
     name
-}
-
-/// Random answers about banks and their voices: a bank or a sound in it is unknown one time in
-/// eight, and the ticks a voice has left cover both halves of the register.
-pub(crate) fn sound_library(r: &mut Rng, s: &mut Script) {
-    let mut one_in_eight =
-        |rare: u64, usual: u64| [(); 4].map(|()| if r.next_u32() % 8 == 0 { rare } else { usual });
-    s.answers(BANK_VALIDATE, &one_in_eight(-8i64 as u64, 0));
-    s.answers(BANK_GET_PATCH, &one_in_eight(0, sx(OTHER + 0x800)));
-    let ticks = [(); 4].map(|()| {
-        let random = rand64(r);
-        pick(r, &[0, 7, 0x1_ffff_ffff, u64::MAX, 1 << 63, random])
-    });
-    s.answers(TIME_REMAINING, &ticks);
-}
-
-/// What `SND_ParseStreamHeader` finds in every header: the rate and the number of samples of a
-/// sound without extra tracks.
-pub(crate) fn sound_header(s: &mut Script, rate: u16, samples: u32) {
-    s.effect(PARSE_HEADER, move |c, _| {
-        let (info, extra) = (c.g[A2][0] as u32, c.g[T0][0] as u32);
-        c.bus.write16(info, rate);
-        c.bus.write16(info + 2, 0);
-        c.bus.write32(extra, samples);
-    });
-}
-
-/// One stream with a playing, a queued and an inactive request, and small times. Each query finds
-/// a random one of them, or none, or no stream.
-pub(crate) fn playing_requests(c: &mut Cpu, r: &mut Rng, s: &mut Script) {
-    const QUERIES: usize = 48;
-    const INACTIVE: u32 = OTHER_REQUEST + 0x80;
-    const RQ_OUTSTANDING: u32 = 0x1c;
-    driver_stream(c, r, s, Some(3), 4);
-    for rate_at in [0x14, 0x18] {
-        c.bus.write16(STREAM + rate_at, 1000);
-    }
-    for (at, active) in [(REQUEST, 1), (OTHER_REQUEST, 0x80), (INACTIVE, 0)] {
-        let outstanding = r.next_u32() % 4;
-        c.bus.write32(at + RQ_OUTSTANDING, outstanding);
-        c.bus.write8(at + 0x24, active);
-    }
-    let queries = [(); QUERIES];
-    let found = queries.map(|()| pick(r, &[0, REQUEST, REQUEST, OTHER_REQUEST, INACTIVE]).into());
-    s.answers(FIND_REQUEST, &found);
-    let streams = queries.map(|()| if r.next_u32() % 8 == 0 { 0 } else { sx(STREAM) });
-    s.answers(GET_STREAM, &streams);
-    let times = queries.map(|()| pick(r, &[0, 0, 1, 2, 3, 0xffff_ffff]));
-    s.answers(UDIV, &times);
-    let frames = queries.map(|()| 1 + u64::from(r.next_u32() % 9));
-    s.answers(BUFFERED_BYTES, &frames);
 }
 
 /// A vtable entry at `at`: a random offset for `this`, and the target.

@@ -187,11 +187,37 @@ Census (quick: menu replay, ARA1, ASS1, ABA1, BHP1): `mSoundHeap` went from 523M
 9.5M; what is left is the channel layer (`SND_Tick`, `SND_ChannelCalcPitch`/`Volume`, the apply
 functions).
 
+Done (#430):
+
+- The channel and bank layer is typed state: `snd::state::SndState` holds the driver block
+  (`sndgs+0x174..0x338` and the driver globals), the channel table and the bank table as Rust
+  values; nothing reads them from guest RAM any more. The functions over them moved out of
+  `snd.rs`, `snd_handles.rs` and `snd_chan.rs` into responsibility modules: `snd::driver`
+  (init, shutdown, the lock, the timers), `snd::banks`, `snd::channels` (handles, the walk,
+  volume and pitch), `snd::play` (voice allocation, patches, the tick) and `snd::voice_out`
+  (what goes to the voices: pan, sends, volume and pitch). The old paths are re-exports.
+- Calls inside the layer are plain Rust; guest out-pointers between its functions are values.
+  The callers outside it (the frontend lock, the VBlank handler, the IOP bridge, MIDI) use the
+  driver accessors.
+- A guard build owns the replaced guest bytes (`snd::state::guard_moved_ranges`, called by
+  `SND_Init`): a raw access to one of them is reported (`SSX3_GUARD`, `tools/guard_runs.sh`).
+- Not reproduced: writes past `sndvoicereserved` for more than six voices and reads past the
+  layout table for more than six channels (both halt now), the `memset` of a buffer that is a
+  Rust array now, a write through a zero channel pointer that cannot happen.
+- Verification: the WAV captures of the nine events are bit-identical to the ones from before
+  the change, the events and scenarios finish, the replay gate was re-baselined. Boundary tests
+  of the moved functions, and of callers whose fixtures wrote the old layout (with bank ids no
+  game data has), are retired with their recorded outcomes.
+
+Census (quick): `mSoundHeap` went from 9.5M accesses to 17K (the pan tables and the heap
+allocator).
+
 Next (each its own PR):
 
-- The channel and bank layer: the channel table (`sndgs+0x1f0`), the bank table, the handles,
-  the driver state block and `SYNC` (`snd.rs`, `snd_chan.rs`, `snd_handles.rs`, `snd_state`).
-- The streams (`sndstrm.rs`: the packet players and their ring buffers, `PathfinderStream`).
+- The streams (`sndstrm.rs`: the packet players and their ring buffers, `PathfinderStream`
+  11.6M and `Stream` 2.8M accesses).
 - The tag buffer: hand the mixed planes to `ssx3-snd` directly instead of through the SIF DMA
   copy in guest RAM.
+- The bank images themselves (`audio.big|*.bnk`, `StaticSoundMem`): read by the parser and the
+  mixer in guest RAM.
 - The game's sound system (`ssx3-game-sound`), split into responsibility modules (#348).
