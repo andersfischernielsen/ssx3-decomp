@@ -268,14 +268,12 @@ fn reboot(c: &mut Cpu, src: u32) {
     eprintln!("[sif] IOP reboot: \"{path}\"");
     // The replacement IOP image carries its own LOADFILE; libsif checks its
     // version string ("PsIIloadfile" + 4 digits) after the reboot.
-    if let Some(img) = path.split_once(' ').map(|(_, p)| p.to_string())
-        && let Some(d) = m!(c).sif.disc.as_mut()
-        && let Some(e) = d.find(&img)
+    if let Some((_, img)) = path.split_once(' ')
+        && let Ok(data) = ssx3_core::assets::boot_file(img)
     {
-        let data = d.read_vec(e.sector, e.size.div_ceil(SECTOR as u32));
         let tag = b"PsIIloadfile";
-        if let Some(i) = data.windows(tag.len()).position(|w| w == tag) {
-            let v = &data[i + tag.len()..i + tag.len() + 4];
+        if let Some(record) = data.windows(tag.len() + 4).find(|w| w.starts_with(tag)) {
+            let v = &record[tag.len()..];
             m!(c).sif.loadfile_version.copy_from_slice(v);
             eprintln!("[sif] LOADFILE version {}", String::from_utf8_lossy(v));
         }

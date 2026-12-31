@@ -148,19 +148,17 @@ pub(crate) fn boot(
         repo_root().join("SSX 3 (USA).iso"),
     );
     if let Err(e) = ssx3_ps2::m!(c).sif.open_disc(iso.clone()) {
-        // Without the disc and without native files nothing can serve the game's files: the
-        // boot would wait on the CD forever.
-        if !native_files && !cfg!(target_arch = "wasm32") {
+        // CD initialization still needs the image even with an extracted folder.
+        if !cfg!(target_arch = "wasm32") {
             eprintln!(
-                "error: cannot open disc image {}: {e}; set SSX3_ISO to the game's disc image \
-                 (or SSX3_DATA_DIR to its extracted files)",
+                "error: cannot open disc image {}: {e}. The game needs the disc image to start, also with SSX3_DATA_DIR. Set SSX3_ISO to it.",
                 iso.display()
             );
             std::process::exit(1);
         }
         eprintln!("warning: cannot open disc image {}: {e}", iso.display());
     }
-    let elf = read_elf(&mut c);
+    let elf = read_elf();
     machine::boot(&mut c, &elf, "cdrom0:\\SLUS_207.72;1").expect("boot");
     // The boot movies are selected by a bitmask at gp-0x1724 (0x4a19cc;
     // initial value 7 = EA logo | THX | intro, read by ssx_BootMoviesUpdate
@@ -171,8 +169,8 @@ pub(crate) fn boot(
     (c, plugins)
 }
 
-/// The executable: `orig/SLUS_207.72`, else the one on the disc.
-fn read_elf(c: &mut Cpu) -> Vec<u8> {
+/// The executable: the checkout's copy first, then the named assets.
+fn read_elf() -> Vec<u8> {
     let path = ssx3_core::platform_paths::data_path(
         "orig/SLUS_207.72",
         repo_root().join("orig/SLUS_207.72"),
@@ -182,15 +180,12 @@ fn read_elf(c: &mut Cpu) -> Vec<u8> {
     {
         return v;
     }
-    let d = ssx3_ps2::m!(c)
-        .sif
-        .disc
-        .as_mut()
-        .unwrap_or_else(|| panic!("{}: missing, and no disc", path.display()));
-    let e = d.find("SLUS_207.72").expect("SLUS_207.72 on the disc");
-    let mut v = d.read_vec(e.sector, e.size.div_ceil(2048));
-    v.truncate(e.size as usize);
-    v
+    ssx3_core::assets::boot_file("SLUS_207.72").unwrap_or_else(|e| {
+        panic!(
+            "cannot read SLUS_207.72: not at {}, and {e}",
+            path.display()
+        )
+    })
 }
 
 #[cfg(test)]

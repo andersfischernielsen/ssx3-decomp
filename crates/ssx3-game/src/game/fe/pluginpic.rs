@@ -627,16 +627,10 @@ mod tests {
 
     #[test]
     fn the_real_mapgfx_takes_a_picture_and_keeps_its_members() {
-        let iso = ssx3_core::platform_paths::data_file(
-            "SSX3_ISO",
-            "SSX 3 (USA).iso",
-            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../SSX 3 (USA).iso"),
-        );
-        let Some(original) = ssx3_core::iso::Disc::open(&iso).ok().and_then(|mut d| {
-            let e = d.find("DATA/UI/MAPGFX.BIG")?;
-            let data = d.read_vec(e.sector, e.size.div_ceil(2048));
-            Some(data[..e.size as usize].to_vec())
-        }) else {
+        let Some(original) = ssx3_core::assets::game()
+            .ok()
+            .and_then(|a| a.read("DATA/UI/MAPGFX.BIG"))
+        else {
             eprintln!("skipped: no SSX 3 disc image");
             return;
         };

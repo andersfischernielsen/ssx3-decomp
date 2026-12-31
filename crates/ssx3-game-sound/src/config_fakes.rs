@@ -310,7 +310,7 @@ pub(crate) fn disc_files() -> Option<Vec<(String, Vec<u8>)>> {
         return None;
     };
     let mut disc = Disc::open(image.as_ref()).expect("the disc image that SSX3_ISO names");
-    let mut files = disc.files();
+    let mut files = disc.files().expect("the disc's directories");
     files.retain(|file| file.path.starts_with(FOLDER) && file.path.ends_with(".INF"));
     let read = files.into_iter().map(|file| {
         let mut data = disc.read_vec(file.sector, file.size.div_ceil(SECTOR as u32));

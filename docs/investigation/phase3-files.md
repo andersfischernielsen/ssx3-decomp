@@ -9,7 +9,7 @@ Game files come from the host through `std::fs` instead of the emulated CD
 | Variable | Effect |
 |---|---|
 | `SSX3_NATIVE_FILES=0` | The emulated CD instead (the default is native files). |
-| `SSX3_DATA_DIR=<dir>` | Read from an extracted or mounted copy of the disc (any case: `DATA/UI/...` matches `data/ui/...`). Files can be replaced on the host. If the directory does not exist, the game keeps the emulated CD. |
+| `SSX3_DATA_DIR=<dir>` | Read from an extracted or mounted copy of the disc (any case: `DATA/UI/...` matches `data/ui/...`). Files can be replaced on the host. Restart to see newly added files. If the directory does not exist, the game keeps the emulated CD. |
 | (neither) | Read from the disc image by ISO9660 name (`SSX3_ISO`, default `SSX 3 (USA).iso`). |
 | `SSX3_FILE_LOG=<file>` | In either mode, log every completed read as `name offset size fnv64`. Compare two logs with `tools/compare-file-logs.py`. |
 

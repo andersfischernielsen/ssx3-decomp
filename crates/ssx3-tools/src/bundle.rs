@@ -164,8 +164,10 @@ fn make_icons(iso: &Path, dir: &Path) -> Res {
     }
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     println!("icon: from the logo in DATA/UI/FE_1.SSH");
-    let mut d = disc::open(iso)?;
-    let icon = ssx3_core::icon::from_disc(&mut d, 1024)
+    let icon = ssx3_core::assets::Assets::disc(disc::open(iso)?)
+        .map_err(|e| e.to_string())?
+        .read(ssx3_core::icon::SHEET)
+        .and_then(|sheet| ssx3_core::icon::from_sheet(&sheet, 1024))
         .ok_or("the logo is not on the disc (DATA/UI/FE_1.SSH)")?;
     let pngs = icons::pngs(&icon);
     std::fs::write(dir.join("ssx3.ico"), icons::ico(&pngs)).map_err(|e| e.to_string())?;
