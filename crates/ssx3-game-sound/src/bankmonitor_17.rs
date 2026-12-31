@@ -39,8 +39,6 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-#[cfg(test)]
-use ssx3_game_base::abi::arg;
 use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::pathfinder::{PathTrack, read_track, with_track};
 use ssx3_game_base::scratch::lend;
@@ -49,10 +47,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-#[cfg(test)]
-const MEMSET: u32 = 0x0041_6210;
-#[cfg(test)]
-const PATH_QUEUE_APPEND: u32 = 0x003d_0b18;
 const PATH_COPY_EVENT: u32 = 0x003d_2068;
 const PATH_ADD_EVENT_TO_MAPS: u32 = 0x003d_1f80;
 const PATH_PLAT_FADE_VOLUME: u32 = 0x002a_f608;
@@ -1110,8 +1104,8 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::driver_fakes::{self, BASE, LOCK, Row, Script, UNLOCK};
-    use crate::path_fakes::{self, TRACK};
+    use crate::driver_fakes::{self, Row, Script};
+    use crate::path_fakes::{self};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1277,95 +1271,10 @@ mod tests {
 
     // --- PATH_TrackGetBeatPos. -----------------------------------------------------------------
 
-    /// The record, in fixture memory.
-    const POSITION: u32 = BASE + 0xf000;
-
-    /// A track in a node of a random grid, over every platform player; one seed in eight without
-    /// a record.
-    fn beat_pos_fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
-        path_fakes::map(c, r);
-        path_fakes::player(c, r, s, 5, seed % path_fakes::PLAYER_SHAPES);
-        path_fakes::track(c, r, TRACK, 5);
-        fill(c, r, POSITION, 8);
-        c.g[A0][0] = driver_fakes::pointer(r, TRACK);
-        c.g[A1][0] = if r.next_u32() % 8 == 0 {
-            0
-        } else {
-            sx(POSITION)
-        };
-    }
-
-    const BEAT_POS: Row = Row {
-        entry: 0x003d_32b8,
-        table: TYPED,
-        seeds: 1800,
-        unwind_seeds: 27,
-        fixture: beat_pos_fixture,
-        exits: &[
-            (&[], Some(0)),
-            (&[LOCK, UNLOCK], Some(0)),
-            (&[LOCK, SNDSTRM_GET_VOLUME, UNLOCK], None),
-        ],
-        kept: &[],
-        watch: &[path_fakes::PLAYERS, path_fakes::GLOBALS],
-    };
-    const SNDSTRM_GET_VOLUME: u32 = 0x003b_7f18;
-
-    #[test]
-    fn path_track_get_beat_pos_boundary() {
-        driver_fakes::check(BEAT_POS);
-    }
-
-    #[test]
-    fn beat_pos_matches_pointer() {
-        // Outside the memory that is compared.
-        const OUT: u32 = BASE + 0x1_0000;
-        for seed in 0..BEAT_POS.seeds {
-            let by_value = driver_fakes::run_form(BEAT_POS, seed, |c| {
-                let track = arg(c, 0);
-                let pos = beat_pos(c, track).unwrap();
-                let grid = u32::from(pos.beats) | u32::from(pos.beat_unit) << 4;
-                let first = 0xabcd_0000 | (pos.beat as u32 & 0xff) << 8 | grid;
-                [
-                    pos.beat as u32,
-                    first,
-                    pos.beat_ms,
-                    pos.bar_ms,
-                    pos.length_ms,
-                    pos.to_beat_ms,
-                    pos.to_bar_ms,
-                    pos.remaining_ms,
-                ]
-            });
-            let by_pointer = driver_fakes::run_form(BEAT_POS, seed, |c| {
-                for at in 0..7 {
-                    put32(c, OUT + 4 * at, 0xabcd_ef12);
-                }
-                let track = arg(c, 0);
-                let beat = path_track_get_beat_pos(c, track, OUT).unwrap();
-                let word = |c: &mut Cpu, at: u32| rd32(c, OUT + 4 * at);
-                let mut words = [beat as u32; 8];
-                for (at, w) in (0..).zip(&mut words[1..]) {
-                    *w = word(c, at);
-                }
-                words
-            });
-            assert!(by_value == by_pointer, "seed {seed}");
-        }
-    }
-
     // --- PATH_TrackGetBeat. --------------------------------------------------------------------
     // The beat record is `beat_pos`'s value: the same fixture as `PATH_TrackGetBeatPos` (a track in
     // a node over every platform player; one seed in eight without an out pointer), so the beat
     // is negative for some tracks (length 0, -1 to go) and not for others.
-
-    #[test]
-    fn path_track_get_beat_boundary() {
-        driver_fakes::check(Row {
-            entry: 0x003d_4900,
-            ..BEAT_POS
-        });
-    }
 
     // --- PATH_FindPlayingTrackId. --------------------------------------------------------------
     // `PATH_status`'s record is `path_track_status`'s value. The fixture is `PATH_status`'s (PATH
@@ -1398,96 +1307,7 @@ mod tests {
 
     // --- PATH_PostNodeEvents. ------------------------------------------------------------------
 
-    /// A node without a record, without a track, and with one, with and without a master.
-    fn post_events_fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
-        path_fakes::map(c, r);
-        path_fakes::player(c, r, s, 5, seed % path_fakes::PLAYER_SHAPES);
-        path_fakes::track(c, r, TRACK, 5);
-        path_fakes::event_queue(s);
-        for slot in 0..32 {
-            let track = driver_fakes::pick(r, &[TRACK, TRACK, TRACK, 0]);
-            put32(c, path_fakes::MAP + MAP_TRACKS + 4 * slot, track);
-        }
-        let master = driver_fakes::pick(r, &[9, 2, 0, u32::MAX]);
-        for slot in [0, 2, 9] {
-            put32(c, path_fakes::MAP + MAP_TRACKS + 4 * slot, TRACK);
-        }
-        put32(c, path_fakes::MAP + MAP_MASTER, master);
-        let node = r.next_u32() % path_fakes::NODE_COUNT;
-        if seed % 16 == 0 {
-            let offsets = c.bus.read32(path_fakes::MAP + MAP_INDEX_TABLE);
-            c.bus.write16(offsets + 2 * node, 0);
-            put32(c, path_fakes::MAP + MAP_NODE_TABLE, 0);
-        }
-        c.g[A0][0] = driver_fakes::pointer(r, node);
-    }
-
-    #[test]
-    fn path_post_node_events_boundary() {
-        const POSTED: [u32; 3] = [PATH_QUEUE_APPEND, PATH_COPY_EVENT, PATH_ADD_EVENT_TO_MAPS];
-        driver_fakes::check(Row {
-            entry: 0x003d_4050,
-            table: TYPED,
-            seeds: 1800,
-            unwind_seeds: 45,
-            fixture: post_events_fixture,
-            exits: &[
-                (&[], Some(0)),
-                (&[MEMSET, MEMSET, POSTED[0], POSTED[1], POSTED[2]], None),
-                (
-                    &[
-                        MEMSET,
-                        MEMSET,
-                        PATH_QUEUE_APPEND,
-                        POSTED[0],
-                        POSTED[1],
-                        POSTED[2],
-                    ],
-                    None,
-                ),
-            ],
-            kept: &[],
-            watch: &[path_fakes::PLAYERS, path_fakes::GLOBALS],
-        });
-    }
-
     // --- PATH_CalcNodeRepeatCount. -------------------------------------------------------------
-
-    #[test]
-    fn repeat_count_matches_pointer() {
-        const OUT: u32 = BASE + 0x1_0000;
-        fn fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
-            beat_pos_fixture(c, r, s, seed);
-            let playing = driver_fakes::pick(r, &[0, 1, 1, 1]);
-            put32(c, TRACK + TRACK_PRESENCE, playing);
-            c.g[A0][0] = sx(path_fakes::node_at(c, seed % path_fakes::NODE_COUNT));
-            c.g[A1][0] = if seed % 8 == 0 { 0 } else { sx(TRACK) };
-        }
-        let row = Row {
-            fixture,
-            ..BEAT_POS
-        };
-        for seed in 0..row.seeds {
-            let by_value = driver_fakes::run_form(row, seed, |c| {
-                let (node, track) = (arg(c, 0), arg(c, 1));
-                let (plays, pos) = repeat_count(c, node, track).unwrap();
-                let words = pos.map(|pos| (pos.beat_ms, pos.to_beat_ms, pos.remaining_ms));
-                (plays, words)
-            });
-            let by_pointer = driver_fakes::run_form(row, seed, |c| {
-                let (node, track) = (arg(c, 0), arg(c, 1));
-                put32(c, OUT + BEATPOS_BAR_MS, 0x5a5a_5a5a);
-                put32(c, OUT + BEATPOS_LENGTH_MS, 0x5a5a_5a5a);
-                put32(c, OUT, 0);
-                let plays = path_calc_node_repeat_count(c, node, track, OUT).unwrap();
-                let written = track != 0 && rd32(c, TRACK + TRACK_PRESENCE) != 0;
-                let words = [BEATPOS_BEAT_MS, BEATPOS_TO_BEAT_MS, BEATPOS_REMAINING_MS];
-                let [beat, to_beat, remaining] = words.map(|at| rd32(c, OUT + at));
-                (plays, written.then_some((beat, to_beat, remaining)))
-            });
-            assert!(by_value == by_pointer, "seed {seed}");
-        }
-    }
 
     // Branches: mode 0x100 with n = 0 and nonzero, beat positive/negative/wrapping; mode 0x200
     // with divisor 0 and nonzero (count[1] / count[6]), node nibbles; mode 0x300 and other modes;

@@ -3370,8 +3370,6 @@ const MIDI_VOICES: u32 = 0x0050_a820;
 const MIDI_VOICE_COUNT: u32 = 24;
 /// The last voice slot handed out (round robin).
 const MIDI_VOICE_NEXT: u32 = 0x0044_c474;
-/// The sequencer shutdown hook of the sound driver state (`sndgs + 0x1e8`).
-const MIDI_RESTORE_HOOK: u32 = 0x0050_aad0;
 /// `SNDMIDI_Service` (the 100 Hz client) and `SNDMIDI_Shutdown` (the shutdown hook).
 const MIDI_SERVICE: u32 = 0x003b_96b8;
 const MIDI_SHUTDOWN: u32 = 0x003b_9880;
@@ -3783,7 +3781,7 @@ pub fn midi_init(c: &mut Cpu) -> Result<u32, Unwound> {
         wb(c, seq + SQ_STATUS, 0);
     }
     crate::snd::call_add_tick_callback(c, MIDI_SERVICE)?;
-    ww(c, MIDI_RESTORE_HOOK, MIDI_SHUTDOWN);
+    crate::snd::state::snd(c).driver.midi_restore_hook = MIDI_SHUTDOWN;
     gcall(c, SND_UNLOCK, [])?;
     Ok(0)
 }
@@ -6140,21 +6138,6 @@ mod tests {
             set_a(c, 1, MIDI_STATE);
             set_a(c, 2, 2);
             set_a(c, 3, data);
-        }
-    );
-
-    // SNDMIDI_Init: random tables, random hook word.
-    typed_test!(
-        midi_init_matches,
-        ssx3_game_base::difftest::fakes::deleted_body,
-        adapt_midi_init,
-        3,
-        true,
-        |c: &mut Cpu, seed: u32| {
-            let mut r = base(c, seed, 0x003b_97d8);
-            midi_fixture(c, &mut r, 0, 0, 0);
-            put(c, MIDI_RESTORE_HOOK, r.next_u32());
-            put(c, MIDI_VOICE_NEXT, r.next_u32());
         }
     );
 

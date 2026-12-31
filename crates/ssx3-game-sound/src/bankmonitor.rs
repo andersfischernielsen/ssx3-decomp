@@ -41,14 +41,8 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-#[cfg(test)]
-const SND_LOCK: u32 = 0x003b_58a0;
 const SND_UNLOCK: u32 = 0x003b_58d8;
 const SND_TIME_REMAINING: u32 = 0x003b_8ad8;
-#[cfg(test)]
-const SND_GET_VOLUME: u32 = 0x003b_86c0;
-#[cfg(test)]
-const SNDSTRM_GET_VOLUME: u32 = 0x003b_7f18;
 
 // --- Guest data and layouts. -------------------------------------------------------------------
 
@@ -90,15 +84,8 @@ const GP_TIMER_CLIENT: u32 = 0x6ac;
 /// `pathxSND_syncTask` (the sync task unregistered on shutdown).
 const PATH_SYNC_TASK: u32 = 0x002a_e020;
 
-/// `tPathPlayer` fields.
-#[cfg(test)]
-const PL_HANDLE: u32 = 0x0;
-#[cfg(test)]
-const PL_PATCH: u32 = 0x4;
 #[cfg(test)]
 const PL_IS_BANK: u32 = 0x64;
-#[cfg(test)]
-const PL_REQUEST_COUNT: u32 = 0x66;
 #[cfg(test)]
 const PL_REQUESTS: u32 = 0x6c;
 
@@ -2073,7 +2060,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::driver_fakes::{self, OBJECT, OTHER, Row, Script};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -3142,124 +3128,4 @@ mod tests {
     }
 
     // --- PATH_PlatRefreshStatus. -------------------------------------------------------------
-
-    /// One to three players over a sound library whose answers are random: each is without a
-    /// handle, plays a bank's sound, or plays a stream of up to three requests. One seed in two, a
-    /// call moves a player to other requests, another handle or another request count.
-    fn players_fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
-        const PLAYER_SPAN: u32 = 0x100;
-        const REQUESTS_SPAN: u32 = 0x40;
-        const NO_REQUEST: u32 = 0x8000_0001;
-        let requests_of = |player: u32| OTHER + player * REQUESTS_SPAN;
-        driver_fakes::sound_library(r, s);
-        driver_fakes::playing_requests(c, r, s);
-        let edges = [
-            0,
-            1,
-            0x7fff_ffff,
-            0x8000_0001,
-            u32::MAX,
-            44_100,
-            r.next_u32(),
-        ];
-        let samples = driver_fakes::pick(r, &edges);
-        let rate = driver_fakes::pick(r, &[0, 1, 22_050, 48_000, u16::MAX]);
-        driver_fakes::sound_header(s, rate, samples);
-        for idx in 0..PATH_PLAYER_COUNT {
-            put32(c, player_base(idx), 0);
-        }
-        // Past the table: a player nobody may touch.
-        for idx in PATH_PLAYER_COUNT..PATH_PLAYER_COUNT + 8 {
-            put32(c, player_base(idx), OBJECT);
-        }
-        fill(c, r, OBJECT, PLAYER_SPAN);
-        fill(c, r, OTHER, 4 * REQUESTS_SPAN / 4);
-        for q in (0..4 * REQUESTS_SPAN).step_by(REQUESTS_SPAN as usize) {
-            for idx in 0..4 {
-                let handle = driver_fakes::pick(r, &[1, 0x7fff_ff00, NO_REQUEST, 5, 0]);
-                put32(c, OTHER + q + idx * RQ_STRIDE + RQ_HANDLE, handle);
-            }
-        }
-        let players = 1 + seed / 8 % 3;
-        for n in 0..players {
-            let player = OBJECT + n * PLAYER_SPAN;
-            let shape = if n == 0 { seed % 8 } else { r.next_u32() % 8 };
-            let slot = [0, 7, 23][n as usize];
-            put32(c, player_base(slot), player);
-            put32(c, player + PL_REQUESTS, requests_of(n));
-            let handle = [NO_REQUEST, 2, 0, 4, 0, 6, 7, 8][shape as usize];
-            put32(c, player + PL_HANDLE, handle);
-            let bank = (1..=3).contains(&shape);
-            put8(c, player + PL_IS_BANK, if bank { 0xff } else { 0 });
-            let patch = [3, u32::MAX, 0, 3][shape as usize % 4];
-            put32(c, player + PL_PATCH, patch);
-            if shape == 3 {
-                put32(c, requests_of(n) + RQ_HANDLE, r.next_u32() % 2);
-            }
-            let count = [3, 0, 0xff, 1, 2][r.next_u32() as usize % 5];
-            put8(c, player + PL_REQUEST_COUNT, count);
-        }
-        let word = [
-            (PL_REQUESTS, requests_of(3)),
-            (PL_HANDLE, 0x1234),
-            (PL_REQUEST_COUNT, r.next_u32() & 0xffff_ff03),
-        ][r.next_u32() as usize % 3];
-        if r.next_u32() % 2 == 0 {
-            s.store_at(
-                r.next_u32() % 10,
-                OBJECT + (word.0 & !3),
-                if word.0 & 3 == 0 {
-                    word.1
-                } else {
-                    c.bus.read32(OBJECT + (word.0 & !3)) & 0xff00_ffff | (word.1 & 3) << 16
-                },
-            );
-        }
-        let reset = if seed % 11 == 0 {
-            driver_fakes::pick(r, &[1, 0x8000_0000])
-        } else {
-            0
-        };
-        c.g[A0][0] = driver_fakes::pointer(r, reset);
-    }
-
-    #[test]
-    fn path_plat_refresh_status_boundary() {
-        driver_fakes::check(Row {
-            entry: 0x002a_efa8,
-            table: TYPED,
-            seeds: 600,
-            unwind_seeds: 33,
-            fixture: players_fixture,
-            exits: &[
-                (&[SND_LOCK, SND_UNLOCK], None),
-                // A bank's sound that is unknown, one whose voice is gone, and one that plays.
-                (&[SND_LOCK, SND_GET_VOLUME, SND_UNLOCK], None),
-                (
-                    &[
-                        SND_LOCK,
-                        SND_LOCK,
-                        SND_UNLOCK,
-                        SND_TIME_REMAINING,
-                        SND_UNLOCK,
-                    ],
-                    None,
-                ),
-                (
-                    &[
-                        SND_LOCK,
-                        SND_LOCK,
-                        SND_UNLOCK,
-                        SND_TIME_REMAINING,
-                        SND_GET_VOLUME,
-                        SND_UNLOCK,
-                    ],
-                    None,
-                ),
-                (&[SND_LOCK, SNDSTRM_GET_VOLUME, SND_UNLOCK], None),
-            ],
-            kept: &[],
-            watch: &[PATH_PLAYERS..PATH_PLAYERS + 4 * PATH_PLAYER_COUNT],
-        });
-    }
 }

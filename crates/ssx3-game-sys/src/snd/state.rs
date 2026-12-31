@@ -1207,6 +1207,30 @@ pub fn snd(c: &mut Cpu) -> &mut SndState {
        SND_LOCK_DEPTH sndgs + 0x176             d.lock_hook, d.unlock_hook, d.lock_depth
 */
 
+/// The guest bytes this state replaced, owned in guard builds (`ssx3_ee_rt::guard`): a raw
+/// access to one of them is a stale read or a lost write. Called by `SND_Init`.
+pub fn guard_moved_ranges(c: &mut Cpu) {
+    if !ssx3_ee_rt::guard::ENABLED {
+        return;
+    }
+    const RANGES: [(u32, u32); 7] = [
+        // The driver scalars of `sndgs`, around the two table pointers and the heap pointer.
+        (crate::snd_state::SNDGS + 0x174, 0x1f0 - 0x174),
+        (crate::snd_state::SNDGS + 0x1f8, 0x234 - 0x1f8),
+        (crate::snd_state::SNDGS + 0x238, 0x338 - 0x238),
+        // The reserved voices, the pan buffer and rows, the random generator.
+        (0x0050_ac20, 0x0c),
+        (0x0050_ac30, 0x0050_ac68 - 0x0050_ac30),
+        // The capability, task, change and hook globals, and the two serials.
+        (0x0044_c45c, 0x0044_c474 - 0x0044_c45c),
+        (0x0044_c478, 4),
+    ];
+    for (at, len) in RANGES {
+        c.bus.guard.own(at, len, true);
+    }
+    c.bus.guard.own(0x0044_c588, 1, true);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

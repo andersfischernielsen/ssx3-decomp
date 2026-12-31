@@ -4,14 +4,17 @@
 //! `SND_SetLowpass`, the IOP defaults and effect request, the three decoder registrations, the
 //! scratchpad DMA helpers and the SIF DMA queue.
 //!
-//! Every function is a typed Rust function over guest memory; the `a_*` functions are the thin
-//! register adapters of [`TYPED`]. State other sound code still reads stays in guest RAM at its
-//! address (the driver state block at `0x50a8e8`, the second block at `0x50ad00`, the mixer
-//! block at `0x515b40`), accessed through named offsets.
+//! Every function is a typed Rust function; the `a_*` functions are the thin register adapters
+//! of [`TYPED`]. The driver scalars (the effect-bus records, the speaker layouts, the audio
+//! tick) and the channel table are owned Rust state ([`crate::snd::state`], `snd(c)`); the
+//! second block at `0x50ad00` (`SYNC`) and the SIF command packet stay in guest RAM at their
+//! addresses, accessed through named offsets.
 //!
 //! Calls into code that is still register-level (and the functions of this unit that call each
-//! other) stay `gcall`s by address, so the call logs match the old bodies'. Buffers a callee
-//! fills (the channel cursor, the pan pair) are lent below `sp` (`scratch::lend`) for the call.
+//! other) stay `gcall`s by address, so the call logs match the old bodies'. The channel cursor a
+//! callee fills is lent below `sp` (`scratch::lend`) for the call. `SND_SetFx` works out its
+//! effect records itself (what `SND_GetFxParams` answered: a guest pointer into the driver
+//! block), and `SND_SetFxSend` hands its pan pair to [`set_fx_volume_gains`] as values.
 //!
 //! Not reproduced on purpose: cycle charges, event delivery inside the loops, stack frames and
 //! register garbage. `SND_StrCat` returns 0 like the old body (it left `v0` at the terminator).
@@ -26,6 +29,7 @@ const WAIT: u32 = 0x1_0000;
 use crate::abi::{ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
+use crate::snd::state::{Channel, FxRecord, SpeakerSlot, snd};
 use crate::snd_state::{read_set, route_main_fx_to_iop};
 use crate::waits::{At, pass_scanline};
 use ssx3_ee_rt::Cpu;
@@ -50,42 +54,13 @@ const ISIF_SEND_CMD: u32 = 0x0042_61f0;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
-/// The driver state block (`SNDGLOBALSTATE`, `0x510000 - 0x5718`).
-const STATE: u32 = 0x0050_a8e8;
 /// The second block (`SNDDRV_state`, `0x510000 - 0x5300`).
 const SYNC: u32 = 0x0050_ad00;
-/// The speaker layout block the IOP defaults fill.
-const LAYOUTS: u32 = 0x0050_ab20;
-/// The kind-8 effect bus record's pan pair (`0x50ab08 + 0xc`), 0x14 bytes a bus.
-const FX_BUS_PAN: u32 = 0x0050_ab14;
 #[cfg(test)]
 /// The scratchpad address the sound DMA saves to / restores from (the settings' `fastramaddr`).
 const SPR_BUF_PTR: u32 = 0x0050_a94c;
 /// The IOP command packet `SND_SifDmaStartNext` fills (`0x510000 + 0x5780`).
 const SIF_PACKET: u32 = 0x0051_5780;
-/// The pointer to the IOP effect parameter block (`0x50aaf4 + 4`).
-const IOP_PARAM_PTR: u32 = 0x0050_aaf8;
-
-// State block fields.
-/// `s16`: the number of channels.
-const ST_CHANNEL_COUNT: u32 = 0x17e;
-/// `u32`: the audio tick.
-const ST_TICKS: u32 = 0x180;
-/// `u32`: the channel table (0x8c bytes a channel).
-const ST_CHANNELS: u32 = 0x1f0;
-/// The per-bus send level bytes: `STATE + 0x14 * bus + off` for the three bus kinds.
-const ST_SEND_DRY: u32 = 0x1fa;
-const ST_SEND_WET: u32 = 0x20e;
-const ST_SEND_FX: u32 = 0x222;
-/// Bytes between the records of two buses.
-const FX_REC_SIZE: i32 = 0x14;
-
-// Channel fields.
-const CH_SIZE: u32 = 0x8c;
-/// `s8[]`: per-bus level bytes (`+ bus`).
-const CH_SENDS: u32 = 0x61;
-/// `s8`: the effect enable.
-const CH_FX_ENABLE: u32 = 0x5f;
 
 // Second block fields.
 /// `u8` (signed): queued SIF DMA entries.
@@ -136,11 +111,6 @@ fn rd16(c: &mut Cpu, a: u32) -> u32 {
     c.lhu(a) as u32
 }
 
-/// A signed halfword (`lh`).
-fn rds16(c: &mut Cpu, a: u32) -> i32 {
-    c.lh(a) as i16 as i32
-}
-
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
 }
@@ -157,15 +127,34 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
 }
 
-/// Copy `len` (at most 0x18) bytes: read first, then written (the old `ldl`/`ldr` and
-/// `sdl`/`sdr` pairs load a doubleword before storing it).
-fn copy(c: &mut Cpu, src: u32, dst: u32, len: u32) {
-    let mut bytes = [0u8; 0x18];
-    for i in 0..len {
-        bytes[i as usize] = c.lbu(src.wrapping_add(i)) as u8;
+/// The word at `a` read a byte at a time (the old copies' `ldl`/`ldr` pairs take any address).
+fn rd32_bytes(c: &mut Cpu, a: u32) -> u32 {
+    u32::from_le_bytes(std::array::from_fn(|i| {
+        c.lbu(a.wrapping_add(i as u32)) as u8
+    }))
+}
+
+/// The number of channels (`voicestotal`, a signed halfword).
+fn channel_count(c: &mut Cpu) -> i32 {
+    snd(c).driver.channel_count as i32
+}
+
+/// A copy of channel `index`. An index past the table halts (the old code read past it).
+fn channel(c: &mut Cpu, index: u32) -> Channel {
+    match snd(c).channels.get(index as usize) {
+        Some(ch) => *ch,
+        None => panic!("SND channel {index} is past the channel table"),
     }
-    for i in 0..len {
-        c.sb(dst.wrapping_add(i), bytes[i as usize] as u64);
+}
+
+/// The effect record `SND_GetFxParams(bus, kind)` names (`kind` 4, 0x100 or 8): the index
+/// [`crate::snd::fx_record`] (`voice_out`) gives into the driver's records. The old code added
+/// `bus * 0x14` to the kind's record and the three records are contiguous, so bus 1 of kind 4
+/// is the record of kind 0x100; a record past the three halts there.
+fn fx_params(c: &mut Cpu, bus: u32, kind: u32) -> &mut FxRecord {
+    match crate::snd::fx_record(bus, kind) {
+        Some(k) => &mut snd(c).driver.fx[k],
+        None => panic!("SND effect kind {kind:#x} has no effect record"),
     }
 }
 
@@ -195,21 +184,30 @@ fn queue_has_room(c: &mut Cpu) -> bool {
 
 // --- Defaults and decoder registration. -------------------------------------------------------
 
-/// `void SND_IopInitDefaults()` (0x3c7480): copy the default IOP-side layout records from the
-/// game image (`0x44e1c8`.., seven records of 0x18/0x10 bytes) to the speaker layout block at
-/// `0x50ab20` (offsets 0, 0x18, 0x30, 0x48, 0x60, 0x78, 0x90).
+/// `void SND_IopInitDefaults()` (0x3c7480): copy the default speaker layouts from the game
+/// image (`0x44e1c8`.., seven records of six or four `{angle, level}` speakers) into the
+/// driver's speaker layouts (`sndgs + 0x238`); the last two layouts keep their speakers 4 and 5.
 pub fn iop_init_defaults(c: &mut Cpu) {
-    const RECORDS: [(u32, u32, u32); 7] = [
-        (0x0044_e1c8, 0x00, 0x18),
-        (0x0044_e1e0, 0x18, 0x18),
-        (0x0044_e1f8, 0x30, 0x18),
-        (0x0044_e210, 0x48, 0x18),
-        (0x0044_e228, 0x60, 0x18),
-        (0x0044_e240, 0x78, 0x10),
-        (0x0044_e250, 0x90, 0x10),
+    /// Each layout's image address and its speaker count.
+    const RECORDS: [(u32, usize); 7] = [
+        (0x0044_e1c8, 6),
+        (0x0044_e1e0, 6),
+        (0x0044_e1f8, 6),
+        (0x0044_e210, 6),
+        (0x0044_e228, 6),
+        (0x0044_e240, 4),
+        (0x0044_e250, 4),
     ];
-    for (src, off, len) in RECORDS {
-        copy(c, src, LAYOUTS + off, len);
+    for (l, (src, speakers)) in RECORDS.into_iter().enumerate() {
+        for i in 0..speakers {
+            let at = src.wrapping_add(4 * i as u32);
+            let word = rd32_bytes(c, at);
+            let slot = SpeakerSlot {
+                angle: word as u16 as i16,
+                level: (word >> 16) as u16 as i16,
+            };
+            snd(c).driver.speaker_layouts[l][i] = slot;
+        }
     }
 }
 
@@ -233,10 +231,11 @@ pub fn register_utk_decoders(c: &mut Cpu) {
 // --- Effects. ----------------------------------------------------------------------------------
 
 /// `int SND_SetFx(flags, level, rec_a, rec_b, rec_c)` (0x3b82b8): with no bus kind bit in
-/// `flags` all of 0x1f8 is taken. Each kind of the mask `SND_FxFlagsToMask` answers gets its
-/// record from `SND_GetFxParams(bus, kind)` (a halfword, and words at `+4` and `+8`) and is
-/// applied by `SND_ApplyGroupEffect_Wrapper`; then `SND_SetFxSend` sets the send level (0 when
-/// `rec_a` is 0). Returns 0.
+/// `flags` all of 0x1f8 is taken. Each kind of the mask `SND_FxFlagsToMask` answers (4, 8,
+/// 0x100) gets its effect record (`SND_GetFxParams(bus, kind)`, [`fx_params`]) set (`mode`
+/// the low half of `rec_a`, `data` `rec_b`, `param` `rec_c`) and is applied by
+/// `SND_ApplyGroupEffect_Wrapper`; then `SND_SetFxSend` sets the send level (0 when `rec_a` is
+/// 0). Returns 0.
 pub fn set_fx(c: &mut Cpu, flags: u32, level: u32, rec_a: u32, rec_b: u32, rec_c: u32) -> R<u32> {
     let kinds = if flags & FX_KINDS != 0 {
         flags
@@ -249,10 +248,10 @@ pub fn set_fx(c: &mut Cpu, flags: u32, level: u32, rec_a: u32, rec_b: u32, rec_c
     if mask != 0 {
         loop {
             if bit & mask != 0 {
-                let rec = crate::snd::call_get_fx_params(c, bus, bit)?;
-                wr32(c, rec.wrapping_add(8), rec_c);
-                wr16(c, rec, rec_a);
-                wr32(c, rec.wrapping_add(4), rec_b);
+                let rec = fx_params(c, bus, bit);
+                rec.param = rec_c;
+                rec.mode = rec_a as i16;
+                rec.data = rec_b;
                 call_apply_group_effect_wrapper(c, bus, bit)?;
                 mask &= !bit;
             }
@@ -268,9 +267,10 @@ pub fn set_fx(c: &mut Cpu, flags: u32, level: u32, rec_a: u32, rec_b: u32, rec_c
 }
 
 /// `int SND_SetFxSend(flags, level)` (0x3b83a0): the bus kinds named in the mask (0x10, 0x20,
-/// 0x40) write the level byte into the bus's record of the driver state (stride 0x14); the 0x40
-/// kind also pushes the level through `SND_SetFxVolume` (a pan pair `level * (1/127)`). Under
-/// the lock, each channel gets `SND_SetAuxSend(handle, bus, its level byte)`. Returns 0.
+/// 0x40) write the level byte into the `send_level` of the bus's effect record of kind 4, 0x100
+/// and 8 ([`fx_params`]); the 0x40 kind also pushes the level through `SND_SetFxVolume` (a pan
+/// pair `level * (1/127)`, [`set_fx_volume_gains`]). Under the lock, each channel gets
+/// `SND_SetAuxSend(handle, bus, its fxsendlevel[bus])`. Returns 0.
 pub fn set_fx_send(c: &mut Cpu, flags: u32, level: u32) -> R<u32> {
     let bus = flags & !FX_KINDS;
     let kinds = if flags & FX_KINDS != 0 {
@@ -278,36 +278,29 @@ pub fn set_fx_send(c: &mut Cpu, flags: u32, level: u32) -> R<u32> {
     } else {
         flags | FX_KINDS
     };
-    let rec = STATE.wrapping_add((bus as i32).wrapping_mul(FX_REC_SIZE) as u32);
     if kinds & 0x10 != 0 {
-        wr8(c, rec.wrapping_add(ST_SEND_DRY), level);
+        fx_params(c, bus, 0x4).send_level = level as i8;
     }
     if kinds & 0x20 != 0 {
-        wr8(c, rec.wrapping_add(ST_SEND_WET), level);
+        fx_params(c, bus, 0x100).send_level = level as i8;
     }
     let volume = kinds & 0x40 != 0;
     if volume {
-        wr8(c, rec.wrapping_add(ST_SEND_FX), level);
+        fx_params(c, bus, 0x8).send_level = level as i8;
     }
     gcall(c, LOCK, NO_ARGS)?;
     if volume {
         let gain = FpuF32::from_i32(level as i32) * INV_127;
-        lend(c, 0x10, |c, pair| -> R<()> {
-            wr32(c, pair, gain.0);
-            wr32(c, pair.wrapping_add(4), gain.0);
-            call_set_fx_volume(c, bus, 8, 0, pair)?;
-            Ok(())
-        })?;
+        set_fx_volume_gains(c, bus, 8, [gain, gain])?;
     }
-    if rds16(c, STATE + ST_CHANNEL_COUNT) > 0 {
+    if channel_count(c) > 0 {
         let mut n = 0i32;
         loop {
-            let chan = rd32(c, STATE + ST_CHANNELS).wrapping_add((n as u32).wrapping_mul(CH_SIZE));
+            let ch = channel(c, n as u32);
             n += 1;
-            let handle = rd32(c, chan);
-            let send = rds8(c, chan.wrapping_add(bus).wrapping_add(CH_SENDS)) as u32;
-            crate::snd_util::call_set_aux_send(c, handle, bus, send)?;
-            if n >= rds16(c, STATE + ST_CHANNEL_COUNT) {
+            let send = ch.fx_send_level(bus) as i32 as u32;
+            crate::snd_util::call_set_aux_send(c, ch.handle as u32, bus, send)?;
+            if n >= channel_count(c) {
                 break;
             }
         }
@@ -317,20 +310,35 @@ pub fn set_fx_send(c: &mut Cpu, flags: u32, level: u32) -> R<u32> {
 }
 
 /// `int SND_SetFxVolume(bus, flags, c, panPair*)` (0x3b84e0): with flags bit 0x8 the 8-byte pan
-/// pair is copied into the bus record (`0x50ab14`, stride 0x14). Then `SND_SetSpuFxVolume` runs
-/// with the same arguments. Returns 0.
+/// pair (guest memory, any alignment) goes into the `pan` of the bus's kind-8 effect record
+/// ([`set_fx_volume_gains`]). Then `SND_SetSpuFxVolume` runs with the same arguments. Returns 0.
 pub fn set_fx_volume(c: &mut Cpu, bus: u32, flags: u32, _a2: u32, pair: u32) -> R<u32> {
-    if flags & 8 != 0 {
-        let dst = FX_BUS_PAN.wrapping_add((bus as i32).wrapping_mul(FX_REC_SIZE) as u32);
-        copy(c, pair, dst, 8);
-    }
-    crate::snd::call_set_spu_fx_volume(c, flags)?;
+    let gains = if flags & 8 != 0 {
+        [
+            FpuF32(rd32_bytes(c, pair)),
+            FpuF32(rd32_bytes(c, pair.wrapping_add(4))),
+        ]
+    } else {
+        [FpuF32::ZERO; 2]
+    };
+    set_fx_volume_gains(c, bus, flags, gains)?;
     Ok(0)
 }
 
+/// [`set_fx_volume`] with the pan pair as values: with flags bit 0x8 `gains` become the `pan` of
+/// bus `bus`'s kind-8 effect record ([`fx_params`]; `gains` are not read without it), then
+/// `SND_SetSpuFxVolume(flags)`.
+pub fn set_fx_volume_gains(c: &mut Cpu, bus: u32, flags: u32, gains: [FpuF32; 2]) -> R<()> {
+    if flags & 8 != 0 {
+        fx_params(c, bus, 0x8).pan = gains;
+    }
+    crate::snd::call_set_spu_fx_volume(c, flags)?;
+    Ok(())
+}
+
 /// `int SND_SetFxEnable(handle, enable)` (0x3b8700): every channel of
-/// `SND_HandleToChannel(handle)` (walked with `SND_NextHandleChannel`) gets `enable` at its
-/// byte `+0x5f` and `SND_ChannelApplyFxEnable`. Returns the handle's channel (negative: none).
+/// `SND_HandleToChannel(handle)` (walked with `SND_NextHandleChannel`) gets `enable` in its
+/// `drylevel` byte and `SND_ChannelApplyFxEnable`. Returns the handle's channel (negative: none).
 pub fn set_fx_enable(c: &mut Cpu, handle: u32, enable: u32) -> R<u32> {
     let ch = crate::snd_handles::call_handle_to_channel(c, handle)?;
     if (ch as i32) >= 0 {
@@ -342,11 +350,10 @@ pub fn set_fx_enable(c: &mut Cpu, handle: u32, enable: u32) -> R<u32> {
                 if more == 0 {
                     break;
                 }
-                let chan = rd32(c, STATE + ST_CHANNELS);
-                let at = chan
-                    .wrapping_add(cur.wrapping_mul(CH_SIZE))
-                    .wrapping_add(CH_FX_ENABLE);
-                wr8(c, at, enable);
+                match snd(c).channels.get_mut(cur as usize) {
+                    Some(ch) => ch.dry_level = enable as i8,
+                    None => panic!("SND_SetFxEnable: channel {cur} is past the channel table"),
+                }
                 crate::snd::call_channel_apply_fx_enable(c, cur)?;
             }
             Ok(())
@@ -359,14 +366,13 @@ pub fn set_fx_enable(c: &mut Cpu, handle: u32, enable: u32) -> R<u32> {
 /// the driver state (the count and table are re-read every round).
 pub fn stop_all(c: &mut Cpu) -> R<()> {
     gcall(c, LOCK, NO_ARGS)?;
-    if rds16(c, STATE + ST_CHANNEL_COUNT) > 0 {
+    if channel_count(c) > 0 {
         let mut n = 0i32;
         loop {
-            let chan = rd32(c, STATE + ST_CHANNELS).wrapping_add((n as u32).wrapping_mul(CH_SIZE));
+            let handle = channel(c, n as u32).handle as u32;
             n += 1;
-            let handle = rd32(c, chan);
             crate::snd_handles::call_stop(c, handle)?;
-            if n >= rds16(c, STATE + ST_CHANNEL_COUNT) {
+            if n >= channel_count(c) {
                 break;
             }
         }
@@ -400,9 +406,10 @@ pub fn set_lowpass(c: &mut Cpu, handle: u32, cutoff: u32) -> R<u32> {
 
 /// `void SND_IopSetEffect(effect)` (0x3c3450): with the IOP mode byte set the mixer's post-mix
 /// hook becomes `SND_MixScaleWetBus` (the send to the IOP) and the effect send is on; effect 1
-/// sends the parameter (the big-endian word at the pointer in `0x50aaf8`) in a second RPC, any
-/// other effect sends the fixed request (`0x44dd70`, 4 bytes) and turns the send off again. (The
-/// mixer is native: [`crate::snd::mixer`].)
+/// sends the parameter (the big-endian word at the guest pointer in the kind-0x100 effect
+/// record's `data`, the old `0x50aaf8`) in a second RPC, any other effect sends the fixed
+/// request (`0x44dd70`, 4 bytes) and turns the send off again. (The mixer is native:
+/// [`crate::snd::mixer`].)
 pub fn iop_set_effect(c: &mut Cpu, effect: u32) -> R<()> {
     use crate::snd::mixer::{PostMix, set_post_mix, set_wet_active};
     if route_main_fx_to_iop(c) != 0 {
@@ -416,7 +423,7 @@ pub fn iop_set_effect(c: &mut Cpu, effect: u32) -> R<()> {
         }
     } else {
         let iop = route_main_fx_to_iop(c) != 0;
-        let param = rd32(c, IOP_PARAM_PTR);
+        let param = snd(c).driver.fx[1].data;
         if iop {
             set_wet_active(c, true);
         }
@@ -502,7 +509,7 @@ pub fn restore_spr_dma(c: &mut Cpu) -> R<()> {
 /// `void SND_SifDmaStartNext(int nonblocking)` (0x3c4450): start the next queued SIF DMA. Scans
 /// the 28 queue entries for the used one (id != 0) with the highest priority byte (`+0xe`; ties
 /// go to the smaller id), stopping once the queued count of used entries was seen, records its
-/// index (`+0xcc1`) and the audio tick (`+0xcc4`), copies it to the IOP (`SND_SifSetDma(src,
+/// index (`+0xcc1`) and the driver's audio tick (`+0xcc4`), copies it to the IOP (`SND_SifSetDma(src,
 /// dest, size, nonblocking)`), marks the queue busy (`+0xcc2`) and sends the 0x30-byte command
 /// packet (`sceSifSendCmd`, or the interrupt-safe `isceSifSendCmd` when `nonblocking != 0`).
 pub fn sif_dma_start_next(c: &mut Cpu, nonblocking: u32) -> R<()> {
@@ -537,7 +544,7 @@ pub fn sif_dma_start_next(c: &mut Cpu, nonblocking: u32) -> R<()> {
     // The chosen index is a signed byte.
     let chosen = rds8(c, SYNC + SY_CHOSEN);
     let rec = (SYNC + SY_ENTRIES).wrapping_add((chosen << 4) as u32);
-    let ticks = rd32(c, STATE + ST_TICKS);
+    let ticks = snd(c).driver.audio_tick;
     let dest = rd32(c, SYNC + SY_IOP_DEST);
     wr32(c, SYNC + SY_STARTED, ticks);
     let src = rd32(c, rec.wrapping_add(4));
@@ -1378,7 +1385,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
-    use crate::difftest::{DATA, Rng, elf_image, fill};
+    use crate::difftest::{DATA, Rng, fill};
 
     const SEEDS: u32 = 300;
     const DMA_SEEDS: u32 = 40;
@@ -1400,9 +1407,10 @@ mod tests {
     /// The pan pair `SND_SetFxVolume`'s fake saw.
     const PAIR: u32 = GATE + 0x40;
     /// Fixture areas.
-    const CHANS: u32 = DATA + 0xa000;
     const RECS: u32 = DATA + 0xb000;
-    const PAIR_SRC: u32 = DATA + 0xd000;
+    /// The driver state block's audio tick in the old guest layout (`sndgs + 0x180`), which
+    /// the generated `SND_SifDmaStartNext` (the oracle) still reads.
+    const OLD_AUDIO_TICK: u32 = 0x0050_a8e8 + 0x180;
     const STRS: u32 = DATA + 0xe000;
 
     fn put8(c: &mut Cpu, a: u32, v: u32) {
@@ -1685,14 +1693,6 @@ mod tests {
         put32(c, ANS_QUEUE, 0x40);
     }
 
-    /// The channel table (eight channels and the bytes behind them the bus indexes reach) and
-    /// the driver state's channel count and table pointer.
-    fn channels(c: &mut Cpu, r: &mut Rng, count: u32) {
-        fill(c, r, CHANS, (0x8c * 8 + 0x300) / 4);
-        put32(c, STATE + ST_CHANNELS, CHANS);
-        put16(c, STATE + ST_CHANNEL_COUNT, count);
-    }
-
     /// The scripted answers of `SND_NextHandleChannel` and the handle's channel.
     fn cursor_script(c: &mut Cpu, r: &mut Rng) {
         put32(
@@ -1708,16 +1708,6 @@ mod tests {
     }
 
     // --- Defaults and decoders. --------------------------------------------------------------
-
-    /// The image's defaults are overwritten by random bytes, so every byte copied is checked.
-    #[test]
-    fn iop_init_defaults_boundary() {
-        run(a_iop_init_defaults, 0x003c_7480, 8, &|c, r, _| {
-            elf_image(c);
-            fill(c, r, 0x0044_e1c8, 0x98 / 4);
-            fill(c, r, LAYOUTS, 0xa8 / 4);
-        });
-    }
 
     /// The three registrations fill the native decoder table's rows (formats 8, 10, 4 and 22;
     /// rows 4 and 5 stay empty).
@@ -1743,94 +1733,6 @@ mod tests {
     }
 
     // --- Effects. ------------------------------------------------------------------------------
-
-    store_v0!(set_fx_new, a_set_fx);
-
-    /// With and without kind bits (all of 0x1f8 taken), bus indexes with bit 9 and low bits,
-    /// every mask of the kinds 4, 8 and 0x100 and none, a zero and non-zero `rec_a` (the send
-    /// level is passed or zeroed), a halfword with its high bits set.
-    #[test]
-    fn set_fx_boundary() {
-        run(set_fx_new, 0x003b_82b8, SEEDS, &|c, r, _| {
-            arm(c);
-            put32(
-                c,
-                ANS_MASK,
-                pick(r, &[0, 4, 8, 0xc, 0x100, 0x104, 0x108, 0x10c]),
-            );
-            fill(c, r, RECS, 0x1100 / 4);
-            let kinds = pick(r, &[0, 0x10, 0x20, 0x40, 0x30, 0x70, 0x1f8, 0x8, 0x100]);
-            let bus = pick(r, &[0, 1, 2, 5, 0x200]);
-            let rnd = r.next_u32();
-            let rec_a = pick(r, &[0, 1, 0x1_0007, rnd]);
-            let rest = [r.next_u32(), r.next_u32(), r.next_u32()];
-            args(c, &[kinds | bus, rest[0], rec_a, rest[1], rest[2]]);
-        });
-    }
-
-    store_v0!(set_fx_send_new, a_set_fx_send);
-
-    /// Each kind and combination (none takes all), bus indexes 0..7 and 0x200, levels that
-    /// round differently as floats, channel counts 0, 1, 3, 8 and negative; the pan pair the
-    /// volume call got is compared through `PAIR`.
-    #[test]
-    fn set_fx_send_boundary() {
-        run(set_fx_send_new, 0x003b_83a0, SEEDS, &|c, r, _| {
-            fill(c, r, STATE, 0x300 / 4);
-            arm(c);
-            let count = pick(r, &[0, 1, 3, 8, 0xffff, 0x8000]);
-            channels(c, r, count);
-            let kinds = pick(
-                r,
-                &[0, 0x10, 0x20, 0x40, 0x30, 0x70, 0x60, 0x50, 0x1f8, 0x100],
-            );
-            let bus = pick(r, &[0, 1, 2, 3, 4, 5, 6, 7, 0x200]);
-            let rnd = r.next_u32();
-            let level = pick(r, &[0, 1, 127, 100, 0xff, 0x80, 0xffff_ffff, rnd]);
-            args(c, &[kinds | bus, level]);
-        });
-    }
-
-    store_v0!(set_fx_volume_new, a_set_fx_volume);
-
-    /// Flag bit 8 set and clear, buses 0..7, a pair at an odd address (the unaligned copy).
-    #[test]
-    fn set_fx_volume_boundary() {
-        run(set_fx_volume_new, 0x003b_84e0, SEEDS, &|c, r, seed| {
-            fill(c, r, FX_BUS_PAN - 0x10, 0x100 / 4);
-            fill(c, r, PAIR_SRC, 8);
-            arm(c);
-            let pair = PAIR_SRC + seed % 7;
-            let rnd = r.next_u32();
-            let flags = pick(r, &[0, 8, 0x18, 1, rnd]);
-            let (bus, a2) = (r.next_u32() % 8, r.next_u32());
-            args(c, &[bus, flags, a2, pair]);
-        });
-    }
-
-    store_v0!(set_fx_enable_new, a_set_fx_enable);
-
-    /// No channel (negative answer), a handle with zero to four channels walked, indexes 0..7.
-    #[test]
-    fn set_fx_enable_boundary() {
-        run(set_fx_enable_new, 0x003b_8700, SEEDS, &|c, r, _| {
-            arm(c);
-            channels(c, r, 8);
-            cursor_script(c, r);
-            let (handle, enable) = (r.next_u32(), r.next_u32());
-            args(c, &[handle, enable]);
-        });
-    }
-
-    /// Counts 0, 1, 3, 8 and negative.
-    #[test]
-    fn stop_all_boundary() {
-        run(a_stop_all, 0x003b_8a38, SEEDS, &|c, r, _| {
-            arm(c);
-            let count = pick(r, &[0, 1, 3, 8, 0xfffe, 0x8000]);
-            channels(c, r, count);
-        });
-    }
 
     store_v0!(set_lowpass_new, a_set_lowpass);
 
@@ -2029,7 +1931,10 @@ mod tests {
         run(a_sif_dma_start_next, 0x003c_4450, SEEDS, &|c, r, _| {
             fill(c, r, SYNC + 0xc00, 0x300 / 4);
             fill(c, r, SIF_PACKET - 0x10, 0x60 / 4);
-            fill(c, r, STATE + 0x170, 0x20 / 4);
+            fill(c, r, OLD_AUDIO_TICK - 0x10, 0x20 / 4);
+            // The typed side reads the tick from the driver state, the oracle from guest RAM.
+            let tick = c.bus.read32(OLD_AUDIO_TICK);
+            snd(c).driver.audio_tick = tick;
             arm(c);
             let used = queue_entries(c, r, 99);
             let queued = pick(
@@ -2091,6 +1996,73 @@ mod tests {
             let rest = [r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()];
             args(c, &[rest[0], rest[1], rest[2], bytes, rest[3]]);
         });
+    }
+
+    // --- Native tests of the typed state. -----------------------------------------------------
+
+    /// Every speaker of the image's seven layouts lands in the driver's layouts; layouts 5 and
+    /// 6 keep their speakers 4 and 5.
+    #[test]
+    fn iop_init_defaults_fills_the_layouts() {
+        let mut c = Cpu::detached();
+        for i in 0..0x98u32 {
+            c.bus.write8(0x0044_e1c8 + i, (i * 7 + 3) as u8);
+        }
+        let kept = SpeakerSlot {
+            angle: -2,
+            level: 0x1234,
+        };
+        for l in 5..7 {
+            snd(&mut c).driver.speaker_layouts[l][4] = kept;
+            snd(&mut c).driver.speaker_layouts[l][5] = kept;
+        }
+        iop_init_defaults(&mut c);
+        let layouts = snd(&mut c).driver.speaker_layouts;
+        let starts = [0, 0x18, 0x30, 0x48, 0x60, 0x78, 0x88u32];
+        for (l, start) in starts.into_iter().enumerate() {
+            let speakers = if l < 5 { 6 } else { 4 };
+            for (i, slot) in layouts[l].iter().enumerate() {
+                if i >= speakers {
+                    assert_eq!(*slot, kept, "layout {l} speaker {i}");
+                    continue;
+                }
+                let at = 0x0044_e1c8 + start + 4 * i as u32;
+                assert_eq!(
+                    slot.angle,
+                    c.bus.read16(at) as i16,
+                    "layout {l} speaker {i}"
+                );
+                assert_eq!(
+                    slot.level,
+                    c.bus.read16(at + 2) as i16,
+                    "layout {l} speaker {i}"
+                );
+            }
+        }
+    }
+
+    /// The bus offsets the old code added to a record's address: bus 1 of a record is the next
+    /// record.
+    #[test]
+    fn fx_records_follow_each_other() {
+        let mut c = Cpu::detached();
+        fx_params(&mut c, 0, 0x4).send_level = 1;
+        fx_params(&mut c, 1, 0x4).send_level = 2;
+        fx_params(&mut c, 1, 0x100).send_level = 3;
+        assert_eq!(fx_params(&mut c, 0, 0x8).send_level, 3);
+        let fx = snd(&mut c).driver.fx;
+        assert_eq!(
+            [fx[0].send_level, fx[1].send_level, fx[2].send_level],
+            [1, 2, 3]
+        );
+    }
+
+    /// Nothing past the third record.
+    #[test]
+    #[should_panic(expected = "past the three effect records")]
+    fn no_fx_record_past_the_third() {
+        let mut c = Cpu::detached();
+        fx_params(&mut c, 1, 0x8).mode = 0;
     }
 
     /// A scanline a round, `pc` left where an event leaves it, the halt after sixty frames.

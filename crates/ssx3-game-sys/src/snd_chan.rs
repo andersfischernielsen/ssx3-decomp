@@ -31,12 +31,13 @@
 use crate::abi::set_ret;
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
-use crate::snd_state::{voices_iop, voices_spu};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch::lend;
+// The functions over the channel table moved to `snd::channels`; their old paths stay.
+pub use crate::snd::channels::*;
 
 type R<T> = Result<T, Unwound>;
 
@@ -46,52 +47,17 @@ const NO_ARGS: [u32; 0] = [];
 
 const SINF: u32 = 0x003b_c770;
 const COSF: u32 = 0x003b_c840;
-const IS_INITIALIZED: u32 = 0x003b_5440;
-const SET_FX: u32 = 0x003b_82b8;
-const FREE_PAN_TABLES: u32 = 0x003b_c530;
-const STOP_ALL: u32 = 0x003b_8a38;
-const IOP_SHUTDOWN: u32 = 0x003c_2268;
-const LOCK: u32 = 0x003b_58a0;
-const UNLOCK: u32 = 0x003b_58d8;
-const MEM_CHECK_FREE: u32 = 0x003b_5c40;
 const MEM_GET_FREE_PERCENT: u32 = 0x003c_6240;
-const MUTEX_DELETE: u32 = 0x003c_3358;
 const SHUTDOWN_AND_CLEAR: u32 = 0x003c_5e08;
-const OUTPUT_LATENCY_IMPL: u32 = 0x003c_51e0;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
-/// The driver state block (`SNDGLOBALSTATE`, `0x510000 - 0x5718`).
-const STATE: u32 = 0x0050_a8e8;
 /// The second block (`SNDDRV_state`, `0x510000 - 0x5300`).
 const SYNC: u32 = 0x0050_ad00;
-/// `float[voice][8]`: per-voice output gains, 32 bytes per voice.
-const GAINS: u32 = 0x0050_bb98;
 /// The MIDI sequence table: `0x70` bytes a sequence (`0x510000 - 0x5ee0`).
 const SEQS: u32 = 0x0050_a120;
-/// The pan table buffer pointer (`0x510000 - 0x53d0`).
-const PAN_TABLE_PTR: u32 = 0x0050_ac30;
-/// The channel-count rows of the patch header: `u16[6]` per count (`0x510000 - 0x5438`).
-const CHAN_ROWS: u32 = 0x0050_abc8;
 
 // State block fields.
-#[cfg(test)]
-/// The EE voice base (subtracted after `ST_COUNT_A`).
-const ST_COUNT_B: u32 = 0x2f;
-#[cfg(test)]
-/// The first voice number of the IOP block.
-const ST_COUNT_A: u32 = 0x30;
-const ST_INSTALLED: u32 = 0x174;
-/// The shutdown hook slots: restore hooks 1..3, the stream restore, the MIDI restore and the
-/// bank remove.
-const ST_HOOK1: u32 = 0x1d8;
-const ST_HOOK2: u32 = 0x1dc;
-const ST_HOOK3: u32 = 0x1e0;
-const ST_BANK_REMOVE: u32 = 0x1e4;
-const ST_MIDI_RESTORE: u32 = 0x1e8;
-const ST_STREAM_RESTORE: u32 = 0x1ec;
-const ST_CHANNELS: u32 = 0x1f0;
-const ST_BANK_LIST: u32 = 0x1f4;
 
 // Second block fields: the SPU memory block list.
 const SY_BLOCK_COUNT: u32 = 0x1a98;
@@ -101,27 +67,6 @@ const SY_REVERB_WORK: u32 = 0x1a9e;
 const SY_BLOCK_LIST: u32 = 0x1aa0;
 
 // Channel fields (`CHANPUB`, 0x8c bytes).
-const CH_SIZE: u32 = 0x8c;
-/// `s16[]`: the channel's voice numbers (also the DSP slots).
-const CH_VOICES: u32 = 0x04;
-/// `u16`: render mode flags.
-const CH_FLAGS: u32 = 0x24;
-const CH_VOICE_COUNT: u32 = 0x23;
-/// `s8`: the pitch bend.
-const CH_BEND: u32 = 0x64;
-/// `u16`: the time stretch parameter.
-const CH_PARAM6A: u32 = 0x6a;
-/// `s16`: the bend range (zero: no bend).
-const CH_BEND_RANGE: u32 = 0x82;
-/// `u16`: the pitch cache.
-const CH_PITCH_CACHE: u32 = 0x86;
-
-/// Render flag: SPU voices.
-const F_SPU: u32 = 0x8;
-/// Channel flag: has DSP slots.
-const F_DSP: u32 = 0x4;
-/// Render flag: IOP DSP voices.
-const F_IOP: u32 = 0x100;
 
 // MIDI sequence fields.
 /// The event cursor.
@@ -150,11 +95,6 @@ fn rd16(c: &mut Cpu, a: u32) -> u32 {
     c.lhu(a) as u32
 }
 
-/// A signed halfword (`lh`).
-fn rds16(c: &mut Cpu, a: u32) -> i32 {
-    c.lh(a) as i16 as i32
-}
-
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
 }
@@ -175,181 +115,14 @@ fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
     wr32(c, a, v.0);
 }
 
-/// The channel record of `index` (`channels + index * 0x8c`).
-fn chan_addr(c: &mut Cpu, index: u32) -> u32 {
-    rd32(c, STATE + ST_CHANNELS).wrapping_add(index.wrapping_mul(CH_SIZE))
-}
-
 /// The sequence record of `seq`.
 fn seq_addr(seq: u32) -> u32 {
     SEQS.wrapping_add(seq.wrapping_mul(0x70))
 }
 
-/// The channels a handle plays on: `SND_NextHandleChannel(channel, &cursor)` until it answers
-/// 0, `f` called with each channel index; `f` answers whether to go on.
-fn walk_handle_channels(
-    c: &mut Cpu,
-    channel: u32,
-    f: &mut dyn FnMut(&mut Cpu, u32) -> R<bool>,
-) -> R<()> {
-    lend(c, 0x10, |c, cursor| {
-        wr32(c, cursor, 0xffff_ffff);
-        loop {
-            let more = crate::snd_handles::call_next_handle_channel(c, channel, cursor)?;
-            let index = rd32(c, cursor);
-            if more == 0 || !f(c, index)? {
-                return Ok(());
-            }
-        }
-    })
-}
-
 // --- Channel parameters. -----------------------------------------------------------------------
 
-/// `int SND_SetChannelParam6a(int handle, int param)` (0x3b8838): every channel the handle
-/// plays on gets `param` as its halfword at `+0x6a` and its time stretch re-applied. Returns 0.
-pub fn set_channel_param6a(c: &mut Cpu, handle: u32, param: u32) -> R<u32> {
-    let channel = crate::snd_handles::call_handle_to_channel(c, handle)?;
-    if (channel as i32) >= 0 {
-        walk_handle_channels(c, channel, &mut |c, index| {
-            let rec = chan_addr(c, index);
-            wr16(c, rec.wrapping_add(CH_PARAM6A), param);
-            crate::snd::call_channel_apply_time_stretch(c, index, param)?;
-            Ok(true)
-        })?;
-    }
-    Ok(0)
-}
-
-/// `int SND_ApplyChannelParams(int handle, int dsp)` (0x3b8cc8; SNDCTRL_filteradd): the
-/// channel of the handle (negative: nothing), then `SND_ChannelAddDsp(index, dsp)` for each
-/// channel it plays on. Returns the lookup.
-pub fn apply_channel_params(c: &mut Cpu, handle: u32, dsp: u32) -> R<u32> {
-    let channel = crate::snd_handles::call_handle_to_channel(c, handle)?;
-    if (channel as i32) >= 0 {
-        walk_handle_channels(c, channel, &mut |c, index| {
-            call_channel_add_dsp(c, index, dsp)?;
-            Ok(true)
-        })?;
-    }
-    Ok(channel)
-}
-
-/// `int SND_RemoveDsp(int handle, int dsp)` (0x3b8d30; SNDCTRL_filterremove): as
-/// [`apply_channel_params`], with `SND_ChannelRemoveDsp`.
-pub fn remove_dsp(c: &mut Cpu, handle: u32, dsp: u32) -> R<u32> {
-    let channel = crate::snd_handles::call_handle_to_channel(c, handle)?;
-    if (channel as i32) >= 0 {
-        walk_handle_channels(c, channel, &mut |c, index| {
-            call_channel_remove_dsp(c, index, dsp)?;
-            Ok(true)
-        })?;
-    }
-    Ok(channel)
-}
-
-/// `int SND_SetPitchBend(int handle, int bend)` (0x3bc6b8): sets the bend of the channels of a
-/// handle and re-applies their pitch. Returns the handle's channel (negative: it has none), or
-/// 0 when a channel already has that bend or has no bend range (the walk stops there).
-pub fn set_pitch_bend(c: &mut Cpu, handle: u32, bend: i32) -> R<u32> {
-    let channel = crate::snd_handles::call_handle_to_channel(c, handle)?;
-    if (channel as i32) < 0 {
-        return Ok(channel);
-    }
-    let mut stopped = false;
-    walk_handle_channels(c, channel, &mut |c, index| {
-        let rec = chan_addr(c, index);
-        if rds8(c, rec.wrapping_add(CH_BEND)) == bend {
-            stopped = true;
-            return Ok(false);
-        }
-        if rds16(c, rec.wrapping_add(CH_BEND_RANGE)) == 0 {
-            stopped = true;
-            return Ok(false);
-        }
-        wr8(c, rec.wrapping_add(CH_BEND), bend as u32);
-        wr16(c, rec.wrapping_add(CH_PITCH_CACHE), 0);
-        crate::snd_handles::call_channel_calc_pitch(c, index)?;
-        crate::snd::call_channel_apply_pitch(c, index)?;
-        Ok(true)
-    })?;
-    Ok(if stopped { 0 } else { channel })
-}
-
-/// `uint SND_ChannelGetPosition(int ch)` (0x3c4318; SNDPLATFORM_getcurframe): the playback
-/// position of a channel. SPU channels: the voice's progress in its gain block, scaled by
-/// `0x1c / 16`; IOP channels: the word of the IOP table; EE channels ask
-/// `SND_EeVoiceGetPosition`.
-pub fn channel_get_position(c: &mut Cpu, ch: u32) -> R<u32> {
-    let rec = chan_addr(c, ch);
-    let flags = rd16(c, rec.wrapping_add(CH_FLAGS));
-    if flags & F_SPU != 0 {
-        let start = rd32(c, GAINS.wrapping_add(ch << 5).wrapping_add(0x18));
-        let now = rd32(c, GAINS.wrapping_add(ch << 3).wrapping_sub(0x658));
-        return Ok(now.wrapping_sub(start).wrapping_mul(0x1c) >> 4);
-    }
-    if flags & F_IOP != 0 {
-        let first = voices_spu(c);
-        let at = GAINS
-            .wrapping_add(ch.wrapping_sub(first) << 3)
-            .wrapping_sub(0x4d8);
-        return Ok(rd32(c, at));
-    }
-    let skip = voices_spu(c).wrapping_add(voices_iop(c));
-    crate::snd_ee::call_voice_get_position(c, ch.wrapping_sub(skip))
-}
-
 // --- DSP chains. -------------------------------------------------------------------------------
-
-/// `int SND_ChannelAddDsp(int ch, int dsp)` (0x3c5068; SNDPLATFORM_filteradd): for a channel
-/// with DSP slots (flag bit 2), `SND_EeVoiceAddDsp(slot voice - the EE base, index, dsp)` for
-/// each of its voices. Returns 0, or -7 when the channel has no DSP slots.
-pub fn channel_add_dsp(c: &mut Cpu, ch: u32, dsp: u32) -> R<u32> {
-    let rec = chan_addr(c, ch);
-    if rd16(c, rec.wrapping_add(CH_FLAGS)) & F_DSP == 0 {
-        return Ok(-7i32 as u32);
-    }
-    if rd8(c, rec.wrapping_add(CH_VOICE_COUNT)) != 0 {
-        let mut skip_b = voices_iop(c);
-        let mut i: u32 = 0;
-        loop {
-            let skip_a = voices_spu(c);
-            let voice = rds16(c, rec.wrapping_add(CH_VOICES).wrapping_add(i << 1)) as u32;
-            let local = voice.wrapping_sub(skip_a.wrapping_add(skip_b));
-            crate::snd_ee::call_voice_add_dsp(c, local, i, dsp)?;
-            i = i.wrapping_add(1);
-            if (i as i32) >= rd8(c, rec.wrapping_add(CH_VOICE_COUNT)) as i32 {
-                break;
-            }
-            skip_b = voices_iop(c);
-        }
-    }
-    Ok(0)
-}
-
-/// `int SND_ChannelRemoveDsp(int ch, int dsp)` (0x3c5128): the counterpart of
-/// [`channel_add_dsp`]: `SND_EeVoiceRemoveDsp(slot voice - the EE base, dsp)`. Returns 0.
-pub fn channel_remove_dsp(c: &mut Cpu, ch: u32, dsp: u32) -> R<u32> {
-    let rec = chan_addr(c, ch);
-    if rd16(c, rec.wrapping_add(CH_FLAGS)) & F_DSP != 0
-        && rd8(c, rec.wrapping_add(CH_VOICE_COUNT)) != 0
-    {
-        let mut skip_b = voices_iop(c);
-        let mut i: u32 = 0;
-        loop {
-            let skip_a = voices_spu(c);
-            let voice = rds16(c, rec.wrapping_add(CH_VOICES).wrapping_add(i << 1)) as u32;
-            let local = voice.wrapping_sub(skip_a.wrapping_add(skip_b));
-            i = i.wrapping_add(1);
-            crate::snd_ee::call_voice_remove_dsp(c, local, dsp)?;
-            if (i as i32) >= rd8(c, rec.wrapping_add(CH_VOICE_COUNT)) as i32 {
-                break;
-            }
-            skip_b = voices_iop(c);
-        }
-    }
-    Ok(0)
-}
 
 // --- SPU memory. -------------------------------------------------------------------------------
 
@@ -511,16 +284,6 @@ pub fn calc_pan_gains(c: &mut Cpu, out: u32, to: i32, from: i32, angle: i32) -> 
     Ok(())
 }
 
-/// `void SND_FreePanTables(void)` (0x3bc530): under the sound lock, frees the pan table
-/// buffer. (The old body compares the address of the pointer, not its value: always freed.)
-pub fn free_pan_tables(c: &mut Cpu) -> R<()> {
-    gcall(c, LOCK, NO_ARGS)?;
-    let table = rd32(c, PAN_TABLE_PTR);
-    crate::snd_memory::call_mem_free(c, table)?;
-    gcall(c, UNLOCK, NO_ARGS)?;
-    Ok(())
-}
-
 // --- MIDI events. ------------------------------------------------------------------------------
 
 /// `void SNDMIDI_ProcessEvent(int seq)` (0x3b94b0): the sequence's tick. The counter byte
@@ -597,132 +360,11 @@ pub fn midi_process_event(c: &mut Cpu, seq: u32) -> R<()> {
 
 // --- Patch header. -----------------------------------------------------------------------------
 
-/// `void SND_ParsePtHeader(.., void* src, uchar hdr[4], uchar out[0x68], uint* extra)`
-/// (0x3bbda0; SNDI_patchtohdrgen): clears `hdr`, `out` and `extra`, sets the default patch
-/// parameters and runs the tag parser over the list at `src + 8`. Platform tags (0x80..0xad)
-/// set the values the header takes (`0x82`: the channel count, byte 2; `0x84`: the rate,
-/// halfword 0; `0x85`: `*extra`; `0xa0`: byte 3; defaults 1, 48000, 0, 10); each type-20 tag
-/// appends its two values to `out + 0x48` / `out + 0x58`; the end tag (0xfe) stops the parse.
-/// `out` then gets the channel-table row of the channel count.
-pub fn parse_pt_header(c: &mut Cpu, src: u32, hdr: u32, out: u32, extra: u32) -> R<()> {
-    ssx3_game_libc::mem::call_memset(c, hdr, 0, 4)?;
-    ssx3_game_libc::mem::call_memset(c, out, 0, 0x68)?;
-    ssx3_game_libc::mem::call_memset(c, extra, 0, 0x1c)?;
-    crate::snd::call_init_patch_params(c, out)?;
-    // The parser record: { cursor, tag, value 1, value 2, value 3 }.
-    let platform = lend(c, 0x20, |c, rec| -> R<[u32; 46]> {
-        wr32(c, rec, src.wrapping_add(8));
-        let mut platform = [0u32; 46];
-        platform[2] = 1;
-        platform[4] = 0xbb80;
-        platform[0x20] = 0xa;
-        let mut pairs: u32 = 0;
-        while crate::snd::call_parse_next_tag(c, rec)? != 0 {
-            let tag = rd32(c, rec.wrapping_add(4));
-            if (tag as i32) < 43 {
-                if tag == 20 {
-                    let v2 = rd32(c, rec.wrapping_add(0xc));
-                    wr32(c, out.wrapping_add(0x48).wrapping_add(pairs << 2), v2);
-                    let v3 = rd32(c, rec.wrapping_add(0x10));
-                    wr32(c, out.wrapping_add(0x58).wrapping_add(pairs << 2), v3);
-                    pairs = pairs.wrapping_add(1);
-                }
-            } else {
-                let at = tag.wrapping_sub(0x80);
-                if at < 0x2e {
-                    platform[at as usize] = rd32(c, rec.wrapping_add(8));
-                } else if tag == 0xfe {
-                    break;
-                }
-            }
-        }
-        Ok(platform)
-    })?;
-    wr8(c, hdr.wrapping_add(2), platform[2]);
-    wr8(c, hdr.wrapping_add(3), platform[0x20]);
-    wr16(c, hdr, platform[4]);
-    wr32(c, extra, platform[5]);
-    wr16(c, out.wrapping_add(8), 4);
-    wr8(c, out.wrapping_add(7), 3);
-    // The channel-table row for the channel count.
-    let mut count = rd8(c, hdr.wrapping_add(2));
-    if count != 0 {
-        let mut t: u32 = 0;
-        let mut dst = out.wrapping_add(0xc);
-        loop {
-            let row = count.wrapping_sub(1).wrapping_mul(0xc);
-            let from = CHAN_ROWS.wrapping_add(t << 1).wrapping_add(row);
-            let v = rd16(c, from);
-            wr16(c, dst, v);
-            t = t.wrapping_add(1);
-            dst = dst.wrapping_add(2);
-            count = rd8(c, hdr.wrapping_add(2));
-            if (t as i32) >= count as i32 {
-                break;
-            }
-        }
-    }
-    Ok(())
-}
-
 // --- Shutdown and small wrappers. --------------------------------------------------------------
-
-/// `int SND_Shutdown(void)` (0x3b5320; SNDSYS_restore): when the sound system is up, stops it:
-/// resets the FX buses, calls the restore hooks of the state block (those that are set),
-/// frees the pan tables, stops all voices, removes the banks, shuts the IOP side down, frees
-/// the channel and bank buffers under the lock and deletes the mutex. Returns the free
-/// percentage of the sound memory, or -14 when not initialised.
-pub fn shutdown(c: &mut Cpu) -> R<u32> {
-    if gcall(c, IS_INITIALIZED, NO_ARGS)? == 0 {
-        return Ok(-14i32 as u32);
-    }
-    // The fifth argument (`-1`) of `SND_SetFx`.
-    c.g[T0][0] = u64::MAX;
-    gcall(c, SET_FX, [0, 0, 0, 0xffff_ffff])?;
-    for slot in [
-        ST_HOOK1,
-        ST_HOOK2,
-        ST_HOOK3,
-        ST_STREAM_RESTORE,
-        ST_MIDI_RESTORE,
-    ] {
-        let hook = rd32(c, STATE + slot);
-        if hook != 0 {
-            gcall(c, hook, NO_ARGS)?;
-        }
-    }
-    gcall(c, FREE_PAN_TABLES, NO_ARGS)?;
-    gcall(c, STOP_ALL, NO_ARGS)?;
-    let remove = rd32(c, STATE + ST_BANK_REMOVE);
-    if remove != 0 {
-        gcall(c, remove, [0xffff_ffff])?;
-    }
-    gcall(c, IOP_SHUTDOWN, NO_ARGS)?;
-    gcall(c, LOCK, NO_ARGS)?;
-    let chans = rd32(c, STATE + ST_CHANNELS);
-    crate::snd_memory::call_mem_free(c, chans)?;
-    let banks = rd32(c, STATE + ST_BANK_LIST);
-    crate::snd_memory::call_mem_free(c, banks)?;
-    gcall(c, UNLOCK, NO_ARGS)?;
-    let free = gcall(c, MEM_CHECK_FREE, NO_ARGS)?;
-    wr8(c, STATE + ST_INSTALLED, 0);
-    gcall(c, MUTEX_DELETE, NO_ARGS)?;
-    Ok(free)
-}
 
 /// `int SND_MemCheckFree(void)` (0x3b5c40): the free percentage of the sound memory.
 pub fn mem_check_free(c: &mut Cpu) -> R<u32> {
     gcall(c, MEM_GET_FREE_PERCENT, NO_ARGS)
-}
-
-/// `int SND_GetOutputLatency(void)` (0x3b5f60): 0 when the sound system is not installed, else
-/// the output latency of the backend.
-pub fn get_output_latency(c: &mut Cpu) -> R<u32> {
-    if rds8(c, STATE + ST_INSTALLED) != 0 {
-        gcall(c, OUTPUT_LATENCY_IMPL, NO_ARGS)
-    } else {
-        Ok(0)
-    }
 }
 
 /// `int SND_GetOutputLatencyImpl_ReturnZero(void)` (0x3c51e0): no output latency.
@@ -791,62 +433,6 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     }
 }
 
-fn a_set_channel_param6a(c: &mut Cpu) {
-    adapt(c, e_set_channel_param6a)
-}
-
-fn e_set_channel_param6a(c: &mut Cpu, a: &Args) -> Done {
-    Ok(Out::word(set_channel_param6a(c, a.w(0), a.w(1))?))
-}
-
-fn a_apply_channel_params(c: &mut Cpu) {
-    adapt(c, e_apply_channel_params)
-}
-
-fn e_apply_channel_params(c: &mut Cpu, a: &Args) -> Done {
-    Ok(Out::word(apply_channel_params(c, a.w(0), a.w(1))?))
-}
-
-fn a_remove_dsp(c: &mut Cpu) {
-    adapt(c, e_remove_dsp)
-}
-
-fn e_remove_dsp(c: &mut Cpu, a: &Args) -> Done {
-    Ok(Out::word(remove_dsp(c, a.w(0), a.w(1))?))
-}
-
-fn a_set_pitch_bend(c: &mut Cpu) {
-    adapt(c, e_set_pitch_bend)
-}
-
-fn e_set_pitch_bend(c: &mut Cpu, a: &Args) -> Done {
-    Ok(Out::word(set_pitch_bend(c, a.w(0), a.w(1) as i32)?))
-}
-
-fn a_channel_get_position(c: &mut Cpu) {
-    adapt(c, e_channel_get_position)
-}
-
-fn e_channel_get_position(c: &mut Cpu, a: &Args) -> Done {
-    Ok(Out::word(channel_get_position(c, a.w(0))?))
-}
-
-fn a_channel_add_dsp(c: &mut Cpu) {
-    adapt(c, e_channel_add_dsp)
-}
-
-fn e_channel_add_dsp(c: &mut Cpu, a: &Args) -> Done {
-    Ok(Out::word(channel_add_dsp(c, a.w(0), a.w(1))?))
-}
-
-fn a_channel_remove_dsp(c: &mut Cpu) {
-    adapt(c, e_channel_remove_dsp)
-}
-
-fn e_channel_remove_dsp(c: &mut Cpu, a: &Args) -> Done {
-    Ok(Out::word(channel_remove_dsp(c, a.w(0), a.w(1))?))
-}
-
 fn a_spu_mem_get_free(c: &mut Cpu) {
     adapt(c, e_spu_mem_get_free)
 }
@@ -864,15 +450,6 @@ fn e_calc_pan_gains(c: &mut Cpu, a: &Args) -> Done {
     Ok(Out::VOID)
 }
 
-fn a_free_pan_tables(c: &mut Cpu) {
-    adapt(c, e_free_pan_tables)
-}
-
-fn e_free_pan_tables(c: &mut Cpu, _: &Args) -> Done {
-    free_pan_tables(c)?;
-    Ok(Out::VOID)
-}
-
 fn a_midi_process_event(c: &mut Cpu) {
     adapt(c, e_midi_process_event)
 }
@@ -882,37 +459,12 @@ fn e_midi_process_event(c: &mut Cpu, a: &Args) -> Done {
     Ok(Out::VOID)
 }
 
-fn a_parse_pt_header(c: &mut Cpu) {
-    adapt(c, e_parse_pt_header)
-}
-
-fn e_parse_pt_header(c: &mut Cpu, a: &Args) -> Done {
-    parse_pt_header(c, a.w(1), a.w(2), a.w(3), a.w(4))?;
-    Ok(Out::VOID)
-}
-
-fn a_shutdown(c: &mut Cpu) {
-    adapt(c, e_shutdown)
-}
-
-fn e_shutdown(c: &mut Cpu, _: &Args) -> Done {
-    Ok(Out::word(shutdown(c)?))
-}
-
 fn a_mem_check_free(c: &mut Cpu) {
     adapt(c, e_mem_check_free)
 }
 
 fn e_mem_check_free(c: &mut Cpu, _: &Args) -> Done {
     Ok(Out::word(mem_check_free(c)?))
-}
-
-fn a_get_output_latency(c: &mut Cpu) {
-    adapt(c, e_get_output_latency)
-}
-
-fn e_get_output_latency(c: &mut Cpu, _: &Args) -> Done {
-    Ok(Out::word(get_output_latency(c)?))
 }
 
 fn a_get_output_latency_impl_return_zero(c: &mut Cpu) {
@@ -957,72 +509,6 @@ fn e_set_config46(c: &mut Cpu, a: &Args) -> Done {
     Ok(Out::word(set_config46(c, a.w(0))?))
 }
 
-/// The replacements of this unit: (address, adapter, name).
-/// SND_SetPitchBend called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
-/// its slot when something re-hooked it after the ports were installed.
-pub fn call_set_pitch_bend(
-    c: &mut Cpu,
-    x0: u32,
-    x1: u32,
-) -> Result<u32, ssx3_game_base::call::Unwound> {
-    const AT: u32 = 0x003bc6b8;
-    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
-    if SLOT
-        .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked(a_set_pitch_bend)
-    {
-        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
-    }
-    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
-    // The argument registers `gcall` leaves, for register-level code below the callee.
-    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
-    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
-    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
-    c.pc = AT;
-    #[allow(clippy::redundant_closure_call)]
-    (|c: &mut Cpu| {
-        let ra = c.g[RA][0];
-        let r = set_pitch_bend(c, x0, x1 as i32);
-        done(c, ra, r);
-    })(c);
-    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
-    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
-}
-
-/// SND_ChannelGetPosition called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
-/// its slot when something re-hooked it after the ports were installed.
-pub fn call_channel_get_position(
-    c: &mut Cpu,
-    x0: u32,
-) -> Result<u32, ssx3_game_base::call::Unwound> {
-    const AT: u32 = 0x003c4318;
-    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
-    if SLOT
-        .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked(a_channel_get_position)
-    {
-        return ssx3_game_base::call::gcall(c, AT, [x0]);
-    }
-    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
-    // The argument registers `gcall` leaves, for register-level code below the callee.
-    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
-    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
-    c.pc = AT;
-    #[allow(clippy::redundant_closure_call)]
-    (|c: &mut Cpu| {
-        let ra = c.g[RA][0];
-        let r = channel_get_position(c, x0);
-        done(c, ra, r);
-    })(c);
-    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
-    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
-}
-
 /// SNDI_SpuMemGetFree called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
 /// its slot when something re-hooked it after the ports were installed.
 pub fn call_spu_mem_get_free(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
@@ -1046,72 +532,6 @@ pub fn call_spu_mem_get_free(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base
     (|c: &mut Cpu| {
         let ra = c.g[RA][0];
         let r = spu_mem_get_free(c, x0);
-        done(c, ra, r);
-    })(c);
-    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
-    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
-}
-
-/// SND_SetChannelParam6a called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
-/// its slot when something re-hooked it after the ports were installed.
-pub fn call_set_channel_param6a(
-    c: &mut Cpu,
-    x0: u32,
-    x1: u32,
-) -> Result<u32, ssx3_game_base::call::Unwound> {
-    const AT: u32 = 0x003b8838;
-    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
-    if SLOT
-        .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked(a_set_channel_param6a)
-    {
-        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
-    }
-    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
-    // The argument registers `gcall` leaves, for register-level code below the callee.
-    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
-    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
-    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
-    c.pc = AT;
-    #[allow(clippy::redundant_closure_call)]
-    (|c: &mut Cpu| {
-        let ra = c.g[RA][0];
-        let r = set_channel_param6a(c, x0, x1);
-        done(c, ra, r);
-    })(c);
-    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
-    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
-}
-
-/// SND_ApplyChannelParams called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
-/// its slot when something re-hooked it after the ports were installed.
-pub fn call_apply_channel_params(
-    c: &mut Cpu,
-    x0: u32,
-    x1: u32,
-) -> Result<u32, ssx3_game_base::call::Unwound> {
-    const AT: u32 = 0x003b8cc8;
-    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
-    if SLOT
-        .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked(a_apply_channel_params)
-    {
-        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
-    }
-    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
-    // The argument registers `gcall` leaves, for register-level code below the callee.
-    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
-    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
-    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
-    c.pc = AT;
-    #[allow(clippy::redundant_closure_call)]
-    (|c: &mut Cpu| {
-        let ra = c.g[RA][0];
-        let r = apply_channel_params(c, x0, x1);
         done(c, ra, r);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
@@ -1142,72 +562,6 @@ pub fn call_midi_process_event(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_ba
         let ra = c.g[RA][0];
         let r = midi_process_event(c, x0);
         done_void(c, ra, r);
-    })(c);
-    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
-    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
-}
-
-/// SND_ChannelAddDsp called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
-/// its slot when something re-hooked it after the ports were installed.
-pub fn call_channel_add_dsp(
-    c: &mut Cpu,
-    x0: u32,
-    x1: u32,
-) -> Result<u32, ssx3_game_base::call::Unwound> {
-    const AT: u32 = 0x003c5068;
-    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
-    if SLOT
-        .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked(a_channel_add_dsp)
-    {
-        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
-    }
-    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
-    // The argument registers `gcall` leaves, for register-level code below the callee.
-    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
-    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
-    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
-    c.pc = AT;
-    #[allow(clippy::redundant_closure_call)]
-    (|c: &mut Cpu| {
-        let ra = c.g[RA][0];
-        let r = channel_add_dsp(c, x0, x1);
-        done(c, ra, r);
-    })(c);
-    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
-    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
-}
-
-/// SND_ChannelRemoveDsp called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
-/// its slot when something re-hooked it after the ports were installed.
-pub fn call_channel_remove_dsp(
-    c: &mut Cpu,
-    x0: u32,
-    x1: u32,
-) -> Result<u32, ssx3_game_base::call::Unwound> {
-    const AT: u32 = 0x003c5128;
-    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
-    if SLOT
-        .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked(a_channel_remove_dsp)
-    {
-        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
-    }
-    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
-    // The argument registers `gcall` leaves, for register-level code below the callee.
-    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
-    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
-    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
-    c.pc = AT;
-    #[allow(clippy::redundant_closure_call)]
-    (|c: &mut Cpu| {
-        let ra = c.g[RA][0];
-        let r = channel_remove_dsp(c, x0, x1);
-        done(c, ra, r);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
@@ -1251,103 +605,16 @@ pub fn call_calc_pan_gains(
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
 }
 
-/// SND_Shutdown called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
-/// its slot when something re-hooked it after the ports were installed.
-pub fn call_shutdown(c: &mut Cpu) -> Result<u32, ssx3_game_base::call::Unwound> {
-    const AT: u32 = 0x003b5320;
-    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
-    if SLOT
-        .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked(a_shutdown)
-    {
-        return ssx3_game_base::call::gcall(c, AT, []);
-    }
-    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, 0, 0, 0, 0, 0, 0, 0]);
-    // The argument registers `gcall` leaves, for register-level code below the callee.
-    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
-    c.pc = AT;
-    #[allow(clippy::redundant_closure_call)]
-    (|c: &mut Cpu| {
-        let ra = c.g[RA][0];
-        let r = shutdown(c);
-        done(c, ra, r);
-    })(c);
-    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
-    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
-}
-
-/// SND_ParsePtHeader called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
-/// its slot when something re-hooked it after the ports were installed.
-pub fn call_parse_pt_header(
-    c: &mut Cpu,
-    x1: u32,
-    x2: u32,
-    x3: u32,
-    x4: u32,
-) -> Result<u32, ssx3_game_base::call::Unwound> {
-    const AT: u32 = 0x003bbda0;
-    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
-    if SLOT
-        .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked(a_parse_pt_header)
-    {
-        return ssx3_game_base::call::gcall(c, AT, [0, x1, x2, x3, x4]);
-    }
-    let _call = ssx3_game_base::ports::Direct::enter(
-        AT,
-        [0, x1 as u64, x2 as u64, x3 as u64, x4 as u64, 0, 0, 0],
-    );
-    // The argument registers `gcall` leaves, for register-level code below the callee.
-    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
-    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
-    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
-    c.g[ssx3_ee_rt::cpu::reg::T0][0] = ssx3_ee_rt::cpu::sx(x4);
-    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
-    c.pc = AT;
-    #[allow(clippy::redundant_closure_call)]
-    (|c: &mut Cpu| {
-        let ra = c.g[RA][0];
-        let r = parse_pt_header(c, x1, x2, x3, x4);
-        done_void(c, ra, r);
-    })(c);
-    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
-    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
-}
-
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
-    (0x003b_5320, a_shutdown, "SND_Shutdown"),
     (0x003b_5c40, a_mem_check_free, "SND_MemCheckFree"),
-    (0x003b_5f60, a_get_output_latency, "SND_GetOutputLatency"),
-    (0x003b_8838, a_set_channel_param6a, "SND_SetChannelParam6a"),
-    (
-        0x003b_8cc8,
-        a_apply_channel_params,
-        "SND_ApplyChannelParams",
-    ),
-    (0x003b_8d30, a_remove_dsp, "SND_RemoveDsp"),
     (0x003b_94b0, a_midi_process_event, "SNDMIDI_ProcessEvent"),
-    (0x003b_bda0, a_parse_pt_header, "SND_ParsePtHeader"),
     (0x003b_c000, a_calc_pan_gains, "SND_CalcPanGains"),
-    (0x003b_c530, a_free_pan_tables, "SND_FreePanTables"),
-    (0x003b_c6b8, a_set_pitch_bend, "SND_SetPitchBend"),
     (
         0x003b_c910,
         a_timer_shutdown_callback,
         "SND_TimerShutdownCallback",
     ),
-    (
-        0x003c_4318,
-        a_channel_get_position,
-        "SND_ChannelGetPosition",
-    ),
     (0x003c_4ec8, a_spu_mem_get_free, "SNDI_SpuMemGetFree"),
-    (0x003c_5068, a_channel_add_dsp, "SND_ChannelAddDsp"),
-    (0x003c_5128, a_channel_remove_dsp, "SND_ChannelRemoveDsp"),
     (
         0x003c_51e0,
         a_get_output_latency_impl_return_zero,
@@ -1384,9 +651,6 @@ mod tests {
     /// What `SND_SetConfig` saw: the halfword at `+0x28`, the byte at `+0x46`.
     const SEEN28: u32 = DATA + 0x9430;
     const SEEN46: u32 = DATA + 0x9434;
-    /// An address with no function behind it: calls to it are faked by the harness.
-    const NOWHERE: u32 = 0x0068_0000;
-    const CHANS: u32 = DATA + 0x1000;
 
     macro_rules! store_v0 {
         ($name:ident, $f:expr) => {
@@ -1688,147 +952,9 @@ mod tests {
         c.bus.write32(ANS + 4 * k, v);
     }
 
-    /// The channel table at `CHANS` (8 channels), the pointer in the state block.
-    fn channels(c: &mut Cpu) {
-        put32(c, STATE + ST_CHANNELS, CHANS);
-    }
-
-    /// The cursor script: `k` calls answer 1 with indices from the generator.
-    fn script_next(c: &mut Cpu, r: &mut Rng, k: u32) {
-        put32(c, NEXT_K, k);
-        for i in 0..8 {
-            put32(c, NEXT_IDX + 4 * i, r.next_u32() % 8);
-        }
-    }
-
     // --- Channel parameters. ------------------------------------------------------------------
 
-    /// A negative lookup (nothing), a lookup with 0..4 channels; the parameter is stored as a
-    /// halfword and passed whole.
-    #[test]
-    fn set_channel_param6a_boundary() {
-        store_v0!(t, a_set_channel_param6a);
-        run(t, 0x003b_8838, SEEDS, &|c, r, seed| {
-            channels(c);
-            let lookup = pick(r, &[0xffff_ffff, 0x8000_0000, 0, 3, 7]);
-            answer(c, 1, lookup);
-            script_next(c, r, seed % 5);
-            args(c, &[r.next_u32(), r.next_u32()]);
-        });
-    }
-
-    /// As the param test: the DSP is added to each channel the handle plays on; the result is
-    /// the lookup, negative or not.
-    #[test]
-    fn apply_channel_params_boundary() {
-        store_v0!(t, a_apply_channel_params);
-        run(t, 0x003b_8cc8, SEEDS, &|c, r, seed| {
-            channels(c);
-            let lookup = pick(r, &[0xffff_ffff, 0x8000_0001, 0, 5, 0x7fff_ffff]);
-            answer(c, 1, lookup);
-            script_next(c, r, seed % 5);
-            args(c, &[r.next_u32(), r.next_u32()]);
-        });
-    }
-
-    #[test]
-    fn remove_dsp_boundary() {
-        store_v0!(t, a_remove_dsp);
-        run(t, 0x003b_8d30, SEEDS, &|c, r, seed| {
-            channels(c);
-            let lookup = pick(r, &[0xffff_ffff, 0x8000_0001, 0, 5, 0x7fff_ffff]);
-            answer(c, 1, lookup);
-            script_next(c, r, seed % 5);
-            args(c, &[r.next_u32(), r.next_u32()]);
-        });
-    }
-
-    /// Lookup negative; 0..4 channels whose bend equals the new one (stops, result 0), whose
-    /// bend range is zero (stops), or that change (bend byte, pitch cache cleared, pitch
-    /// recalculated and applied); the new bend is an `s8` range value, also out of byte range.
-    #[test]
-    fn set_pitch_bend_boundary() {
-        store_v0!(t, a_set_pitch_bend);
-        run(t, 0x003b_c6b8, 600, &|c, r, seed| {
-            channels(c);
-            let lookup = pick(r, &[0xffff_ffff, 0, 2, 9]);
-            answer(c, 1, lookup);
-            script_next(c, r, seed % 5);
-            for ch in 0..8 {
-                let rec = CHANS + ch * CH_SIZE;
-                let bend = pick(r, &[0, 1, 2, 0x7f, 0x80, 0xff]);
-                put8(c, rec + CH_BEND, bend);
-                let range = pick(r, &[0, 0, 1, 12, 0x8000, 0xffff]);
-                put16(c, rec + CH_BEND_RANGE, range);
-                put16(c, rec + CH_PITCH_CACHE, r.next_u32());
-            }
-            let bend = pick(r, &[0, 1, 2, 0x7f, 0xffff_ff80, 0xffff_ffff, 0x80, 0x1ff]);
-            args(c, &[r.next_u32(), bend]);
-        });
-    }
-
-    /// SPU, IOP (first voice 0..0x20) and EE channels, also both flags; counts and the
-    /// gain/IOP tables are random.
-    #[test]
-    fn channel_get_position_boundary() {
-        store_v0!(t, a_channel_get_position);
-        run(t, 0x003c_4318, 600, &|c, r, _| {
-            channels(c);
-            for i in 0..0x400 {
-                put32(c, GAINS - 0x700 + 4 * i, r.next_u32());
-            }
-            let first = pick(r, &[0, 1, 8, 0x20]);
-            put8(c, STATE + ST_COUNT_A, first);
-            let base = pick(r, &[0, 3, 0x10]);
-            put8(c, STATE + ST_COUNT_B, base);
-            for ch in 0..8 {
-                let rec = CHANS + ch * CH_SIZE;
-                let flags = pick(r, &[8, 0x100, 0, 0x108, 0x4, 0xc]);
-                put16(c, rec + CH_FLAGS, flags);
-            }
-            answer(c, 0, r.next_u32());
-            args(c, &[r.next_u32() % 8]);
-        });
-    }
-
     // --- DSP chains. --------------------------------------------------------------------------
-
-    /// With and without the DSP flag, 0..6 voices (signed voice halfwords, counts of the first
-    /// voice and the EE base).
-    fn dsp_fixture(c: &mut Cpu, r: &mut Rng) {
-        channels(c);
-        let first = pick(r, &[0, 1, 0x18, 0xff]);
-        put8(c, STATE + ST_COUNT_A, first);
-        let base = pick(r, &[0, 2, 8, 0x80]);
-        put8(c, STATE + ST_COUNT_B, base);
-        let ch = r.next_u32() % 8;
-        for i in 0..8 {
-            let rec = CHANS + i * CH_SIZE;
-            let flags = pick(r, &[4, 4, 4, 0, 0xc, 0x100]);
-            put16(c, rec + CH_FLAGS, flags);
-            let count = pick(r, &[0, 1, 2, 4, 6]);
-            put8(c, rec + CH_VOICE_COUNT, count);
-            for v in 0..6 {
-                let small = r.next_u32() % 0x80;
-                let voice = pick(r, &[0, 1, 0x20, 0xffff, 0x8000, small]);
-                put16(c, rec + CH_VOICES + 2 * v, voice);
-            }
-        }
-        answer(c, 0, r.next_u32());
-        args(c, &[ch, r.next_u32()]);
-    }
-
-    #[test]
-    fn channel_add_dsp_boundary() {
-        store_v0!(t, a_channel_add_dsp);
-        run(t, 0x003c_5068, 600, &|c, r, _| dsp_fixture(c, r));
-    }
-
-    #[test]
-    fn channel_remove_dsp_boundary() {
-        store_v0!(t, a_channel_remove_dsp);
-        run(t, 0x003c_5128, 600, &|c, r, _| dsp_fixture(c, r));
-    }
 
     // --- SPU memory. --------------------------------------------------------------------------
 
@@ -1883,13 +1009,6 @@ mod tests {
         });
     }
 
-    #[test]
-    fn free_pan_tables_boundary() {
-        run(a_free_pan_tables, 0x003b_c530, 8, &|c, r, _| {
-            put32(c, PAN_TABLE_PTR, r.next_u32());
-        });
-    }
-
     // --- MIDI events. -------------------------------------------------------------------------
 
     /// Streams of eight `{delta, status, data}` events (the last with a non-zero delta ends
@@ -1940,104 +1059,12 @@ mod tests {
 
     // --- Patch header. ------------------------------------------------------------------------
 
-    /// 0..9 tags from the script: common tags (also 20, up to six of them, and 42/43 at the
-    /// bound), platform tags (0x82, 0x84, 0x85, 0xa0 set the header; others and 0xad/0xae at
-    /// the bound), the end tag in the middle or never; channel counts 1..8 (and 0, and 255 for
-    /// the copy past the row).
-    #[test]
-    fn parse_pt_header_boundary() {
-        run(a_parse_pt_header, 0x003b_bda0, 1200, &|c, r, seed| {
-            let (hdr, out, extra) = (DATA + 0x2000, DATA + 0x2100, DATA + 0x2800);
-            let src = DATA + 0x2900;
-            // Dirty destinations: the clears are compared.
-            for i in 0..0x30 {
-                put32(c, out + 4 * i, r.next_u32());
-            }
-            put32(c, hdr, r.next_u32());
-            for i in 0..8 {
-                put32(c, extra + 4 * i, r.next_u32());
-            }
-            for i in 0..0x100 {
-                put16(c, CHAN_ROWS + 2 * i, r.next_u32());
-            }
-            let k = seed % 10;
-            put32(c, TAG_K, k);
-            for t in 0..k {
-                let kind = r.next_u32() % 8;
-                let a = pick(r, &[0x82, 0x84, 0x85, 0xa0]);
-                let b = pick(r, &[0xfe, 0x80, 0xad, 0xae, 0x7f, 42, 43, 0x7fff_ffff]);
-                let common = r.next_u32() % 43;
-                let platform = 0x80 + r.next_u32() % 0x2e;
-                let d = pick(r, &[0x82, 0x85, 20, 0x84]);
-                let tag = match kind {
-                    0 => 20,
-                    1 => a,
-                    2 => b,
-                    3 => common,
-                    4 => platform,
-                    _ => d,
-                };
-                let count = pick(r, &[1, 2, 3, 4, 6, 8, 0, 0x100, 0x101, 0xff]);
-                let v1 = if tag == 0x82 { count } else { r.next_u32() };
-                put32(c, TAGS + 16 * t, tag);
-                put32(c, TAGS + 16 * t + 4, v1);
-                put32(c, TAGS + 16 * t + 8, r.next_u32());
-                put32(c, TAGS + 16 * t + 12, r.next_u32());
-            }
-            args(c, &[r.next_u32(), src, hdr, out, extra]);
-        });
-    }
-
     // --- Shutdown and small wrappers. ---------------------------------------------------------
-
-    /// Not initialised (-14), initialised with every hook slot set or empty (bank remove,
-    /// restore hooks, stream and MIDI restores), the free percentage handed back.
-    #[test]
-    fn shutdown_boundary() {
-        store_v0!(t, a_shutdown);
-        run(t, 0x003b_5320, 600, &|c, r, _| {
-            let initialised = pick(r, &[0, 1, 0xff, 0xffff_ff00]);
-            answer(c, 3, initialised);
-            answer(c, 5, r.next_u32());
-            for (i, off) in [
-                ST_HOOK1,
-                ST_HOOK2,
-                ST_HOOK3,
-                ST_BANK_REMOVE,
-                ST_MIDI_RESTORE,
-                ST_STREAM_RESTORE,
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let v = if r.next_u32() % 3 == 0 {
-                    0
-                } else {
-                    NOWHERE + 0x100 * (i as u32 + 1)
-                };
-                put32(c, STATE + off, v);
-            }
-            put32(c, STATE + ST_CHANNELS, r.next_u32());
-            put32(c, STATE + ST_BANK_LIST, r.next_u32());
-            put8(c, STATE + ST_INSTALLED, 1);
-        });
-    }
 
     #[test]
     fn mem_check_free_boundary() {
         store_v0!(t, a_mem_check_free);
         run(t, 0x003b_5c40, 8, &|c, r, _| answer(c, 4, r.next_u32()));
-    }
-
-    /// Installed (also a negative byte) and not.
-    #[test]
-    fn get_output_latency_boundary() {
-        store_v0!(t, a_get_output_latency);
-        run(t, 0x003b_5f60, 40, &|c, r, _| {
-            let installed = pick(r, &[0, 1, 0xff, 0x80]);
-            put8(c, STATE + ST_INSTALLED, installed);
-            answer(c, 0, r.next_u32());
-        });
     }
 
     #[test]

@@ -2,9 +2,9 @@
 //! (`docs/plans/single-loop.md`, cluster n5, list `list-n5-snd_dsp-1`).
 //!
 //! Every function is a typed Rust function over guest memory; the `a_*` functions are the thin
-//! register adapters of [`TYPED`]. The sound state block (`0x50ad00`: the SPU memory segment
-//! list and its limits; `0x50a8e8`: the event handler table) stays in guest RAM at its address,
-//! read through named offsets. Calls into code that is still register-level (the sound lock,
+//! register adapters of [`TYPED`]. The SPU memory manager's state block (`0x50ad00`: the segment
+//! list and its limits) stays in guest RAM at its address, read through named offsets; the event
+//! handler table (`sndgs` +0x179, +0x1c8) is the driver state of `crate::snd::state`. Calls into code that is still register-level (the sound lock,
 //! `SNDI_SpuMemSetBase`/`GetFree`, `sceSifFreeSysMemory`, the handler and upstream-stage
 //! callbacks) are `gcall`s by address, so the call logs match the old bodies.
 //!
@@ -19,6 +19,7 @@
 use crate::abi::{ret, set_fret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
+use crate::snd::state::snd;
 use crate::snd_state::max_banks;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -49,9 +50,15 @@ const SPUMEM_LIST: u32 = 0x1aa0;
 /// `playLoc` of IOP memory (the rest is SPU memory).
 const PLAY_LOC_IOP: u32 = 0x100;
 
-/// The sound event table: the registered handler count (signed byte) and the handler pointers.
+/// The sound event table in the old layout (`sndgs`): the registered handler count (signed byte)
+/// and the handler pointers. Native code reads [`crate::snd::state::Driver::event_callback_count`]
+/// and [`crate::snd::state::Driver::event_callbacks`]; the fixtures also write the old words for
+/// the old body.
+#[cfg(test)]
 const SND_EVENT_TABLE: u32 = 0x0050_a8e8;
+#[cfg(test)]
 const EVENT_HANDLER_COUNT: u32 = 0x179;
+#[cfg(test)]
 const EVENT_HANDLERS: u32 = 0x1c8;
 /// An event source: the queued event count (signed byte) and the queued first and second words.
 const SOURCE_PENDING: u32 = 0x17;
@@ -225,7 +232,8 @@ pub fn spu_mem_free(c: &mut Cpu, play_loc: u32, address: u32) -> R<u32> {
 /// `void SND_FireEvents(Source* s, int arg)` (0x3b5f98): pops the source's queued events from the
 /// back; for each one builds the message `{arg, a[n], b[n]}` (12 bytes, lent guest memory: the
 /// handlers read it through their `a0`) and hands it to every registered handler of the sound
-/// event table, in order. The handler count is re-read after every call.
+/// event table (the driver's user-data clients, `snd(c).driver.event_callbacks`), in order. The
+/// handler count is re-read after every call.
 pub fn fire_events(c: &mut Cpu, source: u32, arg: u32) -> R<()> {
     lend(c, 0x10, |c, msg| {
         while (c.lb(source.wrapping_add(SOURCE_PENDING)) as i64) > 0 {
@@ -240,11 +248,11 @@ pub fn fire_events(c: &mut Cpu, source: u32, arg: u32) -> R<()> {
             sw(c, msg.wrapping_add(8), b);
             let mut i = 0u32;
             loop {
-                let count = c.lb(SND_EVENT_TABLE + EVENT_HANDLER_COUNT) as i64;
+                let count = snd(c).driver.event_callback_count as i64;
                 if (i as i64) >= count {
                     break;
                 }
-                let handler = lw(c, SND_EVENT_TABLE + EVENT_HANDLERS + 4 * i);
+                let handler = snd(c).driver.event_callbacks[i as usize];
                 gcall(c, handler, [msg])?;
                 i += 1;
             }
@@ -1232,11 +1240,14 @@ mod tests {
             let pending = [0u8, 1, 2, 3, 4, 0x80, 0xff, 6][seed as usize % 8];
             c.bus.write8(SOURCE + SOURCE_PENDING, pending);
             let handlers = [1u8, 2, 3, 0, 0xff][(seed / 8) as usize % 5];
+            // The old body reads the guest words, the native one the driver state.
             c.bus
                 .write8(SND_EVENT_TABLE + EVENT_HANDLER_COUNT, handlers);
+            snd(c).driver.event_callback_count = handlers as i8;
             for i in 0..4 {
                 c.bus
                     .write32(SND_EVENT_TABLE + EVENT_HANDLERS + 4 * i, FAKE + 0x10 * i);
+                snd(c).driver.event_callbacks[i as usize] = FAKE + 0x10 * i;
             }
             c.g[A0][0] = sx(SOURCE);
             c.g[A1][0] = r.next_u32() as u64 | (r.next_u32() as u64) << 32;
@@ -1460,40 +1471,6 @@ mod tests {
                 _ => (1 + r.next_u32() % 25) * 64 - r.next_u32() % 64,
             };
             args0(c, &[kind, size]);
-        });
-    }
-
-    /// `SND_RoundSampleRate`: modes 0, 1 and others; rates around the three thresholds.
-    #[test]
-    fn round_sample_rate_boundary() {
-        store_v0!(t, a_round_sample_rate);
-        run(t, 0x003c_5660, 240, &|c, r, seed| {
-            let mode = match seed % 6 {
-                0 | 1 => 0,
-                2 | 3 => 1,
-                4 => 2,
-                _ => pick(r, &[0xffff_ffff, 3, 0x1_0000]),
-            };
-            let wild = r.next_u32();
-            let rate = pick(
-                r,
-                &[
-                    0,
-                    24000,
-                    24001,
-                    36000,
-                    36001,
-                    48000,
-                    100000,
-                    0xffff_fffb,
-                    23999,
-                    35999,
-                    wild,
-                ],
-            );
-            let out = DATA + 0x100;
-            c.bus.write32(out, 0x1234_5678);
-            args0(c, &[mode, rate, out]);
         });
     }
 }

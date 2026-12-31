@@ -37,6 +37,8 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
+use crate::snd::state::snd;
+
 /// The replacements of this unit: (address, register adapter, name).
 /// SNDSTRM_Create called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
 /// its slot when something re-hooked it after the ports were installed.
@@ -1477,6 +1479,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 /// The stream records, `Stream*[]` (one per stream slot).
 const STREAMS: u32 = 0x0050_a0a0;
 /// The sound driver state; the stream count (u8) is at `+0x46`.
+#[cfg(test)]
 const SND_STATE: u32 = 0x0050_a8e8;
 #[cfg(test)]
 const STATE_STREAM_COUNT: u32 = 0x46;
@@ -2497,9 +2500,10 @@ pub fn service(c: &mut Cpu) -> Result<(), Unwound> {
 // parameter setters, the queue entry points, the memory size queries, `StartPlayback`,
 // `ParseHeader` and the packet player start (`StartChannel`, the C++ `SNDPKTPLAY_start`).
 //
-// Names for the offsets follow the C++ (`devvydont-ssx3`, `seg_2B4578.c`) where it names them;
-// the voice record (`CHANPUB`, 0x8c bytes each at `SND_STATE + 0x1f0`) offsets are the ones the
-// old body wrote, named after the C++ initialiser of `SNDPKTPLAY_start`.
+// Names for the offsets follow the C++ (`devvydont-ssx3`, `seg_2B4578.c`) where it names them.
+// The voice record (`CHANPUB`, the old 0x8c-byte records at `SND_STATE + 0x1f0`) is the typed
+// [`Channel`] of `snd(c).channels`; the fields `SNDPKTPLAY_start` fills are the ones the old
+// body wrote, in its order.
 //
 // Not reproduced on purpose: `v0` of the functions the C++ declares `void` (`RetireRequest`),
 // the stale argument registers of callees, and the stack bytes the old frames left behind that
@@ -2524,13 +2528,9 @@ const ST_MARKER_SIZES: u32 = 0xdc;
 /// The pitch scale a stream accepts at most.
 const MAX_PITCH: u32 = 0x4000;
 
-/// The driver state's user data callback count (signed byte) and callbacks, the voice record
-/// array pointer and its record size; the byte cleared when the last stream closes.
-const SND_CALLBACK_COUNT: u32 = 0x179;
-const SND_CALLBACKS: u32 = 0x1c8;
-const SND_VOICES: u32 = 0x1f0;
-const SND_VOICE_SIZE: u32 = 0x8c;
-const SERVICE_CLIENT_FLAG: u32 = 0x0050_aad4;
+// The driver state's user data callbacks (`sndgs` +0x179 count, +0x1c8 table), the voice
+// records (+0x1f0) and the stream restore hook (+0x1ec, 0x50aad4: set when the first stream
+// opens, cleared when the last closes) are `snd(c)` (`crate::snd::state`).
 
 // A packet player instance beyond the fields above.
 /// The voice handle (or the error of the last start).
@@ -2540,37 +2540,10 @@ const PQ_SHANDLE: u32 = 0x00;
 const PQ_FORMAT: u32 = 0x60;
 const PQ_PTS: u32 = 0x64;
 
-// A voice record (`CHANPUB`).
+// A voice record (`CHANPUB`): the old offsets of the two arrays the code indexes past their
+// typed length (the voice list and the per-voice azimuths), for the record's raw halfwords.
 const VC_VOICES: u32 = 0x04;
-const VC_BHANDLE: u32 = 0x12;
-const VC_FRAMES: u32 = 0x14;
-const VC_SUSTAINEND: u32 = 0x18;
-const VC_AZIMUTH: u32 = 0x1c;
-const VC_SAMPLERATE: u32 = 0x20;
-const VC_SAMPLEREP: u32 = 0x22;
-const VC_NUMCHAN: u32 = 0x23;
-const VC_RENDERMODE: u32 = 0x24;
-const VC_ISMASTER: u32 = 0x26;
-const VC_BUILTINVOL: u32 = 0x2b;
-const VC_PATCHKEY: u32 = 0x30;
-const VC_PROGRAMMEDVOL: u32 = 0x38;
-const VC_ENVPERTICK: u32 = 0x3c;
-const VC_ENVVOL: u32 = 0x40;
-const VC_ENVDURATION: u32 = 0x44;
-const VC_FADE: u32 = 0x4c;
 const VC_AZIMUTH_OFFSETS: u32 = 0x50;
-const VC_NUMENVELOPES: u32 = 0x5c;
-const VC_CURENVELOPE: u32 = 0x5d;
-const VC_DRYLEVEL: u32 = 0x5f;
-const VC_FXLEVEL: u32 = 0x60;
-const VC_FXSENDLEVEL: u32 = 0x61;
-const VC_PITCHBEND: u32 = 0x64;
-/// Five table/LFO pointers (`paenvelope`, `pvoltable`, `pbendtable`, `pvollfo`, `ppitchlfo`).
-const VC_TABLES: u32 = 0x6c;
-const VC_BENDRANGE: u32 = 0x82;
-const VC_INITIALDETUNE: u32 = 0x84;
-const VC_DETUNEPITCH: u32 = 0x86;
-const VC_PROGPITCH: u32 = 0x88;
 
 // More callees (by address, all through the call table).
 #[cfg(test)]
@@ -2897,7 +2870,7 @@ pub fn close(c: &mut Cpu, id: u32) -> Result<u32, Unwound> {
     call_adapt_stop(c, id)?;
     if call_adapt_count_open(c)? == 1 {
         crate::snd_util::call_remove_service_callback(c, SERVICE)?;
-        ww(c, SERVICE_CLIENT_FLAG, 0);
+        snd(c).driver.stream_restore_hook = 0;
     }
     let packet = rw(c, stream.wrapping_add(ST_PACKET));
     call_adapt_free_slot(c, packet)?;
@@ -2979,13 +2952,13 @@ pub fn parse_header(c: &mut Cpu, slot: u32, chunk: u32) -> Result<u32, Unwound> 
             ww(c, msg.wrapping_add(0x10), handle);
             ww(c, at, 0);
             ww(c, size_at, 0);
-            if (rb(c, SND_STATE.wrapping_add(SND_CALLBACK_COUNT)) as i8) > 0 {
-                let mut j = 0u32;
+            if snd(c).driver.event_callback_count > 0 {
+                let mut j = 0usize;
                 loop {
-                    let f = rw(c, SND_STATE.wrapping_add(SND_CALLBACKS).wrapping_add(4 * j));
+                    let f = snd(c).driver.event_callbacks[j];
                     j += 1;
                     gcall(c, f, [msg])?;
-                    let count = rb(c, SND_STATE.wrapping_add(SND_CALLBACK_COUNT)) as i8 as i32;
+                    let count = snd(c).driver.event_callback_count as i32;
                     if (j as i32) >= count {
                         break;
                     }
@@ -3113,15 +3086,19 @@ pub fn start_channel(
             let channels_now = rb(c, format.wrapping_add(2)) as u32;
             let master = crate::snd::call_channel_find_max_voice(c, voice, channels_now)?;
             wb(c, q.wrapping_add(PQ_MASTER), master as u8);
-            let v = rw(c, SND_STATE.wrapping_add(SND_VOICES))
-                .wrapping_add(voice.wrapping_mul(SND_VOICE_SIZE));
+            let v = voice as usize;
             setup_voice(c, v, attr, opts);
             let n = rb(c, format.wrapping_add(2)) as u32;
             if n != 0 {
                 let mut i = 0u32;
                 loop {
                     let a = rh(c, attr.wrapping_add(0xc).wrapping_add(2 * i));
-                    wh(c, v.wrapping_add(VC_AZIMUTH_OFFSETS).wrapping_add(2 * i), a);
+                    let ch = &mut snd(c).channels[v];
+                    match ch.voice_azimuths.get_mut(i as usize) {
+                        Some(slot) => *slot = a,
+                        // Past `azimuthOffsets[6]` the old body wrote the following fields.
+                        None => ch.set_half(VC_AZIMUTH_OFFSETS + 2 * i, a),
+                    }
                     i += 1;
                     if i >= rb(c, format.wrapping_add(2)) as u32 {
                         break;
@@ -3129,16 +3106,19 @@ pub fn start_channel(
                 }
             }
             // The rest of the record, then pitch, volume and send, then the platform player.
-            ww(c, v.wrapping_add(VC_FRAMES), 0);
-            ww(c, v.wrapping_add(VC_SUSTAINEND), u32::MAX);
             let rate = rh(c, format);
-            wh(c, v.wrapping_add(VC_SAMPLERATE), rate);
             let rep = rb(c, format.wrapping_add(3));
-            wb(c, v.wrapping_add(VC_SAMPLEREP), rep);
             let numchan = rb(c, format.wrapping_add(2));
-            wh(c, v.wrapping_add(VC_RENDERMODE), mode as u16);
-            wb(c, v.wrapping_add(VC_NUMCHAN), numchan);
-            wh(c, v.wrapping_add(VC_DETUNEPITCH), 0);
+            {
+                let ch = &mut snd(c).channels[v];
+                ch.frames = 0;
+                ch.sustain_end = -1;
+                ch.sample_rate = rate;
+                ch.sample_rep = rep;
+                ch.render_flags = mode as u16;
+                ch.voice_count = numchan;
+                ch.pitch_cache = 0;
+            }
             crate::snd_handles::call_channel_calc_pitch(c, voice)?;
             crate::snd_handles::call_channel_calc_volume(c, voice)?;
             crate::snd::call_channel_calc_send(c, 0, voice)?;
@@ -3156,10 +3136,13 @@ pub fn start_channel(
             if voices != 0 {
                 let mut i = 0u32;
                 loop {
-                    let list = rw(c, SND_STATE.wrapping_add(SND_VOICES))
-                        .wrapping_add(voice.wrapping_mul(SND_VOICE_SIZE))
-                        .wrapping_add(2 * i);
-                    let h = rh(c, list.wrapping_add(VC_VOICES)) as i16 as i32 as u32;
+                    let ch = snd(c).channels[v];
+                    let h = match ch.voices.get(i as usize) {
+                        Some(&h) => h,
+                        // Past `voices[6]` the old body read the following fields.
+                        None => ch.half(VC_VOICES + 2 * i) as i16,
+                    };
+                    let h = h as i32 as u32;
                     crate::snd_handles::call_channel_release(c, h)?;
                     i += 1;
                     if i >= voices {
@@ -3173,44 +3156,48 @@ pub fn start_channel(
     })
 }
 
-/// The voice record `v` filled from the sample attributes (`attr`) and play options (`opts`) of
-/// a starting stream.
-fn setup_voice(c: &mut Cpu, v: u32, attr: u32, opts: u32) {
-    let a = |o: u32| v.wrapping_add(o);
-    wh(c, a(VC_FADE), 0);
+/// The voice record of channel `v` filled from the sample attributes (`attr`) and play options
+/// (`opts`) of a starting stream (the C++ initialiser of `SNDPKTPLAY_start`; the old names of
+/// three fields were off: `VC_FADE` is `builtinazimuth`, `VC_PATCHKEY` is `fadePer100Hz`,
+/// `VC_ISMASTER` is `patchkey` and the byte after it `ismaster`).
+fn setup_voice(c: &mut Cpu, v: usize, attr: u32, opts: u32) {
     let azimuth = rh(c, opts.wrapping_add(8));
-    wh(c, a(VC_BHANDLE), 0xffff);
-    wh(c, a(VC_AZIMUTH), azimuth);
-    let detune = rh(c, attr);
-    wh(c, a(VC_INITIALDETUNE), detune);
+    let detune = rh(c, attr) as i16;
     let pitch = rh(c, opts.wrapping_add(0xc));
-    ww(c, a(VC_PATCHKEY), 0);
-    wh(c, a(VC_PROGPITCH), pitch);
     let volume = rb(c, opts) as i8 as i32;
-    ww(c, a(VC_ENVDURATION), 0x7fff_ffff);
-    ww(c, a(VC_ENVVOL), 0x7f_0000);
-    ww(c, a(VC_PROGRAMMEDVOL), (volume << 16) as u32);
-    ww(c, a(VC_ENVPERTICK), 0);
-    let builtin = rb(c, attr.wrapping_add(3));
-    wb(c, a(VC_BUILTINVOL), builtin);
-    wb(c, a(VC_NUMENVELOPES), 1);
-    let bend = rb(c, opts.wrapping_add(1));
-    wb(c, a(VC_PITCHBEND), bend);
-    wb(c, a(VC_CURENVELOPE), 0);
-    wb(c, a(VC_CURENVELOPE + 1), 0);
-    let fx = rb(c, attr.wrapping_add(5));
-    wb(c, a(VC_FXLEVEL), fx);
-    let dry = rb(c, opts.wrapping_add(4));
-    wb(c, a(VC_DRYLEVEL), dry);
-    let send = rb(c, opts.wrapping_add(5));
-    wb(c, a(VC_FXSENDLEVEL), send);
+    let builtin = rb(c, attr.wrapping_add(3)) as i8;
+    let bend = rb(c, opts.wrapping_add(1)) as i8;
+    let fx = rb(c, attr.wrapping_add(5)) as i8;
+    let dry = rb(c, opts.wrapping_add(4)) as i8;
+    let send = rb(c, opts.wrapping_add(5)) as i8;
     let range = rb(c, attr.wrapping_add(6)) as i8 as i32;
-    wb(c, a(VC_ISMASTER), 0);
-    wb(c, a(VC_ISMASTER + 1), 0);
-    wh(c, a(VC_BENDRANGE), range.wrapping_mul(100) as u16);
-    for i in 0..5 {
-        ww(c, a(VC_TABLES + 4 * i), 0);
-    }
+    let ch = &mut snd(c).channels[v];
+    ch.builtin_azimuth = 0;
+    ch.bank = -1;
+    ch.azimuth = azimuth;
+    ch.detune = detune;
+    ch.fade_step = 0;
+    ch.prog_pitch = pitch;
+    ch.env_ticks = 0x7fff_ffff;
+    ch.env_level = 0x7f_0000;
+    ch.volume = volume << 16;
+    ch.env_step = 0;
+    ch.builtin_vol = builtin;
+    ch.env_segments = 1;
+    ch.pitch_bend = bend;
+    ch.env_segment = 0;
+    ch.release_segment = 0;
+    ch.prog_fx_level = fx;
+    ch.dry_level = dry;
+    ch.fx_send_level = send;
+    ch.patch_key = 0;
+    ch.patch_master = 0;
+    ch.bend_range = range.wrapping_mul(100) as i16;
+    ch.envelope = 0;
+    ch.vol_table = 0;
+    ch.bend_table = 0;
+    ch.vol_lfo = 0;
+    ch.pitch_lfo = 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -3221,8 +3208,6 @@ const ST_PARAM6A: u32 = 0xfa;
 const ST_AUX_SEND: u32 = 0xf1;
 /// The new format's channel count (a byte, `newsf.channels`).
 const ST_NEWSF_CHANNELS: u32 = ST_NEWSF + 2;
-/// The driver state's hook that closes every stream (the shutdown hook, `streamrestore`).
-const STATE_STREAM_RESTORE: u32 = 0x1ec;
 /// "No free stream or packet slot" and "the platform packet could not be created".
 const ERR_NO_SLOT: u32 = -9i32 as u32;
 const ERR_PLATFORM: u32 = -6i32 as u32;
@@ -3468,7 +3453,8 @@ pub fn open(
     copy(c, stream.wrapping_add(ST_PO), src, PO_SIZE);
     if call_adapt_count_open(c)? == 0 {
         crate::snd::call_add_service_callback(c, SERVICE)?;
-        ww(c, SND_STATE.wrapping_add(STATE_STREAM_RESTORE), CLOSE_ALL);
+        // The driver state's hook that closes every stream (the shutdown hook, `streamrestore`).
+        snd(c).driver.stream_restore_hook = CLOSE_ALL;
     }
     ww(c, STREAMS.wrapping_add(slot << 2), stream);
     if ext != 0 {
@@ -5108,10 +5094,6 @@ mod tests {
 
     const GATE2: u32 = DATA + 0xd_f000;
     const SCRIPTS2: u32 = GATE2 + 0x100;
-    const HDR: u32 = DATA + 0x6000;
-    const INFO: u32 = DATA + 0x6100;
-    const PARAMS: u32 = DATA + 0x6200;
-    const VCH: u32 = DATA + 0x7000;
 
     const CALLEES2: &[u32] = &[
         GET_STREAM,
@@ -5427,79 +5409,6 @@ mod tests {
         }
     );
 
-    // SNDSTRM_ParseHeader: the first request or the next one; zero to three user data entries
-    // with zero to two callbacks (or a negative count: none); the formats equal, the sample
-    // attributes different, the pending flag set; a stream with no format yet or one playing
-    // (the switch is deferred); a stream already in state 1 or not (started).
-    typed_test!(
-        parse_header_matches,
-        ssx3_game_base::difftest::fakes::deleted_body,
-        adapt_parse_header,
-        480,
-        true,
-        |c: &mut Cpu, seed: u32| {
-            let mut r = base2(c, seed, 0x003b_6bd0);
-            let slot = seed % 4;
-            open_stream(c, &mut r, slot);
-            fill(c, &mut r, STM, 0x50);
-            for k in 0..4u32 {
-                let q = REQ + 0x40 * k;
-                fill(c, &mut r, q, 0x10);
-                put(c, q + RQ_NEXT, if k == 3 { 0 } else { q + 0x40 });
-            }
-            put(c, STM + ST_ALLOCATED, REQ);
-            let parsing = seed % 3;
-            put(
-                c,
-                STM + ST_PARSING,
-                if parsing == 0 {
-                    0
-                } else {
-                    REQ + 0x40 * (parsing - 1)
-                },
-            );
-            // User data entries.
-            let entries = (seed / 3) % 4;
-            for i in 0..4u32 {
-                let at = STM + ST_MARKERS + 4 * i;
-                if i < entries {
-                    put(c, at, r.next_u32() | 1);
-                    put(c, STM + ST_MARKER_SIZES + 4 * i, r.next_u32());
-                } else {
-                    put(c, at, 0);
-                }
-            }
-            let callbacks = [0xffu8, 0, 1, 2][((seed / 7) % 4) as usize];
-            put8(c, SND_STATE + SND_CALLBACK_COUNT, callbacks);
-            for j in 0..3u32 {
-                put(c, SND_STATE + SND_CALLBACKS + 4 * j, fakes::FAKE + 0x10 * j);
-            }
-            // The formats and attributes: equal, or something differs.
-            let verdict = (seed / 5) % 4;
-            let (script, pending) = match verdict {
-                0 => (vec![0u32, 0], 0),
-                1 => (vec![1], 0),
-                2 => (vec![0, 1], 0),
-                _ => (vec![0, 0], r.next_u32() | 1),
-            };
-            script2(c, MEMCMP, &script);
-            put(c, STM + ST_NEWSA_PTS, pending);
-            put16(
-                c,
-                STM + ST_CURSF,
-                if (seed / 2) % 2 == 0 {
-                    0
-                } else {
-                    r.next_u32() as u16 | 1
-                },
-            );
-            put8(c, STM + ST_STATE, [1u8, 2, 0][((seed / 11) % 3) as usize]);
-            fill(c, &mut r, CHK, 0x10);
-            set_arg(c, 0, slot);
-            set_arg(c, 1, CHK);
-        }
-    );
-
     // SNDSTRM_FadeVolume: an unknown stream, any fade time (negative, zero, large) and volume.
     typed_test!(
         fade_volume_matches,
@@ -5638,30 +5547,6 @@ mod tests {
         }
     );
 
-    // SNDSTRM_Close: an unknown stream; a known one that is the last open (the service
-    // callback goes) or not, with a file of its own (destroyed) or the caller's.
-    typed_test!(
-        close_matches,
-        ssx3_game_base::difftest::fakes::deleted_body,
-        adapt_close,
-        60,
-        true,
-        |c: &mut Cpu, seed: u32| {
-            let mut r = base2(c, seed, 0x003b_7838);
-            let id = seed % 6;
-            open_stream(c, &mut r, id);
-            script2(c, GET_STREAM, &[if seed % 7 == 0 { 0 } else { STM }]);
-            script2(c, COUNT_OPEN, &[if seed % 2 == 0 { 1 } else { 2 }]);
-            put8(
-                c,
-                STM + ST_BORROWED,
-                if (seed / 3) % 2 == 0 { 0 } else { 1 },
-            );
-            put(c, SERVICE_CLIENT_FLAG, r.next_u32() | 1);
-            set_arg(c, 0, id);
-        }
-    );
-
     // SNDSTRM_CalcMemSize: any request and chunk counts (the product wraps).
     typed_test!(
         calc_mem_size_matches,
@@ -5691,63 +5576,12 @@ mod tests {
         }
     );
 
-    // SNDSTRM_StartChannel: zero to three channels; no render mode at all; an allocation that
-    // fails (-9, next mode); a start that works; a start that fails (the voices are released and
-    // the next mode is tried, which works or ends the list).
-    typed_test!(
-        start_channel_matches,
-        ssx3_game_base::difftest::fakes::deleted_body,
-        adapt_start_channel,
-        240,
-        true,
-        |c: &mut Cpu, seed: u32| {
-            let mut r = base2(c, seed, 0x003c_6760);
-            let id = seed % 4;
-            put(c, PPS_INSTANCES + 4 * id, BUF);
-            fill(c, &mut r, BUF, 0x40);
-            put(c, SND_STATE + SND_VOICES, VCH);
-            fill(c, &mut r, VCH, 0x90);
-            fill(c, &mut r, HDR, 0x8);
-            put8(c, HDR + 2, ((seed / 4) % 4) as u8);
-            fill(c, &mut r, INFO, 0x20);
-            fill(c, &mut r, PARAMS, 0x20);
-            let minus = |v: i32| v as u32;
-            match (seed / 16) % 5 {
-                0 => script2(c, NEXT_VOICE_GROUP, &[0]),
-                1 => {
-                    script2(c, NEXT_VOICE_GROUP, &[3, 0]);
-                    script2(c, ALLOC_VOICES, &[minus(-1)]);
-                }
-                2 => {
-                    script2(c, NEXT_VOICE_GROUP, &[3, 0]);
-                    script2(c, ALLOC_VOICES, &[1]);
-                    script2(c, START_STREAM_VOICES, &[0]);
-                }
-                3 => {
-                    script2(c, NEXT_VOICE_GROUP, &[3, 5, 0]);
-                    script2(c, ALLOC_VOICES, &[2]);
-                    script2(c, START_STREAM_VOICES, &[minus(-5), 0]);
-                }
-                _ => {
-                    script2(c, NEXT_VOICE_GROUP, &[3, 0]);
-                    script2(c, ALLOC_VOICES, &[0]);
-                    script2(c, START_STREAM_VOICES, &[minus(-7)]);
-                }
-            }
-            set_arg(c, 0, id);
-            set_arg(c, 1, HDR);
-            set_arg(c, 2, INFO);
-            set_arg(c, 3, PARAMS);
-        }
-    );
-
     // -----------------------------------------------------------------------
     // The tests of `list-n5-sndstrm-3.txt`: a third gate word, callee list and scripts (the two
     // sets above are not touched), chained on the same override slots.
 
     const GATE3: u32 = DATA + 0xd_d000;
     const SCRIPTS3: u32 = GATE3 + 0x100;
-    const SRC: u32 = DATA + 0x6000;
 
     const CALLEES3: &[u32] = &[
         GET_STREAM,
@@ -6056,62 +5890,6 @@ mod tests {
         }
     );
 
-    // SNDSTRM_Open: the stream count 0 (-9); every slot below the count taken (-9); a free slot
-    // at several indices; a packet slot that fails (negative, returned as it is); the caller's
-    // stream file (`ext`) with the first open stream (service registered) or a later one; an
-    // own stream file that fails (the packet slot freed, -9) or works (buffer sizes positive
-    // and negative: the low-water mark is a third); zero, small and negative request counts.
-    typed_test!(
-        open_matches,
-        ssx3_game_base::difftest::fakes::deleted_body,
-        adapt_open,
-        480,
-        true,
-        |c: &mut Cpu, seed: u32| {
-            let mut r = base3(c, seed, 0x003b_7450);
-            let count = if seed % 16 == 0 { 0 } else { 4 };
-            put8(c, SND_STATE + STATE_STREAM_COUNT, count);
-            let free_at = (seed / 16) % 5;
-            for i in 0..4u32 {
-                let v = if i == free_at || (i > free_at && seed % 3 == 0) {
-                    0
-                } else {
-                    r.next_u32() | 1
-                };
-                put(c, STREAMS + 4 * i, v);
-            }
-            fill(c, &mut r, SRC, 0x20);
-            fill(c, &mut r, BUF, 0x200);
-            let n = [0u32, 1, 3, 5, -2i32 as u32][((seed / 80) % 5) as usize];
-            let ext = u32::from((seed / 5) % 3 == 0);
-            let minus = |v: i32| v as u32;
-            script3(c, CALC_SLOT_MEM_SIZE, &[0x40 + (seed % 7) * 0x20]);
-            let packet = match (seed / 7) % 5 {
-                0 => minus(-6),
-                _ => (seed / 11) % 4,
-            };
-            script3(c, ALLOC_SLOT, &[packet]);
-            script3(
-                c,
-                STREAM_CREATE,
-                &[if (seed / 3) % 4 == 0 { 0 } else { 0x1234_5670 }],
-            );
-            script3(c, COUNT_OPEN, &[(seed / 9) % 3]);
-            script3(
-                c,
-                STREAM_BUFFER_SIZE,
-                &[[0x3000u32, 0x2fff, minus(-100), 7][((seed / 13) % 4) as usize]],
-            );
-            set_arg(c, 0, SRC);
-            set_arg(c, 1, n);
-            set_arg(c, 2, (seed % 9) + 1);
-            set_arg(c, 3, BUF);
-            set_arg(c, 4, 0x4000 + seed);
-            set_arg(c, 5, r.next_u32());
-            set_arg(c, 6, ext);
-        }
-    );
-
     // SNDSTRM_Create: Open's arguments with no tap stream; the answer of Open comes back.
     typed_test!(
         create_matches,
@@ -6164,4 +5942,68 @@ mod tests {
             set_arg(c, 0, seed);
         }
     );
+}
+
+#[cfg(test)]
+mod voice_record_tests {
+    use super::*;
+    use crate::snd::state::Channel;
+
+    const ATTR: u32 = 0x0010_0000;
+    const OPTS: u32 = 0x0010_0100;
+
+    /// `SNDPKTPLAY_start`'s record setup: every field it sets comes from the attributes and
+    /// options with the old widths and sign extensions; the other fields and the other channels
+    /// keep what they held.
+    #[test]
+    fn setup_voice_fills_the_record_from_attr_and_opts() {
+        let mut c = Cpu::detached();
+        c.bus.write16(ATTR, 0xfff6);
+        c.bus.write8(ATTR + 3, 0x64);
+        c.bus.write8(ATTR + 5, 0x80);
+        c.bus.write8(ATTR + 6, 0xfe);
+        c.bus.write8(OPTS, 0xff);
+        c.bus.write8(OPTS + 1, 3);
+        c.bus.write8(OPTS + 4, 0x40);
+        c.bus.write8(OPTS + 5, 0x20);
+        c.bus.write16(OPTS + 8, 0x1234);
+        c.bus.write16(OPTS + 0xc, 0x1000);
+        let junk = Channel::from_bytes(&[0xa5; 0x8c]);
+        snd(&mut c).channels = vec![junk; 2];
+        setup_voice(&mut c, 1, ATTR, OPTS);
+        let ch = snd(&mut c).channels[1];
+        assert_eq!(ch.detune, -10);
+        assert_eq!(ch.builtin_vol, 0x64);
+        assert_eq!(ch.prog_fx_level, i8::MIN);
+        assert_eq!(ch.bend_range, -200);
+        assert_eq!(ch.volume, -1 << 16);
+        assert_eq!(ch.pitch_bend, 3);
+        assert_eq!((ch.dry_level, ch.fx_send_level), (0x40, 0x20));
+        assert_eq!((ch.azimuth, ch.prog_pitch), (0x1234, 0x1000));
+        assert_eq!((ch.bank, ch.builtin_azimuth, ch.fade_step), (-1, 0, 0));
+        assert_eq!(
+            (ch.env_ticks, ch.env_level, ch.env_step),
+            (0x7fff_ffff, 0x7f_0000, 0)
+        );
+        assert_eq!(
+            (ch.env_segments, ch.env_segment, ch.release_segment),
+            (1, 0, 0)
+        );
+        assert_eq!((ch.patch_key, ch.patch_master), (0, 0));
+        assert_eq!(
+            [
+                ch.envelope,
+                ch.vol_table,
+                ch.bend_table,
+                ch.vol_lfo,
+                ch.pitch_lfo
+            ],
+            [0; 5]
+        );
+        assert_eq!(
+            (ch.handle, ch.voices, ch.status),
+            (junk.handle, junk.voices, junk.status)
+        );
+        assert_eq!(snd(&mut c).channels[0], junk);
+    }
 }

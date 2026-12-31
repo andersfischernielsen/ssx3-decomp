@@ -1,9 +1,10 @@
 //! The SND library's small lookups: bank ids, bank patches, sound streams and MIDI handles to the
 //! records behind them, the speech event id, and the short form of queueing a stream request.
 //!
-//! The driver state block, the bank table, the stream pointers and the MIDI slots stay in guest
-//! memory, where the rest of the sound driver reads and writes them. `SNDSTRM_QueueRequest` is
-//! called by address, with `sp` lowered by the old frame and put back on a normal return only.
+//! The bank table is owned Rust state ([`crate::snd::state::SndState::banks`]); the bank
+//! headers, the stream pointers and the MIDI slots stay in guest memory, where the rest of the
+//! sound driver reads and writes them. `SNDSTRM_QueueRequest` is called by address, with `sp`
+//! lowered by the old frame and put back on a normal return only.
 //!
 //! Left out on purpose: cycle charges, the scratch registers (`v1`, the argument registers,
 //! LO/HI) and the stack slot `SPCH_MakeId` packs its bytes in.
@@ -11,6 +12,7 @@
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::Unwound;
 use crate::guest_call::call_words;
+use crate::snd::state::{BankSlot, snd};
 use crate::snd_state::{max_banks, max_streams};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -25,16 +27,12 @@ const QUEUE_REQUEST: u32 = 0x003b_76e8;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
+#[cfg(test)]
 /// The driver state block (`SNDGLOBALSTATE`, `0x510000 - 0x5718`).
 const STATE: u32 = 0x0050_a8e8;
 #[cfg(test)]
-/// `u16`: the number of bank slots.
-const ST_BANK_COUNT: u32 = 0x28;
-#[cfg(test)]
 /// `u8`: the number of sound streams.
 const ST_STREAM_COUNT: u32 = 0x46;
-/// The bank table: one [`BANK_SLOT_SIZE`] slot a bank.
-const ST_BANKS: u32 = 0x1f4;
 
 /// The stream records, `Stream*[]` (`0x510000 - 0x5f60`).
 const STREAMS: u32 = 0x0050_a0a0;
@@ -47,11 +45,6 @@ const MIDI_SLOT_SIZE: u32 = 0x70;
 const MIDI_SLOT_HANDLE: u32 = 0x10;
 /// The slot number inside a MIDI handle.
 const MIDI_HANDLE_SLOT_MASK: u32 = 0x1f;
-
-// Bank slots: the header pointer comes first (0: a free slot).
-const BANK_SLOT_SIZE: u32 = 0x10;
-/// `s8`: nonzero while the bank is still being loaded.
-const BANK_SLOT_LOCKED: u32 = 0x0c;
 
 // Bank headers.
 /// `u16`: the number of patches.
@@ -72,36 +65,41 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
 }
 
-/// The address of bank `id`'s slot; the id is not checked.
-fn bank_slot(c: &mut Cpu, id: u32) -> u32 {
-    rd32(c, STATE + ST_BANKS).wrapping_add(id.wrapping_mul(BANK_SLOT_SIZE))
+/// Bank `id`'s slot, or `None` past the table (no table before `SND_Init`).
+fn bank_slot(c: &mut Cpu, id: u32) -> Option<BankSlot> {
+    snd(c).banks.get(id as usize).copied()
 }
 
 // --- Banks. ------------------------------------------------------------------------------------
 
 /// `int SND_BankValidate(int id)` (0x3b64d8): 0 when bank `id` is loaded and ready, -18 while it
 /// is still being loaded, -8 when the id is out of range or its slot is free. The range test is
-/// on the whole signed register.
+/// on the whole signed register (against `maxbanks` of the settings). An id in range with no
+/// slot behind it (the table is not there: before `SND_Init`) answers as a free slot; the old
+/// body read whatever its stale table pointer pointed at.
 pub fn bank_validate(c: &mut Cpu, id: u64) -> u32 {
     if (id as i64) < 0 || id as i64 >= max_banks(c) as i64 {
         return ERR_HANDLE;
     }
-    let slot = bank_slot(c, id as u32);
-    if rd32(c, slot) == 0 {
-        ERR_HANDLE
-    } else if c.lb(slot.wrapping_add(BANK_SLOT_LOCKED)) != 0 {
-        ERR_LOCKED
-    } else {
-        0
+    match bank_slot(c, id as u32) {
+        Some(slot) if slot.header != 0 => {
+            if slot.locked != 0 {
+                ERR_LOCKED
+            } else {
+                0
+            }
+        }
+        _ => ERR_HANDLE,
     }
 }
 
-/// `int SND_BankGetSize(int id)` (0x3b6528): the size word in the header of bank `id`. Neither
-/// the id nor the slot is checked.
+/// `int SND_BankGetSize(int id)` (0x3b6528): the size word in the (guest) header of bank `id`.
+/// Neither the id nor the slot is checked; an id past the table halts.
 pub fn bank_get_size(c: &mut Cpu, id: u32) -> u32 {
-    let slot = bank_slot(c, id);
-    let header = rd32(c, slot);
-    rd32(c, header.wrapping_add(BANK_SIZE))
+    let Some(slot) = bank_slot(c, id) else {
+        panic!("SND_BankGetSize: bank {id} is past the bank table");
+    };
+    rd32(c, slot.header.wrapping_add(BANK_SIZE))
 }
 
 /// `Patch* SND_BankGetPatch(SndBankHeader* bank, int index)` (0x3c6540): patch `index` of a bank,
@@ -513,9 +511,6 @@ mod tests {
     const ANSWER: u32 = BASE + 0x40;
     const JOURNAL: u32 = BASE + 0x100;
 
-    /// The bank table, with room for negative ids in front of it, and the bank headers.
-    const BANKS: u32 = BASE + 0x2000;
-    const HEADERS: u32 = BASE + 0x4000;
     /// A bank header with its patch offsets.
     const BANK: u32 = BASE + 0x5000;
     const STREAM: u32 = BASE + 0x6000;
@@ -594,8 +589,6 @@ mod tests {
         };
     }
 
-    with_v0!(new_bank_validate, a_bank_validate);
-    with_v0!(new_bank_get_size, a_bank_get_size);
     with_v0!(new_get_stream, a_get_stream);
     with_v0!(new_queue, a_queue);
     with_v0!(new_midi_get_slot, a_midi_get_slot);
@@ -633,54 +626,6 @@ mod tests {
             8 => ((r.next_u32() | 0x8000_0000) as u64) << 32 | any,
             _ => 0xffff_ffff,
         }
-    }
-
-    /// Paths: negative id (4 cycles), id at or past the count (9), free slot (14), loaded slot
-    /// (16), ready (0) or locked (-18). The counts tell the unsigned halfword from a byte and
-    /// from a signed one; the halfword behind the count and the bytes around the lock are never
-    /// zero.
-    #[test]
-    fn bank_validate_boundary() {
-        check(0x003b_64d8, new_bank_validate, &|c, r, seed| {
-            let count = [0, 1, 12, 0x0103, 0x8001][(seed / 10 % 5) as usize];
-            c.bus.write16(STATE + ST_BANK_COUNT, count as u16);
-            c.bus.write16(STATE + ST_BANK_COUNT + 2, 0x7a5a);
-            c.bus.write32(STATE + ST_BANKS, BANKS);
-            for i in 0..0x110 {
-                let slot = BANKS - 0x80 + BANK_SLOT_SIZE * i;
-                let any = r.next_u32() | 1;
-                let header = pick(r, &[0, any, 0x8000_0000, 0x0100_0000]);
-                c.bus.write32(slot, header);
-                c.bus.write32(slot + 4, r.next_u32() | 1);
-                c.bus.write32(slot + 8, r.next_u32() | 0x0101_0101);
-                c.bus.write32(slot + 0xc, r.next_u32() | 0x0101_0101);
-                let lock = pick(r, &[0, 0, 1, 0x7f, 0x80]);
-                c.bus.write8(slot + BANK_SLOT_LOCKED, lock);
-            }
-            c.g[A0][0] = index(r, seed % 10, count);
-        });
-    }
-
-    /// The one path (7 cycles): ids from -8 to 23, some with set bits above the ones that count
-    /// (bits 28 to 31 and the upper word), sizes with and without the sign bit.
-    #[test]
-    fn bank_get_size_boundary() {
-        check(0x003b_6528, new_bank_get_size, &|c, r, seed| {
-            c.bus.write32(STATE + ST_BANKS, BANKS);
-            fill(c, r, HEADERS, 32 * 0x20 / 4);
-            for i in 0..32 {
-                let slot = BANKS - 0x80 + BANK_SLOT_SIZE * i;
-                fill(c, r, slot, 4);
-                c.bus.write32(slot, HEADERS + 0x20 * i);
-            }
-            let id = (seed % 32).wrapping_sub(8);
-            let id = if seed / 32 % 2 == 0 {
-                id
-            } else {
-                id ^ (1 + r.next_u32() % 15) << 28
-            };
-            c.g[A0][0] = whole(r, id);
-        });
     }
 
     /// Paths: id at or past the count (7 cycles), negative id (9), in range (12). The counts tell
@@ -821,5 +766,46 @@ mod tests {
                 c.g[reg][0] = whole(r, v);
             }
         });
+    }
+
+    // --- Native tests of the bank table. -----------------------------------------------------
+
+    /// A table of four banks: slot 0 free, 1 ready, 2 locked (both on one header whose size word
+    /// is 0x12345678), and no slot 3.
+    fn bank_machine() -> Box<Cpu> {
+        const HEADER: u32 = 0x0010_0000;
+        let mut c = Cpu::detached();
+        crate::snd_state::with_settings(&mut c, |s| s.options.set.max_banks = 4);
+        c.sw(HEADER + BANK_SIZE, 0x1234_5678);
+        let ready = BankSlot {
+            header: HEADER,
+            ..BankSlot::default()
+        };
+        let locked = BankSlot { locked: 1, ..ready };
+        snd(&mut c).banks = vec![BankSlot::default(), ready, locked];
+        c
+    }
+
+    /// Free, ready and locked slots; ids out of range on the whole register (negative, at the
+    /// count, in range on the low word only) and an id in range with no slot behind it.
+    #[test]
+    fn bank_validate_reads_the_table() {
+        let mut c = bank_machine();
+        assert_eq!(bank_validate(&mut c, 0), ERR_HANDLE);
+        assert_eq!(bank_validate(&mut c, 1), 0);
+        assert_eq!(bank_validate(&mut c, 2), ERR_LOCKED);
+        assert_eq!(bank_validate(&mut c, 3), ERR_HANDLE);
+        assert_eq!(bank_validate(&mut c, 4), ERR_HANDLE);
+        assert_eq!(bank_validate(&mut c, -1i64 as u64), ERR_HANDLE);
+        assert_eq!(bank_validate(&mut c, 1 << 32 | 1), ERR_HANDLE);
+        assert_eq!(bank_validate(&mut c, 0xffff_ffff), ERR_HANDLE);
+    }
+
+    /// The size word of the slot's (guest) header.
+    #[test]
+    fn bank_get_size_reads_the_header() {
+        let mut c = bank_machine();
+        assert_eq!(bank_get_size(&mut c, 1), 0x1234_5678);
+        assert_eq!(bank_get_size(&mut c, 2), 0x1234_5678);
     }
 }

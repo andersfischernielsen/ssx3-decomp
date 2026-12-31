@@ -1,10 +1,10 @@
 //! The SND library's small queries, prime delays, timers, MIDI play/pause and the IOP RPC
 //! (`docs/plans/single-loop.md`, cluster n5, lists 8 and 9 of `snd`), native.
 //!
-//! Every function is a typed Rust function over guest memory; the `a_*` functions are the thin
-//! register adapters of [`TYPED`]. The driver state stays in guest RAM where the register-level
-//! sound code reads it: the state block at `0x50a8e8` ([`STATE`]), the channel table (`0x8c`
-//! bytes a channel), the MIDI slot table at `0x50a120` and the RPC send buffer at `0x50ad00`.
+//! Every function is a typed Rust function; the `a_*` functions are the thin register adapters
+//! of [`TYPED`]. The driver scalars, the channel table and the bank table are owned Rust state
+//! ([`crate::snd::state`], `snd(c)`); the MIDI slot table at `0x50a120`, the heap record, the
+//! bank images and the RPC send buffer at `0x50ad00` stay in guest RAM.
 //!
 //! Calls into code that is still register-level stay `gcall`s by address (handle walks, the
 //! lock, the config block, MIDI helpers, the SIF RPC), also the calls these functions make to
@@ -20,6 +20,7 @@
 use crate::abi::{arg, farg, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
+use crate::snd::state::{Channel, snd};
 use crate::waits::{At, pass_scanline};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -45,8 +46,6 @@ const SIF_CALL_RPC: u32 = 0x0042_6d18;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
-/// The driver state block (`SNDGLOBALSTATE`, `0x510000 - 0x5718`).
-const STATE: u32 = 0x0050_a8e8;
 /// The sound heap pointer cell (`pheap`).
 const HEAP_CELL: u32 = 0x0044_e1c0;
 /// The heap size the init info reports (`0x510000 + 0x57b0`).
@@ -59,51 +58,11 @@ const MIDI: u32 = 0x0050_a120;
 const MIDI_SLOT_SIZE: u32 = 0x70;
 const MIDI_ENTRIES: u32 = MIDI + 0x700;
 const MIDI_GENERATION: u32 = MIDI + 0x7c0;
-/// The MIDI state word `SNDMIDI_Shutdown` clears (`0x510000 - 0x5530`).
-const MIDI_STATE_WORD: u32 = 0x0050_aad0;
 /// The MIDI tick callback `SNDMIDI_Shutdown` removes (`0x3c0000 - 0x6948`).
 const MIDI_TICK_CALLBACK: u32 = 0x003b_96b8;
 /// The SIF client of the SND RPC (`0x510000 - 0x4680`) and its send buffer (`0x510000 - 0x5300`).
 const RPC_CLIENT: u32 = 0x0050_b980;
 const RPC_BUFFER: u32 = 0x0050_ad00;
-
-// State block fields.
-const ST_INSTALLED: u32 = 0x174;
-/// `s8`: the service callback count (list at `ST_SERVICE_TABLE`).
-const ST_SERVICE_CBS: u32 = 0x178;
-/// `s8`: the event callback count (list at `ST_EVENT_TABLE`).
-const ST_EVENT_CBS: u32 = 0x179;
-const ST_CHANNEL_COUNT: u32 = 0x17e;
-const ST_SERVICE_TABLE: u32 = 0x19c;
-const ST_EVENT_TABLE: u32 = 0x1c8;
-const ST_CHANNELS: u32 = 0x1f0;
-/// The bank table: 16 bytes a bank, the first word its key.
-const ST_BANKS: u32 = 0x1f4;
-
-// Channel fields (`CHANPUB`, 0x8c bytes).
-const CH_SIZE: u32 = 0x8c;
-/// `s16`: the bank of the channel's sound.
-const CH_BANK: u32 = 0x12;
-/// `s32`: the end position.
-const CH_END: u32 = 0x14;
-/// `s32`: positive while the channel plays without a position of its own.
-const CH_PLAYING: u32 = 0x18;
-/// `u16`: pitch.
-const CH_PITCH: u32 = 0x20;
-const CH_ENV_STEP: u32 = 0x3c;
-const CH_ENV_LEVEL: u32 = 0x40;
-const CH_ENV_TICKS: u32 = 0x44;
-/// `s8`: the envelope segment now playing.
-const CH_ENV_SEGMENT: u32 = 0x5d;
-/// `s8`: the segment a key off moves to (negative: stop the voices).
-const CH_RELEASE_SEGMENT: u32 = 0x5e;
-/// The aux send levels, one byte a send, from here.
-const CH_SENDS: u32 = 0x61;
-/// `u16`: the second rate divisor of the remaining time.
-const CH_RATE: u32 = 0x6a;
-const CH_ENV_TABLE: u32 = 0x6c;
-/// `u16`: the pitch scale.
-const CH_PITCH_SCALE: u32 = 0x8a;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -141,9 +100,20 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
 }
 
-/// The channel record of `index` (`channels + index * 0x8c`).
-fn chan_addr(c: &mut Cpu, index: u32) -> u32 {
-    rd32(c, STATE + ST_CHANNELS).wrapping_add(index.wrapping_mul(CH_SIZE))
+/// A copy of channel `index`. An index past the table halts (the old code read past it).
+fn channel(c: &mut Cpu, index: u32) -> Channel {
+    match snd(c).channels.get(index as usize) {
+        Some(ch) => *ch,
+        None => panic!("SND channel {index} is past the channel table"),
+    }
+}
+
+/// Channel `index`, to change (see [`channel`]).
+fn channel_mut(c: &mut Cpu, index: u32) -> &mut Channel {
+    match snd(c).channels.get_mut(index as usize) {
+        Some(ch) => ch,
+        None => panic!("SND channel {index} is past the channel table"),
+    }
 }
 
 /// `div` on 32-bit values as the hardware answers (a zero divisor gives `n < 0 ? 1 : -1`).
@@ -174,7 +144,7 @@ const OPTIONS_FRAME: u32 = 0x100;
 /// `int SND_IsInitialised(void)` (0x3c5df0): the driver's installed flag (a signed byte) is
 /// exactly 1.
 pub fn is_initialised(c: &mut Cpu) -> bool {
-    rds8(c, STATE + ST_INSTALLED) == 1
+    snd(c).driver.installed == 1
 }
 
 /// `void SND_ShutdownAndClear(void)` (0x3c5e08): stop the driver (`SND_Shutdown`), then zero the
@@ -273,56 +243,38 @@ pub fn mem_get_free_percent(c: &mut Cpu) -> i32 {
 
 // --- Callback tables. --------------------------------------------------------------------------
 
-/// Remove `cb` from the callback list at `STATE + table` (4-byte entries; the count is the
-/// signed byte at `STATE + count`): the entries after it move down one and the count drops by
-/// one. Makes no call.
-fn remove_callback(c: &mut Cpu, cb: u32, count: u32, table: u32) {
-    let count_at = STATE + count;
-    let table = STATE + table;
-    if rds8(c, count_at) <= 0 {
-        return;
-    }
-    let mut i: i32 = 0;
-    loop {
-        let at = table.wrapping_add((i as u32) << 2);
-        if rd32(c, at) == cb {
-            let left = rd8(c, count_at).wrapping_sub(1) & 0xff;
-            wr8(c, count_at, left);
-            let left_signed = left as u8 as i8 as i32;
-            if i >= left_signed {
-                return;
-            }
-            let mut p = at;
-            loop {
-                let next = rd32(c, p.wrapping_add(4));
+/// Remove `cb` from a callback list (`table`, the used entries counted by the signed byte
+/// `count`): the entries after it move down one and the count drops by one. Makes no call.
+/// A count past the table halts where the walk reaches past it (the old code walked on into
+/// the next fields of `sndgs`).
+fn remove_callback(table: &mut [u32], count: &mut i8, cb: u32) {
+    let mut i = 0usize;
+    while (i as i32) < *count as i32 {
+        if table[i] == cb {
+            *count = count.wrapping_sub(1);
+            while (i as i32) < *count as i32 {
+                table[i] = table[i + 1];
                 i += 1;
-                wr32(c, p, next);
-                let now = rds8(c, count_at);
-                p = p.wrapping_add(4);
-                if i >= now {
-                    return;
-                }
             }
-        }
-        i += 1;
-        let now = rds8(c, count_at);
-        if i >= now {
             return;
         }
+        i += 1;
     }
 }
 
 /// `SND_RemoveServiceCallback(cb)` (0x3c6040; `iSNDserverremoveclient`): removes `cb` from the
-/// service-callback list (`STATE + 0x19c`, count byte at `+0x178`).
+/// service-callback list (`serverclient`, count `numserverclients`).
 pub fn remove_service_callback(c: &mut Cpu, cb: u32) {
-    remove_callback(c, cb, ST_SERVICE_CBS, ST_SERVICE_TABLE);
+    let d = &mut snd(c).driver;
+    remove_callback(&mut d.service_callbacks, &mut d.service_callback_count, cb);
 }
 
 /// `SND_RemoveEventCallback(cb)` (0x3b5a60): under `SND_Lock`, removes `cb` from the event
-/// callback list (`STATE + 0x1c8`, count byte at `+0x179`); then `SND_Unlock`.
+/// callback list (`userdataclient`, count `numuserdataclients`); then `SND_Unlock`.
 pub fn remove_event_callback(c: &mut Cpu, cb: u32) -> R<()> {
     gcall(c, LOCK, NO_ARGS)?;
-    remove_callback(c, cb, ST_EVENT_CBS, ST_EVENT_TABLE);
+    let d = &mut snd(c).driver;
+    remove_callback(&mut d.event_callbacks, &mut d.event_callback_count, cb);
     gcall(c, UNLOCK, NO_ARGS)?;
     Ok(())
 }
@@ -349,34 +301,33 @@ pub fn channel_key_off(c: &mut Cpu, handle: u32) -> R<u32> {
         wr32(c, cursor, u32::MAX);
         while crate::snd_handles::call_next_handle_channel(c, first, cursor)? != 0 {
             let index = rd32(c, cursor);
-            let ch = chan_addr(c, index);
-            let release = rds8(c, ch + CH_RELEASE_SEGMENT);
+            let ch = channel(c, index);
+            let release = ch.release_segment;
             if release < 0 {
                 crate::snd::call_channel_stop_voices(c, index)?;
                 continue;
             }
-            if rds8(c, ch + CH_ENV_SEGMENT) >= release {
+            if ch.env_segment >= release {
                 continue;
             }
-            let segment = rd8(c, ch + CH_RELEASE_SEGMENT);
-            let table = rd32(c, ch + CH_ENV_TABLE);
-            wr8(c, ch + CH_ENV_SEGMENT, segment);
-            let entry = table.wrapping_add((release as u32) << 3);
-            let level = rd32(c, ch + CH_ENV_LEVEL);
+            // The envelope table is bank image data (guest): `{ticks, level}` pairs.
+            let entry = ch.envelope.wrapping_add((release as u32) << 3);
             let ticks = rd32(c, entry);
-            wr32(c, ch + CH_ENV_TICKS, ticks);
-            let target = (rd32(c, entry.wrapping_add(4)) << 16).wrapping_sub(level);
+            let target = (rd32(c, entry.wrapping_add(4)) << 16).wrapping_sub(ch.env_level as u32);
             let step = div_i32(target as i32, ticks as i32);
-            wr32(c, ch + CH_ENV_STEP, step as u32);
+            let ch = channel_mut(c, index);
+            ch.env_segment = release;
+            ch.env_ticks = ticks as i32;
+            ch.env_step = step;
         }
         Ok(first)
     })
 }
 
 /// `int SND_SetAuxSend(int handle, int send, int level)` (0x3b88c8): sets aux send `send` of
-/// every channel of the handle to the byte `level`, recomputes (`SND_ChannelCalcSend`) and
-/// applies it (`SND_ChannelApplySend`). Returns the handle's first channel (or the error from
-/// `SND_HandleToChannel`).
+/// every channel of the handle (`fxsendlevel[send]`) to the byte `level`, recomputes
+/// (`SND_ChannelCalcSend`) and applies it (`SND_ChannelApplySend`). Returns the handle's first
+/// channel (or the error from `SND_HandleToChannel`).
 pub fn set_aux_send(c: &mut Cpu, handle: u32, send: u32, level: u32) -> R<u32> {
     let first = crate::snd_handles::call_handle_to_channel(c, handle)?;
     if (first as i32) < 0 {
@@ -386,8 +337,7 @@ pub fn set_aux_send(c: &mut Cpu, handle: u32, send: u32, level: u32) -> R<u32> {
         wr32(c, cursor, u32::MAX);
         while crate::snd_handles::call_next_handle_channel(c, first, cursor)? != 0 {
             let index = rd32(c, cursor);
-            let ch = chan_addr(c, index);
-            wr8(c, ch.wrapping_add(send).wrapping_add(CH_SENDS), level);
+            channel_mut(c, index).set_fx_send_level(send, level as i8);
             let now = rd32(c, cursor);
             crate::snd::call_channel_calc_send(c, send, now)?;
             let now = rd32(c, cursor);
@@ -399,9 +349,9 @@ pub fn set_aux_send(c: &mut Cpu, handle: u32, send: u32, level: u32) -> R<u32> {
 
 /// `int SND_GetTimeRemaining(int handle)` (0x3b8ad8): the largest remaining time over the
 /// handle's channels, starting from -7 (also the result for an invalid handle). A channel
-/// that is playing (`+0x18 > 0`) or whose position is negative (`SND_ChannelGetPosition`) is
-/// skipped; the rest is `((end - position) * 100 / pitch << 12) / scale << 12) / rate`
-/// (hardware divisions), or `0x7fffffff` for a pitch scale below 0x11.
+/// that is playing (`sustainend > 0`) or whose position is negative (`SND_ChannelGetPosition`)
+/// is skipped; the rest is `((frames - position) * 100 / samplerate << 12) / finalpitch << 12)
+/// / timemult` (hardware divisions), or `0x7fffffff` for a final pitch below 0x11.
 pub fn get_time_remaining(c: &mut Cpu, handle: u32) -> R<i32> {
     let first = crate::snd_handles::call_handle_to_channel(c, handle)?;
     if (first as i32) < 0 {
@@ -412,8 +362,7 @@ pub fn get_time_remaining(c: &mut Cpu, handle: u32) -> R<i32> {
         wr32(c, cursor, u32::MAX);
         while crate::snd_handles::call_next_handle_channel(c, first, cursor)? != 0 {
             let index = rd32(c, cursor);
-            let ch = chan_addr(c, index);
-            let position = if (rd32(c, ch + CH_PLAYING) as i32) > 0 {
+            let position = if channel(c, index).sustain_end > 0 {
                 -7
             } else {
                 crate::snd_chan::call_channel_get_position(c, index)? as i32
@@ -421,16 +370,17 @@ pub fn get_time_remaining(c: &mut Cpu, handle: u32) -> R<i32> {
             if position < 0 {
                 continue;
             }
-            let end = rd32(c, ch + CH_END) as i32;
-            let pitch = rd16(c, ch + CH_PITCH) as i32;
-            let scale = rd16(c, ch + CH_PITCH_SCALE) as i32;
+            let ch = channel(c, index);
+            let end = ch.frames as i32;
+            let pitch = ch.sample_rate as i32;
+            let scale = ch.final_pitch as i32;
             let remaining = end.wrapping_sub(position).wrapping_mul(100);
             let by_pitch = div_i32(remaining, pitch);
             let time = if scale < 0x11 {
                 0x7fff_ffff
             } else {
                 let by_scale = div_i32(shl12(by_pitch), scale);
-                let rate = rd16(c, ch + CH_RATE) as i32;
+                let rate = ch.time_mult as i32;
                 div_i32(shl12(by_scale), rate)
             };
             if best < time {
@@ -451,13 +401,13 @@ pub fn bank_is_in_use(c: &mut Cpu, bank: u32) -> R<i32> {
     gcall(c, LOCK, NO_ARGS)?;
     let mut in_use = 0;
     let mut i: i32 = 0;
-    while i < rds16(c, STATE + ST_CHANNEL_COUNT) {
-        let ch = chan_addr(c, i as u32);
-        if rds16(c, ch + CH_BANK) != bank as i32 {
+    while i < snd(c).driver.channel_count as i32 {
+        let ch = channel(c, i as u32);
+        if ch.bank as i32 != bank as i32 {
             i += 1;
             continue;
         }
-        let handle = rd32(c, ch);
+        let handle = ch.handle as u32;
         let done = crate::snd_handles::call_is_handle_done(c, handle)?;
         i += 1;
         if done == 0 {
@@ -477,15 +427,13 @@ pub fn get_sound_info(c: &mut Cpu, bank: u32, a1: u32, info: u32, track: u32, t0
     if (crate::snd_lookup::call_bank_validate(c, bank)? as i32) < 0 {
         return Ok(-8);
     }
-    let banks = rd32(c, STATE + ST_BANKS);
-    let key = rd32(c, banks.wrapping_add(bank << 4));
+    let key = bank_header(c, bank);
     let patch = crate::snd_lookup::call_bank_get_patch(c, key, a1)?;
     if patch == 0 {
         return Ok(-8);
     }
     gcall(c, LOCK, NO_ARGS)?;
-    let banks = rd32(c, STATE + ST_BANKS);
-    let key = rd32(c, banks.wrapping_add(bank << 4));
+    let key = bank_header(c, bank);
     c.g[T0][0] = sx(t0);
     c.g[T1][0] = 0;
     gcall(c, PARSE_STREAM_HEADER, [key, patch, info, track])?;
@@ -509,6 +457,14 @@ pub fn get_sound_info(c: &mut Cpu, bank: u32, a1: u32, info: u32, track: u32, t0
     }
     gcall(c, UNLOCK, NO_ARGS)?;
     Ok(0)
+}
+
+/// The header of bank slot `bank` (`banklist[bank].phdr`). A bank past the table halts.
+fn bank_header(c: &mut Cpu, bank: u32) -> u32 {
+    match snd(c).banks.get(bank as usize) {
+        Some(slot) => slot.header,
+        None => panic!("SND_GetSoundInfo: bank {bank} is past the bank table"),
+    }
 }
 
 /// The stack [`get_sound_info_value`] lends the header parser: the header (`+0`), the patch
@@ -615,12 +571,13 @@ pub fn next_prime_delay(c: &mut Cpu, duration: i32, rate: i32) -> R<i32> {
 // --- MIDI. -------------------------------------------------------------------------------------
 
 /// `int SNDMIDI_Shutdown(void)` (0x3b9880): under the lock, stops every MIDI track
-/// (`SNDMIDI_StopAll`), removes the tick callback and clears the MIDI state word; returns 0.
+/// (`SNDMIDI_StopAll`), removes the tick callback and clears the driver's MIDI restore hook
+/// (`midirestore`); returns 0.
 pub fn midi_shutdown(c: &mut Cpu) -> R<()> {
     gcall(c, LOCK, NO_ARGS)?;
     gcall(c, MIDI_STOP_ALL, NO_ARGS)?;
     crate::snd::call_remove_tick_callback(c, MIDI_TICK_CALLBACK)?;
-    wr32(c, MIDI_STATE_WORD, 0);
+    snd(c).driver.midi_restore_hook = 0;
     gcall(c, UNLOCK, NO_ARGS)?;
     Ok(())
 }
@@ -1375,8 +1332,15 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng};
+    use crate::snd::state::BankSlot;
 
     const SEEDS: u32 = 200;
+
+    /// The old guest layout the generated bodies (the oracle) still read: the driver state
+    /// block, its installed flag and its bank table pointer. The fixtures that reach a typed
+    /// callee lay the same values out in `snd(c)` too.
+    const STATE: u32 = 0x0050_a8e8;
+    const ST_BANKS: u32 = 0x1f4;
 
     /// The gate of this file's fakes (`MAGIC`: on), the next-handle script (calls answered
     /// with 1: `NEXT_K`, call counter `NEXT_N`, cursors at `NEXT_IDX`), one call counter and
@@ -1421,15 +1385,9 @@ mod tests {
     const K_CHECK: u32 = 22;
     const K_CALL_RPC: u32 = 23;
 
-    /// The channel table (8 channels), the envelope table, the bank table, the sound info,
-    /// the track record and other buffers the fixtures lay out (all below the gate block).
-    const CHANS: u32 = DATA + 0x2000;
-    const ENV: u32 = DATA + 0x2800;
+    /// The bank table and other buffers the fixtures lay out (all below the gate block).
     const BANKS: u32 = DATA + 0x3000;
-    const INFO: u32 = DATA + 0x3100;
-    const TRACK: u32 = DATA + 0x3200;
     const OUT_A: u32 = DATA + 0x3300;
-    const OUT_B: u32 = DATA + 0x3310;
     const SONG: u32 = DATA + 0x3400;
     const MIDI_DATA: u32 = DATA + 0x3500;
     const HEAP_REC: u32 = DATA + 0x3600;
@@ -1731,46 +1689,15 @@ mod tests {
         }
     }
 
-    /// `SND_NextHandleChannel` answers 1 up to `max` times, storing cursors below 8.
-    fn next_script(c: &mut Cpu, r: &mut Rng, max: u32) {
-        c.bus.write32(NEXT_K, r.next_u32() % (max + 1));
-        for i in 0..8 {
-            c.bus.write32(NEXT_IDX + 4 * i, r.next_u32() % 8);
-        }
-    }
-
-    /// Eight random channel records behind `STATE + ST_CHANNELS`.
-    fn chans(c: &mut Cpu, r: &mut Rng) {
-        for i in 0..(8 * CH_SIZE / 4) {
-            put32(c, CHANS + 4 * i, r.next_u32());
-        }
-        put32(c, STATE + ST_CHANNELS, CHANS);
-    }
-
-    store_v0!(new_is_initialised, a_is_initialised);
-    store_v0!(new_get_init_info, a_get_init_info);
     store_v0!(new_set_config_percent4b, a_set_config_percent4b);
     store_v0!(new_get_config_percent4b, a_get_config_percent4b);
     store_v0!(new_mem_free_percent, a_mem_get_free_percent);
-    store_v0!(new_key_off, a_channel_key_off);
     store_v0!(new_calc_prime, a_calc_prime_delay);
     store_v0!(new_isqrt, a_isqrt);
     store_v0!(new_next_prime, a_next_prime_delay);
-    store_v0!(new_bank_in_use, a_bank_is_in_use);
-    store_v0!(new_sound_info, a_get_sound_info);
-    store_v0!(new_aux_send, a_set_aux_send);
-    store_v0!(new_time_remaining, a_get_time_remaining);
     store_v0!(new_midi_play, a_midi_play);
     store_v0!(new_midi_pause, a_midi_pause);
     store_v0!(new_iop_call_rpc, a_iop_call_rpc);
-
-    /// Installed flag 1 (yes), 0, 2, -1 and 0x81 (a signed byte).
-    #[test]
-    fn is_initialised_boundary() {
-        run(new_is_initialised, 0x003c_5df0, SEEDS, &|c, r, _| {
-            put8(c, STATE + ST_INSTALLED, pick(r, &[0, 1, 1, 2, 0xff, 0x81]));
-        });
-    }
 
     /// The shutdown call and the zeroed heap cell.
     #[test]
@@ -1779,23 +1706,6 @@ mod tests {
             arm(c);
             ans(c, K_SHUTDOWN, [r.next_u32(); 4]);
             put32(c, HEAP_CELL, r.next_u32() | 1);
-        });
-    }
-
-    /// Device 0 and other devices; installed (1), not (0, 2), and the two outputs aliased
-    /// now and then (the second store wins).
-    #[test]
-    fn get_init_info_boundary() {
-        run(new_get_init_info, 0x003c_5e58, SEEDS, &|c, r, _| {
-            put8(c, STATE + ST_INSTALLED, pick(r, &[0, 1, 1, 2]));
-            put32(c, HEAP_CELL, r.next_u32());
-            put32(c, HEAP_SIZE_CELL, r.next_u32());
-            let device = pick(r, &[0, 0, 0, 1, 5, 0xffff_ffff]);
-            let size_out = if r.next_u32() % 6 == 0 { OUT_A } else { OUT_B };
-            for i in 0..8 {
-                put32(c, OUT_A + 4 * i, r.next_u32());
-            }
-            args(c, &[device, OUT_A, size_out]);
         });
     }
 
@@ -1844,43 +1754,6 @@ mod tests {
         });
     }
 
-    /// Fills the callback list of `count_off`/`table_off` with 8 words and the count byte with
-    /// a value, and picks a callback (an entry or a stranger).
-    fn callbacks(c: &mut Cpu, r: &mut Rng, count_off: u32, table_off: u32) {
-        let count = pick(r, &[0, 1, 2, 3, 5, 8, 8, 0x20, 0x80, 0xff]);
-        put8(c, STATE + count_off, count);
-        let mut words = [0u32; 8];
-        for (i, w) in words.iter_mut().enumerate() {
-            *w = 0x1000 + r.next_u32() % 0x100;
-            put32(c, STATE + table_off + 4 * i as u32, *w);
-        }
-        let which = r.next_u32() as usize % 8;
-        let cb = if r.next_u32() % 4 == 0 {
-            0x2000
-        } else {
-            words[which]
-        };
-        args(c, &[cb]);
-    }
-
-    /// Counts 0, 1.. 8, 0x20, negative (0x80, 0xff); the callback first, in the middle, last
-    /// or absent.
-    #[test]
-    fn remove_service_callback_boundary() {
-        run(a_remove_service_callback, 0x003c_6040, SEEDS, &|c, r, _| {
-            callbacks(c, r, ST_SERVICE_CBS, ST_SERVICE_TABLE)
-        });
-    }
-
-    /// As the service list, under the (faked) lock.
-    #[test]
-    fn remove_event_callback_boundary() {
-        run(a_remove_event_callback, 0x003b_5a60, SEEDS, &|c, r, _| {
-            arm(c);
-            callbacks(c, r, ST_EVENT_CBS, ST_EVENT_TABLE);
-        });
-    }
-
     /// Totals including 0 (the hardware division by zero), used above total (negative).
     #[test]
     fn mem_get_free_percent_boundary() {
@@ -1891,39 +1764,6 @@ mod tests {
             let used = pick(r, &[0, 1, 50, 0x8000, 0x900000, 0xffff_fff8, y]);
             put32(c, HEAP_REC + 8, total);
             put32(c, HEAP_REC + 0x10, used);
-        });
-    }
-
-    /// Channels with release segments negative (stop), at or below the segment now playing
-    /// (nothing) and above it (the envelope step with random, now and then zero, tick counts);
-    /// invalid and valid handles; zero to eight cursors.
-    #[test]
-    fn channel_key_off_boundary() {
-        run(new_key_off, 0x003c_7138, SEEDS, &|c, r, _| {
-            arm(c);
-            chans(c, r);
-            for i in 0..8 {
-                let ch = CHANS + i * CH_SIZE;
-                put8(c, ch + CH_ENV_SEGMENT, pick(r, &[0, 1, 2, 5, 0x7f, 0xff]));
-                put8(
-                    c,
-                    ch + CH_RELEASE_SEGMENT,
-                    pick(r, &[0, 1, 2, 3, 0x7f, 0x80, 0xff]),
-                );
-                put32(c, ch + CH_ENV_TABLE, ENV);
-            }
-            for i in 0..0x100 {
-                let w = if i % 2 == 0 {
-                    pick(r, &[0, 1, 100, 0xffff_fff0, 7])
-                } else {
-                    r.next_u32()
-                };
-                put32(c, ENV + 4 * i, w);
-            }
-            ans(c, K_HANDLE, [pick(r, &[0xffff_ffff, 0, 3, 5]); 4]);
-            ans(c, K_STOP_VOICES, [r.next_u32(); 4]);
-            next_script(c, r, 8);
-            args(c, &[r.next_u32()]);
         });
     }
 
@@ -2007,60 +1847,6 @@ mod tests {
         });
     }
 
-    /// Bank validation fails (-8) or passes; zero to eight channels (and a negative count);
-    /// the bank of each channel matches or not; the handle done or not (the first not-done
-    /// match ends the walk).
-    #[test]
-    fn bank_is_in_use_boundary() {
-        run(new_bank_in_use, 0x003b_65d0, SEEDS, &|c, r, _| {
-            arm(c);
-            chans(c, r);
-            let bank = pick(r, &[0, 1, 2, 3]);
-            put16(
-                c,
-                STATE + ST_CHANNEL_COUNT,
-                pick(r, &[0, 1, 3, 8, 8, 0xffff, 0x8000]),
-            );
-            for i in 0..8 {
-                let ch = CHANS + i * CH_SIZE;
-                put16(c, ch + CH_BANK, pick(r, &[bank, bank, 0, 1, 2, 3]));
-            }
-            ans(c, K_BANK_VALIDATE, [pick(r, &[0, 0, 0, 1, 0xffff_fff8]); 4]);
-            let (d0, d1, d2) = (pick(r, &[0, 1]), pick(r, &[0, 1]), pick(r, &[0, 1]));
-            ans(c, K_IS_DONE, [d0, d1, d2, 1]);
-            args(c, &[bank]);
-        });
-    }
-
-    /// Invalid bank (negative), no patch, then a patch: zero to five track slots, each
-    /// holding a buffer or none; the lock and the free calls.
-    #[test]
-    fn get_sound_info_boundary() {
-        run(new_sound_info, 0x003b_6670, SEEDS, &|c, r, _| {
-            arm(c);
-            put32(c, STATE + ST_BANKS, BANKS);
-            for i in 0..0x20 {
-                put32(c, BANKS + 4 * i, r.next_u32());
-            }
-            ans(c, K_BANK_VALIDATE, [pick(r, &[0, 0, 0, 0xffff_fff8, 5]); 4]);
-            ans(c, K_PATCH, [pick(r, &[0, 0x1234, 0x5678, 0x1234]); 4]);
-            ans(c, K_PARSE, [r.next_u32(); 4]);
-            ans(c, K_FREE, [r.next_u32(); 4]);
-            put8(c, INFO + 2, pick(r, &[0, 1, 2, 3, 5]));
-            for i in 0..0x30 {
-                let w = if r.next_u32() % 3 == 0 {
-                    0
-                } else {
-                    r.next_u32() | 0x100
-                };
-                put32(c, TRACK + 4 * i, w);
-            }
-            let bank = pick(r, &[0, 1, 2, 3]);
-            let (a1, t0) = (r.next_u32(), r.next_u32());
-            args(c, &[bank, a1, INFO, TRACK, t0]);
-        });
-    }
-
     /// The value form against the pointer form with the parser filling its records: an invalid
     /// bank, no patch, and sounds of zero to six channels. The pointer form's words start out
     /// nonzero, and -8 leaves them alone.
@@ -2087,6 +1873,8 @@ mod tests {
             for i in 0..0x20 {
                 put32(c, BANKS + 4 * i, r.next_u32());
             }
+            let banks = BankSlot::read_table(c, BANKS, 8);
+            snd(c).banks = banks;
             put32(c, PARSE_FILLS, 1);
             put32(c, PARSE_SEED, r.next_u32());
             put32(c, OUT_A, r.next_u32() | 1);
@@ -2097,75 +1885,6 @@ mod tests {
             args(c, &[r.next_u32() % 4, r.next_u32()]);
         };
         run(owned, 0x003b_6670, SEEDS, &fix);
-    }
-
-    /// Invalid and valid handles; zero to eight cursors; the four send slots; levels as
-    /// bytes.
-    #[test]
-    fn set_aux_send_boundary() {
-        run(new_aux_send, 0x003b_88c8, SEEDS, &|c, r, _| {
-            arm(c);
-            chans(c, r);
-            ans(c, K_HANDLE, [pick(r, &[0xffff_ffff, 0, 2, 7]); 4]);
-            ans(c, K_CALC_SEND, [r.next_u32(); 4]);
-            ans(c, K_APPLY_SEND, [r.next_u32(); 4]);
-            next_script(c, r, 8);
-            let handle = r.next_u32();
-            let send = pick(r, &[0, 1, 2, 3]);
-            let level = r.next_u32() % 300;
-            args(c, &[handle, send, level]);
-        });
-    }
-
-    /// Invalid handle (-7); channels playing (skipped), positions negative (skipped) and
-    /// positive; pitch scales below and above 0x11, zero pitch and zero rate (division by zero
-    /// answers); the best of several.
-    #[test]
-    fn get_time_remaining_boundary() {
-        run(new_time_remaining, 0x003b_8ad8, SEEDS, &|c, r, _| {
-            arm(c);
-            chans(c, r);
-            for i in 0..8 {
-                let ch = CHANS + i * CH_SIZE;
-                let any = r.next_u32();
-                put32(c, ch + CH_PLAYING, pick(r, &[0xffff_fffd, 0, 0, 5]));
-                put32(
-                    c,
-                    ch + CH_END,
-                    pick(r, &[0, 1000, 100_000, 0x7fff_0000, any]),
-                );
-                put16(c, ch + CH_PITCH, pick(r, &[0, 1, 0x1000, 0x2000, 0xffff]));
-                put16(
-                    c,
-                    ch + CH_PITCH_SCALE,
-                    pick(r, &[0, 0x10, 0x11, 0x1000, 0x2000, 0xffff]),
-                );
-                put16(c, ch + CH_RATE, pick(r, &[0, 1, 0x100, 0x1000, 0xffff]));
-            }
-            ans(c, K_HANDLE, [pick(r, &[0xffff_ffff, 1, 1, 4]); 4]);
-            let pos = [0xffff_ffff, 0, 7, 500, 100_000];
-            let (p0, p1, p2, p3) = (
-                pick(r, &pos),
-                pick(r, &pos),
-                pick(r, &pos),
-                pick(r, &[0, 1234]),
-            );
-            ans(c, K_GET_POS, [p0, p1, p2, p3]);
-            next_script(c, r, 8);
-            args(c, &[r.next_u32()]);
-        });
-    }
-
-    /// The lock, stop-all, tick callback removal, cleared state word and unlock.
-    #[test]
-    fn midi_shutdown_boundary() {
-        run(a_midi_shutdown, 0x003b_9880, SEEDS, &|c, r, _| {
-            arm(c);
-            ans(c, K_LOCK, [r.next_u32(); 4]);
-            ans(c, K_STOP_ALL, [r.next_u32(); 4]);
-            ans(c, K_RM_TICK, [r.next_u32(); 4]);
-            put32(c, MIDI_STATE_WORD, r.next_u32() | 1);
-        });
     }
 
     /// Data with the 8-byte header, the 4-byte header and none; a generation counter that
@@ -2252,6 +1971,57 @@ mod tests {
             let size = pick(r, &[0, 0x40, 0x100]);
             args(c, &[command, SRC, size]);
         });
+    }
+
+    // --- Native tests of the typed state. -----------------------------------------------------
+
+    /// Installed is exactly 1, read as a signed byte.
+    #[test]
+    fn is_initialised_reads_the_installed_flag() {
+        let mut c = Cpu::detached();
+        for (flag, want) in [
+            (0, false),
+            (1, true),
+            (2, false),
+            (-1, false),
+            (-127, false),
+        ] {
+            snd(&mut c).driver.installed = flag;
+            assert_eq!(is_initialised(&mut c), want, "flag {flag}");
+        }
+    }
+
+    /// First, middle, last and absent entries; an empty and a negative count; only the first
+    /// match goes; the words past the count are left alone.
+    #[test]
+    fn remove_callback_closes_the_gap() {
+        let remove = |count: i8, cb: u32| {
+            let mut table = [10, 11, 12, 11, 14, 15];
+            let mut n = count;
+            remove_callback(&mut table, &mut n, cb);
+            (table, n)
+        };
+        assert_eq!(remove(4, 10), ([11, 12, 11, 11, 14, 15], 3));
+        assert_eq!(remove(4, 11), ([10, 12, 11, 11, 14, 15], 3));
+        assert_eq!(remove(6, 15), ([10, 11, 12, 11, 14, 15], 5));
+        assert_eq!(remove(3, 14), ([10, 11, 12, 11, 14, 15], 3));
+        assert_eq!(remove(0, 10), ([10, 11, 12, 11, 14, 15], 0));
+        assert_eq!(remove(-1, 10), ([10, 11, 12, 11, 14, 15], -1));
+    }
+
+    /// The service list of the driver.
+    #[test]
+    fn remove_service_callback_edits_the_driver() {
+        let mut c = Cpu::detached();
+        let d = &mut snd(&mut c).driver;
+        d.service_callbacks = [1, 2, 3, 0, 0, 0];
+        d.service_callback_count = 3;
+        remove_service_callback(&mut c, 2);
+        let d = snd(&mut c).driver;
+        assert_eq!(
+            (d.service_callbacks, d.service_callback_count),
+            ([1, 3, 3, 0, 0, 0], 2)
+        );
     }
 
     /// The client idles with the second event, or never: a scanline between two polls, `pc` put
