@@ -32,6 +32,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::{Ai, ai_table_word};
 use ssx3_game_base::tick;
 use ssx3_game_base::world::find_instance;
 
@@ -42,7 +43,7 @@ type R<T> = Result<T, Unwound>;
 // --- Guest data. -------------------------------------------------------------------------------
 
 /// `DangerMan` fields.
-const MAN_WORLD: u32 = 0x0;
+const MAN_AI: u32 = 0x0;
 const MAN_SOURCES: u32 = 0x4;
 const MAN_ACTIVE: u32 = 0x704;
 const MAN_UNKNOWN_708: u32 = 0x708;
@@ -80,9 +81,6 @@ const ZONE_DANGER: u32 = 0x4;
 const ZONE_REFS: u32 = 0x8;
 const ZONE_NEXT: u32 = 0xc;
 
-/// The race world: the rider count at `+0x78`, the rider pointers at `+0x28`.
-const WORLD_RIDER_COUNT: u32 = 0x78;
-const WORLD_RIDERS: u32 = 0x28;
 /// The rider part the danger test is asked of (`rider + 0x6c0`: its vtable at `+0`, the method
 /// slot `{ i16 delta; i16; u32 fn }` at vtable `+0x18`).
 const RIDER_PART: u32 = 0x6c0;
@@ -167,7 +165,7 @@ pub fn danger_man_ctor(c: &mut Cpu, man: u32, ai: u32) -> R<u32> {
             u32::MAX,
         );
     }
-    wr32(c, man.wrapping_add(MAN_WORLD), ai);
+    wr32(c, man.wrapping_add(MAN_AI), ai);
     call_danger_man_reset(c, man)?;
     Ok(man)
 }
@@ -380,19 +378,14 @@ fn follow_source(c: &mut Cpu, src: u32) -> R<()> {
 pub fn danger_man_update(c: &mut Cpu, man: u32) -> R<()> {
     let zones = rd32(c, man.wrapping_add(MAN_ZONES));
     if zones != 0 {
-        let world = rd32(c, man.wrapping_add(MAN_WORLD));
+        let ai = rd32(c, man.wrapping_add(MAN_AI));
         let mut rider_idx = rd32(c, man.wrapping_add(MAN_WATCH_RIDER));
-        let count = rd32(c, world.wrapping_add(WORLD_RIDER_COUNT));
-        if (rider_idx as i32) >= (count as i32) {
+        let count = c.read_object::<Ai, _>(ai, |a| a.riders_allocated);
+        if (rider_idx as i32) >= count {
             rider_idx = 0;
         }
         let slot_at = man.wrapping_add(mult_low(rider_idx).wrapping_add(MAN_RIDERS));
-        let rider = rd32(
-            c,
-            world
-                .wrapping_add(rider_idx << 2)
-                .wrapping_add(WORLD_RIDERS),
-        );
+        let rider = ai_table_word(c, ai, rider_idx);
         let part = rider.wrapping_add(RIDER_PART);
         let mut danger = 0u32;
         let mut node = zones;
@@ -679,7 +672,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::hold_live;
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill, maybe_stale};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::world::World;
 
@@ -695,6 +688,9 @@ mod tests {
     /// zone list, the handle tables, the objects, their parts and the parts' method tables.
     const MAN: u32 = DATA + 0x1_0000;
     const WORLD: u32 = DATA + 0x1_2000;
+    /// The AI's rider table and rider count.
+    const WORLD_RIDERS: u32 = 0x28;
+    const WORLD_RIDER_COUNT: u32 = 0x78;
     const RIDERS: u32 = DATA + 0x1_3000;
     const RIDER_VT: u32 = DATA + 0x1_6000;
     const NODES: u32 = DATA + 0x1_7000;
@@ -1005,7 +1001,7 @@ mod tests {
         // The source timer's step (`.lit4`).
         c.bus.write32(GAME_GP - GP_TIMER_STEP, tick::STEP_60);
         let riders = 1 + r.next_u32() % 4;
-        c.bus.write32(MAN + MAN_WORLD, WORLD);
+        c.bus.write32(MAN + MAN_AI, WORLD);
         c.bus.write32(WORLD + WORLD_RIDER_COUNT, riders);
         for i in 0..4 {
             let rd = RIDERS + 0x800 * i;
@@ -1076,7 +1072,37 @@ mod tests {
             c.g[A0][0] = sx(MAN);
             let active = [0u32, 1, 2, 3, 9][(seed % 5) as usize];
             danger_world(c, r, seed % 4 != 0, active);
+            maybe_stale::<Ai>(c, r, WORLD);
         });
+    }
+
+    /// An index outside the six riders is a word of the table next to them, in the live AI too:
+    /// 6 is `players[0]`, -1 `podium_actors[1]`.
+    #[test]
+    fn danger_man_update_asks_a_rider_of_the_next_table() {
+        const RIDER: u32 = RIDERS + 0x800 * 4;
+        for index in [6i32, -1] {
+            let mut c = crate::difftest::fresh();
+            let c = &mut *c;
+            fakes::machine(c, 1, MAGIC as u64, 0);
+            arm(c);
+            // One zone, of an object that isn't loaded.
+            c.bus.write32(MAN + MAN_AI, WORLD);
+            c.bus.write32(MAN + MAN_ZONES, NODES);
+            c.bus.write32(WORLD + WORLD_RIDER_COUNT, 7);
+            c.bus
+                .write32((WORLD + WORLD_RIDERS).wrapping_add_signed(4 * index), RIDER);
+            c.bus.write32(RIDER + RIDER_PART, RIDER_VT);
+            c.bus.write16(RIDER_VT + RIDER_PART_DANGER_SLOT, 4);
+            c.bus
+                .write32(RIDER_VT + RIDER_PART_DANGER_SLOT + 4, fakes::FAKE);
+            c.bus.write32(MAN + MAN_WATCH_RIDER, index as u32);
+            adopt_stale::<Ai>(c, WORLD);
+            assert!(danger_man_update(c, MAN).is_ok());
+            assert_eq!(fakes::logged_targets(c), [fakes::FAKE], "index {index}");
+            let asked = c.bus.read32(fakes::LOG_START + 0x10 + 16 * A0 as u32);
+            assert_eq!(asked, RIDER + RIDER_PART + 4, "index {index}");
+        }
     }
 
     /// Updates after a danger is seen (one update with the watch list, then none) until the
