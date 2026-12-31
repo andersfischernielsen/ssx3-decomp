@@ -561,7 +561,8 @@ pub fn host_read_service(c: &mut Cpu) {
     previous(c, HOST_READ_SERVICE)
 }
 
-/// Copy `size` bytes at `off` of a native file into guest memory.
+/// Copy `size` bytes at `off` of a native file to `buf`: into a stream ring the typed state owns
+/// (`ssx3_game_sys::ea_stream::ring`), else into guest memory.
 fn read_into(c: &mut Cpu, handle: u32, buf: u32, off: u32, size: u32) -> bool {
     let Some(idx) = native_idx(handle) else {
         return false;
@@ -580,7 +581,7 @@ fn read_into(c: &mut Cpu, handle: u32, buf: u32, off: u32, size: u32) -> bool {
         }
     };
     if ok {
-        c.bus.write_bytes(buf, &data);
+        ssx3_game_sys::ea_stream::ring::write_bytes(c, buf, &data);
     }
     ok
 }
