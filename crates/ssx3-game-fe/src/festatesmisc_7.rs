@@ -33,6 +33,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{read_audio, with_audio};
+use ssx3_game_base::input::read_input;
 use ssx3_game_base::race::GameModule;
 use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::wprintf::{WArg, ustr_sprintf_ascii_units, ustr_sprintf_guest_format};
@@ -1909,7 +1910,7 @@ pub fn net_help_popup_update(c: &mut Cpu, this: u64) -> R<u64> {
         let app = gp_word(c, GP_APP);
         let player = rd(c, add32(app, index << 2), 0xb0);
         // The player's pad (`cInput::Pad`) has buttons.
-        let pad = rd(c, player, 0) as u32;
+        let pad = read_input(c, player as u32, |i| i.pad);
         let attached = pad != 0 && ssx3_game_input::pad::read(c, pad, |p| p.count != 0);
         if attached {
             call(c, FLOAT_QUERY, &[player, 0x99])?;
@@ -3351,6 +3352,7 @@ mod tests {
     use super::*;
     use crate::difftest::{self, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3};
+    use ssx3_game_base::input::Input;
 
     // This module's private data range, gate word and magic (assignments.json, writer 7).
     const DATA: u32 = 0x0178_0000;
@@ -5440,8 +5442,9 @@ mod tests {
         net_help_popup_update_a,
         96
     );
-    /// One of the two typed pads has buttons, while the blocks say it is the other one: only
-    /// that player's key is asked for, and the popup stays open.
+    /// One of the two typed pads has buttons, while the blocks say it is the other one (and the
+    /// blocks of the players' inputs hold no pad): only that player's key is asked for, and the
+    /// popup stays open.
     #[test]
     fn net_help_popup_asks_the_typed_pads() {
         const PLAYERS: [u32; 2] = [PLAYER0, PLAYER1];
@@ -5451,9 +5454,10 @@ mod tests {
             setup(&mut c, 0, 0x001d_9e68);
             for i in 0..2 {
                 let (block, typed) = if i == connected { (0, 24) } else { (24, 0) };
-                c.bus.write32(PLAYERS[i], PADS[i]);
                 c.bus.write32(PADS[i], block);
                 ssx3_game_input::pad::pad(&mut c, PADS[i]).count = typed;
+                c.bus.write32(PLAYERS[i], 0);
+                c.object::<Input>(PLAYERS[i]).pad = PADS[i];
             }
             net_help_popup_update_a(&mut c);
             assert_eq!(fakes::logged_targets(&mut c), [FLOAT_QUERY]);
