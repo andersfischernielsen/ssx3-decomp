@@ -22,6 +22,7 @@ pub mod dma;
 pub mod dtoa;
 pub mod ea_mem_zero;
 pub mod ea_mutex;
+pub mod ea_stream;
 pub mod ea_stream_file;
 pub mod eafile;
 pub mod ealib;
