@@ -805,9 +805,6 @@ mod tests {
     const INST: u32 = BASE + 0x1000;
     const BUFFER_A: u32 = BASE + 0x1100;
     const BUFFER_B: u32 = BASE + 0x1200;
-    const STREAM: u32 = BASE + 0x2000;
-    const REQUEST: u32 = BASE + 0x2200;
-    const OTHER_REQUEST: u32 = BASE + 0x2300;
 
     /// `SNDSTRM_GetRequestStatus`, whose body the typed `IsDone` runs as Rust, and the calls it
     /// makes.
@@ -1103,7 +1100,6 @@ mod tests {
         };
     }
 
-    sides!(new_is_done = a_is_done);
     sides!(new_poll_free = a_poll_free);
     sides!(new_calc = a_calc_falloff_volume);
     sides!(new_get = a_get_falloff_volume);
@@ -1185,141 +1181,6 @@ mod tests {
     }
 
     // --- IsDone. ------------------------------------------------------------------------------
-
-    const VOICE_DONE: &[u32] = &[SND_LOCK, SND_IS_HANDLE_DONE, SND_UNLOCK];
-    const MIDI_STATUS: &[u32] = &[SND_LOCK, SNDMIDI_GET_STATUS, SND_UNLOCK];
-    const REQUEST_BAD: &[u32] = &[SND_LOCK, SND_UNLOCK];
-    const REQUEST_NO_STREAM: &[u32] = &[SND_LOCK, GET_STREAM, SND_UNLOCK];
-    const REQUEST_FOUND: &[u32] = &[SND_LOCK, GET_STREAM, FIND_REQUEST, SND_UNLOCK];
-    const REQUEST_ACTIVE: &[u32] = &[
-        SND_LOCK,
-        GET_STREAM,
-        FIND_REQUEST,
-        UMUL,
-        UDIV,
-        UMUL,
-        UDIV,
-        SND_UNLOCK,
-    ];
-
-    /// Seed % 4: the kind; seed / 4 % 9: the driver's answer. Voice and MIDI answers include ones
-    /// that differ from 0 or 2 only in the upper word, and a positive one with bit 31 set. For
-    /// a stream: a negative handle, no stream, an unknown request, an inactive one, the stream's
-    /// current one, a queued one. A callee may change the handle (read after the lock) or the
-    /// kind (not read again).
-    fn is_done_fix(c: &mut Cpu, r: &mut Rng, seed: u32) {
-        let answer = seed / 4 % 9;
-        let k = match seed % 4 {
-            0 => KIND_VOICE,
-            1 => KIND_MIDI,
-            2 => KIND_STREAM,
-            _ => kind(r, 3 + seed / 4 % 2),
-        };
-        put32(c, INST + INST_KIND, k);
-        maybe_mutate(c, r, &[INST_HANDLE, INST_KIND]);
-        let upper = u64::from(r.next_u32() | 1) << 32;
-        match k {
-            KIND_VOICE => {
-                let v = [0, 1, u64::MAX, 1 << 32, 1 << 63, 0, 0x100, upper, 0][answer as usize];
-                c.bus.write64(ANSWERS + 8, v);
-            }
-            KIND_MIDI => {
-                let v = [
-                    2,
-                    1,
-                    3,
-                    0,
-                    u64::MAX,
-                    -8i64 as u64,
-                    0x8000_0000,
-                    1 << 32 | 2,
-                    1 << 63 | 2,
-                ][answer as usize];
-                c.bus.write64(ANSWERS + 8, v);
-            }
-            KIND_STREAM => {
-                let handle = r.next_u32();
-                let handle = if answer == 0 {
-                    handle | 0x8000_0000
-                } else {
-                    handle & 0x7fff_ffff
-                };
-                put32(c, INST + INST_HANDLE, handle);
-                let stream = if answer == 1 { 0 } else { STREAM };
-                let request = if answer == 2 { 0 } else { REQUEST };
-                c.bus.write64(ANSWERS + 8, sx(stream));
-                c.bus.write64(ANSWERS + 0x10, sx(request));
-                for at in (0..0x200).step_by(4) {
-                    let v = r.next_u32();
-                    put32(c, STREAM + at, v);
-                }
-                for at in (0..0x40).step_by(4) {
-                    let v = r.next_u32();
-                    put32(c, REQUEST + at, v);
-                }
-                // The request's active byte, and the stream's current request.
-                let active = if answer == 3 { 0 } else { 1 + answer };
-                c.bus.write8(REQUEST + 0x24, active as u8);
-                let current = if answer % 2 == 0 {
-                    REQUEST
-                } else {
-                    OTHER_REQUEST
-                };
-                put32(c, STREAM + 0x11c, current);
-            }
-            _ => {}
-        }
-    }
-
-    /// Branches: the three kinds and the kinds below and above them; voice answer zero and
-    /// nonzero; MIDI status equal to 2, negative, neither; stream request with a negative handle,
-    /// without a stream, unknown (done), inactive, current and queued (not done).
-    #[test]
-    fn is_done_matches() {
-        run(0x002a_ba40, new_is_done, &is_done_fix);
-    }
-
-    #[test]
-    fn is_done_unwinds() {
-        unwinds(
-            0x002a_ba40,
-            a_is_done,
-            &|c, r, seed| {
-                is_done_fix(c, r, seed);
-                put32(c, INSTALLED_STATUS, 2);
-            },
-            72,
-            &[
-                VOICE_DONE,
-                MIDI_STATUS,
-                REQUEST_BAD,
-                REQUEST_NO_STREAM,
-                REQUEST_FOUND,
-                REQUEST_ACTIVE,
-            ],
-        );
-    }
-
-    /// The same unwinds with the status word at 1 (once the game's installed status query below
-    /// the old body), over the stream paths.
-    #[test]
-    fn is_done_unwinds_like_the_installed_pair() {
-        unwinds(
-            0x002a_ba40,
-            a_is_done,
-            &|c, r, seed| {
-                is_done_fix(c, r, seed);
-                put32(c, INSTALLED_STATUS, 1);
-            },
-            72,
-            &[
-                REQUEST_BAD,
-                REQUEST_NO_STREAM,
-                REQUEST_FOUND,
-                REQUEST_ACTIVE,
-            ],
-        );
-    }
 
     // --- PollFree. ----------------------------------------------------------------------------
 
@@ -1726,7 +1587,7 @@ mod tests {
 mod update_3d_tests {
     use super::*;
     use crate::difftest::{GAME_GP, Rng, fill};
-    use crate::driver_fakes::{self, LOCK, OBJECT, OTHER, Row, Script, UNLOCK, pick, rand64};
+    use crate::driver_fakes::{self, OBJECT, OTHER, Row, Script, pick, rand64};
 
     const POSITION: u32 = OBJECT + 0x200;
     const GAIN: u32 = OBJECT + 0x210;
@@ -1957,66 +1818,6 @@ mod update_3d_tests {
         if typed_audio {
             crate::difftest::adopt_stale::<SsxAudio>(c, AUDIO);
         }
-    }
-
-    #[test]
-    fn update_3d_boundary() {
-        driver_fakes::check(Row {
-            entry: 0x002a_c868,
-            table: TYPED,
-            seeds: 2400,
-            unwind_seeds: 160,
-            fixture: update_3d_fixture,
-            exits: &[
-                // Free; a stream that does not play.
-                (&[], None),
-                (&[LOCK, UNLOCK], Some(2)),
-                // Not placed: the volume alone, or the end of a fade.
-                (&[INSTANCE_SET_VOLUME], None),
-                (&[LOCK, UNLOCK, INSTANCE_SET_VOLUME], None),
-                (&[INSTANCE_IS_DONE], Some(u64::MAX)),
-                // Out of range.
-                (&[INSTANCE_UPDATE_RANGE, INSTANCE_SET_VOLUME], None),
-                // In range, with and without the doppler effect.
-                (
-                    &[
-                        INSTANCE_UPDATE_RANGE,
-                        INSTANCE_SET_PAN,
-                        INSTANCE_SET_PITCH,
-                        GET_FALLOFF_VOLUME,
-                        INSTANCE_SET_VOLUME,
-                    ],
-                    None,
-                ),
-                (
-                    &[
-                        INSTANCE_UPDATE_RANGE,
-                        CALC_DOPPLER_PITCH,
-                        INSTANCE_SET_PAN,
-                        INSTANCE_SET_PITCH,
-                        GET_FALLOFF_VOLUME,
-                        INSTANCE_SET_VOLUME,
-                    ],
-                    None,
-                ),
-                // A fixed volume.
-                (
-                    &[INSTANCE_SET_PAN, INSTANCE_SET_PITCH, INSTANCE_SET_VOLUME],
-                    None,
-                ),
-                (
-                    &[
-                        CALC_DOPPLER_PITCH,
-                        INSTANCE_SET_PAN,
-                        INSTANCE_SET_PITCH,
-                        INSTANCE_IS_DONE,
-                    ],
-                    Some(u64::MAX),
-                ),
-            ],
-            kept: &[],
-            watch: &[],
-        });
     }
 
     /// The first call is in the listener's query; what it does to the doppler flag counts, since

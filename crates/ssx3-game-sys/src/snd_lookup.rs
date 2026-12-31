@@ -10,32 +10,17 @@
 //! LO/HI) and the stack slot `SPCH_MakeId` packs its bytes in.
 
 use crate::abi::{arg, arg64, ret, set_ret};
-use crate::call::Unwound;
-use crate::guest_call::call_words;
 use crate::snd::state::{BankSlot, snd};
-use crate::snd_state::{max_banks, max_streams};
+use crate::snd_state::max_banks;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::icall::{Args, Done, Out, adapt};
-
-type R<T> = Result<T, Unwound>;
+// `SNDSTRM_GetStream` and `SNDSTRM_Queue` moved to `snd::stream::channels`.
+pub use crate::snd::stream::channels::call_queue;
 
 // --- Guest functions called by address. --------------------------------------------------------
 
-const QUEUE_REQUEST: u32 = 0x003b_76e8;
-
 // --- Guest data. -------------------------------------------------------------------------------
-
-#[cfg(test)]
-/// The driver state block (`SNDGLOBALSTATE`, `0x510000 - 0x5718`).
-const STATE: u32 = 0x0050_a8e8;
-#[cfg(test)]
-/// `u8`: the number of sound streams.
-const ST_STREAM_COUNT: u32 = 0x46;
-
-/// The stream records, `Stream*[]` (`0x510000 - 0x5f60`).
-const STREAMS: u32 = 0x0050_a0a0;
 
 /// The MIDI slots (`0x510000 - 0x5ee0`).
 const MIDI_SLOTS: u32 = 0x0050_a120;
@@ -121,23 +106,6 @@ pub fn bank_get_patch(c: &mut Cpu, bank: u32, index: u64) -> u32 {
 
 // --- Streams. ----------------------------------------------------------------------------------
 
-/// `Stream* SNDSTRM_GetStream(int id)` (0x3b6a38): the record of sound stream `id` (0 for an
-/// unused one), or 0 when the id is out of range. The range test is on the whole signed register.
-pub fn get_stream(c: &mut Cpu, id: u64) -> u32 {
-    if id as i64 >= max_streams(c) as i64 || (id as i64) < 0 {
-        return 0;
-    }
-    rd32(c, STREAMS + 4 * id as u32)
-}
-
-/// `int SNDSTRM_Queue(int stream, int hold, int a2, int a3)` (0x3b78d8): queue the file range
-/// (`a2`, `a3`) on a sound stream, which is `SNDSTRM_QueueRequest` with mode 0. The four
-/// arguments are handed on, and the answer handed back, as whole registers.
-pub fn queue(c: &mut Cpu, stream: u64, hold: u64, a2: u64, a3: u64) -> R<u64> {
-    const MODE_RANGE: u64 = 0;
-    call_words(c, QUEUE_REQUEST, &[stream, hold, a2, a3, MODE_RANGE])
-}
-
 // --- MIDI and speech. --------------------------------------------------------------------------
 
 /// `int SNDMIDI_GetSlot(int handle)` (0x3b8d98): the MIDI slot (0 to 15) a sequence plays in, or
@@ -179,25 +147,6 @@ fn a_bank_get_size(c: &mut Cpu) {
 fn e_bank_get_size(c: &mut Cpu, a: &Args) -> Done {
     let id = a.w(0);
     Ok(Out::word(bank_get_size(c, id)))
-}
-
-fn a_get_stream(c: &mut Cpu) {
-    adapt(c, e_get_stream)
-}
-
-fn e_get_stream(c: &mut Cpu, a: &Args) -> Done {
-    let id = a.d(0);
-    Ok(Out::word(get_stream(c, id)))
-}
-
-fn a_queue(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let (stream, hold, a2, a3) = (arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    if let Ok(v) = queue(c, stream, hold, a2, a3) {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        ret(c);
-    }
 }
 
 fn a_midi_get_slot(c: &mut Cpu) {
@@ -356,37 +305,6 @@ pub fn call_bank_get_size(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::c
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
 }
 
-/// SNDSTRM_GetStream called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
-/// its slot when something re-hooked it after the ports were installed.
-pub fn call_get_stream(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
-    const AT: u32 = 0x003b6a38;
-    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
-    if SLOT
-        .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked(a_get_stream)
-    {
-        return ssx3_game_base::call::gcall(c, AT, [x0]);
-    }
-    let _call =
-        ssx3_game_base::ports::Direct::enter(AT, [ssx3_ee_rt::cpu::sx(x0), 0, 0, 0, 0, 0, 0, 0]);
-    // The argument registers `gcall` leaves, for register-level code below the callee.
-    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
-    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
-    c.pc = AT;
-    #[allow(clippy::redundant_closure_call)]
-    (|c: &mut Cpu| {
-        let id = ssx3_ee_rt::cpu::sx(x0);
-        let v = get_stream(c, id);
-        set_ret(c, v);
-        ret(c);
-    })(c);
-    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
-    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
-}
-
 /// SPCH_MakeId called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
 /// its slot when something re-hooked it after the ports were installed.
 pub fn call_make_id(
@@ -422,67 +340,9 @@ pub fn call_make_id(
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
 }
 
-/// SNDSTRM_Queue called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
-/// its slot when something re-hooked it after the ports were installed.
-pub fn call_queue(
-    c: &mut Cpu,
-    x0: u32,
-    x1: u32,
-    x2: u32,
-    x3: u32,
-) -> Result<u32, ssx3_game_base::call::Unwound> {
-    const AT: u32 = 0x003b78d8;
-    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
-    if SLOT
-        .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked(a_queue)
-    {
-        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
-    }
-    let _call = ssx3_game_base::ports::Direct::enter(
-        AT,
-        [
-            ssx3_ee_rt::cpu::sx(x0),
-            ssx3_ee_rt::cpu::sx(x1),
-            ssx3_ee_rt::cpu::sx(x2),
-            ssx3_ee_rt::cpu::sx(x3),
-            0,
-            0,
-            0,
-            0,
-        ],
-    );
-    // The argument registers `gcall` leaves, for register-level code below the callee.
-    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
-    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
-    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
-    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
-    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
-    c.pc = AT;
-    #[allow(clippy::redundant_closure_call)]
-    (|c: &mut Cpu| {
-        let ra = c.g[RA][0];
-        let (stream, hold, a2, a3) = (
-            ssx3_ee_rt::cpu::sx(x0),
-            ssx3_ee_rt::cpu::sx(x1),
-            ssx3_ee_rt::cpu::sx(x2),
-            ssx3_ee_rt::cpu::sx(x3),
-        );
-        if let Ok(v) = queue(c, stream, hold, a2, a3) {
-            c.g[V0][0] = v;
-            c.g[RA][0] = ra;
-            ret(c);
-        }
-    })(c);
-    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
-    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
-}
-
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x003b_64d8, a_bank_validate, "SND_BankValidate"),
     (0x003b_6528, a_bank_get_size, "SND_BankGetSize"),
-    (0x003b_6a38, a_get_stream, "SNDSTRM_GetStream"),
-    (0x003b_78d8, a_queue, "SNDSTRM_Queue"),
     (0x003b_8d98, a_midi_get_slot, "SNDMIDI_GetSlot"),
     (0x003c_6540, a_bank_get_patch, "SND_BankGetPatch"),
     (0x003d_8008, a_make_id, "SPCH_MakeId"),
@@ -492,7 +352,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
-    use crate::difftest::{DATA, Rng, fill, fresh};
+    use crate::difftest::{DATA, Rng, fill};
+    use ssx3_ee_rt::cpu::reg::*;
     use ssx3_ee_rt::cpu::sx;
 
     const SEEDS: u32 = 400;
@@ -500,7 +361,6 @@ mod tests {
     /// This module's private fixture range (`DATA + 0x62_0000` .. `+ 0x62_8000`), its gate word
     /// and magic.
     const BASE: u32 = DATA + 0x62_0000;
-    const SPAN: u32 = 0x8000;
     const GATE: u32 = BASE;
     const MAGIC: u32 = 0x5d10_0003;
     /// The fake's call counter, the call that unwinds, the results of the body under test, the
@@ -513,7 +373,6 @@ mod tests {
 
     /// A bank header with its patch offsets.
     const BANK: u32 = BASE + 0x5000;
-    const STREAM: u32 = BASE + 0x6000;
 
     fn pick<T: Copy>(r: &mut Rng, of: &[T]) -> T {
         of[r.next_u32() as usize % of.len()]
@@ -589,8 +448,6 @@ mod tests {
         };
     }
 
-    with_v0!(new_get_stream, a_get_stream);
-    with_v0!(new_queue, a_queue);
     with_v0!(new_midi_get_slot, a_midi_get_slot);
     with_v0!(new_bank_get_patch, a_bank_get_patch);
     with_v0!(new_make_id, a_make_id);
@@ -626,81 +483,6 @@ mod tests {
             8 => ((r.next_u32() | 0x8000_0000) as u64) << 32 | any,
             _ => 0xffff_ffff,
         }
-    }
-
-    /// Paths: id at or past the count (7 cycles), negative id (9), in range (12). The counts tell
-    /// an unsigned byte from a signed one, the bytes next to it and the words before the table
-    /// are never zero.
-    #[test]
-    fn get_stream_boundary() {
-        check(0x003b_6a38, new_get_stream, &|c, r, seed| {
-            for i in 0..0x108 {
-                c.bus.write32(STREAMS - 0x10 + 4 * i, r.next_u32() | 1);
-            }
-            let count = [0, 1, 8, 0x7f, 0x80, 0xff][(seed / 10 % 6) as usize];
-            c.bus.write32(STATE + ST_STREAM_COUNT - 2, 0x5a5a_5a5a);
-            c.bus.write8(STATE + ST_STREAM_COUNT, count as u8);
-            c.g[A0][0] = index(r, seed % 10, count);
-        });
-    }
-
-    /// One call, mode 0 whatever `t0` held, whole arguments and a whole answer.
-    fn queue_fix(c: &mut Cpu, r: &mut Rng, _seed: u32) {
-        for reg in [A0, A1, A2, A3, T0] {
-            let low = r.next_u32();
-            c.g[reg][0] = whole(r, low);
-        }
-        let low = r.next_u32();
-        let answer = whole(r, low);
-        c.bus.write64(ANSWER, answer);
-    }
-
-    #[test]
-    fn queue_boundary() {
-        check(0x003b_78d8, new_queue, &queue_fix);
-    }
-
-    /// The one call unwinds: one call made, `pc` the unwind address, and the fixture range (the
-    /// journal included) the recorded outcome. `sp` is not compared.
-    #[test]
-    fn queue_unwinds() {
-        for seed in 0..SEEDS / 8 {
-            let end = |f: fn(&mut Cpu)| {
-                let mut c = fresh();
-                setup(&mut c, seed, 0x003b_78d8, &queue_fix);
-                c.bus.write32(UNWIND_AT, 0);
-                f(&mut c);
-                assert_eq!(c.bus.read32(FAKE_N), 1, "seed {seed}: calls");
-                assert_eq!(c.pc, 0xdead_0000, "seed {seed}: pc");
-                (0..SPAN / 4)
-                    .map(|i| c.bus.read32(BASE + 4 * i))
-                    .collect::<Vec<u32>>()
-            };
-            let typed = end(new_queue);
-            {
-                use crate::difftest::vectors::{Digest, check_outcome};
-                let mut d = Digest::default();
-                for &w in &typed {
-                    d.u64(w.into());
-                }
-                check_outcome(seed, &d);
-            }
-        }
-    }
-
-    /// The real `SNDSTRM_QueueRequest` behind it, up to its first two refusals: -8 without a
-    /// stream (which an id in range on its low word alone does not have either) and -13 for a
-    /// stream without a free request.
-    #[test]
-    fn queue_reaches_the_real_callee() {
-        check(0x003b_78d8, new_queue, &|c, r, seed| {
-            queue_fix(c, r, seed);
-            c.bus.write32(GATE, 0);
-            c.bus.write8(STATE + ST_STREAM_COUNT, 2);
-            c.bus.write32(STREAMS, STREAM);
-            c.bus.write32(STREAMS + 4, STREAM);
-            c.g[A0][0] = index(r, seed % 10, 2);
-        });
     }
 
     /// Paths: negative handle (5 cycles), slot bits 16 to 31 (8), a slot compared (15) with and

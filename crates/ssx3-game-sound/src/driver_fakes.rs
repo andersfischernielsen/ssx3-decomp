@@ -1035,66 +1035,6 @@ pub(crate) fn driver_stream(
     handle
 }
 
-/// One seed in two, the first call stores a random word at `addr`: what a function reads under
-/// the sound lock, it must read after taking it.
-pub(crate) fn change_under_lock(r: &mut Rng, s: &mut Script, addr: u32) {
-    let value = r.next_u32();
-    if r.next_u32() % 2 == 0 {
-        s.store_at(0, addr, value);
-    }
-}
-
-/// `SND_Lock` and `SND_Unlock`, for [`Row::exits`].
-pub(crate) const LOCK: u32 = 0x003b_58a0;
-pub(crate) const UNLOCK: u32 = 0x003b_58d8;
-
-/// A stream buffer in `OBJECT` whose stream and request the driver knows as [`driver_stream`]
-/// says, passed in `a0`. Its stream handle may change when the lock is taken.
-pub(crate) fn stream_buffer(c: &mut Cpu, r: &mut Rng, s: &mut Script, stream: u32, request: u32) {
-    for at in (0..0x100).step_by(4) {
-        let v = r.next_u32();
-        c.bus.write32(OBJECT + at, v);
-    }
-    driver_stream(c, r, s, Some(stream), request);
-    change_under_lock(r, s, OBJECT + 8);
-    c.g[A0][0] = pointer(r, OBJECT);
-}
-
-/// Where the stream of [`driver_stream`] has frames buffered, makes them `ms` milliseconds.
-pub(crate) fn buffered(c: &mut Cpu, s: &mut Script, ms: u32) {
-    if c.bus.read16(STREAM + 0x14) != 0 && s.words.get(&(BUFFERED_BYTES, 0)) != Some(&0) {
-        c.bus.write16(STREAM + 0x14, 1000);
-        s.answers(BUFFERED_BYTES, &[ms.into()]);
-    }
-}
-
-/// The entries of the archive that [`big_file`] writes.
-pub(crate) const BIG_ENTRIES: u32 = 4;
-
-/// An archive of `BIG_ENTRIES` files at `OTHER`, named `aaa`, `bbb` and so on: a `BIGF` header
-/// and big-endian offset and size words before each name. Returns the address of a name to look
-/// up: entry `wanted`'s in capitals, or one the archive does not have.
-pub(crate) fn big_file(c: &mut Cpu, r: &mut Rng, wanted: u32) -> u32 {
-    const ENTRY: u32 = 12;
-    let name = OTHER + 0x200;
-    for (at, b) in (OTHER..).zip(*b"BIGF") {
-        c.bus.write8(at, b);
-    }
-    let header = 0x10 + BIG_ENTRIES * ENTRY;
-    c.bus.write32(OTHER + 0xc, header.swap_bytes());
-    for i in 0..BIG_ENTRIES {
-        let at = OTHER + 0x10 + ENTRY * i;
-        let offset = r.next_u32();
-        c.bus.write32(at, offset);
-        // A size below 0x4100_0000: a letter here would start a footer.
-        let size = r.next_u32() >> 4;
-        c.bus.write32(at + 4, size.swap_bytes());
-        c.bus.write32(at + 8, 0x0061_6161 + 0x0001_0101 * i);
-    }
-    c.bus.write32(name, 0x0041_4141 + 0x0001_0101 * wanted);
-    name
-}
-
 /// A vtable entry at `at`: a random offset for `this`, and the target.
 pub(crate) fn method(c: &mut Cpu, r: &mut Rng, at: u32, target: u32) {
     let offset = pick(r, &[0, 4, 0x7ffc, 0x8000, 0xfffc]);

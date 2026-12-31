@@ -179,7 +179,7 @@ impl Stretch {
             -1
         } else {
             let channel = crate::snd_ee::call_voice_get_master_channel(c, voice)?;
-            crate::sndstrm::call_adapt_find_by_channel(c, channel)? as i32
+            super::stream::packets::find_by_channel(c, channel)? as i32
         };
         let window = ((c.lbu(strm.wrapping_add(1)) as u32) << 1) as i32;
         let mut frames = [0u8; 4];
@@ -247,7 +247,7 @@ impl Stretch {
             return Err(stuck(c, "SND_DspStretch_CalcInput"));
         };
         if self.packet >= 0 {
-            let have = crate::sndstrm::call_adapt_get_buffered_bytes(c, self.packet as u32)?;
+            let have = super::stream::packets::get_buffered_bytes(c, self.packet as u32);
             if (have as i32) < need {
                 return Ok(0);
             }

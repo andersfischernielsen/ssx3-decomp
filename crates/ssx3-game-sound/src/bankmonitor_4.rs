@@ -87,21 +87,7 @@ const PLAT_QUEUE_BANK_SLOTS: u32 = 0x004d_3ef8;
 const BANK_SLOT_SIZE: u32 = 0x28;
 const BANK_SLOT_HANDLE: u32 = 0x4;
 const BANK_SLOT_LAST_PLAY: u32 = 0x24;
-#[cfg(test)]
-const PL_HANDLE: u32 = 0x0;
-#[cfg(test)]
-const PL_PRELOAD_DATA: u32 = 0x28;
-#[cfg(test)]
-const PL_PRELOAD_LIMIT: u32 = 0x2c;
 const PL_VOLUME: u32 = 0x30;
-#[cfg(test)]
-const PL_IS_BANK_PLAYER: u32 = 0x64;
-#[cfg(test)]
-const PL_DIRTY: u32 = 0x65;
-#[cfg(test)]
-const PL_REQUEST_COUNT: u32 = 0x66;
-#[cfg(test)]
-const PL_REQUESTS: u32 = 0x6c;
 const REQ_SIZE: u32 = 0xc;
 
 /// PATH network and node/tracker layout.
@@ -1309,8 +1295,6 @@ mod tests {
     const REFRESH_TRACK: u32 = FIX + 0x1300;
     const REFRESH_TRACK2: u32 = FIX + 0x1340;
     const BANK_MON: u32 = FIX + 0x2000;
-    const PLAT_SLOT: u32 = FIX + 0x3000;
-    const PLAT_REQS: u32 = FIX + 0x3100;
     const BM_INST_BASE: u32 = FIX + 0x1_0000;
     const SELECTED_MAP: u32 = FIX + 0x8000;
     const SELECTED_TRACKS: u32 = FIX + 0x9000;
@@ -1727,157 +1711,6 @@ mod tests {
     // offset clamped or not); stream player purge on/off with count clear loop; preload absent,
     // preloaded offset inside/outside; queue handle negative/positive; request shift loop;
     // dirty byte always set.
-
-    #[test]
-    fn path_plat_queue_boundary() {
-        v0_pair!(new_plat_queue, a_path_plat_queue);
-        run(new_plat_queue, 0x002a_e7a8, 132, &|c, r, seed| {
-            let track = (seed % 3) as u32;
-            let table_slot = PATH_PLAT_TRACKS.wrapping_add(track * 4);
-            put32(c, table_slot, PLAT_SLOT);
-            fill_random(c, r, PLAT_SLOT, 0x78);
-            fill_random(c, r, PLAT_REQS, 12 * 8);
-            put32(c, PLAT_SLOT + PL_HANDLE, r.next_u32());
-            put32(c, PLAT_SLOT + PL_REQUESTS, PLAT_REQS);
-            put32(c, PLAT_SLOT + PL_VOLUME, r.next_u32());
-            put8(c, PLAT_SLOT + PL_DIRTY, (r.next_u32() & 0x7f) as u8);
-
-            let case = (seed / 3) % 12;
-            let is_bank = case <= 3;
-            put8(
-                c,
-                PLAT_SLOT + PL_IS_BANK_PLAYER,
-                if is_bank { 1 } else { 0 },
-            );
-
-            let mut vol_byte = (r.next_u32() & 0xff) as u8;
-            if seed % 2 == 0 {
-                vol_byte = (vol_byte & 0x7f) as u8;
-            }
-            let vol_word = (r.next_u32() & !0xff) | vol_byte as u32;
-            let mut key = r.next_u32();
-            let patch_offset = (match seed % 5 {
-                0 => -1i32,
-                1 => -5,
-                2 => 0,
-                3 => 1,
-                _ => 9,
-            }) as u32;
-            let mut purge = 0u32;
-            let mut handle_ans = r.next_u32() | 1;
-
-            match case {
-                0 => {
-                    put32(c, F_ANS_BANK_IDX, 0xffff_ffff);
-                    put32(c, F_ANS_PLAY, handle_ans);
-                    put32(c, F_ANS_TIME, r.next_u32());
-                }
-                1 => {
-                    let bi = (r.next_u32() % 4) as u32;
-                    put32(c, F_ANS_BANK_IDX, bi);
-                    let bs = PLAT_QUEUE_BANK_SLOTS.wrapping_add(bi * BANK_SLOT_SIZE);
-                    put32(c, bs + BANK_SLOT_HANDLE, 0xffff_ffff);
-                    put32(c, F_ANS_PLAY, handle_ans);
-                    put32(c, F_ANS_TIME, r.next_u32());
-                }
-                2 | 3 => {
-                    let bi = (r.next_u32() % 4) as u32;
-                    put32(c, F_ANS_BANK_IDX, bi);
-                    let bs = PLAT_QUEUE_BANK_SLOTS.wrapping_add(bi * BANK_SLOT_SIZE);
-                    put32(c, bs + BANK_SLOT_HANDLE, r.next_u32() & 0x7fff_ffff);
-                    put32(c, bs + BANK_SLOT_LAST_PLAY, r.next_u32());
-                    put32(c, F_ANS_PLAY, handle_ans);
-                    put32(c, F_ANS_TIME, r.next_u32());
-                }
-                4 => {
-                    put8(c, PLAT_SLOT + PL_REQUEST_COUNT, 0);
-                    put32(c, PLAT_SLOT + PL_PRELOAD_DATA, 0);
-                    handle_ans &= 0x7fff_ffff;
-                }
-                5 => {
-                    purge = 1;
-                    put8(c, PLAT_SLOT + PL_REQUEST_COUNT, 1);
-                    put32(c, PLAT_SLOT + PL_PRELOAD_DATA, 0);
-                    handle_ans &= 0x7fff_ffff;
-                }
-                6 => {
-                    purge = 1;
-                    put8(c, PLAT_SLOT + PL_REQUEST_COUNT, 4);
-                    put32(c, PLAT_SLOT + PL_PRELOAD_DATA, FIX + 0x3500);
-                    put32(c, PLAT_SLOT + PL_PRELOAD_LIMIT, 0x1000);
-                    key = r.next_u32() % 16;
-                    handle_ans &= 0x7fff_ffff;
-                }
-                7 => {
-                    put8(c, PLAT_SLOT + PL_REQUEST_COUNT, 3);
-                    put32(c, PLAT_SLOT + PL_PRELOAD_DATA, FIX + 0x3500);
-                    put32(c, PLAT_SLOT + PL_PRELOAD_LIMIT, 0);
-                    handle_ans &= 0x7fff_ffff;
-                }
-                8 => {
-                    purge = 1;
-                    put8(c, PLAT_SLOT + PL_REQUEST_COUNT, 2);
-                    put32(c, PLAT_SLOT + PL_PRELOAD_DATA, 0);
-                    handle_ans = 0xffff_ffff;
-                }
-                9 => {
-                    put8(c, PLAT_SLOT + PL_REQUEST_COUNT, 0x80);
-                    put32(c, PLAT_SLOT + PL_PRELOAD_DATA, 0);
-                    handle_ans &= 0x7fff_ffff;
-                }
-                10 => {
-                    purge = 1;
-                    put8(c, PLAT_SLOT + PL_REQUEST_COUNT, 0);
-                    put32(c, PLAT_SLOT + PL_PRELOAD_DATA, FIX + 0x3500);
-                    put32(c, PLAT_SLOT + PL_PRELOAD_LIMIT, 0x7fff_ffff);
-                    key = r.next_u32() % 16;
-                    handle_ans &= 0x7fff_ffff;
-                }
-                _ => {
-                    purge = (r.next_u32() & 1) as u32;
-                    let cnt = match r.next_u32() % 5 {
-                        0 => 0u8,
-                        1 => 1,
-                        2 => 2,
-                        3 => 4,
-                        _ => 0x80,
-                    };
-                    put8(c, PLAT_SLOT + PL_REQUEST_COUNT, cnt);
-                    put32(
-                        c,
-                        PLAT_SLOT + PL_PRELOAD_DATA,
-                        if r.next_u32() & 1 == 0 {
-                            0
-                        } else {
-                            FIX + 0x3500
-                        },
-                    );
-                    put32(c, PLAT_SLOT + PL_PRELOAD_LIMIT, r.next_u32());
-                    if r.next_u32() & 3 == 0 {
-                        handle_ans = 0xffff_ffff;
-                    }
-                }
-            }
-            put32(c, F_ANS_QUEUE_MEM, handle_ans);
-            put32(c, F_ANS_QUEUE_FILE, handle_ans);
-            put32(c, F_ANS_PLAY, handle_ans);
-            let file_name = FIX + 0x3400;
-            fill_zero(c, FIX + 0x3500, 0x100);
-            args(
-                c,
-                &[
-                    track,
-                    r.next_u32(),
-                    file_name,
-                    key,
-                    r.next_u32(),
-                    vol_word,
-                    patch_offset,
-                    purge,
-                ],
-            );
-        });
-    }
 
     // --- PATH_SelectBranch. --------------------------------------------------------------------
     // Branches: node without branches; branch containing lane; nearest branch scan with

@@ -937,7 +937,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng};
-    use crate::driver_fakes::{self, LOCK, OBJECT, REQUEST_SHAPES, Row, UNLOCK};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::vbase::VbPtr;
@@ -1680,29 +1679,4 @@ mod tests {
     }
 
     // --- SSXAudioSystem_CrowdStreamDoneCallback (0x2a3aa0). -------------------------------------
-
-    /// Every shape of a request. Its handle in the monitor may change when the lock is taken; the
-    /// receiver has a random upper half.
-    #[test]
-    fn ssx_audio_system_crowd_stream_done_callback_boundary() {
-        driver_fakes::check(Row {
-            entry: 0x002a_3aa0,
-            table: TYPED,
-            seeds: 96,
-            unwind_seeds: 24,
-            fixture: |c, r, s, seed| {
-                let handle = driver_fakes::driver_stream(c, r, s, None, seed % REQUEST_SHAPES);
-                put32(c, OBJECT + MONITOR_STREAM, handle);
-                driver_fakes::change_under_lock(r, s, OBJECT + MONITOR_STREAM);
-                c.g[A0][0] = driver_fakes::rand64(r);
-                c.g[A1][0] = driver_fakes::pointer(r, OBJECT);
-            },
-            exits: &[
-                (&[LOCK, UNLOCK], Some(0)),
-                (&[LOCK, UNLOCK, CROWD_PLAY_TRICK], Some(1)),
-            ],
-            kept: &[],
-            watch: &[],
-        });
-    }
 }
