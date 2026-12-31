@@ -24,6 +24,7 @@ use crate::call::{JOB_RA, Unwound, call_ptr};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::read_audio;
 
 type R<T> = Result<T, Unwound>;
 
@@ -520,7 +521,9 @@ pub fn be_reward_int_get_audio_system_field504(
     a3: u64,
 ) -> R<u64> {
     let obj = call_full(c, GET_AUDIO_SYSTEM, &[a0, a1, a2, a3])?;
-    Ok(c.lw((obj as u32).wrapping_add(0x504)))
+    Ok(sx(
+        read_audio(c, obj as u32, |a| a.music_num_fe_songs) as u32
+    ))
 }
 
 // --- 13. BERewardInt_UnlockPoster (0x00157fd0). -----------------------------------------------
@@ -851,9 +854,10 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::audio::SsxAudio;
 
     /// This module's gate word and magic (`target/gate/native/n23/gates.tsv` row `beintreward_3`).
     const GATE: u32 = DATA + 0x3190;
@@ -1675,6 +1679,7 @@ mod tests {
             c.g[A1][0] = 0xdead_beef_0000_0000u64 | r.next_u32() as u64;
             c.g[A2][0] = 0x0000_0002_0000_0000u64 | r.next_u32() as u64;
             c.g[A3][0] = 0x0000_0003_0000_0000u64 | r.next_u32() as u64;
+            maybe_stale::<SsxAudio>(c, &mut r, AUDIO_OBJ);
         });
     }
 
