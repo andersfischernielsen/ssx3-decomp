@@ -47,7 +47,6 @@ pub mod sif;
 pub mod snd;
 pub mod snd_cfg;
 pub mod snd_chan;
-pub mod snd_dec;
 pub mod snd_dsp;
 pub mod snd_ee;
 pub mod snd_fx;
@@ -99,7 +98,6 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         scf::TYPED,
         sif::TYPED,
         snd::TYPED,
-        snd_dec::TYPED,
         snd_dsp::TYPED,
         snd_cfg::TYPED,
         snd_chan::TYPED,
