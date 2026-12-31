@@ -55,6 +55,7 @@ pub mod filters;
 pub mod graph;
 pub mod mixer;
 pub mod pcm16;
+pub mod state;
 pub mod stretch;
 pub mod utk;
 
