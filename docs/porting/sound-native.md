@@ -183,6 +183,10 @@ Done (#428):
   functions are retired with their recorded outcomes, as are two tests whose outcome included
   the old guest mixer block; native unit tests in each module replace them.
 
+Census (quick: menu replay, ARA1, ASS1, ABA1, BHP1): `mSoundHeap` went from 523M accesses to
+9.5M; what is left is the channel layer (`SND_Tick`, `SND_ChannelCalcPitch`/`Volume`, the apply
+functions).
+
 Next (each its own PR):
 
 - The channel and bank layer: the channel table (`sndgs+0x1f0`), the bank table, the handles,
