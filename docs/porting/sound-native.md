@@ -159,3 +159,35 @@ code). `take` marks the mixer as out; an entry point that finds it out panics wi
   old bodies; the WAV gate is the check).
 - **Report:** per function, rewritten or left (and why); the types and methods you defined; what
   you assumed about other files; anything uncertain.
+
+## Status
+
+Done (#428):
+
+- The mixer (`snd::mixer`): `sndmix`, the voices, the buses, the FX send buffer and the effect
+  bank are one `Mixer` in `c.state`. `snd_ee.rs` keeps the guest entry points as thin calls,
+  and `ee_thread_pass`.
+- The node graph (`snd::graph`) and its kinds (`snd::filters`, `snd::stretch`), the decoders
+  (`snd::utk`, `snd::eaxa`, `snd::pcm16`). `snd_dec.rs` is gone; `snd_dsp.rs` keeps the SPU
+  memory manager, the event and pan helpers and the math the channel layer calls.
+- 120 guest functions that only the mixer chain called are no longer entry points: they are
+  listed in `crates/ssx3-game/retired.tsv` with their native home, and a call to one halts.
+- Not reproduced: the allocator hooks of the decoders (`SND_DecSetAllocFunc`), the double free
+  and use-after-free writes of the old stale voice slots, garbage in fields the C++ never set
+  (they start at zero), reads and writes past the chain buffers. The old Rust bodies of three
+  decoders cleared four times the samples the binary does (`mem_zero` counts words); the
+  native ones clear what the binary clears.
+- Verification: the WAV captures of the nine events are bit-identical to the ones from before
+  the change (`tools/wav_gate.py`), the events and scenarios finish, and the replay gate was
+  re-baselined (the mixer no longer writes the driver heap). The boundary tests of the moved
+  functions are retired with their recorded outcomes, as are two tests whose outcome included
+  the old guest mixer block; native unit tests in each module replace them.
+
+Next (each its own PR):
+
+- The channel and bank layer: the channel table (`sndgs+0x1f0`), the bank table, the handles,
+  the driver state block and `SYNC` (`snd.rs`, `snd_chan.rs`, `snd_handles.rs`, `snd_state`).
+- The streams (`sndstrm.rs`: the packet players and their ring buffers, `PathfinderStream`).
+- The tag buffer: hand the mixed planes to `ssx3-snd` directly instead of through the SIF DMA
+  copy in guest RAM.
+- The game's sound system (`ssx3-game-sound`), split into responsibility modules (#348).
