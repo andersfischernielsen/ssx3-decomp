@@ -1,0 +1,123 @@
+# Guest functions that are no longer entry points: their code became internal to a native
+# subsystem (#403) and nothing outside it calls them by address. A call to one halts.
+# address	name	now
+0x3c7600	SND_MixDeclick16	snd::graph
+0x3c7828	SND_MixAddRamp16	snd::graph
+0x3c7cc0	SND_DecAllocThunk	owned Rust values (no allocator hook)
+0x3c7ce0	SND_DecFreeThunk	owned Rust values (no allocator hook)
+0x3c8fb0	SND_DspRemove	snd::graph
+0x3c9010	SND_DspNode_CallFree	snd::graph
+0x3c9040	SND_DspNode_DestroyTree	snd::graph
+0x3c90c0	SND_DspNode_Connect	snd::graph
+0x3c9358	SND_DecUtk_GetPosMem	snd::utk
+0x3c9360	SND_DecUtk_DecodeMem	snd::utk
+0x3c93f8	SND_DecUtk_Free	snd::utk
+0x3c9420	SND_DecUtk_InitMem	snd::utk
+0x3c9518	SND_DecUtk_GetPosLoop	snd::utk
+0x3c9520	SND_DecUtk_DecodeLoop	snd::utk
+0x3c95f0	SND_DecUtk_FreeLoop	snd::utk
+0x3c9618	SND_DecUtk_InitLoop	snd::utk
+0x3c96f0	SND_DecUtk_DecodeStream	snd::utk
+0x3c9938	SND_DecUtk_FreeStream	snd::utk
+0x3c9960	SND_DecUtk_InitStream	snd::utk
+0x3c9a00	SND_DecPcm16_DecodeMem	snd::pcm16
+0x3c9ac8	SND_DecPcm16_InitMem	snd::pcm16
+0x3c9b10	SND_DecPcm16_DecodeLoop	snd::pcm16
+0x3c9bc8	SND_DecPcm16_InitLoop	snd::pcm16
+0x3c9c08	SND_DecPcm16_DecodeStream	snd::pcm16
+0x3c9d28	SND_DecPcm16_InitStream	snd::pcm16
+0x3c9da0	SND_Pcm16ToFloatScalar	snd::pcm16
+0x3c9e50	SND_Pcm16ToFloat	snd::pcm16
+0x3c9f58	SND_DecEaxa_DecodeMem	snd::eaxa
+0x3c9ff8	SND_DecEaxa_GetPosMem	snd::eaxa
+0x3ca000	SND_DecEaxa_Free	snd::eaxa
+0x3ca028	SND_DecEaxa_InitMem	snd::eaxa
+0x3ca0b8	SND_DecEaxa_DecodeLoop	snd::eaxa
+0x3ca358	SND_DecEaxa_GetPosLoop	snd::eaxa
+0x3ca360	SND_DecEaxa_FreeLoop	snd::eaxa
+0x3ca388	SND_DecEaxa_InitLoop	snd::eaxa
+0x3ca460	SND_DecEaxa_DecodeStream	snd::eaxa
+0x3ca5e8	SND_DecEaxa_FreeStream	snd::eaxa
+0x3ca610	SND_DecEaxa_InitStream	snd::eaxa
+0x3ca6a8	SND_DspClip16_Process	snd::graph
+0x3ca7a0	SND_DspClip16_Init	snd::graph
+0x3ca7b8	SND_DspLowpass_Process	snd::filters
+0x3ca870	SND_DspLowpass_Init	snd::filters
+0x3ca8a0	SND_DspLowpass_SetParams	snd::filters
+0x3ca900	SND_DspFirHighpass_Process	snd::filters
+0x3ca990	SND_DspFirHighpass_Init	snd::filters
+0x3ca9d8	SND_DspFirHighpass_SetCutoff	snd::filters
+0x3caa28	SND_DspStretch_Crossfade	snd::stretch
+0x3cab28	SND_DspStretch_ChooseSplice	snd::stretch
+0x3cac88	SND_DspStretch_Splice	snd::stretch
+0x3cadf0	SND_DspStretch_Drain	snd::stretch
+0x3caea0	SND_DspStretch_CalcInput	snd::stretch
+0x3cafd0	SND_DspStretch_Run	snd::stretch
+0x3cb110	SND_DspStretch_SetRatio	snd::stretch
+0x3cb1a8	SND_DspStretch_Process	snd::stretch
+0x3cb280	SND_DspStretch_Init	snd::stretch
+0x3cb328	SND_DspDistortion_Process	snd::graph
+0x3cb4a8	SND_DspDistortion_SetAmount	snd::graph
+0x3cb528	SND_DspDistortion_Init	snd::graph
+0x3cb538	SND_DspResample_SetRate	snd::filters
+0x3cb540	SND_DspResample_Process	snd::filters
+0x3cbb28	SND_DspResample_Init	snd::filters
+0x3cc878	SND_EeFxSendMix	snd::graph::mix_scale_wet_bus
+0x3cc918	SND_DecSetAllocFunc	owned Rust values (no allocator hook)
+0x3cc928	SND_DecSetFreeFunc	owned Rust values (no allocator hook)
+0x3cc938	SND_EaxaDecodeRawBlock	snd::eaxa
+0x3cca08	SND_EaxaDecodeBlocks	snd::eaxa
+0x3ccef0	SND_EaxaAlloc	owned Rust values (no allocator hook)
+0x3ccf18	SND_EaxaFree	owned Rust values (no allocator hook)
+0x3ccf40	SND_EaxaReset	snd::eaxa
+0x3ccf60	SND_EaxaSetInput	snd::eaxa
+0x3ccf90	SND_EaxaDecode	snd::eaxa
+0x3cd138	SND_EaxaGetHistory	snd::eaxa
+0x3cd190	SND_EaxaSetHistory	snd::eaxa
+0x3cd1a8	SND_UtkAlloc	owned Rust values (no allocator hook)
+0x3cd1d0	SND_UtkFree	owned Rust values (no allocator hook)
+0x3cd1f8	SND_UtkReadBits	snd::utk
+0x3cd260	SND_UtkSkipBits	snd::utk
+0x3cd2b0	SND_UtkDecodeExcitation	snd::utk
+0x3cd518	SND_UtkInterpolate	snd::utk
+0x3cd590	SND_UtkRcToLpc	snd::utk
+0x3cd690	SND_UtkSynthesize	snd::utk
+0x3cd6f0	SND_UtkParseHeader	snd::utk
+0x3cd878	SND_UtkDecodeFrame	snd::utk
+0x3cddb8	SND_UtkReset	snd::utk
+0x3cdde8	SND_UtkSetInput	snd::utk
+0x3cde68	SND_UtkDecode	snd::utk
+0x3ce078	SND_UtkGetState	snd::utk
+0x3ce0b8	SND_UtkSetState	snd::utk
+0x3ce0d8	SND_UtkSetMode	snd::utk
+0x3ce410	SND_UtkLpcFilter	snd::utk
+0x3ce7c0	SND_FirDesign	snd::filters
+0x3ceb90	SND_FirReset	snd::filters
+0x3cebe8	SND_FirProcess	snd::filters
+0x3cee08	SND_DspFirLowpass_Process	snd::filters
+0x3cee88	SND_DspFirLowpass_Init	snd::filters
+0x3ceed0	SND_DspFirLowpass_SetCutoff	snd::filters
+0x3cef20	SND_DspFirBandpass_Process	snd::filters
+0x3cefb0	SND_DspFirBandpass_Init	snd::filters
+0x3ceff8	SND_DspFirBandpass_SetRange	snd::filters
+0x3cf060	SND_DspGain_Process	snd::graph
+0x3cf128	SND_DspGain_Init	snd::graph
+0x3cf158	SND_DspGain_SetGain	snd::graph
+0x3cf178	SND_DspSum_Process	snd::graph
+0x3cf298	SND_DspSum_Free	snd::graph
+0x3cf2c0	SND_DspSum_Init	snd::graph
+0x3cf300	SND_DspResonator_Run	snd::filters
+0x3cf408	SND_DspResonator_Process	snd::filters
+0x3cf498	SND_DspResonator_Init	snd::filters
+0x3cf4d0	SND_DspResonator_SetParams	snd::filters
+0x3cf5d0	SND_DspBlockDelay_Process	snd::graph
+0x3cf6d0	SND_DspBlockDelay_Free	snd::graph
+0x3cf6f8	SND_DspBlockDelay_Init	snd::graph
+0x3cf740	SND_DspBufferSource_Process	snd::graph
+0x3cf798	SND_DspBufferSource_Init	snd::graph
+0x3cf7b0	SND_DspPassThru_Init	snd::graph
+0x3cf7d0	SND_DspAllpass_Process	snd::filters
+0x3cf958	SND_DspAllpass_Free	snd::filters
+0x3cf998	SND_DspAllpass_Init	snd::filters
+0x3cf9d8	SND_DspAllpass_SetParams	snd::filters
+0x3cfa98	SND_Sqrt1pSeries	snd::filters

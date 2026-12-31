@@ -47,6 +47,55 @@ use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
+// The native EE mixer, DSP node graph and decoders (`docs/porting/sound-native.md`): one
+// [`mixer::Mixer`] in `c.state`, a node arena ([`graph::Graph`]) with an enum of node kinds
+// instead of guest function pointers, and owned buffers instead of driver heap blocks.
+pub mod eaxa;
+pub mod filters;
+pub mod graph;
+pub mod mixer;
+pub mod pcm16;
+pub mod stretch;
+pub mod utk;
+
+/// A sample buffer of the chain (floats as the PS2 FPU holds them).
+pub type Buf = [FpuF32];
+
+/// The C++ `UNPACKINITPARAMS` block `SND_EeVoiceStart` hands a decoder's start function, by
+/// offset (the meaning of each word depends on the format; see the decoders).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DecoderParams {
+    pub w00: u32,
+    pub w04: u32,
+    pub w08: u32,
+    pub w0c: u32,
+    pub w10: u32,
+    pub w14: u32,
+    /// +0x18: 1 (16-bit output).
+    pub out16: u32,
+    /// +0x1c: the mixer voice.
+    pub voice: u32,
+    /// +0x20: the resampler mode byte.
+    pub resample_mode: u32,
+    /// +0x24: the platform version (and the order byte of every node).
+    pub version: u32,
+}
+
+/// Which of a format's three decoders: a one-shot sample, a looped sample or a stream.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Variant {
+    Mem,
+    Loop,
+    Stream,
+}
+
+/// A voice's decoder, the first node of its chain.
+pub enum Decoder {
+    Utk(Box<utk::UtkVoice>),
+    Eaxa(Box<eaxa::EaxaVoice>),
+    Pcm16(pcm16::Pcm16Voice),
+}
+
 const NO_ARGS: [u32; 0] = [];
 
 // --- Guest functions still called by address. ------------------------------------------------

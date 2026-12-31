@@ -186,7 +186,9 @@ What is left, in the order it unblocks the rest (details and per-run counts: `si
    per pad, flushed into its block only at the RAM dump, on free and in tests. The race objects
    followed (`GameModule`, `AI`, `GameCamera`, then the rider: its base, handler parts, own
    fields and sub-objects, #305). With the script state (#407) every struct of the census is typed
-   (#217); guest RAM as the heap itself is #403. The AI cleanup removes 557 replaced bodies;
+   (#217); guest RAM as the heap itself is #403, done one subsystem at a time: the sound
+   library's EE mixer, DSP graph and decoders are owned Rust state (`snd::mixer`, `snd::graph`,
+   `snd::utk`, ...; `docs/porting/sound-native.md`), verified by bit-identical WAV captures. The AI cleanup removes 557 replaced bodies;
    nine remain for direct register-level callers. Rider placement keeps only pointer-taking
    callees' ABI buffers in its adapter, not its locals. The library follow-up removes 56
    replaced bodies and their dead helpers; two memory-card helpers, `memcpy` and `strlen`
