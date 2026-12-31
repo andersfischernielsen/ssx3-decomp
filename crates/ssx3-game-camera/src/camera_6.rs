@@ -124,8 +124,7 @@ const CA_VTABLE: u32 = 0x10;
 const MC_POS: u32 = 0x20;
 const MC_PITCH: u32 = 0x30;
 const MC_HEADING: u32 = 0x34;
-/// The rig's owner (`+4`) and the rider object inside it (`+0x6c0`, method 7 answers the AI index).
-const RIG_OWNER: u32 = 0x4;
+/// The rider object inside the rig's owner (`+0x6c0`, method 7 answers the AI index).
 const OWNER_RIDER: u32 = 0x6c0;
 const SLOT_RIDER_INDEX: u32 = 7;
 /// The rig's methods called with an output vector: position (slot 1) and front (slot 4).
@@ -303,7 +302,7 @@ fn rig_vector(c: &mut Cpu, rig: u32, slot: u32) -> R<V4> {
 /// owner) is `id`: the old bodies compare the whole 64-bit `v0` with the 64-bit id.
 fn rider_is(c: &mut Cpu, this: u32, id: u64) -> R<bool> {
     let rig = read_chase(c, this, |a| a.target);
-    let owner = rd32(c, rig + RIG_OWNER);
+    let owner = target_rider(c, rig);
     gvcall(c, owner + OWNER_RIDER, 0, SLOT_RIDER_INDEX, &NO_ARGS)?;
     Ok(c.g[V0][0] == id)
 }
@@ -1780,7 +1779,7 @@ mod tests {
     fn rig(c: &mut Cpu, r: &mut Rng) {
         put32(c, OBJ + CA_RIG, RIG);
         put32(c, RIG, VT);
-        put32(c, RIG + RIG_OWNER, OWN);
+        put32(c, RIG + TARGET_RIDER, OWN);
         for slot in [SLOT_POSITION, SLOT_FRONT] {
             let d = delta(r);
             c.bus.write16(VT + 8 * slot, d);
@@ -1821,6 +1820,12 @@ mod tests {
         let id = reset_id(r);
         c.g[A0][0] = sx(OBJ);
         c.g[A1][0] = id;
+    }
+
+    /// About half the seeds: the rig is a live typed object, with a wrong owner word in guest
+    /// memory behind it. Call it last, so the fixture's random draws stay as recorded.
+    fn stale_rig(c: &mut Cpu, r: &mut Rng) {
+        crate::difftest::maybe_stale::<RiderCameraTarget>(c, r, RIG);
     }
 
     // --- The rider camera target's getters. -------------------------------------------------------
@@ -2053,7 +2058,10 @@ mod tests {
             a_manual_chase_camera_algorithm_reset_for_rider,
             0x0016_06d8,
             SEEDS,
-            &|c, r, _| reset_fixture(c, r),
+            &|c, r, _| {
+                reset_fixture(c, r);
+                stale_rig(c, r);
+            },
         );
     }
 
@@ -2124,6 +2132,7 @@ mod tests {
                 lits_random(c, r, 0x6b2c, 0x6b30);
                 rq(c, r, WORLD_UP);
                 rq(c, r, WORLD_SIDE);
+                stale_rig(c, r);
             },
         );
     }
@@ -2166,6 +2175,7 @@ mod tests {
             &|c, r, _| {
                 reset_fixture(c, r);
                 rq(c, r, WORLD_UP);
+                stale_rig(c, r);
             },
         );
     }
