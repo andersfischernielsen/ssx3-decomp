@@ -78,7 +78,7 @@ pub fn iso_ls(args: &[String]) -> Res {
         .first()
         .ok_or("usage: ssx3-tools iso-ls IMAGE [LSN...]")?;
     let mut disc = open(Path::new(image))?;
-    let mut files = disc.files();
+    let mut files = disc.files().map_err(|e| format!("{image}: {e}"))?;
     files.sort_by(|a, b| (a.sector, a.size, &a.path).cmp(&(b.sector, b.size, &b.path)));
     if args.len() > 1 {
         for q in &args[1..] {

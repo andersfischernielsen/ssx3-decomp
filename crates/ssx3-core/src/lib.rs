@@ -10,6 +10,7 @@
 //! Few dependencies, so it can be reused by the recompiler, the runtime, the
 //! tools and tests alike.
 
+pub mod assets;
 pub mod config;
 pub mod devices;
 pub mod elf;

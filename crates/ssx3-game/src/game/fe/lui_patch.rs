@@ -870,15 +870,7 @@ mod tests {
     }
 
     fn real_lui(path: &str) -> Option<Vec<u8>> {
-        let iso = ssx3_core::platform_paths::data_file(
-            "SSX3_ISO",
-            "SSX 3 (USA).iso",
-            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../SSX 3 (USA).iso"),
-        );
-        let mut disc = ssx3_core::iso::Disc::open(&iso).ok()?;
-        let e = disc.find(path)?;
-        let data = disc.read_vec(e.sector, e.size.div_ceil(2048));
-        Some(data[..e.size as usize].to_vec())
+        ssx3_core::assets::game().ok()?.read(path)
     }
 
     #[test]
