@@ -480,8 +480,9 @@ pub fn counter_save(c: &mut Cpu, this_full: u64, stream_full: u64) -> R<()> {
 ssx3_ee_rt::guest_struct! {
     /// One 3D crowd group (`0x1f4` bytes; the manager is five of these at stride `0x1f4`,
     /// each adopted on its own). The material state at `+0x118` is handed to the renderer
-    /// as a raw block and stays guest (`skip`); the mesh-record and matrix blocks behind
-    /// `matrices`/`mesh_records` stay guest too, only their pointer words move.
+    /// as a raw block and stays guest (`skip`), and so does the matrix buffer behind `matrices`.
+    /// The records behind `mesh_records` are typed objects of their own (`AnimFrame`,
+    /// `FrameMatrix`).
     pub(crate) struct CrowdGroup3d: 0x1f4 {
         0x00 => pub count: i32,
         0x04 => pub model_id: i32,
