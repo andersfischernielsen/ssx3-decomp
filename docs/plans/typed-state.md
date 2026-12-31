@@ -197,11 +197,12 @@ adoption (`adopt_stale`) inverts every byte the object owns, and the unrelated t
 range read back inverted. In the game nothing else lives inside the object: move the fixture's
 data out rather than wrapping production reads in windows.
 
-A typed array (`GuestArray`) owns no span: no window opens on it, so `lend_span` hands nothing
-over, and a raw write after adoption (a `memset`, a register-level callee) is lost and later
-overwritten by the array's stale copy. Adopt an array after the last raw write, or write it
-typed. Events start on fresh memory and hide this; the menu scenarios reuse what the front end
-freed (the section tables' storage read old words there and called through them).
+A typed array (`GuestArray`) owns no bytes. No window opens on its zero-length span, so
+`lend_span` hands nothing over. A raw write after adoption (a `memset`, a register-level
+callee) is lost and later overwritten by the array's stale copy. Adopt an array after the last
+raw write, or write it typed. Events start on fresh memory and hide this. The menu scenarios
+reuse what the front end freed (the section tables' storage read old words there and called
+through them).
 
 Several partial objects can share one block and even one address: a `cMeshAnimFrame` element
 holds an `AnimFrame` (0x00-0x84) and a `FrameMatrix` (0x90-0xd0), an anim object block an
