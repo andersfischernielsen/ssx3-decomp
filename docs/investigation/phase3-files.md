@@ -9,7 +9,7 @@ Game files come from the host through `std::fs` instead of the emulated CD
 | Variable | Effect |
 |---|---|
 | `SSX3_NATIVE_FILES=0` | The emulated CD instead (the default is native files). |
-| `SSX3_DATA_DIR=<dir>` | Read from an extracted or mounted copy of the disc (any case: `DATA/UI/...` matches `data/ui/...`). Files can be replaced on the host. If the directory does not exist, the game keeps the emulated CD. |
+| `SSX3_DATA_DIR=<dir>` | Read from an extracted or mounted copy of the disc (any case: `DATA/UI/...` matches `data/ui/...`). Files can be replaced on the host. Restart to see newly added files. If the directory does not exist, the game keeps the emulated CD. |
 | (neither) | Read from the disc image by ISO9660 name (`SSX3_ISO`, default `SSX 3 (USA).iso`). |
 | `SSX3_FILE_LOG=<file>` | In either mode, log every completed read as `name offset size fnv64`. Compare two logs with `tools/compare-file-logs.py`. |
 
@@ -53,15 +53,16 @@ content (`SSX3_FILE_LOG` logs, `tools/compare-file-logs.py`), only the order dif
 (native reads complete sooner); a run from a mounted copy of the disc is byte-identical
 to one from the image.
 
-## What still goes through the emulated CD
+## CD initialization
 
-`EAFile_CdInit` at boot still runs: `sceCdInit`, disc type, TOC, and its walk
-of the disc's directories into the CD name table (about 20 sectors).
+With native files, `EAFile_CdInit` doesn't touch the drive. Native opens go by
+name and never ask the game's CD name table, so the table stays empty. The
+startup still waits twenty times 480 scanlines, as the directory walk did, so
+that the same events run, and registers the remount timer. It returns 1:
+startup treats 0 as "no file system".
 
-The walk cannot simply be skipped: `EAFile_CdInit` returns the number of
-entries, and startup treats 0 as "no file system". Removing it means either
-overriding `EAFile_CdInit` (and the CD read thread it starts) or filling the
-table natively. Neither is needed for correctness.
+The SIF opens the disc only without native files. The real-time clock still
+goes through the CDVD service.
 
 Movies (`AV_Player`) and streams (`SNDSTRM`) read through `StreamFile` →
 EAFile, so they are native already. The memory card is a separate path (`ssx3-mc`).

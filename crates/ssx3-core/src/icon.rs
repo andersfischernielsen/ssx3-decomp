@@ -8,21 +8,14 @@
 //! full-bleed square is what it masks cleanly), Windows and Linux show
 //! squares. The logo keeps clear of the corners macOS cuts off.
 
-use crate::iso::Disc;
-
 /// The disc file with the logo and the texture in it.
 pub const SHEET: &str = "DATA/UI/FE_1.SSH";
 const LOGO: &[u8; 4] = b"ssxt";
 /// The logo'"'"'s width as a share of the icon'"'"'s.
 const LOGO_WIDTH: f32 = 0.84;
 
-/// The icon as RGBA at `size` x `size`, from the disc (`None` if the disc has
-/// no such sheet).
-pub fn from_disc(disc: &mut Disc, size: u32) -> Option<Vec<u8>> {
-    let e = disc.find(SHEET)?;
-    let mut sheet = disc.read_vec(e.sector, e.size.div_ceil(2048));
-    sheet.truncate(e.size as usize);
-    let (w, h, rgba) = ssh_entry(&sheet, LOGO)?;
+pub fn from_sheet(sheet: &[u8], size: u32) -> Option<Vec<u8>> {
+    let (w, h, rgba) = ssh_entry(sheet, LOGO)?;
     let (lw, lh, logo) = crop_logo(w, h, &rgba)?;
     Some(compose(size, lw, lh, &logo))
 }

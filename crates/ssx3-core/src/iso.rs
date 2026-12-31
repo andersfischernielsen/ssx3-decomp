@@ -1,6 +1,8 @@
 //! Read-only ISO9660 access to the retail disc image (2048-byte sectors).
 
+use std::collections::HashSet;
 use std::fs::File;
+use std::io::{self, Error, ErrorKind};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
@@ -54,8 +56,13 @@ pub fn set_opener(f: Opener) {
 }
 
 pub struct Disc {
-    src: Box<dyn Source>,
+    pub(crate) src: Box<dyn Source>,
     pub sectors: u64,
+}
+
+fn invalid(path: &str, reason: &str) -> Error {
+    let path = if path.is_empty() { "/" } else { path };
+    Error::new(ErrorKind::InvalidData, format!("{path}: {reason}"))
 }
 
 impl Disc {
@@ -87,55 +94,82 @@ impl Disc {
         v
     }
 
-    fn list(&mut self, sector: u32, size: u32) -> Vec<Entry> {
-        let data = self.read_vec(sector, size.div_ceil(SECTOR as u32));
+    fn list(&mut self, dir: &Entry, path: &str) -> io::Result<Vec<Entry>> {
+        let count = dir.size.div_ceil(SECTOR as u32);
+        if u64::from(dir.sector) + u64::from(count) > self.sectors {
+            return Err(invalid(path, "directory outside the image"));
+        }
+        let mut data = vec![0; count as usize * SECTOR];
+        if !self.read(dir.sector, count, &mut data) {
+            return Err(invalid(path, "unreadable directory"));
+        }
+        data.truncate(dir.size as usize);
         let mut out = Vec::new();
-        let mut off = 0usize;
-        while off < data.len().min(size as usize) {
+        let mut off = 0;
+        while off < data.len() {
             let len = data[off] as usize;
             if len == 0 {
                 // Records never straddle sectors; skip to the next one.
                 off = (off / SECTOR + 1) * SECTOR;
                 continue;
             }
-            let r = &data[off..off + len];
-            let nlen = r[32] as usize;
-            let raw = &r[33..33 + nlen];
-            if !(nlen == 1 && (raw[0] == 0 || raw[0] == 1)) {
-                let name = String::from_utf8_lossy(raw).to_string();
+            let record = data.get(off..off + len);
+            off += len;
+            let Some(r) = record.filter(|r| len > 33 && 33 + r[32] as usize <= len) else {
+                eprintln!("skipping a bad directory record in {path}/");
+                continue;
+            };
+            let raw = &r[33..33 + r[32] as usize];
+            if !matches!(raw, [] | [0] | [1]) {
                 out.push(Entry {
-                    name,
+                    name: String::from_utf8_lossy(raw).into_owned(),
                     sector: u32::from_le_bytes(r[2..6].try_into().unwrap()),
                     size: u32::from_le_bytes(r[10..14].try_into().unwrap()),
                     dir: r[25] & 2 != 0,
                 });
             }
-            off += len;
         }
-        out
+        Ok(out)
     }
 
     /// The root directory (from the primary volume descriptor).
-    fn root(&mut self) -> Entry {
-        let pvd = self.read_vec(16, 1);
-        let root = &pvd[156..156 + 34];
-        Entry {
+    fn root(&mut self) -> io::Result<Entry> {
+        let mut pvd = [0; SECTOR];
+        if self.sectors <= 16 || !self.read(16, 1, &mut pvd) {
+            return Err(invalid("", "unreadable volume descriptor"));
+        }
+        let root = &pvd[156..190];
+        if root[0] != 34 || root[25] & 2 == 0 || root[32] != 1 {
+            return Err(invalid("", "bad root record"));
+        }
+        Ok(Entry {
             name: String::new(),
             sector: u32::from_le_bytes(root[2..6].try_into().unwrap()),
             size: u32::from_le_bytes(root[10..14].try_into().unwrap()),
             dir: true,
-        }
+        })
     }
 
     /// Every file on the image, in directory order: `/DIR/NAME` (without the
     /// `;1` version), first sector and size in bytes.
-    pub fn files(&mut self) -> Vec<FileEntry> {
-        let root = self.root();
+    pub fn files(&mut self) -> io::Result<Vec<FileEntry>> {
+        let mut seen = HashSet::new();
         let mut out = Vec::new();
-        let mut stack = vec![(String::new(), root)];
+        let mut stack = vec![(String::new(), self.root()?)];
         while let Some((path, dir)) = stack.pop() {
+            if !seen.insert(dir.sector) {
+                eprintln!("skipping {path}: directory cycle");
+                continue;
+            }
+            let entries = match self.list(&dir, &path) {
+                Err(e) if !path.is_empty() => {
+                    eprintln!("skipping {e}");
+                    continue;
+                }
+                entries => entries?,
+            };
             let mut subdirs = Vec::new();
-            for e in self.list(dir.sector, dir.size) {
+            for e in entries {
                 let p = format!("{path}/{}", e.name.split(';').next().unwrap());
                 if e.dir {
                     subdirs.push((p, e));
@@ -150,16 +184,16 @@ impl Disc {
             // Depth first, in the order the directory lists them.
             stack.extend(subdirs.into_iter().rev());
         }
-        out
+        Ok(out)
     }
 
     /// Resolve `cdrom0:\DIR\FILE.EXT;1` (or `/` separators, any case).
     pub fn find(&mut self, path: &str) -> Option<Entry> {
         let p = path.split_once(':').map(|(_, r)| r).unwrap_or(path);
-        let mut cur = self.root();
+        let mut cur = self.root().ok()?;
         for part in p.split(['\\', '/']).filter(|s| !s.is_empty()) {
             let want = part.split(';').next().unwrap().to_ascii_uppercase();
-            let entries = self.list(cur.sector, cur.size);
+            let entries = self.list(&cur, path).ok()?;
             cur = entries
                 .into_iter()
                 .find(|e| e.name.split(';').next().unwrap().to_ascii_uppercase() == want)?;
@@ -169,21 +203,27 @@ impl Disc {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
-    struct Mem(Vec<u8>);
+    pub(crate) struct Mem(pub(crate) Vec<u8>);
     impl Source for Mem {
         fn len(&self) -> u64 {
             self.0.len() as u64
         }
         fn read_at(&mut self, off: u64, buf: &mut [u8]) -> std::io::Result<()> {
-            buf.copy_from_slice(&self.0[off as usize..off as usize + buf.len()]);
-            Ok(())
+            // Like a file, a read past the end gives what there is, then an error.
+            let rest = &self.0[self.0.len().min(off as usize)..];
+            let n = rest.len().min(buf.len());
+            buf[..n].copy_from_slice(&rest[..n]);
+            match n == buf.len() {
+                true => Ok(()),
+                false => Err(ErrorKind::UnexpectedEof.into()),
+            }
         }
     }
 
-    fn record(name: &[u8], sector: u32, size: u32, dir: bool) -> Vec<u8> {
+    pub(crate) fn record(name: &[u8], sector: u32, size: u32, dir: bool) -> Vec<u8> {
         let mut len = 33 + name.len();
         len += len & 1;
         let mut r = vec![0u8; len];
@@ -199,7 +239,7 @@ mod tests {
     /// A tiny image: /A.TXT, /D/B.BIN.
     #[test]
     fn lists_files_in_directories() {
-        let mut img = vec![0u8; 21 * SECTOR];
+        let mut img = vec![0u8; 22 * SECTOR];
         let root = record(&[0], 18, SECTOR as u32, true);
         img[16 * SECTOR + 156..16 * SECTOR + 156 + root.len()].copy_from_slice(&root);
         let mut put = |sector: usize, recs: &[Vec<u8>]| {
@@ -226,7 +266,7 @@ mod tests {
             ],
         );
         let mut disc = Disc::from_source(Box::new(Mem(img)));
-        let files = disc.files();
+        let files = disc.files().unwrap();
         assert_eq!(
             files,
             vec![

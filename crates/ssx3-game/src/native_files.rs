@@ -13,11 +13,9 @@
 //!   EE RAM and completes the request (`EAFile_CompleteRequest`), as the CD
 //!   path does for a sector it has cached.
 //! - `EAFile_PlatformGetSize` / `EAFile_PlatformClose` answer for device 3.
-//!
-//! What still touches the emulated CD: `EAFile_CdInit` at boot (sceCdInit,
-//! disc type, TOC) and its directory walk for the CD name table, 20 sectors.
-//! The walk cannot simply be skipped: `EAFile_CdInit` returns the number of
-//! entries and startup treats 0 as "no file system".
+//! - `EAFile_CdInit` keeps the drive's startup waits and its timer, and says
+//!   that the disc is there. The CD name table stays empty: only opens on
+//!   device 1 read it.
 //!
 //! Files come from the disc image (`SSX3_ISO`, by ISO9660 name) or, with
 //! `SSX3_DATA_DIR`, from an extracted copy of the disc (any case), which makes
@@ -34,7 +32,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use ssx3_core::iso::Disc;
+use ssx3_core::assets::{Asset, Assets};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 
@@ -45,6 +43,7 @@ use crate::call::{Callee, guest};
 /// 2 = host0:).
 pub const DEV_NATIVE: u32 = 3;
 
+const CD_INIT: u32 = 0x003e_4040;
 const PLATFORM_OPEN: u32 = 0x003e_3208;
 const PLATFORM_READ: u32 = 0x003e_3350;
 const PLATFORM_CLOSE: u32 = 0x003e_32f8;
@@ -67,11 +66,6 @@ const HOST_PREFIX_PTR: u32 = 0x0045_0c50;
 const ROOT_PATH: u32 = 0x0051_9af0;
 const ACTIVE_REQUEST: u32 = 0x0051_9ad4;
 
-enum Source {
-    Iso(Disc),
-    Dir(PathBuf),
-}
-
 struct OpenFile {
     /// The upper-case path the game opened (`DATA/AUDIO/AUDIO.BIG`).
     name: String,
@@ -80,8 +74,7 @@ struct OpenFile {
 }
 
 enum Loc {
-    /// First sector on the disc image.
-    Sector(u32),
+    Base(Asset),
     Host(File),
     /// A file made in memory by a registered generator ([`register_generator`]).
     Mem(Arc<[u8]>),
@@ -92,13 +85,11 @@ enum Loc {
 pub type Generator = Box<dyn Fn(&[u8]) -> Option<Vec<u8>> + Send + Sync>;
 
 struct State {
-    src: Source,
+    src: Arc<Assets>,
     /// Directories whose files replace or extend the disc's, by path (the
     /// first that has a file wins); see [`add_overlay`].
     overlays: Vec<PathBuf>,
     files: Vec<Option<OpenFile>>,
-    /// Name lookups (upper-case path -> disc entry), cached.
-    found: HashMap<String, Option<(u32, u32)>>,
     /// Generated files, made once (`None`: the generator kept the original).
     generated: HashMap<String, Option<Arc<[u8]>>>,
     /// A read issued while a native read is being completed (from the
@@ -152,10 +143,6 @@ pub fn add_overlay(dir: PathBuf) {
     OVERLAYS.lock().unwrap().push(dir);
 }
 
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
 /// The ports that held the slots before this layer took them over: the
 /// paths it does not handle (host0:, unresolvable names) run those.
 static PREVIOUS: Mutex<Vec<(u32, fn(&mut Cpu))>> = Mutex::new(Vec::new());
@@ -198,34 +185,11 @@ pub fn install() -> bool {
     if ssx3_core::config::var("SSX3_NATIVE_FILES").is_some_and(|v| v == "0") {
         return false;
     }
-    let src = match ssx3_core::config::var_os("SSX3_DATA_DIR") {
-        Some(d) => {
-            let d = PathBuf::from(d);
-            if !d.is_dir() {
-                eprintln!(
-                    "native files: SSX3_DATA_DIR {} is not a directory; keeping the emulated CD",
-                    d.display()
-                );
-                return false;
-            }
-            Source::Dir(d)
-        }
-        None => {
-            let iso = ssx3_core::platform_paths::data_file(
-                "SSX3_ISO",
-                "SSX 3 (USA).iso",
-                repo_root().join("SSX 3 (USA).iso"),
-            );
-            match Disc::open(&iso) {
-                Ok(d) => Source::Iso(d),
-                Err(e) => {
-                    eprintln!(
-                        "native files: cannot open {}: {e}; keeping the emulated CD",
-                        iso.display()
-                    );
-                    return false;
-                }
-            }
+    let src = match ssx3_core::assets::game() {
+        Ok(src) => src,
+        Err(e) => {
+            eprintln!("native files: {e}; keeping the emulated CD");
+            return false;
         }
     };
     let mut overlays: Vec<PathBuf> = Vec::new();
@@ -248,7 +212,6 @@ pub fn install() -> bool {
         src,
         overlays,
         files: Vec::new(),
-        found: HashMap::new(),
         generated: HashMap::new(),
         pending: None,
         stranded: None,
@@ -256,6 +219,7 @@ pub fn install() -> bool {
     });
     for (addr, f) in [
         (PLATFORM_OPEN, platform_open as fn(&mut Cpu)),
+        (CD_INIT, ssx3_game_sys::eafile::native_cd_init),
         (PLATFORM_READ, platform_read),
         (PLATFORM_CLOSE, platform_close),
         (PLATFORM_GET_SIZE, platform_get_size),
@@ -360,51 +324,24 @@ impl State {
                 return Some(f);
             }
         }
-        match &mut self.src {
-            Source::Iso(disc) => {
-                let hit = *self.found.entry(name.to_string()).or_insert_with(|| {
-                    disc.find(name)
-                        .filter(|e| !e.dir)
-                        .map(|e| (e.sector, e.size))
-                });
-                let (sector, size) = hit?;
-                Some(OpenFile {
-                    name: name.to_string(),
-                    size,
-                    loc: Loc::Sector(sector),
-                })
-            }
-            Source::Dir(root) => {
-                let path = find_ci(root, name)?;
-                let f = File::open(&path).ok()?;
-                let size = f.metadata().ok()?.len() as u32;
-                Some(OpenFile {
-                    name: name.to_string(),
-                    size,
-                    loc: Loc::Host(f),
-                })
-            }
-        }
+        let file = self.src.open(name)?;
+        Some(OpenFile {
+            name: name.to_string(),
+            size: file.size(),
+            loc: Loc::Base(file),
+        })
     }
 
     fn read(&mut self, idx: usize, off: u32, out: &mut [u8]) -> bool {
         let Some(Some(f)) = self.files.get_mut(idx) else {
             return false;
         };
-        match (&mut f.loc, &mut self.src) {
-            (Loc::Sector(s), Source::Iso(disc)) => {
-                // Whole sectors around [off, off + len).
-                let first = off / 2048;
-                let skip = (off % 2048) as usize;
-                let count = (skip + out.len()).div_ceil(2048) as u32;
-                let buf = disc.read_vec(*s + first, count);
-                out.copy_from_slice(&buf[skip..skip + out.len()]);
-                true
-            }
-            (Loc::Host(file), _) => {
+        match &mut f.loc {
+            Loc::Base(file) => file.read_native(&f.name, off, out),
+            Loc::Host(file) => {
                 file.seek(SeekFrom::Start(off as u64)).is_ok() && file.read_exact(out).is_ok()
             }
-            (Loc::Mem(bytes), _) => {
+            Loc::Mem(bytes) => {
                 let (start, end) = (off as usize, off as usize + out.len());
                 match bytes.get(start..end) {
                     Some(src) => {
@@ -414,7 +351,6 @@ impl State {
                     None => false,
                 }
             }
-            _ => false,
         }
     }
 }
@@ -478,6 +414,7 @@ pub fn platform_open(c: &mut Cpu) {
             true
         }
         None => {
+            eprintln!("[native files] not found: {name}");
             c.bus.write32(out, 0);
             false
         }
@@ -661,10 +598,9 @@ mod tests {
 
     fn state(base: &Path, overlays: Vec<PathBuf>) -> State {
         State {
-            src: Source::Dir(base.to_path_buf()),
+            src: Arc::new(Assets::folder(base).unwrap()),
             overlays,
             files: Vec::new(),
-            found: HashMap::new(),
             generated: HashMap::new(),
             pending: None,
             stranded: None,

@@ -3,13 +3,10 @@
 
 /// The icon as RGBA at `size` x `size`, from the disc (`None` without one).
 pub fn from_disc(size: u32) -> Option<Vec<u8>> {
-    let iso = ssx3_core::platform_paths::data_file_utf8(
-        "SSX3_ISO",
-        "SSX 3 (USA).iso",
-        ssx3_engine::repo_root().join("SSX 3 (USA).iso"),
-    );
-    let mut disc = ssx3_core::iso::Disc::open(&iso).ok()?;
-    ssx3_core::icon::from_disc(&mut disc, size)
+    let sheet = ssx3_core::assets::game()
+        .ok()?
+        .read(ssx3_core::icon::SHEET)?;
+    ssx3_core::icon::from_sheet(&sheet, size)
 }
 
 #[cfg(test)]
