@@ -56,6 +56,7 @@ pub mod mixer;
 pub mod pcm16;
 pub mod play;
 pub mod state;
+pub mod stream;
 pub mod stretch;
 pub mod utk;
 pub mod voice_out;
