@@ -39,6 +39,7 @@ use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::obj_node::read_frame_matrix;
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world::{Resource, current_cache, instance_loaded, world_resource};
 
@@ -92,7 +93,6 @@ const ENTRY_FLAG: u32 = 0x08;
 const ENTRY_MATRIX: u32 = 0x0c;
 const ENTRY_STRIDE: u32 = 0x10;
 const INST_SCALE: u32 = 0x84;
-const SRC_MATRIX: u32 = 0x90;
 const SRC_STRIDE: u32 = 0xd0;
 const OUT_STRIDE: u32 = 0x40;
 const MATRIX_ROW: u32 = 0x10;
@@ -138,6 +138,12 @@ fn rows_at(c: &mut Cpu, mat: u32) -> [V4; 4] {
         rdq(c, mat.wrapping_add(2 * MATRIX_ROW)),
         rdq(c, mat.wrapping_add(3 * MATRIX_ROW)),
     ]
+}
+
+/// The four rows of the mesh record's matrix.
+fn frame_rows(c: &mut Cpu, record: u32) -> [V4; 4] {
+    let m = read_frame_matrix(c, record, |f| f.matrix.map(f32::to_bits));
+    std::array::from_fn(|row| std::array::from_fn(|lane| VuF32(m[4 * row + lane])))
 }
 
 fn write_matrix(c: &mut Cpu, base: u32, rows: [V4; 4]) {
@@ -475,7 +481,7 @@ pub fn crowd_man3d_group_build_matrices(c: &mut Cpu, this_full: u64) -> R<()> {
             let src_item = src.wrapping_add(src_t3);
             let dst = out.wrapping_add(out_off);
             src_t3 = src_t3.wrapping_add(SRC_STRIDE);
-            let rows = rows_at(c, src_item.wrapping_add(SRC_MATRIX));
+            let rows = frame_rows(c, src_item);
             leave_copy(c, rows);
             write_matrix(c, dst, rows);
             let out = matrices;
@@ -491,7 +497,7 @@ pub fn crowd_man3d_group_build_matrices(c: &mut Cpu, this_full: u64) -> R<()> {
             src_t3 = src_t3.wrapping_add(SRC_STRIDE);
             let src_item = src.wrapping_add(src_t2);
             src_t2 = src_t2.wrapping_add(SRC_STRIDE);
-            let rows = rows_at(c, src_item.wrapping_add(SRC_MATRIX));
+            let rows = frame_rows(c, src_item);
             let local = [rows[0], rows[1], rows[2], scale_translation(rows[3], scale)];
             let out = matrices;
             let parent = rows_at(c, out.wrapping_add(parent_off));
@@ -598,9 +604,10 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::hold_live;
-    use crate::difftest::{DATA, Rng};
+    use crate::difftest::{DATA, Rng, maybe_stale};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::obj_node::FrameMatrix;
     use ssx3_game_base::world::World;
 
     const WORLD_SETS: u32 = 0x08;
@@ -760,6 +767,7 @@ mod tests {
         const LIST: u32 = DATA + 0x2_1000;
         const OUT: u32 = DATA + 0x2_2000;
         const SRC: u32 = DATA + 0x2_3000;
+        const SRC_MATRIX: u32 = 0x90;
         const ENTRY_MATS: u32 = DATA + 0x2_4000;
         const CELL: u32 = DATA + 0x2_5000;
         const WORLD: u32 = DATA + 0x2_5100;
@@ -842,6 +850,9 @@ mod tests {
             c.g[A0][0] = high_bits(&mut r, seed) | THIS as u64;
             c.g[A1][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
             c.g[A3][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+            for item in 0..4 {
+                maybe_stale::<FrameMatrix>(c, &mut r, SRC + SRC_STRIDE * item);
+            }
         });
     }
 

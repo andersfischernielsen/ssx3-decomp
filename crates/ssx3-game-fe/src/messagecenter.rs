@@ -6,6 +6,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::with_audio;
 
 mod state {
     pub const KIND: u32 = 0x0c;
@@ -54,7 +55,6 @@ const LOCALE_VTABLE: u32 = 4;
 const LOOKUP_SLOT: u32 = 0x20;
 const SHOW_SLOT: u32 = 0x48;
 const AUDIO_PLAYER: u32 = 0x118;
-const AUDIO_CURRENT: u32 = 0x508;
 const AUDIO_PLAYER_VTABLE: u32 = 0x5558;
 const MUSIC_POST_EVENT_SLOT: u32 = 0x18;
 const GAME_PATH: u32 = 0x0053_5c11;
@@ -439,7 +439,9 @@ pub fn on_widget_notify(
                         return Ok(0x10);
                     }
                     let audio = call(c, AUDIO_GET, &[])?;
-                    c.sw(field(audio, AUDIO_CURRENT), song);
+                    with_audio(c, audio as u32, |a| {
+                        a.music_current_song_num = song as i32;
+                    });
                     let audio = call(c, AUDIO_GET, &[])?;
                     call(c, AUDIO_PLAY, &[audio, 0, 0, u64::MAX, 1])?;
                     call(c, NOW_PLAYING, &[this])?;
@@ -964,6 +966,7 @@ mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
+    use ssx3_game_base::audio::SsxAudio;
 
     const GATE: u32 = DATA + 0x3f160;
     const MAGIC: u32 = 0x6e13_0007;
@@ -998,6 +1001,7 @@ mod tests {
     const WIDGET: u32 = WIDGETS;
     const REPLACEMENT: u32 = WIDGETS + 0x100;
     const AUDIO: u32 = BASE + 0x4000;
+    const AUDIO_CURRENT: u32 = 0x508;
     const MUSIC_TABLE: u32 = BASE + 0x9800;
     const JOURNAL: u32 = BASE + 0xa000;
     const ASCII: u32 = BASE + 0xd000;
@@ -1006,6 +1010,8 @@ mod tests {
     const POPUP: u32 = BASE + 0xd400;
     const BACKEND: u32 = BASE + 0xd600;
     const INTERFACE: u32 = BASE + 0xd700;
+    /// An audio system with a block of its own: the journal is inside `AUDIO`'s.
+    const LIVE_AUDIO: u32 = BASE + 0x1_0000;
     const SHOW: u32 = 0x003a_4a88;
     const LOOKUP: u32 = 0x0019_5eb8;
     const MUSIC_POST_EVENT: u32 = 0x002b_3b88;
@@ -1014,6 +1020,8 @@ mod tests {
     const MUTATE: u32 = 1;
     const ALIAS: u32 = 2;
     const REPEAT_FREE: u32 = 4;
+    /// The audio getter answers [`LIVE_AUDIO`].
+    const TYPED_AUDIO: u32 = 8;
 
     fn wide(seed: u32, low: u32) -> u64 {
         u64::from(low)
@@ -1334,7 +1342,12 @@ mod tests {
                 if mutate && entry == 0x0019_77d0 && index == 1 {
                     c.bus.write32(AUDIO + AUDIO_CURRENT, 0x9876_5432);
                 }
-                wide(seed + 1, AUDIO)
+                let audio = if flags & TYPED_AUDIO != 0 {
+                    LIVE_AUDIO
+                } else {
+                    AUDIO
+                };
+                wide(seed + 1, audio)
             }
             BUY_SONG | REFRESH | SONG_INFO => {
                 if mutate {
@@ -2169,6 +2182,24 @@ mod tests {
             c.g[A3][0] = 0;
             c.bus.write32(UNWIND_AT, seed % 5);
         });
+    }
+
+    /// A song picked in a race becomes the live audio system's current song.
+    #[test]
+    fn on_widget_notify_sets_the_typed_song() {
+        let mut c = difftest::fresh();
+        setup(&mut c, 0, 0x0019_77d0);
+        setup_selection(&mut c, 1 << 9, 0, false, 0);
+        c.bus.write32(APP + APP_RACE, 1);
+        c.g[A2][0] = 8;
+        c.g[A3][0] = 0;
+        let first = c.bus.read32(SELF + state::FIRST);
+        let song = c.bus.read32(SELF + state::SONGS + 4 * first);
+        c.bus.write32(FLAGS, TYPED_AUDIO);
+        c.object::<SsxAudio>(LIVE_AUDIO).music_current_song_num = !song as i32;
+        new_notify(&mut c);
+        let current = c.object::<SsxAudio>(LIVE_AUDIO).music_current_song_num;
+        assert_eq!(current as u32, song);
     }
 
     // Missing label; both owned help strings; affordable, free and unaffordable

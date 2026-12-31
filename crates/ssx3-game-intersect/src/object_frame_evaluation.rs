@@ -69,7 +69,9 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::obj_node::{read_frame, with_frame, with_frame_matrix};
+use ssx3_game_base::obj_node::{
+    node_instance, read_anim_node, read_frame, with_frame, with_frame_matrix,
+};
 use ssx3_game_util::math_sincos::sin_cos;
 
 type R<T> = Result<T, Unwound>;
@@ -112,14 +114,14 @@ const SEGMENT_STRIDE: u32 = 0x18;
 const GP_BASE: u32 = 0x004a_30f0;
 const LIT_DEG_TO_RAD: u32 = 0x2a90;
 
-/// `AnimCombo`: three flag bytes (0x14, 0x15, 0x17), the embedded `AnimObject` (an address), the
-/// instance, the item array (0xd0 bytes each) and the matrix array (0x40 bytes each).
+/// `AnimCombo`: three flag bytes (0x14, 0x15, 0x17), the embedded anim node (it
+/// holds the item array, 0xd0 bytes each) and node (it holds the instance), and the matrix array
+/// (0x40 bytes each).
 const COMBO_FLAG_14: u32 = 0x14;
 const COMBO_FLAG_15: u32 = 0x15;
 const COMBO_FLAG_17: u32 = 0x17;
-const COMBO_ANIM_OBJECT: u32 = 0x34;
-const COMBO_INSTANCE: u32 = 0x60;
-const COMBO_ITEMS: u32 = 0x7c;
+const COMBO_ANIM_NODE: u32 = 0x34;
+const COMBO_NODE: u32 = 0x48;
 const COMBO_MATRICES: u32 = 0x84;
 const ITEM_STRIDE: u32 = 0xd0;
 const MATRIX_STRIDE_SHIFT: u32 = 6;
@@ -192,18 +194,19 @@ fn segment_holds(c: &mut Cpu, segment: u32, time: FpuF32) -> bool {
 
 // --- AnimCombo. --------------------------------------------------------------------------------
 
-/// `AnimCombo_v52(this)` (0x359140): update the embedded object, then multiply the matrix of
+/// `AnimCombo_v52(this)` (0x359140): update the embedded anim node, then multiply the matrix of
 /// every active part's item by the combo's next matrix.
 pub fn anim_combo_v52(c: &mut Cpu, this: u32) -> R<()> {
-    call_regs(c, ANIM_OBJECT_V52, &[sx(at(this, COMBO_ANIM_OBJECT))])?;
-    if rd32(c, at(this, COMBO_ITEMS)) == 0 {
+    let anim_node = at(this, COMBO_ANIM_NODE);
+    call_regs(c, ANIM_OBJECT_V52, &[sx(anim_node)])?;
+    if read_anim_node(c, anim_node, |a| a.anim_frames) == 0 {
         return Ok(());
     }
     let updates = c.lb(at(this, COMBO_FLAG_14)) != 0;
     if !updates && (c.lb(at(this, COMBO_FLAG_17)) == 0 || c.lb(at(this, COMBO_FLAG_15)) == 0) {
         return Ok(());
     }
-    let instance = rd32(c, at(this, COMBO_INSTANCE));
+    let instance = node_instance(c, at(this, COMBO_NODE));
     let model = rd32(c, at(instance, INSTANCE_MODEL));
     if (rd32(c, at(model, MODEL_COUNT)) as i32) <= 0 {
         return Ok(());
@@ -214,8 +217,8 @@ pub fn anim_combo_v52(c: &mut Cpu, this: u32) -> R<()> {
     loop {
         let info = rd32(c, at(part, PART_INFO));
         if rd32(c, at(info, PART_ACTIVE)) != 0 {
-            let item =
-                rd32(c, at(this, COMBO_ITEMS)).wrapping_add(active.wrapping_mul(ITEM_STRIDE));
+            let item = read_anim_node(c, anim_node, |a| a.anim_frames)
+                .wrapping_add(active.wrapping_mul(ITEM_STRIDE));
             let matrix =
                 rd32(c, at(this, COMBO_MATRICES)).wrapping_add(active << MATRIX_STRIDE_SHIFT);
             active = active.wrapping_add(1);
@@ -413,7 +416,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
-    use crate::difftest::{DATA, Rng, elf_image, fill};
+    use crate::difftest::{DATA, Rng, elf_image, fill, maybe_stale, store32};
+    use ssx3_game_base::obj_node::{AnimNodePart, NodePart};
 
     const SEEDS: u32 = 300;
     /// This list's gate word (the real bodies run when it is off) and magic.
@@ -464,6 +468,9 @@ mod tests {
     // (0x40 bytes each, 8 per model), two item arrays (8 x 0xd0) and two matrix arrays (8 x 0x40).
     const COMBO: u32 = DATA + 0x1_4000;
     const COMBO_SIZE: u32 = 0x90;
+    /// The combo's instance (in its node) and item array (in its anim node).
+    const COMBO_INSTANCE: u32 = 0x60;
+    const COMBO_ITEMS: u32 = 0x7c;
     const INSTS: [u32; 2] = [DATA + 0x1_4100, DATA + 0x1_4200];
     const MODELS: [u32; 2] = [DATA + 0x1_4300, DATA + 0x1_4400];
     const PARTS: [u32; 2] = [DATA + 0x1_4500, DATA + 0x1_4600];
@@ -618,7 +625,7 @@ mod tests {
         let write = MUTATION + 0x10 * id;
         let (to, with) = (c.bus.read32(write), c.bus.read32(write + 4));
         if to != 0 {
-            c.bus.write32(to, with);
+            store32(c, to, with);
         }
         c.g[V0][0] = v;
         c.pc = if cnt == c.bus.read32(UNWIND_AT) {
@@ -1161,6 +1168,8 @@ mod tests {
                 combo_mutation(c, r);
             }
             args(c, r, COMBO);
+            maybe_stale::<AnimNodePart>(c, r, COMBO + COMBO_ANIM_NODE);
+            maybe_stale::<NodePart>(c, r, COMBO + COMBO_NODE);
         });
     }
 }

@@ -6,6 +6,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::read_audio;
 
 const WIDGET_VTABLE: u32 = 8;
 const WIDGET_SHOW: u32 = 0x48;
@@ -17,8 +18,6 @@ const GET_SONG_TITLE: u32 = 0x0019_8a88;
 const SET_STRING: u32 = 0x003a_0c50;
 const REQUEST_CURRENT_TITLE: u32 = 0x1b4;
 const REQUEST_CURRENT_ARTIST: u32 = 0x1b8;
-const AUDIO_SONG_COUNT: u32 = 0x504;
-const AUDIO_CURRENT_SONG: u32 = 0x508;
 const AUDIO_MUSIC_PLAYER: u32 = 0x118;
 const APP_LOCALE: u32 = 0x8c;
 const LOCALE_VTABLE: u32 = 4;
@@ -139,9 +138,11 @@ pub fn update_now_playing(c: &mut Cpu, this: u64, app_slot: u32) -> Flow {
     }
 
     let audio = call(c, AUDIO_GET, &[])?;
-    let current = c.lw(field(audio, AUDIO_CURRENT_SONG));
+    let current = read_audio(c, audio as u32, |a| a.music_current_song_num);
+    let current = sx(current as u32);
     let audio = call(c, AUDIO_GET, &[])?;
-    let count = c.lw(field(audio, AUDIO_SONG_COUNT));
+    let count = read_audio(c, audio as u32, |a| a.music_num_fe_songs);
+    let count = sx(count as u32);
     if (current as i64) >= (count as i64) {
         let title = c.lw(field(this, REQUEST_CURRENT_TITLE));
         show(c, title, false)?;
@@ -211,6 +212,7 @@ mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
+    use ssx3_game_base::audio::SsxAudio;
 
     const GATE: u32 = DATA + 0x3f064;
     const MAGIC: u32 = 0x6e12_000e;
@@ -236,6 +238,8 @@ mod tests {
     const JOURNAL: u32 = BASE + 0x1000;
     const AUDIO: u32 = BASE + 0x2000;
     const OTHER_AUDIO: u32 = BASE + 0x2600;
+    const AUDIO_SONG_COUNT: u32 = 0x504;
+    const AUDIO_CURRENT_SONG: u32 = 0x508;
     const APP: u32 = BASE + 0x2c00;
     const LOCALE: u32 = BASE + 0x2d00;
     const OTHER_LOCALE: u32 = BASE + 0x2d80;
@@ -252,6 +256,11 @@ mod tests {
     const MUTATE_LOOKUP: u32 = 4;
     const WIDE_LENGTHS: u32 = 8;
     const LONG_FORMAT: u32 = 16;
+    /// The audio getter answers the [`LIVE_AUDIO`] blocks.
+    const TYPED_AUDIO: u32 = 32;
+    /// Audio systems with blocks of their own: the rest of the fixture is inside `AUDIO`'s and
+    /// `OTHER_AUDIO`'s.
+    const LIVE_AUDIO: [u32; 2] = [BASE + 0x1_0000, BASE + 0x1_8000];
 
     fn wide(seed: u32, value: u32) -> u64 {
         value as u64
@@ -376,7 +385,12 @@ mod tests {
             let n = c.bus.read32(AUDIO_CALLS);
             assert!(n < 4);
             c.bus.write32(AUDIO_CALLS, n + 1);
-            c.g[V0][0] = wide(n + 1, if n % 2 == 0 { AUDIO } else { OTHER_AUDIO });
+            let answers = if c.bus.read32(FLAGS) & TYPED_AUDIO != 0 {
+                LIVE_AUDIO
+            } else {
+                [AUDIO, OTHER_AUDIO]
+            };
+            c.g[V0][0] = wide(n + 1, answers[n as usize % 2]);
             if n == 1 && c.bus.read32(FLAGS) & MUTATE_PLAYING != 0 {
                 c.bus.write32(AUDIO + AUDIO_CURRENT_SONG, 0x7fff_fffc);
             }
@@ -763,5 +777,26 @@ mod tests {
         fakes::boundary(new_now_playing, 96, &|c, seed| {
             setup_now_playing(c, seed);
         });
+    }
+
+    /// The song and the song count come from the live audio system: song 2 of 7 is looked up,
+    /// where either block alone would hide the labels.
+    #[test]
+    fn update_now_playing_reads_the_typed_songs() {
+        let mut c = difftest::fresh();
+        setup_now_playing(&mut c, 8);
+        c.bus.write32(FLAGS, TYPED_AUDIO);
+        let [current, count] = LIVE_AUDIO;
+        c.bus.write32(current + AUDIO_CURRENT_SONG, 0x7fff_ffff);
+        c.object::<SsxAudio>(current).music_current_song_num = 2;
+        c.object::<SsxAudio>(count).music_num_fe_songs = 7;
+        new_now_playing(&mut c);
+        let calls = c.bus.read32(COUNT);
+        let lookups: Vec<(u32, u64)> = (0..calls)
+            .map(|call| JOURNAL + call * 0x60)
+            .map(|at| (c.bus.read32(at), c.bus.read64(at + 0x10)))
+            .filter(|(target, _)| [MUSIC_SONG_TITLE, MUSIC_SONG_ARTIST].contains(target))
+            .collect();
+        assert_eq!(lookups, [(MUSIC_SONG_TITLE, 2), (MUSIC_SONG_ARTIST, 2)]);
     }
 }

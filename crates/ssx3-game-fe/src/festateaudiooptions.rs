@@ -6,6 +6,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::read_audio;
 
 const STATE_VTABLE: u32 = 0x08;
 const STATE_KIND: u32 = 0x0c;
@@ -59,7 +60,6 @@ const ENGINE_CUSTOM: u32 = 0;
 const ENGINE_STATES: u32 = 0x18;
 const ENGINE_TEXTURES: u32 = 0x58;
 const APP_RACE: u32 = 0x84;
-const AUDIO_FE_SONG_COUNT: u32 = 0x504;
 const SHOW_SLOT: u32 = 0x48;
 const ENABLE_SLOT: u32 = 0x30;
 const NET_EVENT_SLOT: u32 = 0xc0;
@@ -476,8 +476,8 @@ pub fn request_line_ctor(
     let playlist = call(c, GET_PLAYLIST, &[rewards, player, character])?;
     c.sd(field(this, REQUEST_PLAYLIST), playlist);
     let audio = call(c, AUDIO_GET, &[])?;
-    let count = c.lw(field(audio, AUDIO_FE_SONG_COUNT));
-    c.sw(field(this, REQUEST_COUNT), count);
+    let count = read_audio(c, audio as u32, |a| a.music_num_fe_songs);
+    c.sw(field(this, REQUEST_COUNT), sx(count as u32));
     call(c, GENERATE_PLAYLIST, &[this])?;
     Ok(this)
 }
@@ -620,6 +620,7 @@ mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
+    use ssx3_game_base::audio::SsxAudio;
 
     const GATE: u32 = DATA + 0x3f030;
     const MAGIC: u32 = 0x6e12_0001;
@@ -649,6 +650,7 @@ mod tests {
     const REQUEST: u32 = BASE + 0x3000;
     const DESCRIPTION: u32 = BASE + 0x3300;
     const AUDIO: u32 = BASE + 0x3400;
+    const AUDIO_FE_SONG_COUNT: u32 = 0x504;
     const OPTION: u32 = BASE + 0x1a00;
     const JOURNAL: u32 = BASE + 0x2000;
     const MUTATE_SCROLL: u32 = 1;
@@ -1432,6 +1434,9 @@ mod tests {
                 c.bus.write32(FLAGS, MUTATE_ENGINE | MUTATE_CTOR);
             }
             sometimes_unwind(c, seed, 21);
+            if seed % 2 == 0 {
+                difftest::adopt_stale::<SsxAudio>(c, AUDIO);
+            }
         });
     }
 

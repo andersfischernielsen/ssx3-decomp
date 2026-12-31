@@ -48,6 +48,8 @@ use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_player_fields};
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::replay::{read_replay, replay_state, with_frame, with_replay};
 use ssx3_game_base::scratch::lend;
+use ssx3_game_base::vbase::vbase;
+use ssx3_game_base::view_man::view_camera;
 
 type R<T> = Result<T, Unwound>;
 
@@ -127,7 +129,6 @@ const SSX_APP: u32 = 0x004a_28a8;
 const APP_GAME: u32 = 0x84;
 #[cfg(test)]
 const GAME_REPLAY: u32 = 0x28;
-const GAME_RACE: u32 = 0x84;
 /// The process manager (`gp + 0x2898`).
 const PROCESS_MANAGER: u32 = 0x004a_5988;
 /// The byte-to-button scales (`gp - 0x4920`, `gp - 0x491c`: both 1/255).
@@ -167,16 +168,14 @@ const STREAM_BLOCK: u32 = 0x1_c22c;
 const STREAM_MAGIC: u32 = 0xdbac_0101;
 const STREAM_PAYLOAD: u32 = 0x1_c200;
 
-// The game: the race (`+0x84`) with its camera (`+0x4`); the level: `+0x8`, `+0x28` and the
-// current rider `+0x70` (its camera target `+0x18`).
-const RACE_CAMERA: u32 = 0x4;
+// The level: `+0x8`, `+0x28` and the mission rider's controller `+0x70` (its rider link `+0x18`).
 #[cfg(test)]
 const LEVEL_FIELD8: u32 = 0x8;
 #[cfg(test)]
 const LEVEL_FIELD28: u32 = 0x28;
 #[cfg(test)]
 const LEVEL_RIDER: u32 = 0x70;
-const RIDER_TARGET: u32 = 0x18;
+const CONTROLLER_RIDER: u32 = 0x18;
 
 // The words of a `Replay` the fixtures lay (the code reads them through the typed `Replay`):
 // `State`, `Loaded`, `EndReplay`, `ReplayError`, `ShowError` and `RecordTick`.
@@ -333,15 +332,15 @@ pub fn playbackman_start_playback(c: &mut Cpu, this: u32) -> R<()> {
     c.object::<Ai>(level).tick = frame as i32;
     wr32(c, this + PBM_MODE, MODE_PLAY);
     let level = rd32(c, this + PBM_LEVEL);
-    let rider = c.read_object::<Ai, _>(level, |a| a.mission_rider);
-    let target = if rider != 0 {
-        rd32(c, rider + RIDER_TARGET)
+    let controller = c.read_object::<Ai, _>(level, |a| a.mission_rider);
+    let target = if controller != 0 {
+        vbase(c, controller + CONTROLLER_RIDER)
     } else {
         0
     };
     let game = rd32(c, this + PBM_GAME);
-    let race = rd32(c, game + GAME_RACE);
-    let camera = rd32(c, race + RACE_CAMERA);
+    let view_man = c.read_object::<GameModule, _>(game, |g| g.view_man);
+    let camera = view_camera(c, view_man, 0);
     gcall(c, CAMERA_SET_TARGET_RIDER, [camera, target])?;
     Ok(())
 }
@@ -366,9 +365,9 @@ pub fn playback_man_stop_playback(c: &mut Cpu, this: u32) -> R<()> {
     wr32(c, this + PBM_MODE, 0);
     let game = rd32(c, this + PBM_GAME);
     let level = rd32(c, this + PBM_LEVEL);
-    let race = rd32(c, game + GAME_RACE);
+    let view_man = c.read_object::<GameModule, _>(game, |g| g.view_man);
     let target = c.read_object::<Ai, _>(level, |a| a.riders[0]);
-    let camera = rd32(c, race + RACE_CAMERA);
+    let camera = view_camera(c, view_man, 0);
     gcall(c, CAMERA_SET_TARGET_RIDER, [camera, target])?;
     Ok(())
 }
@@ -2954,8 +2953,10 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
-    use crate::difftest::{DATA, Rng};
+    use crate::difftest::{self, DATA, Rng, adopt_stale, maybe_stale};
     use ssx3_game_base::replay::{adopt_replay, adopt_replay_frame};
+    use ssx3_game_base::vbase::VbPtr;
+    use ssx3_game_base::view_man::GameViewMan;
 
     const SEEDS: u32 = 200;
     /// Gate (this unit's own word, not the frame pointer unit's), call counter, the words
@@ -2977,6 +2978,9 @@ mod tests {
     const LEVEL: u32 = DATA + 0x9c00;
     const RIDER: u32 = DATA + 0x9e00;
     const RACE: u32 = DATA + 0xa000;
+    /// The game's view manager and its first camera.
+    const GAME_RACE: u32 = 0x84;
+    const RACE_CAMERA: u32 = 0x4;
     const APP: u32 = DATA + 0xa200;
     const PAD_LIVE: u32 = DATA + 0xa400;
     const CACHE: u32 = DATA + 0xa800;
@@ -3160,7 +3164,7 @@ mod tests {
         put32(c, LEVEL + LEVEL_FIELD8, f8);
         let rider = pick(r, &[0, RIDER]);
         put32(c, LEVEL + LEVEL_RIDER, rider);
-        put32(c, RIDER + RIDER_TARGET, target);
+        put32(c, RIDER + CONTROLLER_RIDER, target);
     }
 
     /// A playback manager: its stream block (random header words), game and level, pads and
@@ -3250,6 +3254,8 @@ mod tests {
             manager(c, r, mode, seed % 4 == 1);
             maybe_adopt(c, seed, &[]);
             args(c, &[PBM]);
+            maybe_stale::<GameViewMan>(c, r, RACE);
+            maybe_stale::<VbPtr>(c, r, RIDER + CONTROLLER_RIDER);
         });
     }
 
@@ -3264,7 +3270,35 @@ mod tests {
             manager(c, r, mode, false);
             maybe_adopt(c, seed, &[]);
             args(c, &[PBM]);
+            maybe_stale::<GameViewMan>(c, r, RACE);
         });
+    }
+
+    // Both ends of a playback aim the camera of the live game. The game is at an address of its
+    // own: at `GAME` its typed span reaches into the replay record.
+    #[test]
+    fn playback_aims_the_live_games_camera() {
+        const LIVE_GAME: u32 = DATA + 0xc000;
+        let ends: [(fn(&mut Cpu, u32) -> R<()>, u32); 2] = [
+            (playbackman_start_playback, 0),
+            (playback_man_stop_playback, MODE_PLAY),
+        ];
+        for (end, mode) in ends {
+            let mut c = difftest::fresh();
+            let c = &mut c;
+            arm(c);
+            let mut r = Rng(1);
+            world(c, &mut r, 0, false);
+            manager(c, &mut r, mode, false);
+            put32(c, PBM + PBM_GAME, LIVE_GAME);
+            put32(c, LIVE_GAME + GAME_REPLAY, REPLAY);
+            put32(c, LIVE_GAME + GAME_RACE, RACE);
+            let camera = c.bus.read32(RACE + RACE_CAMERA);
+            adopt_stale::<GameModule>(c, LIVE_GAME);
+            adopt_stale::<GameViewMan>(c, RACE);
+            assert!(end(c, PBM).is_ok());
+            assert_eq!(c.g[A0][0] as u32, camera, "mode {mode}");
+        }
     }
 
     // `ReplayCache_ctor`.

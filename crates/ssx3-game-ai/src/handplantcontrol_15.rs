@@ -34,7 +34,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::rider_handler::{
     HandplantMotion, read_handplant_motion, with_handplant_motion,
 };
-use ssx3_game_base::race::{read_air_predictor, read_rider, with_rider};
+use ssx3_game_base::race::{ai_table_word, read_air_predictor, read_rider, with_rider};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::vbase;
 
@@ -106,9 +106,9 @@ const DANGER_BYTES: u32 = 0x30;
 const DANGER_POS: u32 = 0x20;
 const DTOR_COPIES: u32 = 0x130;
 
-/// The `DangerMan`: the rider table, the tracked elements (`0x1c` bytes each from `+4`), their
+/// The `DangerMan`: the AI, the tracked elements (`0x1c` bytes each from `+4`), their
 /// count, the live avalanche count and the per-player levels (`0xc` bytes each).
-const DM_RIDERS: u32 = 0x0;
+const DM_AI: u32 = 0x0;
 const DM_ELEMENTS: u32 = 0x4;
 const DM_COUNT: u32 = 0x704;
 const DM_AVALANCHE: u32 = 0x708;
@@ -121,8 +121,7 @@ const EL_POS: u32 = 0xc;
 const EL_SIZE: u32 = 0x1c;
 const EL_MAX: i32 = 64;
 const EL_SKIPPED: u32 = 2;
-/// The rider table entry (`+0x28`) and the rider's position provider (a vtable at `+0x6c0`, slot 5).
-const RIDER_TABLE_BIAS: u32 = 0x28;
+/// The rider's position provider (a vtable at `+0x6c0`, slot 5).
 const R_PROVIDER: u32 = 0x6c0;
 const PROVIDER_GET_POSITION_SLOT: u32 = 5;
 /// The avalanche record's nearest distance.
@@ -503,13 +502,12 @@ pub fn rider_handplant_state_update(c: &mut Cpu, hp: u32) -> R<()> {
 /// Otherwise the first non-skipped tracked element (up to 64, while elements remain) whose
 /// radius reaches the rider's position answers the level; none answers 1.
 pub fn danger_man_get_rider_danger_level(c: &mut Cpu, man: u32, player: u32) -> R<u32> {
-    let riders = rd32(c, man.wrapping_add(DM_RIDERS));
-    let slot = riders.wrapping_add(player << 2);
+    let ai = rd32(c, man.wrapping_add(DM_AI));
     let lvl_at = man
         .wrapping_add(player.wrapping_mul(DM_LEVEL_STRIDE))
         .wrapping_add(DM_LEVEL);
     let lvl = rd32(c, lvl_at) as i32;
-    let rider = rd32(c, slot.wrapping_add(RIDER_TABLE_BIAS));
+    let rider = ai_table_word(c, ai, player);
     if lvl == 0 {
         return Ok(0);
     }
@@ -882,8 +880,9 @@ mod tests {
     const AP_STATE: u32 = 0xac;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
-    use crate::difftest::{DATA, Rng, elf_image, maybe_stale};
+    use crate::difftest::{DATA, Rng, adopt_stale, elf_image, maybe_stale};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::race::Ai;
     use ssx3_game_base::vbase::VbPtr;
 
     /// This module's gate word and magic (other modules of the crate hook the same slots); its
@@ -907,6 +906,8 @@ mod tests {
     const AP_W: u32 = DATA + 0x2_2000;
     const MAN_W: u32 = DATA + 0x2_3000;
     const RIDERS_W: u32 = DATA + 0x2_4000;
+    /// The AI's rider table.
+    const RIDER_TABLE_BIAS: u32 = 0x28;
     const VT_W: u32 = DATA + 0x2_5000;
     const POS_W: u32 = DATA + 0x2_6000;
 
@@ -1273,7 +1274,7 @@ mod tests {
     fn danger_setup(c: &mut Cpu, seed: u32) {
         let mut r = base(c, seed, 0x0014_41b8);
         let player = seed % 3;
-        c.bus.write32(MAN_W + DM_RIDERS, RIDERS_W);
+        c.bus.write32(MAN_W + DM_AI, RIDERS_W);
         for p in 0..3u32 {
             c.bus.write32(RIDERS_W + RIDER_TABLE_BIAS + 4 * p, RIDER_W);
         }
@@ -1320,6 +1321,7 @@ mod tests {
         c.bus.write64(REC, 0);
         c.g[A0][0] = sx(MAN_W);
         c.g[A1][0] = player as u64;
+        maybe_stale::<Ai>(c, &mut r, RIDERS_W);
     }
 
     #[test]
@@ -1328,6 +1330,31 @@ mod tests {
             store_v0(c, a_danger_level);
         }
         fakes::boundary_mapped(typed, 800, &danger_setup, fakes::kernel_map, &[]);
+    }
+
+    /// A player outside the six riders is a word of the table next to them, in the live AI too:
+    /// 6 is `players[0]`, -1 `podium_actors[1]`. The rider there is asked for its position.
+    #[test]
+    fn danger_man_get_rider_danger_level_asks_a_rider_of_the_next_table() {
+        for player in [6i32, -1] {
+            let mut c = crate::difftest::fresh();
+            let c = &mut *c;
+            base(c, 0, 0x0014_41b8);
+            c.bus.write32(MAN_W + DM_AI, RIDERS_W);
+            let level = (MAN_W + DM_LEVEL).wrapping_add_signed(DM_LEVEL_STRIDE as i32 * player);
+            c.bus.write32(level, 1);
+            let entry = (RIDERS_W + RIDER_TABLE_BIAS).wrapping_add_signed(4 * player);
+            c.bus.write32(entry, RIDER_W);
+            c.bus.write32(RIDER_W + R_PROVIDER, VT_W);
+            c.bus.write16(VT_W + 0x28, 8);
+            c.bus.write32(VT_W + 0x2c, fakes::FAKE);
+            adopt_stale::<Ai>(c, RIDERS_W);
+            let level = danger_man_get_rider_danger_level(c, MAN_W, player as u32);
+            assert_eq!(level.ok(), Some(1), "player {player}");
+            assert_eq!(fakes::logged_targets(c), [fakes::FAKE], "player {player}");
+            let asked = c.bus.read32(fakes::LOG_START + 0x10 + 16 * A0 as u32);
+            assert_eq!(asked, RIDER_W + R_PROVIDER + 8, "player {player}");
+        }
     }
 
     // --- MissionRider_dtor. ---

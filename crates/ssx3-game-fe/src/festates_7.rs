@@ -504,6 +504,7 @@ callback_slot_adapter!(set_callback_slot_495920_a, 0x0049_5920);
 mod pa1 {
     use super::*;
     use crate::ps2f::FpuF32;
+    use ssx3_game_base::audio::read_audio;
 
     /// `gp - 0x10c8`: the active memory-card state (`cFEMemCard_mInstance`).
     pub const FE_GP: i32 = -0x10c8;
@@ -584,12 +585,8 @@ mod pa1 {
     pub const AUDIO_SET_MUSIC_CHANNEL: u32 = 0x0028_7558;
     pub const AUDIO_SET_SFX_SUB_CHANNELS: u32 = 0x0028_75d0;
     pub const AUDIO_LOAD_FRONT_END: u32 = 0x0028_5fb0;
-    /// Audio system fields: the language holder pointer, the music channel mask, the sfx
-    /// sub-channel mask, the speech setting and the table of the final notification.
+    /// Audio system words: the language holder pointer and the table of the final notification.
     pub const AUDIO_HOLDER: u32 = 0x118;
-    pub const AUDIO_MUSIC_CHANNEL: u32 = 0x62b8;
-    pub const AUDIO_SFX_SUB_CHANNELS: u32 = 0x62b4;
-    pub const AUDIO_SPEECH_SETTING: u32 = 0x534;
     pub const AUDIO_NOTIFY_TABLE: u32 = 0x5558;
     /// The holder chain: `*holder` is a root object whose `+0x1d8` word is the language
     /// target (its table pointer sits at `+4`, slot `0x10` takes the language).
@@ -696,9 +693,9 @@ mod pa1 {
         sx(volume.to_i32() as u32)
     }
 
-    /// The audio system rebuild: the three volume levels as floats, the channel masks and the
-    /// speech setting, then unload, destroy, create with `language`, restore the levels and
-    /// masks, reload the front-end audio and notify through the table behind `audio + 0x5558`.
+    /// The audio system rebuild: save the three volume levels (as floats), `dj_speech`,
+    /// `arcade_sfx` and `music_state`, unload, destroy, create with `language`, set them again,
+    /// reload the front-end audio and hand `music_state` to the table behind `audio + 0x5558`.
     /// Every step asks the singleton again (the callees may replace it).
     pub fn rebuild_audio(c: &mut Cpu, language: u64) -> R<u64> {
         let audio = call(c, AUDIO_GET_INSTANCE, &[])?;
@@ -711,11 +708,11 @@ mod pa1 {
         let speech = call(c, AUDIO_GET_SPEECH_VOLUME, &[audio])?;
         let speech = FpuF32::from_i32(speech as u32 as i32);
         let audio = call(c, AUDIO_GET_INSTANCE, &[])?;
-        let music_channels = rd(c, audio, AUDIO_MUSIC_CHANNEL);
+        let dj_speech = sx(read_audio(c, audio as u32, |a| a.dj_speech) as u32);
         let audio = call(c, AUDIO_GET_INSTANCE, &[])?;
-        let sfx_sub_channels = rd(c, audio, AUDIO_SFX_SUB_CHANNELS);
+        let arcade_sfx = sx(read_audio(c, audio as u32, |a| a.arcade_sfx) as u32);
         let audio = call(c, AUDIO_GET_INSTANCE, &[])?;
-        let speech_setting = rd(c, audio, AUDIO_SPEECH_SETTING);
+        let music_state = sx(read_audio(c, audio as u32, |a| a.music_state) as u32);
         let audio = call(c, AUDIO_GET_INSTANCE, &[])?;
         call(c, AUDIO_UNLOAD_FRONT_END, &[audio])?;
         call(c, AUDIO_DESTROY, &[])?;
@@ -731,9 +728,9 @@ mod pa1 {
             &[audio, volume_argument(speech)],
         )?;
         let audio = call(c, AUDIO_GET_INSTANCE, &[])?;
-        call(c, AUDIO_SET_MUSIC_CHANNEL, &[audio, music_channels])?;
+        call(c, AUDIO_SET_MUSIC_CHANNEL, &[audio, dj_speech])?;
         let audio = call(c, AUDIO_GET_INSTANCE, &[])?;
-        call(c, AUDIO_SET_SFX_SUB_CHANNELS, &[audio, sfx_sub_channels])?;
+        call(c, AUDIO_SET_SFX_SUB_CHANNELS, &[audio, arcade_sfx])?;
         let audio = call(c, AUDIO_GET_INSTANCE, &[])?;
         call(c, AUDIO_LOAD_FRONT_END, &[audio])?;
         let audio = call(c, AUDIO_GET_INSTANCE, &[])?;
@@ -741,7 +738,7 @@ mod pa1 {
         let delta = c.lh(table.wrapping_add(NOTIFY_SLOT));
         let target = c.lw(table.wrapping_add(NOTIFY_SLOT + 4));
         let receiver = add32(addi(audio, AUDIO_HOLDER as i32), delta as u32);
-        call(c, target as u32, &[receiver, speech_setting, target])
+        call(c, target as u32, &[receiver, music_state, target])
     }
 }
 
@@ -6312,6 +6309,7 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, fakes};
+    use ssx3_game_base::audio::SsxAudio;
 
     // This module's private data range, gate word and magic (assignments.json, writer 7).
     // Data layout: common 0x0000..0x4000, part A1 0x4000..0x7000, part A2 0x7000..0xa000,
@@ -7620,6 +7618,8 @@ mod tests {
         const BUF: u32 = BUFS + 0x10;
         const ENTRY: u32 = PART_A1 + 0x2fe0;
         const VARIANT: u32 = PART_A1 + 0x2fe4;
+        /// Nonzero: the audio instance whose settings the rebuild saves (calls 8 to 10).
+        pub const SAVED_AUDIO: u32 = PART_A1 + 0x2fe8;
 
         /// The audio instance the `n`-th call answers: the field the body reads from it picks
         /// where the pointer lands (`instance + offset` is a word of `FIELDS`).
@@ -7706,7 +7706,15 @@ mod tests {
                 NEW_NAMED => {
                     [BUF as u64, 0, wide(BUF, seed), 0x1_0000_0000][(seed as usize / 4) % 4]
                 }
-                GET_INSTANCE => wide(instance(n), seed / 5),
+                GET_INSTANCE => {
+                    let saved = c.bus.read32(SAVED_AUDIO);
+                    let audio = if saved != 0 && (8..=10).contains(&n) {
+                        saved
+                    } else {
+                        instance(n)
+                    };
+                    wide(audio, seed / 5)
+                }
                 // The language holder's answer: exactly 1 rebuilds.
                 VIRT if entry == APPLY && n == 1 => {
                     [1, 0, 1, 2, 1, 0x1_0000_0001, 1, u64::MAX][seed as usize % 8]
@@ -7738,6 +7746,37 @@ mod tests {
         mem_card_ui_apply_sound_mode_a,
         192
     );
+    /// The rebuild hands on the settings of the live audio system, whose block holds zeros.
+    #[test]
+    fn mem_card_ui_apply_sound_mode_keeps_the_typed_settings() {
+        const ENTRY: u32 = 0x001d_64c0;
+        const LIVE_AUDIO: u32 = DATA + 0x1_0000;
+        /// A call in the fakes' log.
+        const LOG_CALL: u32 = 0x220;
+        let mut c = difftest::fresh();
+        setup(&mut c, 0, ENTRY);
+        c.bus.write32(ta1::SAVED_AUDIO, LIVE_AUDIO);
+        let audio = c.object::<SsxAudio>(LIVE_AUDIO);
+        audio.dj_speech = -2;
+        audio.arcade_sfx = -3;
+        audio.music_state = -4;
+        mem_card_ui_apply_sound_mode_a(&mut c);
+
+        let targets = fakes::logged_targets(&mut c);
+        let mut setting = |call: usize| {
+            let a1 = fakes::LOG_START + LOG_CALL * call as u32 + 0x10 + 16 * A1 as u32;
+            c.bus.read64(a1) as i64
+        };
+        for (setter, value) in [
+            (pa1::AUDIO_SET_MUSIC_CHANNEL, -2),
+            (pa1::AUDIO_SET_SFX_SUB_CHANNELS, -3),
+        ] {
+            let call = targets.iter().position(|&t| t == setter);
+            assert_eq!(setting(call.expect("the setter")), value, "{setter:#x}");
+        }
+        assert_eq!(targets.last(), Some(&VIRT), "the notification");
+        assert_eq!(setting(targets.len() - 1), -4, "the music state");
+    }
     boundary_test!(
         mem_card_ui_on_save_done_boundary,
         0x001d_66b0,
