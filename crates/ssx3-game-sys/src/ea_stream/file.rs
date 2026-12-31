@@ -12,11 +12,14 @@
 //! [`files`](super::state::files); a request is its index into [`StreamFile::requests`]. Every
 //! entry point takes a tap handle (the guest address of the tap's old 0x10-byte entry,
 //! [`StreamFiles::validate`](super::state::StreamFiles::validate)); the internal functions take
-//! the header (block) address, as the old ones took the header pointer. What stays guest memory
-//! is used as before: the ring and the chunk headers in it (the kill and cancel walks read and
-//! write them), the caller's chunk list `STREAM_queuemem` measures, the caller's name
-//! `STREAM_queuefile` copies (into [`Name`]), the out-words of `validatehandle` called by
-//! address, and the EAFile layer (called through its `call_*` wrappers).
+//! the header (block) address, as the old ones took the header pointer. The chunk headers in
+//! the ring (the kill and cancel walks read and write them) and the caller's chunk list
+//! `STREAM_queuemem` measures go through [`super::ring`] (the typed state's bytes in an owned
+//! ring, guest memory elsewhere); `STREAM_destroy` gives an owned ring back to guest memory
+//! ([`ring::release`]) before the record is dropped. What stays guest memory is used as before:
+//! the caller's name `STREAM_queuefile` copies (into [`Name`]), the out-words of
+//! `validatehandle` called by address, and the EAFile layer (called through its `call_*`
+//! wrappers).
 //!
 //! The read side (`restartstream`, `startnextrequest`, `decbufferusage`, `STREAM_get`,
 //! `STREAM_release`, the callbacks) is `super::read`, called as plain Rust.
@@ -35,6 +38,7 @@
 //!   [`Layout::request`](super::state::Layout::request)).
 
 use super::read;
+use super::ring;
 use super::state::{
     Filter, Name, ReadState, RequestKind, RequestState, StreamFile, addr, chunk, files,
     guard_moved_ranges, guard_release, overhead,
@@ -68,6 +72,7 @@ fn halt(c: &mut Cpu, what: &str) -> Unwound {
     Unwound
 }
 
+#[cfg(test)]
 fn rw(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
 }
@@ -291,8 +296,9 @@ pub fn create(c: &mut Cpu, requests: u32, filters: u32, taps: u32, mem: u32, siz
 
 /// `void STREAM_destroy(int handle)` (0x3e0a28, `StreamFile_Destroy`): kill the stream
 /// ([`cancel_all`]), wait while a read is in flight (state running: `THREAD_iscurrent` /
-/// `SYNCTASK_run` (`EATimer_ServiceCallbacks`) / `THREAD_yield`, as before), clear the id and
-/// drop the record, then close the open file (`FILESYS_closesync(fhandle, 100)`).
+/// `SYNCTASK_run` (`EATimer_ServiceCallbacks`) / `THREAD_yield`, as before), clear the id, give
+/// an owned ring's bytes back to guest memory ([`ring::release`]) and drop the record, then close
+/// the open file (`FILESYS_closesync(fhandle, 100)`).
 ///
 /// The result is what the old body left in `v0`: 1 for a bad handle, the close's result, or the
 /// header when no file was open.
@@ -320,6 +326,7 @@ pub fn destroy(c: &mut Cpu, handle: u32) -> R<u32> {
         f.id_ok = false;
         f.fhandle
     };
+    ring::release(c, header);
     guard_release(c, header);
     files(c).remove(header);
     if fhandle == 0 {
@@ -390,17 +397,17 @@ pub fn cancel_all(c: &mut Cpu, handle: u32) -> R<()> {
         f.buffer_usage as u32
     };
     read::consume_bytes(c, header, usage)?;
-    // Released chunks over the ring from `datastart` to `datatail` (guest ring words).
+    // Released chunks over the ring from `datastart` to `datatail`.
     let (mut at, tail) = {
         let f = file(c, header);
         (f.data_start, f.data_tail)
     };
     let mut size = 0u32;
     while at != tail {
-        if rw(c, at) != chunk::WRAP {
-            size = rw(c, at.wrapping_add(4)) & chunk::SIZE_MASK;
-            ww(c, at, chunk::RELEASED);
-            ww(c, at.wrapping_add(4), size);
+        if ring::read32(c, at) != chunk::WRAP {
+            size = ring::read32(c, at.wrapping_add(4)) & chunk::SIZE_MASK;
+            ring::write32(c, at, chunk::RELEASED);
+            ring::write32(c, at.wrapping_add(4), size);
             at = at.wrapping_add(size);
         } else {
             at = file(c, header).buffer_start;
@@ -422,7 +429,7 @@ pub fn cancel_all(c: &mut Cpu, handle: u32) -> R<()> {
         let last_chunk = tail.wrapping_sub(size);
         f.data_tail = tail.wrapping_add(pad);
         f.state = ReadState::Idle;
-        ww(c, last_chunk.wrapping_add(4), size.wrapping_add(pad));
+        ring::write32(c, last_chunk.wrapping_add(4), size.wrapping_add(pad));
         return Ok(());
     }
     f.state = ReadState::Idle;
@@ -494,17 +501,17 @@ pub fn cancel_request(c: &mut Cpu, handle: u32, id: u32) -> R<()> {
             let tag = (tap.tapnum as u32) << chunk::TAP_SHIFT;
             let mut at = from;
             loop {
-                if rw(c, at) == chunk::WRAP {
+                if ring::read32(c, at) == chunk::WRAP {
                     at = file(c, header).buffer_start;
                 } else {
-                    let word = rw(c, at.wrapping_add(4));
+                    let word = ring::read32(c, at.wrapping_add(4));
                     let len = word & chunk::SIZE_MASK;
                     if word & chunk::TAP_MASK == tag {
                         let t = &mut file(c, header).taps[i];
                         t.gettable = t.gettable.wrapping_sub(len as i32);
                         read::consume_bytes(c, header, len)?;
-                        ww(c, at, chunk::RELEASED);
-                        ww(c, at.wrapping_add(4), len);
+                        ring::write32(c, at, chunk::RELEASED);
+                        ring::write32(c, at.wrapping_add(4), len);
                     }
                     at = at.wrapping_add(len);
                 }
@@ -576,17 +583,17 @@ pub fn queue_file(c: &mut Cpu, handle: u32, data: u32, n: u32, key: u32) -> R<u3
     let mut len = n;
     if len == 0 {
         let mut p = data;
-        if rw(c, p) != key {
+        if ring::read32(c, p) != key {
             loop {
-                let size = rw(c, p.wrapping_add(4));
+                let size = ring::read32(c, p.wrapping_add(4));
                 p = p.wrapping_add(size);
                 len = len.wrapping_add(size);
-                if rw(c, p) == key {
+                if ring::read32(c, p) == key {
                     break;
                 }
             }
         }
-        len = len.wrapping_add(rw(c, p.wrapping_add(4)));
+        len = len.wrapping_add(ring::read32(c, p.wrapping_add(4)));
     }
     {
         let r = &mut file(c, header).requests[req];
@@ -1671,5 +1678,55 @@ mod tests {
         assert!(files(&mut d).file(BLOCK).is_none());
         assert_eq!(files(&mut d).validate(h2), None);
         assert_eq!(destroy(&mut d, h2).expect("ran"), 1);
+    }
+
+    #[test]
+    fn kill_and_destroy_on_an_owned_ring() {
+        let (mut c, h) = open();
+        let base = Layout::new(BLOCK, 4, 2, 2).ring;
+        ring::own(&mut c, BLOCK);
+        let req = alloc_request(&mut c, BLOCK).expect("free");
+        enqueue_request(&mut c, BLOCK, req);
+        file(&mut c, BLOCK).requests[req].state = RequestState::Completed;
+        // Tap 1's chunk, a wrap marker, tap 2's chunk at bufferstart (the ring's start + 0x100).
+        for (at, word) in [
+            (0x100, 0x10),
+            (0x104, 0x0100_0020),
+            (0x120, chunk::WRAP),
+            (0x124, 8),
+            (0, 0x11),
+            (4, 0x0200_0018),
+        ] {
+            ring::write32(&mut c, base + at, word);
+        }
+        {
+            let f = file(&mut c, BLOCK);
+            f.buffer_start = base;
+            f.data_start = base + 0x100;
+            f.data_tail = base + 0x18;
+            f.data_end = base + 0x18;
+            f.taps[0].gettable = 0x20;
+            f.taps[1].gettable = 0x18;
+            f.state = ReadState::Stopped;
+        }
+        cancel_all(&mut c, h).expect("ran");
+        assert_eq!(ring::read32(&mut c, base + 0x100), chunk::RELEASED);
+        assert_eq!(ring::read32(&mut c, base + 0x104), 0x20);
+        assert_eq!(ring::read32(&mut c, base + 0x120), chunk::WRAP);
+        assert_eq!(ring::read32(&mut c, base), chunk::RELEASED);
+        // The last chunk padded to the 64-byte datatail.
+        assert_eq!(ring::read32(&mut c, base + 4), 0x18 + 0x28);
+        assert_eq!(file(&mut c, BLOCK).data_tail, base + 0x40);
+        assert_eq!(file(&mut c, BLOCK).state, ReadState::Idle);
+        // None of it reached the guest bytes under the ring.
+        for at in [0, 4, 0x100, 0x104, 0x120] {
+            assert_eq!(c.bus.read32(base + at), 0);
+        }
+        // Destroy gives the ring's bytes back to guest memory.
+        assert_eq!(destroy(&mut c, h).expect("ran"), BLOCK);
+        assert!(!ring::is_owned(&mut c, base));
+        assert!(files(&mut c).rings.is_empty());
+        assert_eq!(c.bus.read32(base + 0x100), chunk::RELEASED);
+        assert_eq!(c.bus.read32(base + 4), 0x18 + 0x28);
     }
 }

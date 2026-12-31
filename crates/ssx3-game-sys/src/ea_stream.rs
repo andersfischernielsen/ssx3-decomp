@@ -13,4 +13,5 @@
 
 pub mod file;
 pub mod read;
+pub mod ring;
 pub mod state;

@@ -8,18 +8,21 @@
 //! The decoders' output goes to the caller's [`Buf`] instead of a guest float buffer, and the
 //! partial block waits in [`Eaxa`]'s own 28 samples.
 //!
-//! The input bytes stay guest memory (EE bank images and stream blocks): they are read through
-//! [`Input`] (guest RAM via the bus in the game). Stream blocks still come from
-//! `SNDSTRM_PopBlock` and go back with `SNDSTRM_ReleaseBytes`, called as before.
+//! The input bytes are EE bank images (guest memory) and stream blocks (in a stream file's ring,
+//! which the typed state may own: `crate::ea_stream::ring`): they are read through [`Input`]
+//! ([`Source`] in the game, which reads an owned ring's bytes from the ring and every other byte
+//! from guest memory). Stream blocks still come from `SNDSTRM_PopBlock` and go back with
+//! `SNDSTRM_ReleaseBytes`, called as before.
 //!
 //! Float arithmetic is the PS2 FPU's (`FpuF32`), operation for operation as the old bodies did it.
 
 use super::graph::{Graph, NodeId};
 use super::{Buf, DecoderParams, FpuF32, R, Variant};
+use crate::ea_stream::{ring, state::StreamFiles};
 use ssx3_ee_rt::Cpu;
 
-/// Where a decoder's input bytes come from: guest RAM in the game ([`Cpu`]'s bus), a byte
-/// vector in the unit tests.
+/// Where a decoder's input bytes come from: guest memory and the owned stream rings in the game
+/// ([`Source`]), a byte vector in the unit tests.
 pub trait Input {
     /// The byte at `at`.
     fn byte(&mut self, at: u32) -> u8;
@@ -27,14 +30,104 @@ pub trait Input {
     fn half(&mut self, at: u32) -> u16;
 }
 
-impl Input for Cpu {
+/// The most bytes a [`Source`] copies out of an owned ring at once.
+const WINDOW: usize = 256;
+
+/// A decoder's input bytes in the game: guest memory, except inside a stream file's ring the
+/// typed state owns (`crate::ea_stream::ring::own`), whose bytes are the ring's. The stream
+/// decoders' blocks (`SNDSTRM_PopBlock`) lie in those rings; the one-shot and looped decoders
+/// read bank samples, which are guest memory.
+///
+/// The rings are looked up once per span, not per byte: a run of guest bytes up to the next
+/// owned ring is read through the bus as before (`read8`/`read16`, the same accesses), and in an
+/// owned ring up to `WINDOW` (256) bytes (never past the ring's end) are copied at once
+/// (`ring::read_bytes`) and served from the copy. A `Source` lives for one decoder call, while
+/// nothing writes the input (the ring moves and fills between the calls: `SNDSTRM_ReleaseBytes`,
+/// the disc reads), so the copy is never stale.
+pub struct Source<'a> {
+    /// The machine, for the guest bytes (and the game image tables the UTK decoder reads).
+    pub c: &'a mut Cpu,
+    /// The span the last lookup found, `start .. end`: owned ring bytes copied to `buf` (`ring`)
+    /// or guest bytes up to the next owned ring.
+    start: u32,
+    end: u64,
+    ring: bool,
+    buf: [u8; WINDOW],
+}
+
+impl<'a> Source<'a> {
+    /// The input bytes of one decoder call on `c`.
+    pub fn new(c: &'a mut Cpu) -> Self {
+        Source {
+            c,
+            start: 0,
+            end: 0,
+            ring: false,
+            buf: [0; WINDOW],
+        }
+    }
+
+    /// Whether the `n` bytes at `at` lie in the current span.
+    #[inline]
+    fn hit(&self, at: u32, n: u64) -> bool {
+        at >= self.start && at as u64 + n <= self.end
+    }
+
+    /// Make the span holding `at` the current one.
+    fn lookup(&mut self, at: u32) {
+        // The ring index itself, not `ea_stream::state::files`: that adopts the stream state on
+        // its first use, which a decoder never does (no ring is owned before the adoption).
+        let s = self.c.state::<StreamFiles>();
+        let below = s.rings.range(..=at).next_back().map(|(_, &(end, _))| end);
+        let above = s.rings.range(at..).next().map(|(&start, _)| start);
+        match below {
+            Some(end) if at < end => {
+                let n = (end - at).min(WINDOW as u32);
+                ring::read_bytes(self.c, at, &mut self.buf[..n as usize]);
+                self.start = at;
+                self.end = at as u64 + n as u64;
+                self.ring = true;
+            }
+            _ => {
+                self.start = below.unwrap_or(0);
+                self.end = above.map_or(1 << 32, u64::from);
+                self.ring = false;
+            }
+        }
+    }
+}
+
+impl Input for Source<'_> {
     #[inline]
     fn byte(&mut self, at: u32) -> u8 {
-        self.bus.read8(at)
+        if !self.hit(at, 1) {
+            self.lookup(at);
+        }
+        if self.ring {
+            self.buf[(at - self.start) as usize]
+        } else {
+            self.c.bus.read8(at)
+        }
     }
+
     #[inline]
     fn half(&mut self, at: u32) -> u16 {
-        self.bus.read16(at)
+        let at = at & !1;
+        if !self.hit(at, 2) {
+            self.lookup(at);
+            if !self.hit(at, 2) {
+                // Across an owned ring's edge: each byte from its own side.
+                let lo = self.byte(at);
+                let hi = self.byte(at.wrapping_add(1));
+                return u16::from_le_bytes([lo, hi]);
+            }
+        }
+        if self.ring {
+            let o = (at - self.start) as usize;
+            u16::from_le_bytes([self.buf[o], self.buf[o + 1]])
+        } else {
+            self.c.bus.read16(at)
+        }
     }
 }
 
@@ -512,7 +605,7 @@ impl EaxaStream {
         let mut decoded: i32 = 0;
         if n > 0 {
             loop {
-                let k = self.decoder.decode(c, &mut out[cur..], n);
+                let k = self.decoder.decode(&mut Source::new(c), &mut out[cur..], n);
                 cur = cur.wrapping_add(k as usize);
                 self.block_pos = self.block_pos.wrapping_add(k as u32);
                 self.unreleased = self.unreleased.wrapping_add(k as u32);
@@ -529,8 +622,9 @@ impl EaxaStream {
                             seed = true;
                         }
                         if seed {
-                            let first = c.bus.read16(block) as i16 as i32;
-                            let second = c.bus.read16(block.wrapping_add(2)) as i16 as i32;
+                            let mut src = Source::new(c);
+                            let first = src.half(block) as i16 as i32;
+                            let second = src.half(block.wrapping_add(2)) as i16 as i32;
                             self.decoder
                                 .set_history(FpuF32::from_i32(first), FpuF32::from_i32(second));
                             self.block = block.wrapping_add(4);
@@ -584,8 +678,8 @@ impl EaxaVoice {
         b: &mut Buf,
     ) -> R<i32> {
         match self {
-            EaxaVoice::Mem(d) => Ok(d.decode(c, n, b)),
-            EaxaVoice::Loop(d) => Ok(d.decode(c, n, b)),
+            EaxaVoice::Mem(d) => Ok(d.decode(&mut Source::new(c), n, b)),
+            EaxaVoice::Loop(d) => Ok(d.decode(&mut Source::new(c), n, b)),
             EaxaVoice::Stream(d) => d.decode(c, n, b),
         }
     }
@@ -768,5 +862,83 @@ mod tests {
         assert_eq!(out[56], f(1000));
         assert_eq!(out[69], f(1013));
         assert_eq!(l.pos, 28 + 14);
+    }
+
+    /// A stream file whose ring the typed state owns: the machine, the ring's start and end.
+    fn owned_ring() -> (Box<Cpu>, u32, u32) {
+        use crate::ea_stream::state::{StreamFile, files};
+        let mut c = Cpu::detached();
+        let f = StreamFile::new(BASE, 0x4000, 4, 1, 1);
+        let (start, end) = (f.actual_buffer_start, f.buffer_end);
+        files(&mut c).insert(f);
+        ring::own(&mut c, BASE);
+        (c, start, end)
+    }
+
+    #[test]
+    fn source_reads_the_owned_ring_and_guest_memory_around_it() {
+        let (mut c, start, end) = owned_ring();
+        ring::write_bytes(&mut c, start, &[0x11, 0x22]);
+        ring::write_bytes(&mut c, end - 2, &[0x33, 0x44]);
+        c.bus.write8(start - 1, 0x55);
+        c.bus.write8(end, 0x66);
+        c.bus.write8(end + 1, 0x77);
+        let mut src = Source::new(&mut c);
+        assert_eq!(src.byte(start - 1), 0x55);
+        assert_eq!(src.byte(start), 0x11);
+        assert_eq!(src.half(start + 1), 0x2211, "the halfword at at & !1");
+        assert_eq!(src.byte(end - 1), 0x44);
+        assert_eq!(src.half(end - 2), 0x4433);
+        assert_eq!(src.byte(end), 0x66);
+        assert_eq!(src.half(end), 0x7766);
+        // Back into the ring after a guest span.
+        assert_eq!(src.byte(start + 1), 0x22);
+        // The guest bytes under the ring are not read.
+        assert_eq!(c.bus.read8(start), 0);
+    }
+
+    #[test]
+    fn source_without_owned_rings_reads_guest_memory() {
+        let mut c = Cpu::detached();
+        c.bus.write_bytes(BASE, &raw_block(5, 6, -7));
+        let mut d = Eaxa::new();
+        d.set_input(BASE, 28);
+        let mut out = [FpuF32::ZERO; 28];
+        assert_eq!(d.decode(&mut Source::new(&mut c), &mut out, 28), 28);
+        assert_eq!(d.history(), (f(5), f(6)));
+        assert_eq!(out[27], f(20));
+    }
+
+    #[test]
+    fn blocks_in_an_owned_ring_decode_across_window_refills() {
+        let (mut c, start, _) = owned_ring();
+        // Six raw blocks (366 bytes) from an odd offset: more than one window.
+        let at = start + 0x101;
+        let mut bytes = Vec::new();
+        for k in 0..6i16 {
+            bytes.extend(raw_block(k, -k, 100 * k));
+        }
+        ring::write_bytes(&mut c, at, &bytes);
+        let mut d = Eaxa::new();
+        d.set_input(at, 6 * 28);
+        let mut out = [FpuF32::ZERO; 6 * 28];
+        let mut parts = 0usize;
+        // Two calls (two sources): the first reads all six blocks (the last one into the
+        // decoder's buffer), the second takes the rest of it.
+        for n in [150, 18] {
+            parts += d.decode(&mut Source::new(&mut c), &mut out[parts..], n) as usize;
+        }
+        assert_eq!(parts, 6 * 28);
+        for k in 0..6usize {
+            for i in 0..28usize {
+                assert_eq!(
+                    out[28 * k + i],
+                    f(100 * k as i32 + i as i32),
+                    "block {k} sample {i}"
+                );
+            }
+        }
+        assert_eq!(d.history(), (f(5), f(-5)));
+        assert_eq!(d.xap.input, at + 6 * 61);
     }
 }

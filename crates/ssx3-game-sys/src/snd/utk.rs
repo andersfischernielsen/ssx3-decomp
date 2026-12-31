@@ -8,10 +8,12 @@
 //! `SND_DecFreeThunk` to `SND_MemAlloc`): it is a Rust value now, and the free functions
 //! (`SND_DecUtk_Free`, `SND_DecUtk_FreeLoop`, `SND_DecUtk_FreeStream`) are its `Drop`.
 //!
-//! What stays guest memory: the sample input (the bank image, or the stream block
-//! `SNDSTRM_PopBlock` returns), which the bit reader reads byte by byte through `c.bus`, and the
-//! codec's tables in the game image (the bit masks, the reflection-coefficient quantiser, the
-//! Huffman symbol and code tables). The stream's packet player calls (`SNDSTRM_PopBlock`,
+//! The sample input (the bank image in guest memory, or the stream block `SNDSTRM_PopBlock`
+//! returns, in a stream file's ring the typed state may own) is read byte by byte by the bit
+//! reader through a [`Source`] (one per decoder call: the owned ring's bytes from the ring, the
+//! rest from guest memory). What stays guest memory: the bank images and the codec's tables in
+//! the game image (the bit masks, the reflection-coefficient quantiser, the Huffman symbol and
+//! code tables), read through the bus. The stream's packet player calls (`SNDSTRM_PopBlock`,
 //! `SNDSTRM_ReleaseBytes`, `SNDSTRM_FindByChannel`) stay calls by address; `PopBlock` writes its
 //! block length and "continued" flag through pointers, so those two words are lent below `sp`
 //! for the call.
@@ -24,6 +26,7 @@
 //! samples before `history` (into `output`, `coeff` and the end of `stepval`) for the largest
 //! lags of the first subframe, and past its end into `data`.
 
+use super::eaxa::{Input, Source};
 use super::graph::{Graph, NodeId};
 use super::{Buf, DecoderParams, FpuF32, R, Variant};
 use ssx3_ee_rt::Cpu;
@@ -77,7 +80,7 @@ pub struct UtkState {
 /// The MicroTalk decoder (`UTALKSTATE_CODA` + `CMTBLKDecf`).
 #[derive(Clone)]
 pub struct Utk {
-    /// The bit reader: the next input byte (a guest address), the shift register, the bits
+    /// The bit reader: the next input byte (an address), the shift register, the bits
     /// left in it.
     dataptr: u32,
     shiftreg: u32,
@@ -89,7 +92,7 @@ pub struct Utk {
     f: [FpuF32; FLOATS],
     /// Samples left in `data`.
     bufframes: u32,
-    /// The input (guest address; after a codec-1 frame its header).
+    /// The input (an address; after a codec-1 frame its header).
     src: u32,
     /// The raw-sample patch of a codec-1 frame: count and start.
     rawframes: i16,
@@ -132,11 +135,13 @@ fn idiv(n: i32, d: i32) -> i32 {
     }
 }
 
+/// A byte of the codec's tables in the game image.
 #[inline]
 fn rb(c: &mut Cpu, a: u32) -> u32 {
     c.bus.read8(a) as u32
 }
 
+/// A word of the codec's tables in the game image.
 #[inline]
 fn rw(c: &mut Cpu, a: u32) -> u32 {
     c.bus.read32(a)
@@ -210,33 +215,33 @@ impl Utk {
     /// `u32 SND_UtkReadBits(Utk *st, int n)` (0x3cd1f8, `getbits`): the low `n` bits of the shift
     /// register (masked with `UTK_BIT_MASKS[n]`), which then moves `n` bits on; below 8 bits left
     /// it takes the next input byte in above them.
-    pub fn read_bits(&mut self, c: &mut Cpu, n: u32) -> u32 {
-        let mask = rw(c, UTK_BIT_MASKS.wrapping_add(n << 2));
+    pub fn read_bits(&mut self, src: &mut Source<'_>, n: u32) -> u32 {
+        let mask = rw(src.c, UTK_BIT_MASKS.wrapping_add(n << 2));
         let value = self.shiftreg & mask;
-        self.skip_bits(c, n);
+        self.skip_bits(src, n);
         value
     }
 
     /// `void SND_UtkSkipBits(Utk *st, int n)` (0x3cd260, `discardbits`): drop `n` bits; below 8
     /// bits left the next input byte goes in above the rest.
-    pub fn skip_bits(&mut self, c: &mut Cpu, n: u32) {
+    pub fn skip_bits(&mut self, src: &mut Source<'_>, n: u32) {
         let rest = self.shiftreg >> (n & 31);
         let left = self.bitcount.wrapping_sub(n);
         self.shiftreg = rest;
         self.bitcount = left;
         if (left as i32) < 8 {
-            let byte = rb(c, self.dataptr);
+            let byte = src.byte(self.dataptr) as u32;
             self.bitcount = left.wrapping_add(8);
             self.dataptr = self.dataptr.wrapping_add(1);
             self.shiftreg = rest | (byte << (left & 31));
         }
     }
 
-    /// Restart the bit reader on the guest byte at `p` (first byte loaded).
-    fn start_reader(&mut self, c: &mut Cpu, p: u32) {
+    /// Restart the bit reader on the input byte at `p` (first byte loaded).
+    fn start_reader(&mut self, src: &mut Source<'_>, p: u32) {
         self.bitcount = 8;
         self.dataptr = p.wrapping_add(1);
-        self.shiftreg = rb(c, p);
+        self.shiftreg = src.byte(p) as u32;
     }
 
     // --- Header and input. -----------------------------------------------------------------
@@ -247,17 +252,17 @@ impl Utk {
     /// threshold (32 minus 4 bits), the base fixed gain `(4 bits + 1) * 8` and the geometric
     /// growth of the 64 gains (`1.04 + 6 bits * 0.001`), and clear the reflection coefficients,
     /// the filter history and the adaptive codebook.
-    pub fn parse_header(&mut self, c: &mut Cpu, data: u32, whole_init: u32) {
-        self.start_reader(c, data);
+    pub fn parse_header(&mut self, src: &mut Source<'_>, data: u32, whole_init: u32) {
+        self.start_reader(src, data);
         if whole_init == 0 {
             return;
         }
-        self.mode = self.read_bits(c, 1);
-        let threshold = self.read_bits(c, 4);
+        self.mode = self.read_bits(src, 1);
+        let threshold = self.read_bits(src, 4);
         self.voicing_threshold = 0x20u32.wrapping_sub(threshold);
-        let n = self.read_bits(c, 4).wrapping_add(1);
+        let n = self.read_bits(src, 4).wrapping_add(1);
         self.f[STEPVAL] = utof(n) * FpuF32(0x4100_0000);
-        let step = self.read_bits(c, 6);
+        let step = self.read_bits(src, 6);
         let ratio = utof(step) * FpuF32(0x3a83_126f) + FpuF32(0x3f85_1eb8);
         for i in STEPVAL + 1..STEPVAL + 64 {
             self.f[i] = self.f[i - 1] * ratio;
@@ -267,7 +272,7 @@ impl Utk {
     }
 
     /// `int SND_UtkSetInput(Utk *st, u8 *data, int size, int count)` (0x3cdde8,
-    /// `CMTBLKDecf_Feed`): attach `count` frames of `size` bytes (the guest address `data`) to an
+    /// `CMTBLKDecf_Feed`): attach `count` frames of `size` bytes (the address `data`) to an
     /// idle decoder (-1 for no data or while it still has frames left), note whether a codec-1
     /// stream starts with the 0xee marker (skipped), and start the bit reader. Returns 0.
     pub fn set_input(&mut self, c: &mut Cpu, data: u32, size: u32, count: u32) -> u32 {
@@ -283,11 +288,12 @@ impl Utk {
         self.bufframes = 0;
         self.src = data;
         let whole_init = self.do_whole_init;
+        let src = &mut Source::new(c);
         if version == 1 {
-            self.has_pcm = (rb(c, data) == 0xee) as u32;
-            self.parse_header(c, data.wrapping_add(1), whole_init);
+            self.has_pcm = (src.byte(data) == 0xee) as u32;
+            self.parse_header(src, data.wrapping_add(1), whole_init);
         } else {
-            self.parse_header(c, data, whole_init);
+            self.parse_header(src, data, whole_init);
         }
         0
     }
@@ -305,7 +311,7 @@ impl Utk {
     /// the shift register: 1 is -2.0, 3 is +2.0 (2 bits skipped), anything else 0.0 (1 bit).
     pub fn decode_excitation(
         &mut self,
-        c: &mut Cpu,
+        src: &mut Source<'_>,
         voiced: bool,
         exc: &mut [FpuF32; EXC],
         at: usize,
@@ -322,7 +328,7 @@ impl Utk {
                     _ => (FpuF32::ZERO, 1),
                 };
                 exc[slot(pos)] = value;
-                self.skip_bits(c, skip);
+                self.skip_bits(src, skip);
                 pos = pos.wrapping_add(stride_i);
                 if pos >= SUBFRAME as i32 {
                     return;
@@ -332,16 +338,19 @@ impl Utk {
         let mut state: u32 = 0;
         let mut peek = self.shiftreg & 0xff;
         loop {
-            let sym = rb(c, UTK_SYMBOLS.wrapping_add(state << 8).wrapping_add(peek));
+            let sym = rb(
+                src.c,
+                UTK_SYMBOLS.wrapping_add(state << 8).wrapping_add(peek),
+            );
             let entry = UTK_CODES.wrapping_add(sym.wrapping_mul(12));
-            let bits = rw(c, entry.wrapping_add(4));
-            state = rw(c, entry);
-            self.skip_bits(c, bits);
+            let bits = rw(src.c, entry.wrapping_add(4));
+            state = rw(src.c, entry);
+            self.skip_bits(src, bits);
             if sym >= 4 {
-                exc[slot(pos)] = FpuF32(rw(c, entry.wrapping_add(8)));
+                exc[slot(pos)] = FpuF32(rw(src.c, entry.wrapping_add(8)));
                 pos = pos.wrapping_add(stride_i);
             } else if sym >= 2 {
-                let n = self.read_bits(c, 6).wrapping_add(7) as i32;
+                let n = self.read_bits(src, 6).wrapping_add(7) as i32;
                 let span = stride_i.wrapping_mul(n);
                 let n = if span.wrapping_add(pos) >= 109 {
                     idiv(108 - pos, stride_i)
@@ -354,10 +363,10 @@ impl Utk {
                 }
             } else {
                 let mut magnitude: u32 = 7;
-                while self.read_bits(c, 1) == 1 {
+                while self.read_bits(src, 1) == 1 {
                     magnitude = magnitude.wrapping_add(1);
                 }
-                let sign = self.read_bits(c, 1);
+                let sign = self.read_bits(src, 1);
                 exc[slot(pos)] = if sign != 1 {
                     FpuF32::from_i32((magnitude as i32).wrapping_neg())
                 } else {
@@ -399,45 +408,45 @@ impl Utk {
     ///
     /// The excitation scratch was lent stack memory; here it is a local array (every sample the
     /// frame reads is written first, see [`EXC`]).
-    pub fn decode_frame(&mut self, c: &mut Cpu) {
+    pub fn decode_frame(&mut self, src: &mut Source<'_>) {
         let quarter = FpuF32(0x3e80_0000);
         let target = |c: &mut Cpu, idx: u32| FpuF32(rw(c, RC_TABLE.wrapping_add(idx << 2)));
         let mut delta = [FpuF32::ZERO; LPC_ORDER];
 
         // The 12 deltas: 4 6-bit indices, then 8 5-bit ones (the table's second half).
-        let first = self.read_bits(c, 6);
-        let t0 = target(c, first);
+        let first = self.read_bits(src, 6);
+        let t0 = target(src.c, first);
         delta[0] = (t0 - self.f[COEFF]) * quarter;
         let voiced = (first as i32) < (self.voicing_threshold as i32);
         for j in 1..4 {
-            let idx = self.read_bits(c, 6);
-            let t = target(c, idx);
+            let idx = self.read_bits(src, 6);
+            let t = target(src.c, idx);
             delta[j] = (t - self.f[COEFF + j]) * quarter;
         }
         for j in 4..LPC_ORDER {
-            let idx = self.read_bits(c, 5);
-            let t = target(c, idx.wrapping_add(16));
+            let idx = self.read_bits(src, 5);
+            let t = target(src.c, idx.wrapping_add(16));
             delta[j] = (t - self.f[COEFF + j]) * quarter;
         }
 
         // The four subframes.
         let mut exc = [FpuF32::ZERO; EXC];
         for i in 0..4u32 {
-            let lag = self.read_bits(c, 8);
+            let lag = self.read_bits(src, 8);
             // history[(i + 2) * 108 - lag ..]: up to 39 samples before `history`.
             let from = (HISTORY as i32)
                 .wrapping_add((i + 2).wrapping_mul(SUBFRAME) as i32)
                 .wrapping_sub(lag as i32) as usize;
-            let gain_bits = self.read_bits(c, 4);
+            let gain_bits = self.read_bits(src, 4);
             let pitch = utof(gain_bits) * FpuF32(0x3d88_8889);
-            let gain_idx = self.read_bits(c, 6);
+            let gain_idx = self.read_bits(src, 6);
             let mut fixed = self.f[STEPVAL + gain_idx as usize];
             if self.mode == 0 {
-                self.decode_excitation(c, voiced, &mut exc, EXC_START, 1);
+                self.decode_excitation(src, voiced, &mut exc, EXC_START, 1);
             } else {
-                let align = self.read_bits(c, 1) as usize;
-                let zero = self.read_bits(c, 1);
-                self.decode_excitation(c, voiced, &mut exc, EXC_START + align, 2);
+                let align = self.read_bits(src, 1) as usize;
+                let zero = self.read_bits(src, 1);
+                self.decode_excitation(src, voiced, &mut exc, EXC_START + align, 2);
                 // exc[6 - align + 2 m] are the samples that were not coded.
                 let first_gap = EXC_START + 1 - align;
                 if zero != 0 {
@@ -477,16 +486,14 @@ impl Utk {
     /// restart the bit reader on the byte after the header. A patch sample that would land
     /// outside the float block (malformed data; the old body wrote whatever guest memory was
     /// there) is dropped.
-    fn frame_header(&mut self, c: &mut Cpu) {
+    fn frame_header(&mut self, src: &mut Source<'_>) {
         let ptr = self.dataptr;
         let pending = self.has_pcm;
         self.src = ptr.wrapping_sub(1);
         if pending != 0 {
-            self.offset = i16::from_le_bytes([rb(c, ptr) as u8, rb(c, ptr.wrapping_sub(1)) as u8]);
-            self.rawframes = i16::from_le_bytes([
-                rb(c, ptr.wrapping_add(2)) as u8,
-                rb(c, ptr.wrapping_add(1)) as u8,
-            ]);
+            self.offset = i16::from_le_bytes([src.byte(ptr), src.byte(ptr.wrapping_sub(1))]);
+            self.rawframes =
+                i16::from_le_bytes([src.byte(ptr.wrapping_add(2)), src.byte(ptr.wrapping_add(1))]);
             let count = self.rawframes as i32;
             let start = self.offset as i32;
             let tag = self.src.wrapping_add((count as u32) << 1);
@@ -494,8 +501,8 @@ impl Utk {
             self.dataptr = tag.wrapping_add(5);
             let mut from = ptr.wrapping_add(3);
             for i in 0..count.max(0) {
-                let hi = rb(c, from);
-                let lo = rb(c, from.wrapping_add(1));
+                let hi = src.byte(from) as u32;
+                let lo = src.byte(from.wrapping_add(1)) as u32;
                 from = from.wrapping_add(2);
                 let sample = ((hi << 8) | lo) as u16 as i16 as i32;
                 let at = (DATA as i32).wrapping_add(start).wrapping_add(i);
@@ -505,11 +512,11 @@ impl Utk {
             }
             self.has_pcm = 0;
         }
-        if rb(c, self.src) == 0xee {
+        if src.byte(self.src) == 0xee {
             self.has_pcm = 1;
         }
         let p = self.dataptr;
-        self.start_reader(c, p);
+        self.start_reader(src, p);
     }
 
     /// `int SND_UtkDecode(Utk *u, float **dst, int n)` (0x3cde68, `CMTBLKDecf_Decode`): hand out
@@ -526,6 +533,7 @@ impl Utk {
         let total = if n < left { n } else { left };
         let mut dst = 0usize;
         let mut todo = total;
+        let src = &mut Source::new(c);
         if total > 0 {
             let mut take = self.bufframes as i32;
             loop {
@@ -542,10 +550,10 @@ impl Utk {
                     break;
                 }
                 take = FRAME as i32;
-                self.decode_frame(c);
+                self.decode_frame(src);
                 self.bufframes = FRAME;
                 if self.codec_version == 1 {
-                    self.frame_header(c);
+                    self.frame_header(src);
                 }
             }
         }
@@ -675,7 +683,7 @@ pub struct MemState {
 }
 
 /// A looped sample (`UNPACKMTLFSTATE`): the sample position, the loop start and end samples,
-/// the loop data (a guest address).
+/// the loop data (an address).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LoopState {
     pub pos: u32,
@@ -684,7 +692,7 @@ pub struct LoopState {
     pub data: u32,
 }
 
-/// A packet-fed stream (`UNPACKMTPFSTATE`): the current block (a guest address), its frame
+/// A packet-fed stream (`UNPACKMTPFSTATE`): the current block (a ring address), its frame
 /// count, the packet player instance, the samples not yet released to it, the position in the
 /// block, the platform version and the instance's channel (sub-voice index).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -954,11 +962,12 @@ mod tests {
             c.bus.write8(AT + i as u32, b);
         }
         let mut u = Utk::new();
-        u.parse_header(&mut c, AT, 0);
+        let src = &mut Source::new(&mut c);
+        u.parse_header(src, AT, 0);
         assert_eq!((u.shiftreg, u.bitcount, u.dataptr), (0xac, 8, AT + 1));
-        assert_eq!(u.read_bits(&mut c, 3), 0b100);
+        assert_eq!(u.read_bits(src, 3), 0b100);
         assert_eq!((u.shiftreg, u.bitcount, u.dataptr), (0x1ff5, 13, AT + 2));
-        assert_eq!(u.read_bits(&mut c, 8), 0xf5);
+        assert_eq!(u.read_bits(src, 8), 0xf5);
         assert_eq!((u.shiftreg, u.bitcount, u.dataptr), (0x1ff, 13, AT + 3));
     }
 
@@ -1024,9 +1033,10 @@ mod tests {
             c.bus.write8(AT + i, 0xff);
         }
         let mut u = Utk::new();
-        u.start_reader(&mut c, AT);
+        let src = &mut Source::new(&mut c);
+        u.start_reader(src, AT);
         let mut exc = [FpuF32::ZERO; EXC];
-        u.decode_excitation(&mut c, false, &mut exc, EXC_START, 1);
+        u.decode_excitation(src, false, &mut exc, EXC_START, 1);
         assert!(exc[..EXC_START].iter().all(|v| *v == FpuF32::ZERO));
         assert!(
             exc[EXC_START..EXC_START + SUBFRAME as usize]
@@ -1067,7 +1077,7 @@ mod tests {
         let mut u = Utk::new();
         u.dataptr = ptr;
         u.has_pcm = 1;
-        u.frame_header(&mut c);
+        u.frame_header(&mut Source::new(&mut c));
         assert_eq!(u.f[DATA + 2], FpuF32::from_i32(258));
         assert_eq!(u.f[DATA + 3], FpuF32::from_i32(-2));
         assert_eq!((u.offset, u.rawframes), (2, 2));
@@ -1092,5 +1102,30 @@ mod tests {
         assert_eq!(out[5], FpuF32::ZERO);
         assert_eq!((u.bufframes, u.remaining), (5, 0));
         assert_eq!(u.decode(&mut c, &mut out, 8), 0);
+    }
+
+    #[test]
+    fn input_in_an_owned_ring_is_read_from_the_ring() {
+        use crate::ea_stream::ring;
+        use crate::ea_stream::state::{StreamFile, files};
+        let mut c = Cpu::detached();
+        with_masks(&mut c);
+        let f = StreamFile::new(AT, 0x4000, 4, 1, 1);
+        let start = f.actual_buffer_start;
+        files(&mut c).insert(f);
+        ring::own(&mut c, AT);
+        let at = start + 0x23;
+        let bytes: Vec<u8> = (0..300u32).map(|i| (i * 7 + 3) as u8).collect();
+        ring::write_bytes(&mut c, at, &[0xee]);
+        ring::write_bytes(&mut c, at + 1, &bytes);
+        let mut u = Utk::new();
+        assert_eq!(u.set_input(&mut c, at, 8, 2), 0);
+        assert_eq!((u.has_pcm, u.shiftreg, u.dataptr), (1, 3, at + 2));
+        // Byte after byte through the bit reader, across window refills.
+        let src = &mut Source::new(&mut c);
+        for (i, b) in bytes.iter().enumerate() {
+            assert_eq!(u.read_bits(src, 8), *b as u32, "byte {i}");
+        }
+        assert_eq!(c.bus.read8(at), 0, "the guest bytes are not read");
     }
 }

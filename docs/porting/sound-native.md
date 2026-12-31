@@ -299,3 +299,30 @@ old entry (the handle `STREAM_create` returns and every caller keeps), the reque
 
 Next: the ring as a Rust buffer for the stream files sound owns (the disc read writes into it,
 the decoders and the header parser read slices), then the tag-buffer handoff to `ssx3-snd`.
+
+## The stream rings (fifth PR)
+
+The rings of the stream files the SND streams create are Rust buffers (`StreamFile::ring`,
+`ea_stream::ring::own` in `SNDSTRM_Open`). Positions stay guest addresses (chunk pointers,
+`datastart`/`dataend`, the sample pointers of the packet player): only the bytes moved. Every
+access goes through `ea_stream::ring` (`read8/16/32`, `write8/32`, `read_bytes`, `write_bytes`,
+`copy`), which falls back to guest memory outside an owned ring, so the same code serves rings
+that stay guest (world streaming, the movie, the script cache, `fromtap` streams), bank data
+parsed by the header parser and memory-request sources. Word and halfword accesses round the
+address down as the bus does.
+
+- Writers: the disc read (`native_files::read_into`), the memory requests and the compaction
+  (`ring::copy`, the forward byte copy `EA_MemCopy` made), the chunk markers of `ea_stream`,
+  `parse_data`'s two ring words. Readers: the chunk walk of `ea_stream`, the stream-header tag
+  readers (`SND_ParseNextTag`, `SND_ReadBigEndian`), `parse_data`, the release callback, and the
+  decoders through `eaxa::Source` (one lookup per run, up to 256 bytes copied from an owned
+  ring at once; the guest path for bank samples reads as before).
+- `STREAM_destroy` writes an owned ring back to guest memory before the file is dropped.
+- Verification: the WAV captures of the nine events are bit-identical; the guard build owns the
+  ring bytes and logs no raw access over the events and scenarios; the replay gate was
+  re-baselined (the ring bytes in guest memory are no longer written).
+
+Census (quick): `PathfinderStream` 22.7M -> 0.68M accesses, `Stream` 4.2M -> 0.35M. The sound
+area's guest-RAM traffic is now small; what is left of it is the SND heap blocks
+(`ptsdata`/`puserdata`, the bank images), the tag buffer handed to `ssx3-snd`, and the game
+sound system's own objects.
