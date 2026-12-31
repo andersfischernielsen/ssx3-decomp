@@ -532,6 +532,10 @@ pub struct StreamFile {
     /// +0x17c: `readblocksize`: the bytes of one file read and the room a read needs
     /// ([`read_block_size`]); compared signed with the room.
     pub read_block_size: i32,
+    /// The ring's bytes (`actual_buffer_start .. buffer_end`) when this state owns them
+    /// ([`super::ring::own`]): the guest bytes there are then unused. `None`: the ring is guest
+    /// memory (files whose consumers still read chunks through guest pointers).
+    pub ring: Option<Vec<u8>>,
 }
 
 impl StreamFile {
@@ -587,6 +591,7 @@ impl StreamFile {
             fop: 0,
             read_size: 0,
             read_block_size: read_block_size(avail as i32),
+            ring: None,
         }
     }
 
@@ -632,6 +637,9 @@ pub struct StreamFiles {
     /// (a multiple of 0x100, 0 only before the first). Adopted from guest RAM by [`files`];
     /// step it with [`StreamFiles::next_serial`].
     pub serial: u32,
+    /// The owned rings ([`StreamFile::ring`]) by start address: `start -> (end, header)`. Kept in
+    /// step by [`super::ring::own`] and [`StreamFiles::remove`].
+    pub rings: BTreeMap<u32, (u32, u32)>,
     /// Whether [`StreamFiles::serial`] holds the adopted guest value.
     adopted: bool,
 }
@@ -687,6 +695,9 @@ impl StreamFiles {
     /// the id): its handles no longer validate, as the cleared id made them.
     pub fn remove(&mut self, header: u32) -> Option<StreamFile> {
         let file = self.files.remove(&header)?;
+        if self.rings.get(&file.actual_buffer_start).is_some_and(|&(_, h)| h == header) {
+            self.rings.remove(&file.actual_buffer_start);
+        }
         for i in 0..file.taps.len() {
             let at = file.tap_addr(i);
             if self.taps.get(&at).is_some_and(|&(h, _)| h == header) {
