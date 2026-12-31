@@ -54,8 +54,6 @@ const ISIF_SEND_CMD: u32 = 0x0042_61f0;
 const STATE: u32 = 0x0050_a8e8;
 /// The second block (`SNDDRV_state`, `0x510000 - 0x5300`).
 const SYNC: u32 = 0x0050_ad00;
-/// The mixer block (`0x510000 + 0x5b40`): decoder table, the IOP request word and mode byte.
-const MIXER: u32 = 0x0051_5b40;
 /// The speaker layout block the IOP defaults fill.
 const LAYOUTS: u32 = 0x0050_ab20;
 /// The kind-8 effect bus record's pan pair (`0x50ab08 + 0xc`), 0x14 bytes a bus.
@@ -69,9 +67,6 @@ const SIF_PACKET: u32 = 0x0051_5780;
 const IOP_PARAM_PTR: u32 = 0x0050_aaf8;
 
 // State block fields.
-#[cfg(test)]
-/// `u8`: non-zero when the IOP link is the active renderer (`STATE + 0x42`).
-const ST_IOP_MODE: u32 = 0x42;
 /// `s16`: the number of channels.
 const ST_CHANNEL_COUNT: u32 = 0x17e;
 /// `u32`: the audio tick.
@@ -218,41 +213,21 @@ pub fn iop_init_defaults(c: &mut Cpu) {
     }
 }
 
-/// `void SND_RegisterPcm16Decoders()` (0x3c9268): the PCM16 decoder entry points and object
-/// sizes in the mixer's decoder table.
+/// `void SND_RegisterPcm16Decoders()` (0x3c9268): the PCM16 decoders (one-shot, looped, stream)
+/// in the mixer's decoder table (the row of format 8).
 pub fn register_pcm16_decoders(c: &mut Cpu) {
-    wr32(c, MIXER + 0x18, 0x003c_9ac8);
-    wr32(c, MIXER + 0x68, 0x34);
-    wr32(c, MIXER + 0x60, 0x2c);
-    wr32(c, MIXER + 0x1c, 0x003c_9bc8);
-    wr32(c, MIXER + 0x64, 0x30);
-    wr32(c, MIXER + 0x20, 0x003c_9d28);
+    crate::snd::mixer::register_decoders(c, crate::snd::mixer::Codec::Pcm16);
 }
 
-/// `void SND_RegisterEaxaDecoders()` (0x3c92b0): the EA-XA decoder entry points and object
-/// sizes.
+/// `void SND_RegisterEaxaDecoders()` (0x3c92b0): the EA-XA decoders (the row of format 10).
 pub fn register_eaxa_decoders(c: &mut Cpu) {
-    wr32(c, MIXER + 0x24, 0x003c_a028);
-    wr32(c, MIXER + 0x74, 0x3c);
-    wr32(c, MIXER + 0x6c, 0x2c);
-    wr32(c, MIXER + 0x70, 0x54);
-    wr32(c, MIXER + 0x28, 0x003c_a388);
-    wr32(c, MIXER + 0x2c, 0x003c_a610);
+    crate::snd::mixer::register_decoders(c, crate::snd::mixer::Codec::Eaxa);
 }
 
-/// `void SND_RegisterUtkDecoders(void)` (0x3c92f8): the UTK codec's entry points (`0x3c9420`,
-/// `0x3c9618`, `0x3c9960`) with the object sizes 0x2c, 0x30 and 0x3c, each stored twice
-/// (`+0x30..` and `+0x3c..`; sizes at `+0x78..` and `+0x84..`).
+/// `void SND_RegisterUtkDecoders(void)` (0x3c92f8): the UTK decoders, in two rows (formats 4
+/// and 22).
 pub fn register_utk_decoders(c: &mut Cpu) {
-    const FUNCS: [u32; 3] = [0x003c_9420, 0x003c_9618, 0x003c_9960];
-    const SIZES: [u32; 3] = [0x2c, 0x30, 0x3c];
-    for i in 0..3usize {
-        let at = 4 * i as u32;
-        wr32(c, MIXER + 0x30 + at, FUNCS[i]);
-        wr32(c, MIXER + 0x3c + at, FUNCS[i]);
-        wr32(c, MIXER + 0x78 + at, SIZES[i]);
-        wr32(c, MIXER + 0x84 + at, SIZES[i]);
-    }
+    crate::snd::mixer::register_decoders(c, crate::snd::mixer::Codec::Utk);
 }
 
 // --- Effects. ----------------------------------------------------------------------------------
@@ -423,25 +398,27 @@ pub fn set_lowpass(c: &mut Cpu, handle: u32, cutoff: u32) -> R<u32> {
     Ok(ch)
 }
 
-/// `void SND_IopSetEffect(effect)` (0x3c3450): with the IOP mode byte set the mixer's request
-/// word gets `0x3cc878` and its mode byte 1; effect 1 sends the parameter (the big-endian word
-/// at the pointer in `0x50aaf8`) in a second RPC, any other effect sends the fixed request
-/// (`0x44dd70`, 4 bytes) and clears the mode byte again.
+/// `void SND_IopSetEffect(effect)` (0x3c3450): with the IOP mode byte set the mixer's post-mix
+/// hook becomes `SND_MixScaleWetBus` (the send to the IOP) and the effect send is on; effect 1
+/// sends the parameter (the big-endian word at the pointer in `0x50aaf8`) in a second RPC, any
+/// other effect sends the fixed request (`0x44dd70`, 4 bytes) and turns the send off again. (The
+/// mixer is native: [`crate::snd::mixer`].)
 pub fn iop_set_effect(c: &mut Cpu, effect: u32) -> R<()> {
+    use crate::snd::mixer::{PostMix, set_post_mix, set_wet_active};
     if route_main_fx_to_iop(c) != 0 {
-        wr32(c, MIXER + 0x10, 0x003c_c878);
-        wr8(c, MIXER + 0xf, 1);
+        set_post_mix(c, PostMix::ScaleWetBus);
+        set_wet_active(c, true);
     }
     if effect != 1 {
         crate::snd_util::call_iop_call_rpc(c, 2, 0x0044_dd70, 4)?;
         if route_main_fx_to_iop(c) != 0 {
-            wr8(c, MIXER + 0xf, 0);
+            set_wet_active(c, false);
         }
     } else {
         let iop = route_main_fx_to_iop(c) != 0;
         let param = rd32(c, IOP_PARAM_PTR);
         if iop {
-            wr8(c, MIXER + 0xf, 1);
+            set_wet_active(c, true);
         }
         let v = crate::snd::call_read_big_endian(c, param.wrapping_add(4), 4)?;
         crate::snd_util::call_iop_call_rpc(c, 2, param, v)?;
@@ -1742,30 +1719,27 @@ mod tests {
         });
     }
 
-    fn decoder_fixture(c: &mut Cpu, r: &mut Rng) {
-        elf_image(c);
-        fill(c, r, MIXER, 0x98 / 4);
-    }
-
+    /// The three registrations fill the native decoder table's rows (formats 8, 10, 4 and 22;
+    /// rows 4 and 5 stay empty).
     #[test]
-    fn register_pcm16_decoders_boundary() {
-        run(a_register_pcm16_decoders, 0x003c_9268, 4, &|c, r, _| {
-            decoder_fixture(c, r)
-        });
-    }
-
-    #[test]
-    fn register_eaxa_decoders_boundary() {
-        run(a_register_eaxa_decoders, 0x003c_92b0, 4, &|c, r, _| {
-            decoder_fixture(c, r)
-        });
-    }
-
-    #[test]
-    fn register_utk_decoders_boundary() {
-        run(a_register_utk_decoders, 0x003c_92f8, 4, &|c, r, _| {
-            decoder_fixture(c, r)
-        });
+    fn register_decoders_fill_the_table() {
+        use crate::snd::mixer::{Codec, Mixer};
+        let mut c = crate::difftest::fresh();
+        register_pcm16_decoders(&mut c);
+        register_eaxa_decoders(&mut c);
+        register_utk_decoders(&mut c);
+        let table = Mixer::with(&mut c, |m, _| m.decoders);
+        assert_eq!(
+            table,
+            [
+                Some(Codec::Pcm16),
+                Some(Codec::Eaxa),
+                Some(Codec::Utk),
+                Some(Codec::Utk),
+                None,
+                None
+            ]
+        );
     }
 
     // --- Effects. ------------------------------------------------------------------------------
@@ -1868,21 +1842,6 @@ mod tests {
             cursor_script(c, r);
             let (handle, cutoff) = (r.next_u32(), r.next_u32());
             args(c, &[handle, cutoff]);
-        });
-    }
-
-    /// The IOP mode byte clear, set and 0xff; effect 1 (the second RPC with the parameter word)
-    /// and others (the fixed request).
-    #[test]
-    fn iop_set_effect_boundary() {
-        run(a_iop_set_effect, 0x003c_3450, SEEDS, &|c, r, _| {
-            arm(c);
-            fill(c, r, MIXER, 0x20 / 4);
-            put8(c, STATE + ST_IOP_MODE, pick(r, &[0, 1, 0xff]));
-            put32(c, IOP_PARAM_PTR, DATA + 0xf000);
-            let rbe = r.next_u32();
-            put32(c, ANS_RBE, rbe);
-            args(c, &[pick(r, &[1, 1, 0, 2, 5, 0xffff_ffff])]);
         });
     }
 
