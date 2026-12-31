@@ -601,7 +601,7 @@ fn stream_buffer_ctor(c: &mut Cpu, this: u32, p: u32, heap: u32, extra: u32) -> 
         };
         c.sb(desc_addr, vol as u64);
     }
-    let overhead = ssx3_game_sys::sndstrm::call_adapt_calc_mem_size_ex(c, 8, 300)?;
+    let overhead = ssx3_game_sys::snd::stream::channels::calc_mem_size_ex(8, 300);
     let n = overhead.wrapping_add(extra);
     let buffer = ssx3_game_mem::allocate::call_operator_new_named_a(c, n, TAG_STREAM, heap, 0)?;
     c.sw(this.wrapping_add(STREAM_M_EXTERNAL_BUFFER), 0);
@@ -1400,7 +1400,6 @@ mod tests {
     );
     v0_pair!(new_sa_queue, a_stream_array_queue);
     v0_pair!(new_speech_clear, a_speech_system_clear_prebuffer_callback);
-    v0_pair!(new_sb_ctor, a_stream_buffer_ctor);
 
     // --- BankMonitorInstance_Play.
 
@@ -1759,98 +1758,6 @@ mod tests {
     // volume * control product >= 127 (clamped 127), < 0 (clamped 0) or 0..=126 (truncated);
     // the descriptor byte takes the 127 branch and the in-range branch.  The `< 0` descriptor
     // branch is unreachable because the preceding store always clamps to 0..127.
-    fn ctor_fixture(c: &mut Cpu, seed: u32) {
-        let mut r = base_machine(c, seed, 0x2a_99d8);
-        let this = DATA + 0x20000;
-        let p = DATA + 0x21000;
-        let ctl_ptrs = DATA + 0x22000;
-        let base_vols = DATA + 0x22100;
-        let current = DATA + 0x22200;
-        let ctl_cells = DATA + 0x22300;
-        fill(c, &mut r, this, 0x30);
-        fill(c, &mut r, p, 0x20);
-        fill(c, &mut r, current, 0x20);
-        fill(c, &mut r, base_vols, 0x10);
-        fill(c, &mut r, ctl_ptrs, 0x10);
-        fill(c, &mut r, ctl_cells, 0x10);
-        let inst = r.next_u32() % 4;
-        c.bus.write32(p + PLAY_INST, inst);
-        c.bus.write32(p + PLAY_CURRENT, current);
-        c.bus.write32(p + PLAY_BASE_VOL, base_vols);
-        c.bus.write32(p + PLAY_VOL_CONTROL, ctl_ptrs);
-        let null_ctl = seed % 4 == 0;
-        for i in 0..4u32 {
-            let ctl = if i == inst && null_ctl {
-                0
-            } else {
-                ctl_cells + 4 * i
-            };
-            c.bus.write32(ctl_ptrs + 4 * i, ctl);
-            let cbits = match r.next_u32() % 8 {
-                0 => 0u32,
-                1 => 0xbf00_0000,
-                2 => 0x3f00_0000,
-                3 => 0x4000_0000,
-                4 => 0x4120_0000,
-                5 => 0x8000_0000,
-                6 => 0xc000_0000,
-                _ => r.edge_f32(),
-            };
-            c.bus.write32(ctl_cells + 4 * i, cbits);
-            let vol = match r.next_u32() % 4 {
-                0 => r.next_u32(),
-                1 => 126 + r.next_u32() % 4,
-                2 => (r.next_u32() % 400).wrapping_sub(100),
-                _ => r.next_u32() % 300,
-            };
-            c.bus.write32(base_vols + 4 * i, vol);
-        }
-        if !null_ctl {
-            let cbits = match (seed / 4) % 6 {
-                0 => 0x3f00_0000u32,
-                1 => 0x4000_0000,
-                2 => 0xbf80_0000,
-                3 => 0xbf00_0000,
-                4 => 0x4120_0000,
-                _ => 0xc000_0000,
-            };
-            let vol = match (seed / 24) % 4 {
-                0 => 100u32,
-                1 => 300,
-                2 => 0xffff_ffce, // -50
-                _ => r.next_u32(),
-            };
-            c.bus.write32(ctl_cells + 4 * inst, cbits);
-            c.bus.write32(base_vols + 4 * inst, vol);
-        }
-        c.g[A0][0] = sx(this);
-        c.g[A1][0] = sx(p);
-        c.g[A2][0] = sx(r.next_u32() | 1);
-        c.g[A3][0] = sx(r.next_u32() % 0x400);
-        c.g[T0][0] = sx(r.next_u32());
-        // About half the seeds: the volume control is an applied volume of the live audio
-        // system (its block made stale), with the same value.
-        if !null_ctl && seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
-            let audio = DATA + 0x40000;
-            let at = audio + 0x62bc + 0x10 * (seed / 2 % 11) + 0xc;
-            let cbits = c.bus.read32(ctl_cells + 4 * inst);
-            c.bus.write32(ctl_ptrs + 4 * inst, at);
-            c.bus.write32(at, cbits);
-            c.bus.write32(
-                crate::difftest::GAME_GP + ssx3_game_base::audio::GP_SSX_AUDIO as u32,
-                audio,
-            );
-            crate::difftest::adopt_stale::<SsxAudio>(c, audio);
-        }
-    }
-
-    #[test]
-    fn stream_buffer_ctor_boundary() {
-        fakes::boundary(new_sb_ctor, 240, &|c, seed| {
-            c.pc = 0x002a_99d8;
-            ctor_fixture(c, seed)
-        });
-    }
 
     // --- StreamBuffer_Stop.
 

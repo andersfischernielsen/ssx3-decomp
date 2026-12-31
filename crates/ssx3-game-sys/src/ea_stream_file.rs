@@ -1,9 +1,8 @@
 //! The EA library's small file and stream helpers: finding an async file request by its handle,
-//! asking whether it has finished and collecting what it read, checking a stream handle, the
-//! stream ring's range test, the callback of an opened stream, telling archive headers apart, the
-//! platform read and the tick counter.
+//! asking whether it has finished and collecting what it read, telling archive headers apart, the
+//! platform read and the tick counter. The stream-file functions moved to [`crate::ea_stream`].
 //!
-//! The async request pool, the stream blocks, the pending host read and the tick counter stay in
+//! The async request pool, the pending host read and the tick counter stay in
 //! guest memory at their game addresses, because the rest of the file layer reads them there.
 //! Every call to another game function goes by address. Handles and ring positions that the game
 //! compares as whole 64-bit registers are `u64` here.
@@ -21,95 +20,6 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
-
-/// The replacements of this unit: (address, register adapter, name).
-/// StreamFile_Validate called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
-/// its slot when something re-hooked it after the ports were installed.
-pub fn call_validate(
-    c: &mut Cpu,
-    x0: u32,
-    x1: u32,
-    x2: u32,
-) -> Result<u32, ssx3_game_base::call::Unwound> {
-    const AT: u32 = 0x003dfbd0;
-    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
-    if SLOT
-        .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked(a_validate)
-    {
-        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
-    }
-    let _call = ssx3_game_base::ports::Direct::enter(
-        AT,
-        [ssx3_ee_rt::cpu::sx(x0), x1 as u64, x2 as u64, 0, 0, 0, 0, 0],
-    );
-    // The argument registers `gcall` leaves, for register-level code below the callee.
-    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
-    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
-    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
-    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
-    c.pc = AT;
-    #[allow(clippy::redundant_closure_call)]
-    (|c: &mut Cpu| {
-        let (handle, stream_out, channel_out) = (ssx3_ee_rt::cpu::sx(x0), x1, x2);
-        let invalid = stream_file_validate(c, handle, stream_out, channel_out);
-        set_ret(c, invalid);
-        ret(c);
-    })(c);
-    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
-    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
-}
-
-/// StreamFile_RingInRange called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
-/// its slot when something re-hooked it after the ports were installed.
-pub fn call_ring_in_range(
-    c: &mut Cpu,
-    x0: u32,
-    x1: u32,
-    x2: u32,
-) -> Result<u32, ssx3_game_base::call::Unwound> {
-    const AT: u32 = 0x003dfc08;
-    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
-    if SLOT
-        .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked(a_ring_in_range)
-    {
-        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
-    }
-    let _call = ssx3_game_base::ports::Direct::enter(
-        AT,
-        [
-            ssx3_ee_rt::cpu::sx(x0),
-            ssx3_ee_rt::cpu::sx(x1),
-            ssx3_ee_rt::cpu::sx(x2),
-            0,
-            0,
-            0,
-            0,
-            0,
-        ],
-    );
-    // The argument registers `gcall` leaves, for register-level code below the callee.
-    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
-    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
-    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
-    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
-    c.pc = AT;
-    #[allow(clippy::redundant_closure_call)]
-    (|c: &mut Cpu| {
-        let inside = stream_file_ring_in_range(
-            ssx3_ee_rt::cpu::sx(x0),
-            ssx3_ee_rt::cpu::sx(x1),
-            ssx3_ee_rt::cpu::sx(x2),
-        );
-        set_ret(c, inside as u32);
-        ret(c);
-    })(c);
-    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
-    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
-}
 
 /// BigFile_GetType called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
 /// its slot when something re-hooked it after the ports were installed.
@@ -305,9 +215,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x003d_ef70, a_from_handle, "AsyncFile_FromHandle"),
     (0x003d_f980, a_is_done, "AsyncFile_IsDone"),
     (0x003d_f9d8, a_get_result, "AsyncFile_GetResult"),
-    (0x003d_fbd0, a_validate, "StreamFile_Validate"),
-    (0x003d_fc08, a_ring_in_range, "StreamFile_RingInRange"),
-    (0x003e_00d8, a_on_open, "StreamFile_OnOpen"),
     (0x003e_2500, a_get_type, "BigFile_GetType"),
     (0x003e_3350, platform_read_adapter, "EAFile_PlatformRead"),
     (0x003e_4e98, a_get_ticks, "EATimer_GetTicks"),
@@ -333,13 +240,6 @@ const ASYNC_CURSOR: u32 = 0x2c;
 const ASYNC_FIRST_HANDLE: i64 = 0x100;
 const ASYNC_INDEX_MASK: u64 = 0xff;
 
-/// "MRTS": the first word of a stream block.
-const STREAM_SIGNATURE: u32 = 0x4d52_5453;
-/// The stream block's read priority, open file and pending file request.
-const STREAM_PRIORITY: u32 = 0x40;
-const STREAM_FILE: u32 = 0x16c;
-const STREAM_REQUEST: u32 = 0x174;
-
 /// The first two bytes of a compressed archive, and "BIGF" and "BIG" as big-endian words.
 const COMPRESSED_MAGIC: u32 = 0xc0fb;
 const BIGF_MAGIC: u32 = 0x4249_4746;
@@ -363,8 +263,6 @@ const TIMER_TICKS: u32 = 0x0045_0dcc;
 // Callees.
 const ASYNC_FILE_FROM_HANDLE: u32 = 0x003d_ef70;
 const ASYNC_FILE_FREE: u32 = 0x003d_efc0;
-const EA_FILE_RELEASE_REQUEST: u32 = 0x003d_d310;
-const STREAM_FILE_ISSUE_READ: u32 = 0x003e_03d0;
 const EA_FILE_CD_READ: u32 = 0x003e_4648;
 
 // --- Helpers. ----------------------------------------------------------------------------------
@@ -560,22 +458,6 @@ fn a_get_result(c: &mut Cpu) {
 
 // --- Stream files. -----------------------------------------------------------------------------
 
-/// `int StreamFile_Validate(StreamChannel* handle, StreamFile** stream, StreamChannel** channel)`
-/// (0x3dfbd0): check a stream handle, which points at a channel entry whose first word is its
-/// stream block. Returns 1 and stores nothing for a null handle or a block without the signature;
-/// otherwise stores the channel, then the stream, and returns 0. The null test looks at all 64
-/// bits of the handle.
-pub fn stream_file_validate(c: &mut Cpu, handle: u64, stream_out: u32, channel_out: u32) -> u32 {
-    match stream_file_validate_value(c, handle) {
-        None => 1,
-        Some(valid) => {
-            wr32(c, channel_out, valid.channel);
-            wr32(c, stream_out, valid.stream);
-            0
-        }
-    }
-}
-
 /// What a valid stream handle answers: its stream block and its channel entry.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct ValidStream {
@@ -583,69 +465,6 @@ pub struct ValidStream {
     pub stream: u32,
     /// The channel entry the handle points at.
     pub channel: u32,
-}
-
-/// [`stream_file_validate`] for typed callers: the two pointers come back by value (`None` where
-/// the handle is invalid), with no out-pointer scratch.
-pub fn stream_file_validate_value(c: &mut Cpu, handle: u64) -> Option<ValidStream> {
-    if handle == 0 {
-        return None;
-    }
-    let channel = handle as u32;
-    let stream = rd32(c, channel);
-    if rd32(c, stream) != STREAM_SIGNATURE {
-        return None;
-    }
-    Some(ValidStream { stream, channel })
-}
-
-fn a_validate(c: &mut Cpu) {
-    let (handle, stream_out, channel_out) = (arg64(c, 0), arg(c, 1), arg(c, 2));
-    let invalid = stream_file_validate(c, handle, stream_out, channel_out);
-    set_ret(c, invalid);
-    ret(c);
-}
-
-/// `bool StreamFile_RingInRange(void* start, void* end, void* pos)` (0x3dfc08): whether `pos` lies
-/// in `[start, end)` of a stream's ring buffer, where a range with `end` below `start` wraps past
-/// the top. The positions are compared as unsigned 64-bit values.
-pub fn stream_file_ring_in_range(start: u64, end: u64, pos: u64) -> bool {
-    if end < start {
-        pos >= start || pos < end
-    } else {
-        pos >= start && pos < end
-    }
-}
-
-fn a_ring_in_range(c: &mut Cpu) {
-    adapt(c, e_ring_in_range)
-}
-
-fn e_ring_in_range(c: &mut Cpu, a: &Args) -> Done {
-    let inside = stream_file_ring_in_range(a.d(0), a.d(1), a.d(2));
-    set_ret(c, inside as u32);
-    Ok(Out::VOID)
-}
-
-/// `void StreamFile_OnOpen(int, int, StreamFile* stream)` (0x3e00d8): the callback of a stream's
-/// open request. Releases the request, keeps the file it opened and, when there is one, starts
-/// the first read at the stream's priority. The first two arguments are not used. The stream goes
-/// to the read as a whole register; the result is what the last call left in `v0`.
-pub fn stream_file_on_open(c: &mut Cpu, stream: u64) -> R<u64> {
-    let at = stream as u32;
-    let request = c.lw(at.wrapping_add(STREAM_REQUEST));
-    let file = call_words(c, EA_FILE_RELEASE_REQUEST, &[request])?;
-    wr32(c, at.wrapping_add(STREAM_FILE), file as u32);
-    if file == 0 {
-        return Ok(file);
-    }
-    let priority = c.lw(at.wrapping_add(STREAM_PRIORITY));
-    call_words(c, STREAM_FILE_ISSUE_READ, &[stream, priority])
-}
-
-fn a_on_open(c: &mut Cpu) {
-    let stream = arg64(c, 2);
-    finish(c, |c| stream_file_on_open(c, stream));
 }
 
 // --- Archive headers. --------------------------------------------------------------------------
@@ -766,8 +585,6 @@ mod tests {
 
     /// Fixture objects.
     const RECORD: u32 = BASE + 0x1000;
-    const STREAM: u32 = BASE + 0x1400;
-    const CHANNEL: u32 = BASE + 0x1800;
     const OUT_A: u32 = BASE + 0x1900;
     const OUT_B: u32 = BASE + 0x1910;
     const HEADER: u32 = BASE + 0x1a00;
@@ -1281,154 +1098,6 @@ mod tests {
     }
 
     // --- Stream files. -------------------------------------------------------------------------
-
-    /// Digits: the handle (null; a channel; a channel under a stray upper word; an upper word
-    /// alone, which is not null and points at address 0), the block's first word (the signature,
-    /// one above, one below, a bit of each half and the sign bit different), and both output
-    /// pointers (two separate words, the channel entry itself, the stream block itself). The null
-    /// handle's address holds a valid block, so a dropped null test shows.
-    fn validate_fix(c: &mut Cpu, r: &mut Rng, seed: u32) {
-        let mut k = seed;
-        let up = (nz(r) as u64) << 32;
-        let handle = [0, CHANNEL as u64, up | CHANNEL as u64, up][digit(&mut k, 4)];
-        let sign = 0x4d52_5453u32;
-        let magic = [
-            sign,
-            sign + 1,
-            sign - 1,
-            sign ^ 0x0001_0000,
-            sign ^ 0x0000_0100,
-            sign ^ 0x8000_0000,
-        ][digit(&mut k, 6)];
-        for a in [OUT_A, OUT_B, CHANNEL, STREAM + 4] {
-            let v = nz(r);
-            put32(c, a, v);
-        }
-        let channel = handle as u32;
-        put32(c, channel, STREAM);
-        put32(c, STREAM, magic);
-        let places = [OUT_A, OUT_B, channel, STREAM];
-        let stream_out = places[digit(&mut k, 4)];
-        let channel_out = places[digit(&mut k, 4)];
-        c.g[A0][0] = handle;
-        c.g[A1][0] = wide(r, stream_out);
-        c.g[A2][0] = wide(r, channel_out);
-    }
-
-    fn validate_decisions(c: &mut Cpu) -> Vec<Option<bool>> {
-        let (handle, a1, a2) = (c.g[A0][0], c.g[A1][0] as u32, c.g[A2][0] as u32);
-        let valid = c.bus.read32(STREAM) == 0x4d52_5453;
-        let stores = handle != 0 && valid;
-        vec![
-            Some(handle == 0),
-            (handle != 0).then_some(valid),
-            stores.then_some(a1 == a2),
-            stores.then_some(a1 == handle as u32),
-            stores.then_some(a2 == handle as u32),
-            stores.then_some(a1 == STREAM),
-            stores.then_some(a2 == STREAM),
-        ]
-    }
-
-    #[test]
-    fn stream_file_validate_boundary() {
-        leaf(0x003d_fbd0, |c| observed(c, a_validate), 768, &validate_fix);
-        reaches(0x003d_fbd0, 768, &validate_fix, &validate_decisions);
-    }
-
-    /// Every triple of six positions: a word, its neighbours, the word and its lower neighbour
-    /// under an upper word of 1, and one under the sign bits. So each compare meets equal, one
-    /// below and one above, pairs that only differ in the upper word, and a pair that a signed
-    /// compare orders the other way.
-    fn ring_fix(c: &mut Cpu, r: &mut Rng, seed: u32) {
-        let x = (r.next_u32() & 0x00ff_fff0 | 0x10) as u64;
-        let at = [
-            x - 1,
-            x,
-            x + 1,
-            1 << 32 | x,
-            1 << 32 | (x - 1),
-            0xffff_ffff_8000_0000 | x,
-        ];
-        let mut k = seed;
-        for reg in [A0, A1, A2] {
-            c.g[reg][0] = at[digit(&mut k, 6)];
-        }
-    }
-
-    fn ring_decisions(c: &mut Cpu) -> Vec<Option<bool>> {
-        let (start, end, pos) = (c.g[A0][0], c.g[A1][0], c.g[A2][0]);
-        let wrapped = end < start;
-        vec![
-            Some(wrapped),
-            wrapped.then_some(pos < start),
-            (wrapped && pos < start).then_some(pos < end),
-            (!wrapped).then_some(pos < start),
-            (!wrapped && pos >= start).then_some(pos < end),
-        ]
-    }
-
-    #[test]
-    fn stream_file_ring_in_range_boundary() {
-        leaf(
-            0x003d_fc08,
-            |c| observed(c, a_ring_in_range),
-            216,
-            &ring_fix,
-        );
-        reaches(0x003d_fc08, 216, &ring_fix, &ring_decisions);
-    }
-
-    /// Calls: 0 release, 1 read. Digits: the release's answer (0, a plain handle, one with the
-    /// sign bit, an upper word alone, which counts as a file, one under a stray upper word) and
-    /// the callee's change (the priority or the request during the release, the kept file during
-    /// the read, none). The stream has a stray upper word two times in three; the first two
-    /// arguments and `a3` hold random registers.
-    fn on_open_fix(c: &mut Cpu, r: &mut Rng, seed: u32) {
-        let mut k = seed;
-        for i in 0..0x180 / 4 {
-            let v = nz(r);
-            put32(c, STREAM + 4 * i, v);
-        }
-        let up = (nz(r) as u64) << 32;
-        let low = r.next_u32() & 0x7fff_ffff | 1;
-        let answer = match digit(&mut k, 5) {
-            0 => 0,
-            1 => low as u64,
-            2 => sx(low | 0x8000_0000),
-            3 => up,
-            _ => up | low as u64,
-        };
-        c.bus.write64(ANSWERS, answer);
-        let change = [None, Some((0, 0x40)), Some((0, 0x174)), Some((1, 0x16c))];
-        if let Some((at, field)) = change[digit(&mut k, 4)] {
-            put32(c, MUT_AT, at);
-            put32(c, MUT_ADDR, STREAM + field);
-            let v = nz(r);
-            put32(c, MUT_VAL, v);
-        }
-        maybe_unwind(c, r, 2);
-        c.g[A2][0] = wide(r, STREAM);
-    }
-
-    fn on_open_decisions(c: &mut Cpu) -> Vec<Option<bool>> {
-        let released = passes(c, 1);
-        let answer = c.bus.read64(ANSWERS);
-        let changes = c.bus.read32(MUT_ADDR);
-        vec![
-            released.then_some(answer == 0),
-            (released && answer != 0).then_some(answer as u32 == 0),
-            (released && answer != 0).then_some(changes == STREAM + 0x40),
-        ]
-    }
-
-    #[test]
-    fn stream_file_on_open_boundary() {
-        let typed: fn(&mut Cpu) = |c| observed(c, a_on_open);
-        calls(0x003e_00d8, typed, 400, &on_open_fix);
-        reaches(0x003e_00d8, 400, &on_open_fix, &on_open_decisions);
-        unwinds(0x003e_00d8, typed, 50, &on_open_fix, 2);
-    }
 
     // --- Archive headers. ----------------------------------------------------------------------
 

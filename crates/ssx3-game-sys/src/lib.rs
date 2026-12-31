@@ -22,6 +22,7 @@ pub mod dma;
 pub mod dtoa;
 pub mod ea_mem_zero;
 pub mod ea_mutex;
+pub mod ea_stream;
 pub mod ea_stream_file;
 pub mod eafile;
 pub mod ealib;
@@ -77,6 +78,8 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         dtoa::TYPED,
         ea_mem_zero::TYPED,
         ea_mutex::TYPED,
+        ea_stream::file::TYPED,
+        ea_stream::read::TYPED,
         ea_stream_file::TYPED,
         eafile::TYPED,
         ealib::TYPED,

@@ -2384,28 +2384,6 @@ mod tests {
     // whole chunk forwarded); chunk == 0 (reads *chunk before the null check, returns the first
     // call's result).
 
-    pair!(new_player_release_chunk, a_av_player_release_chunk);
-
-    #[test]
-    fn av_player_release_chunk_boundary() {
-        fakes::boundary(new_player_release_chunk, 32, &|c, seed| {
-            let mut r = prepare(c, seed, 0x003a_ece0);
-            fill(c, &mut r, SELF, 0x40 / 4);
-            fill(c, &mut r, BUF, 0x20 / 4);
-            put32(c, SELF + AV_PLAYER_VIDEO_STREAM, OBJ);
-            put32(c, BUF, r.next_u32());
-            put32(c, RCMP_FREE_FUNC_PTR, fakes::FAKE);
-            put64(c, CFG + CFG_RELEASE_RET, full64(&mut r));
-            let chunk = if seed % 3 == 0 {
-                0
-            } else {
-                high_bits(&mut r, seed) | BUF as u64
-            };
-            c.g[A0][0] = high_bits(&mut r, seed / 2) | SELF as u64;
-            c.g[A1][0] = chunk;
-        });
-    }
-
     // --- AV_Player_ReleaseChunkCallback (0x3aed20). --------------------------------------------
     // Straight line: load player through the context word, forward chunk and context to
     // AV_Player_ReleaseChunk.

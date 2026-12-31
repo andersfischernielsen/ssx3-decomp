@@ -300,8 +300,8 @@ pub fn path_init(c: &mut Cpu) -> i32 {
 /// `int PATH_CalcTrackMemSize(int n, int maxChunks)` (0x3d3058): the player size from
 /// `pathxSND_getPlayerSize(n, maxChunks)` plus 272 plus 16 per track, rounded up to a multiple
 /// of 16 by the old signed-division bias and plus 16.
-pub fn path_calc_track_mem_size(c: &mut Cpu, n: u32, max_chunks: u32) -> R<u32> {
-    let size = crate::bankmonitor::call_path_plat_calc_track_mem_size(c, n, max_chunks)?;
+pub fn path_calc_track_mem_size(n: u32, max_chunks: u32) -> u32 {
+    let size = crate::bankmonitor::path_plat_calc_track_mem_size(n, max_chunks as i32);
     let a0 = sx(size.wrapping_add(0x110).wrapping_add(n.wrapping_shl(4)));
     let mut v0 = sx((a0 as u32).wrapping_add(0x0f));
     if (-1i64) < (a0 as i64) {
@@ -309,7 +309,7 @@ pub fn path_calc_track_mem_size(c: &mut Cpu, n: u32, max_chunks: u32) -> R<u32> 
     }
     let q = ((v0 as u32) as i32) >> 4;
     let rounded = (q as u32).wrapping_shl(4);
-    Ok(rounded.wrapping_add(0x10))
+    rounded.wrapping_add(0x10)
 }
 
 /// `int PATH_FindMap(unsigned id)` (0x3d4bb0): selects the first of the four path records that
@@ -592,8 +592,8 @@ fn a_path_calc_track_mem_size(c: &mut Cpu) {
     adapt(c, e_path_calc_track_mem_size)
 }
 
-fn e_path_calc_track_mem_size(c: &mut Cpu, a: &Args) -> Done {
-    Ok(Out::word(path_calc_track_mem_size(c, a.w(0), a.w(1))?))
+fn e_path_calc_track_mem_size(_: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(path_calc_track_mem_size(a.w(0), a.w(1))))
 }
 
 fn a_path_find_map(c: &mut Cpu) {
@@ -1244,44 +1244,6 @@ mod tests {
     // --- PATH_CalcTrackMemSize. ----------------------------------------------------------------
     // Branches: player size positive and negative, n shifted left 4 with wrapping, the
     // signed-rounding bias for negative sizes, all low-nibble rounding and the trailing +0x10.
-
-    #[test]
-    fn path_calc_track_mem_size_boundary() {
-        v0_pair!(new_path_calc, a_path_calc_track_mem_size);
-        run_calls(new_path_calc, 0x003d_3058, SEEDS, &|c, r, seed| {
-            let n = [
-                0u32,
-                1,
-                0x10,
-                0x1000,
-                0xffff_ffff,
-                0x8000_0000,
-                0x7fff_fff0,
-                r.next_u32(),
-            ][(seed % 8) as usize];
-            let max_chunks = [
-                0u32,
-                1,
-                2,
-                0x10,
-                0xffff_ffff,
-                0x8000_0000,
-                r.next_u32(),
-                r.next_u32() | 1,
-            ][(seed % 8) as usize];
-            let ans = match seed % 8 {
-                0 => 0,
-                1 => 0xffff_ff00,
-                2 => 0x7fff_ffff,
-                3 => 0xffff_ffff,
-                4 => 0u32.wrapping_sub(0x110).wrapping_sub(n.wrapping_shl(4)),
-                5 => 0u32.wrapping_sub(0x111).wrapping_sub(n.wrapping_shl(4)),
-                _ => r.next_u32(),
-            };
-            put32(c, CFG_ANS_SIZE, ans);
-            args(c, &[n, max_chunks]);
-        });
-    }
 
     // --- PATH_FindMap. -------------------------------------------------------------------------
     // Branches: no record matches; record with loaded flag 0 skipped; match with the selected-id

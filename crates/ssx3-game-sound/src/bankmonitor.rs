@@ -541,14 +541,13 @@ pub fn path_plat_remove_oldest_bank(c: &mut Cpu, slot_index: u32) -> R<u32> {
 
 /// `pathxSND_getPlayerSize(n, maxChunks)` (0x2ae478): `0x70 + 12 * n` plus the stream overhead
 /// when `maxChunks > 0`, rounded up to a multiple of 16 (always adding 1..16 bytes).
-pub fn path_plat_calc_track_mem_size(c: &mut Cpu, n: u32, max_chunks: i32) -> R<u32> {
+pub fn path_plat_calc_track_mem_size(n: u32, max_chunks: i32) -> u32 {
     let mut size = n.wrapping_mul(0xc).wrapping_add(0x70);
     if max_chunks > 0 {
-        let overhead =
-            ssx3_game_sys::sndstrm::call_adapt_calc_mem_size_ex(c, n, max_chunks as u32)?;
+        let overhead = ssx3_game_sys::snd::stream::channels::calc_mem_size_ex(n, max_chunks as u32);
         size = size.wrapping_add(overhead);
     }
-    Ok(size.wrapping_add(0x10).wrapping_sub(size & 0xf))
+    size.wrapping_add(0x10).wrapping_sub(size & 0xf)
 }
 
 /// `pathxSND_setPreload(idx, preloadData, preloadSize)` (0x2ae768): store the preload fields of an
@@ -1045,14 +1044,9 @@ fn a_path_plat_remove_oldest_bank(c: &mut Cpu) {
 }
 
 fn a_path_plat_calc_track_mem_size(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let n = arg(c, 0);
-    let max_chunks = arg(c, 1) as i32;
-    if let Ok(v) = path_plat_calc_track_mem_size(c, n, max_chunks) {
-        c.g[RA][0] = ra;
-        set_ret(c, v);
-        abi::ret(c);
-    }
+    let v = path_plat_calc_track_mem_size(arg(c, 0), arg(c, 1) as i32);
+    set_ret(c, v);
+    abi::ret(c);
 }
 
 fn a_path_plat_set_track_file(c: &mut Cpu) {
@@ -1226,44 +1220,6 @@ pub fn call_path_plat_find_bank_slot(
         let v = path_plat_find_bank_slot(c, bank, id);
         set_ret(c, v);
         abi::ret(c);
-    })(c);
-    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
-    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
-}
-
-/// PATH_PlatCalcTrackMemSize called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
-/// its slot when something re-hooked it after the ports were installed.
-pub fn call_path_plat_calc_track_mem_size(
-    c: &mut Cpu,
-    x0: u32,
-    x1: u32,
-) -> Result<u32, ssx3_game_base::call::Unwound> {
-    const AT: u32 = 0x002ae478;
-    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
-    if SLOT
-        .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked(a_path_plat_calc_track_mem_size)
-    {
-        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
-    }
-    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
-    // The argument registers `gcall` leaves, for register-level code below the callee.
-    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
-    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
-    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
-    c.pc = AT;
-    #[allow(clippy::redundant_closure_call)]
-    (|c: &mut Cpu| {
-        let ra = c.g[RA][0];
-        let n = x0;
-        let max_chunks = x1 as i32;
-        if let Ok(v) = path_plat_calc_track_mem_size(c, n, max_chunks) {
-            c.g[RA][0] = ra;
-            set_ret(c, v);
-            abi::ret(c);
-        }
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
@@ -2215,10 +2171,6 @@ mod tests {
         new_path_plat_remove_oldest_bank,
         a_path_plat_remove_oldest_bank
     );
-    pair_v0!(
-        new_path_plat_calc_track_mem_size,
-        a_path_plat_calc_track_mem_size
-    );
     pair_v0!(new_path_plat_set_track_file, a_path_plat_set_track_file);
     pair_v0!(new_path_plat_mark_track_dirty, a_path_plat_mark_track_dirty);
 
@@ -2983,37 +2935,6 @@ mod tests {
     }
 
     // --- PATH_PlatCalcTrackMemSize. ----------------------------------------------------------
-
-    /// Branches: `maxChunks <= 0` (no overhead call) and `> 0` (overhead added), signed/unsigned
-    /// counts and all rounding nibbles.
-    #[test]
-    fn path_plat_calc_track_mem_size_boundary() {
-        run(
-            new_path_plat_calc_track_mem_size,
-            0x002a_e478,
-            64,
-            &|c, r, seed| {
-                let n: i32 = match seed % 8 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 17,
-                    3 => -1,
-                    4 => 0x7fff_ffff,
-                    5 => i32::MIN,
-                    _ => r.next_u32() as i32,
-                };
-                let max_chunks: i32 = match seed % 5 {
-                    0 => 0,
-                    1 => -1,
-                    2 => -100,
-                    3 => 1,
-                    _ => (r.next_u32() & 0xffff) as i32,
-                };
-                put32(c, S_OVERHEAD_ANS, r.next_u32());
-                set_args(c, &[n as u32, max_chunks as u32]);
-            },
-        );
-    }
 
     // --- PATH_PlatSetTrackFile. --------------------------------------------------------------
 

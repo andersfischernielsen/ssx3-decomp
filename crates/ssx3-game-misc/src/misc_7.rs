@@ -1,8 +1,7 @@
 //! `misc_7` (misc), native (`docs/plans/single-loop.md`, cluster n32, list
-//! `list-n32-misc-misc-7`): the 2D crowd script command, the stream chunk classifier, the
-//! grind-orientation reset, the object factory and the UV-scroll script command.
+//! `list-n32-misc-misc-7`): the 2D crowd script command, the grind-orientation reset, the object factory and the UV-scroll script command.
 //!
-//! The AI actors, stream files, riders, world-cache tables, script defaults and script values
+//! The AI actors, riders, world-cache tables, script defaults and script values
 //! stay in guest RAM at their real layouts, through the named offsets below. Calls into code
 //! that is still register-level are `gcall`s by address, so the call logs match the old bodies'.
 //! `Rider_ResetGrindOrientation`'s `Math_SinCos` calls (0x0031_be50) are folded to the pure PS2
@@ -30,7 +29,6 @@
 //! the stale argument registers of callees that ignore them, and the static-init stack tag
 //! writes. Kernel services: none.
 
-use crate::abi::ret;
 use crate::call::{Unwound, gcall};
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, Vec4};
@@ -62,13 +60,6 @@ const CROWD_REMOVE: u32 = 0x0022_97d8;
 /// The script commands' static "nil" result (`D_004C9098`, 12 bytes, 0x4d0000 - 0x6f68).
 const SCRIPT_NONE_RESULT: u32 = 0x004c_9098;
 
-/// `StreamFile_ClassifyChunk`: classifier table pointer (+0x1c), entry count (+0x20) and a
-/// 12-byte entry `{mask, value, result}`.
-const SFC_ENTRIES: u32 = 0x1c;
-const SFC_COUNT: u32 = 0x20;
-const SFC_ENTRY_SIZE: u32 = 0x0c;
-const SFC_ENTRY_VALUE: u32 = 0x04;
-const SFC_ENTRY_RESULT: u32 = 0x08;
 /// Script argument entry fields: index at +0, value at +4, type at +0xc (16-byte stride).
 const SCRIPT_ARG_STRIDE: u32 = 0x10;
 const SCRIPT_ARG_TYPE: u32 = 0x0c;
@@ -290,25 +281,6 @@ pub fn wscript_fn_crowd2d_control(
 }
 
 // --- StreamFile_ClassifyChunk (0x003dfe88). ----------------------------------------------------
-
-/// `int StreamFile_ClassifyChunk(StreamFile* self, const int* chunk_id)` (0x003d_fe88): the
-/// result of the first classifier entry whose `(id & mask) == value`, or -2 when none matches.
-pub fn stream_file_classify_chunk(c: &mut Cpu, this: u32, key_ptr: u32) -> i32 {
-    let count = c.lw(this.wrapping_add(SFC_COUNT)) as i32;
-    let key = c.lw(key_ptr) as u32;
-    if count > 0 {
-        let entries = c.lw(this.wrapping_add(SFC_ENTRIES)) as u32;
-        for i in 0..count as u32 {
-            let entry = entries.wrapping_add(i.wrapping_mul(SFC_ENTRY_SIZE));
-            let mask = c.lw(entry) as u32;
-            let value = c.lw(entry.wrapping_add(SFC_ENTRY_VALUE)) as u32;
-            if key & mask == value {
-                return c.lw(entry.wrapping_add(SFC_ENTRY_RESULT)) as u32 as i32;
-            }
-        }
-    }
-    -2
-}
 
 // --- Rider_ResetGrindOrientation (0x00115640). -------------------------------------------------
 
@@ -691,16 +663,6 @@ fn e_wscript_fn_crowd2d_control(c: &mut Cpu, a: &Args) -> Done {
     )?))
 }
 
-fn a_stream_file_classify_chunk(c: &mut Cpu) {
-    adapt(c, e_stream_file_classify_chunk)
-}
-
-fn e_stream_file_classify_chunk(c: &mut Cpu, a: &Args) -> Done {
-    Ok(Out::word(
-        stream_file_classify_chunk(c, a.w(0), a.w(1)) as u32
-    ))
-}
-
 fn a_rider_reset_grind_orientation(c: &mut Cpu) {
     adapt(c, e_rider_reset_grind_orientation)
 }
@@ -751,50 +713,11 @@ fn e_computer_actor_rider_think_natural_air(c: &mut Cpu, a: &Args) -> Done {
     ))
 }
 
-/// The replacements of this unit: (address, adapter, name).
-/// StreamFile_ClassifyChunk called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
-/// its slot when something re-hooked it after the ports were installed.
-pub fn call_stream_file_classify_chunk(
-    c: &mut Cpu,
-    x0: u32,
-    x1: u32,
-) -> Result<u32, ssx3_game_base::call::Unwound> {
-    const AT: u32 = 0x003dfe88;
-    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
-    if SLOT
-        .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked(a_stream_file_classify_chunk)
-    {
-        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
-    }
-    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
-    // The argument registers `gcall` leaves, for register-level code below the callee.
-    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
-    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
-    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
-    c.pc = AT;
-    #[allow(clippy::redundant_closure_call)]
-    (|c: &mut Cpu| {
-        let v = stream_file_classify_chunk(c, x0, x1);
-        crate::abi::set_ret(c, v as u32);
-        ret(c);
-    })(c);
-    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
-    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
-}
-
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0030_3ba0,
         a_wscript_fn_crowd2d_control,
         "WScriptFn_Crowd2dControl",
-    ),
-    (
-        0x003d_fe88,
-        a_stream_file_classify_chunk,
-        "StreamFile_ClassifyChunk",
     ),
     (
         0x0011_5640,
@@ -1172,61 +1095,6 @@ mod tests {
     // Leaf (boundary_mapped with kernel_map and no skip). Branches: entry counts -1..5, key
     // matching the first, a later or no entry; masks all / some / no bits; result word random;
     // input high register bits ignored; v0 sign-extended result or -2; return pc.
-
-    pair!(new_stream, a_stream_file_classify_chunk);
-
-    #[test]
-    fn stream_file_classify_chunk_boundary() {
-        fakes::boundary_mapped(
-            new_stream,
-            120,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x003d_fe88);
-                let this = F + 0x1000;
-                let key_at = F + 0x1100;
-                let entries = F + 0x1200;
-                // F + 0x1000 .. F + 0x1300, inside the private fixture range.
-                let n = (seed % 7) as i32 - 1;
-                c.bus.write32(this + SFC_COUNT, n as u32);
-                c.bus.write32(this + SFC_ENTRIES, entries);
-                let key = r.next_u32();
-                c.bus.write32(key_at, key);
-                let hit = if n > 0 && seed % 3 != 0 {
-                    (r.next_u32() % n as u32) as i32
-                } else {
-                    -1
-                };
-                for i in 0..6u32 {
-                    let e = entries + SFC_ENTRY_SIZE * i;
-                    let mask = [u32::MAX, 0xffff_0000, 0xff, 0][(r.next_u32() % 4) as usize];
-                    let value = if i as i32 == hit {
-                        key & mask
-                    } else {
-                        (key & mask) ^ (1 + r.next_u32() % 0xff)
-                    };
-                    c.bus.write32(e, mask);
-                    c.bus.write32(e + SFC_ENTRY_VALUE, value);
-                    c.bus.write32(e + SFC_ENTRY_RESULT, r.next_u32());
-                }
-                let hi0 = if seed % 4 == 0 {
-                    0xdead_beef_0000_0000u64
-                } else {
-                    0
-                };
-                let hi1 = if seed % 5 == 0 {
-                    0xffff_ffff_0000_0000u64
-                } else {
-                    0
-                };
-                c.g[A0][0] = hi0 | this as u64;
-                c.g[A1][0] = hi1 | key_at as u64;
-                c.g[A2][0] = r.next_u32() as u64;
-                c.g[A3][0] = r.next_u32() as u64;
-            },
-            fakes::kernel_map,
-            &[],
-        );
-    }
 
     // --- Rider_ResetGrindOrientation. ----------------------------------------------------------
     // Branches: grind side zero (early return v0 = 0), nonzero; main state 0 (with side 3 / 4 /
