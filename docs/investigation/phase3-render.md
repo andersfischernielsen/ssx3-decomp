@@ -49,7 +49,7 @@ Common to all VU1 programs:
 | 9fa47842 | 6/7 | slot 99 rider (lit), 100 shadow silhouette (via 101), 124 lighting packet | 0x00/0x398 lit draw (bone per vertex), 0x50 lit (one bone per batch), 0x10 morph, 0x20 shadow, 0x30 env re-kick, 0x40 kick ctx2 tag, 0x80 bone setup, 0x70 empty (parity), 0x1150 lighting ×255 | 0xc0 / 0x169 | rigid 1-bone skinning (blending done on the EE), SH lighting ×255, env-map ctx2 pass, morph deltas | strip ctx1 0x5c + re-kick ctx2; shadow: XYZ only |
 | f55ee634 | 4 | slots 82/83/84 emitters, cBoardSparkFX, Bezier patch glitter | 0x0, 0x510, 0xa00, 0xf10, 0x1460 | 7 / 0x9a, out 0x13b/0x29a | procedural particles (LFSR RNG, drag curve, trails, colour/size over life) | SPRITE 0x56 (TME ABE), REGS ST,RGBAQ,XYZ2,ST,XYZ2 |
 | e72540c9 | 5 | slots 85/86 SnowBox | 0x0 (CLIP cull), 0x408 (depth fade) | 3 / 0xb, out 0x19/0x209 | random snow in a wrapped unit box | SPRITE 0x56, 5 qw per sprite |
-| 27649fa5 | VU0 | EE micro-subroutine (VCALLMS): mesh bounding-box test (entry 0x0570) and physics | — | — | CLIPs 8 corners; needs clip latency 4 (`eaaa404^:docs/investigation/race-geometry.md`) | none. **Not a renderer concern**: stays translated or becomes a Rust function |
+| 27649fa5 | VU0 | EE micro-subroutine (VCALLMS): mesh bounding-box test (entry 0x0570) and physics | — | — | CLIPs 8 corners; needs clip latency 4 (`eaaa404^:docs/investigation/race-geometry.md`) | none. The game uses Rust functions and no longer uploads the VU0 program |
 
 ### 1.2 Type 3: d159716b, the general program (V unless marked)
 

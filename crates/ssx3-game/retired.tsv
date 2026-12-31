@@ -1,0 +1,5 @@
+# Guest functions that have no port any more: nothing calls them by address, and what they did
+# is gone or internal to native code. A call to one halts.
+# address	name	now
+0x3912a8	Vu0_UploadMicrocodeA	gone: the game starts no VU0 program
+0x391360	Vu0_UploadMicrocodeB	gone: ssx3_game_util::vu_cache::BASIS
