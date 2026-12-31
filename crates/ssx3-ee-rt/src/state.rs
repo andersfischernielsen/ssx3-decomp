@@ -75,29 +75,31 @@ trait Store: Sized + 'static {
     }
 }
 
-/// List the `S` at `addr` as live, or no longer (arrays own no bytes and are not listed), and own
-/// or release its guarded ranges.
+/// List or unlist the live `S` at `addr` and own or release its guarded ranges. Arrays and
+/// objects without guarded fields have length zero so windows skip them, but a free or a
+/// write-back still finds them by address.
 fn own<S: Store>(bus: &mut Bus, spans: &mut Spans, addr: u32, on: bool) -> u32 {
-    let ranges = S::guard_ranges();
-    let extent = ranges.iter().map(|&(o, n)| o.saturating_add(n)).max();
-    if let Some(len) = extent {
-        let id = TypeId::of::<S>();
-        spans.set(
-            Span {
-                base: addr,
-                id,
-                len,
-            },
-            on,
-        );
-    }
+    let ranges = S::guard_ranges().into_iter();
+    let extent = ranges.map(|(o, n)| o.saturating_add(n)).max();
+    spans.set(
+        Span {
+            base: addr,
+            id: TypeId::of::<S>(),
+            len: extent.unwrap_or(0),
+        },
+        on,
+    );
+    guard_fields::<S>(bus, addr, on);
+    // A loan without guarded ranges can still be freed at its base.
+    extent.unwrap_or(1)
+}
+
+fn guard_fields<S: Store>(bus: &mut Bus, addr: u32, on: bool) {
     if cfg!(feature = "guard") {
-        for (o, n) in ranges {
+        for (o, n) in S::guard_ranges() {
             bus.guard.own(addr.wrapping_add(o), n, on);
         }
     }
-    // A loan without guarded ranges can still be freed at its base.
-    extent.unwrap_or(1)
 }
 
 /// A view of the `T` at `addr` loaded for one access (no object lives there). The bulk copy
@@ -180,13 +182,10 @@ trait Table: Any {
     fn flush(&self, bus: &mut Bus);
     /// Whether the renderer's frame snapshot reads these objects.
     fn snapshot(&self) -> bool;
-    /// Write back the objects in `[start, end)`; they stay typed.
-    fn flush_range(&self, bus: &mut Bus, start: u32, end: u32);
-    /// Write back and drop the objects in `[start, end)`.
-    fn release(&mut self, bus: &mut Bus, spans: &mut Spans, start: u32, end: u32);
-    fn forget(&mut self, bus: &mut Bus, spans: &mut Spans, start: u32, end: u32);
-    /// Hand the object at `addr` to raw code: write its view back and take it out of the table.
-    fn lend(&mut self, bus: &mut Bus, spans: &mut Spans, addr: u32);
+    /// Write the object at `addr` back and keep it in the table.
+    fn sync(&self, bus: &mut Bus, addr: u32);
+    /// Drop the object at `addr`. The caller removes its span from the address list.
+    fn remove(&mut self, bus: &mut Bus, addr: u32, write_back: bool);
     /// Take the object at `addr` back from raw code: load it again from its block.
     fn take_back(&mut self, bus: &mut Bus, spans: &mut Spans, addr: u32);
     /// Open the offsets `[lo, hi)` of the object at `base` to raw code: write that part of its
@@ -216,39 +215,17 @@ impl<S: Store> Table for Objects<S> {
         S::SNAPSHOT
     }
 
-    fn flush_range(&self, bus: &mut Bus, start: u32, end: u32) {
+    fn sync(&self, bus: &mut Bus, addr: u32) {
         let _hush = crate::census::Hush::new();
         let _quiet = bus.guard.quiet();
-        for (&a, v) in self.0.range(start..end) {
-            v.put(bus, a);
-        }
+        self.0.get(&addr).expect("listed object").put(bus, addr);
     }
 
-    fn release(&mut self, bus: &mut Bus, spans: &mut Spans, start: u32, end: u32) {
+    fn remove(&mut self, bus: &mut Bus, addr: u32, write_back: bool) {
         let _hush = crate::census::Hush::new();
-        let gone: Vec<u32> = self.0.range(start..end).map(|(&a, _)| a).collect();
-        for a in gone {
-            if let Some(v) = self.0.remove(&a) {
-                own::<S>(bus, spans, a, false);
-                let _quiet = bus.guard.quiet();
-                v.put(bus, a);
-            }
-        }
-    }
-
-    fn forget(&mut self, bus: &mut Bus, spans: &mut Spans, start: u32, end: u32) {
-        let _hush = crate::census::Hush::new();
-        let gone: Vec<u32> = self.0.range(start..end).map(|(&a, _)| a).collect();
-        for a in gone {
-            let _gone = self.0.remove(&a);
-            own::<S>(bus, spans, a, false);
-        }
-    }
-
-    fn lend(&mut self, bus: &mut Bus, spans: &mut Spans, addr: u32) {
-        let _hush = crate::census::Hush::new();
-        if let Some(v) = self.0.remove(&addr) {
-            own::<S>(bus, spans, addr, false);
+        let v = self.0.remove(&addr).expect("listed object");
+        guard_fields::<S>(bus, addr, false);
+        if write_back {
             let _quiet = bus.guard.quiet();
             v.put(bus, addr);
         }
@@ -343,8 +320,7 @@ struct Span {
     len: u32,
 }
 
-/// The live objects of every type that own bytes, once each, sorted by address and type: a window
-/// asks this list once instead of each type's table.
+/// All live objects, once each, sorted by address and type.
 #[derive(Default)]
 struct Spans {
     live: Vec<Span>,
@@ -370,6 +346,16 @@ impl Spans {
         }
     }
 
+    /// Objects starting in the block, including every type at the same address.
+    fn starting_in(&self, start: u32, len: u32) -> Range<usize> {
+        let first = self.live.partition_point(|s| s.base < start);
+        let count = self.live[first..]
+            .iter()
+            .take_while(|s| s.base - start < len)
+            .count();
+        first..first + count
+    }
+
     /// The objects whose extent overlaps `[addr, addr + len)`.
     fn overlapping(&self, addr: u32, len: u32) -> impl Iterator<Item = Span> {
         let first = addr.saturating_sub(self.reach);
@@ -377,7 +363,7 @@ impl Spans {
         let from = self.live.partition_point(|s| s.base < first);
         (self.live[from..].iter().copied())
             .take_while(move |s| u64::from(s.base) < end)
-            .filter(move |s| addr < u64::from(s.base) + u64::from(s.len))
+            .filter(move |s| s.len != 0 && addr < u64::from(s.base) + u64::from(s.len))
     }
 }
 
@@ -475,6 +461,11 @@ impl Cpu {
             .0
     }
 
+    fn adopt<S: Store>(&mut self, addr: u32, value: S) {
+        own::<S>(&mut self.bus, &mut self.state.spans, addr, true);
+        self.table::<S>().insert(addr, value);
+    }
+
     fn live<S: Store>(&mut self, addr: u32) -> Option<&S> {
         self.state
             .objects
@@ -493,8 +484,7 @@ impl Cpu {
                 let _quiet = self.bus.guard.quiet();
                 Obj(T::load(&mut self.bus, addr))
             };
-            own::<Obj<T>>(&mut self.bus, &mut self.state.spans, addr, true);
-            self.table::<Obj<T>>().insert(addr, v);
+            self.adopt(addr, v);
         } else {
             self.sync_in(TypeId::of::<Obj<T>>(), addr);
             self.sync_out(TypeId::of::<Obj<T>>(), addr);
@@ -607,7 +597,8 @@ impl Cpu {
                 // What raw code wrote in windows open around this goes to the object first.
                 self.sync_in(id, base);
                 if let Some(t) = self.state.objects.get_mut(&id) {
-                    t.lend(&mut self.bus, &mut self.state.spans, base);
+                    self.state.spans.set(span, false);
+                    t.remove(&mut self.bus, base, true);
                     held.push(span);
                 }
             }
@@ -822,7 +813,7 @@ impl Cpu {
         if !self.table::<Arr<T>>().contains_key(&addr) {
             let len = self.block_len(addr)?;
             let v = Arr(T::load(&mut self.bus, addr, len));
-            self.table::<Arr<T>>().insert(addr, v);
+            self.adopt(addr, v);
         }
         Some(
             &mut self
@@ -906,21 +897,15 @@ impl Cpu {
     /// writes the block itself; the next typed access loads it again).
     /// A handoff to raw code does not end a loan because the allocation is still live.
     pub fn release_object(&mut self, addr: u32) {
-        for t in self.state.objects.values_mut() {
-            t.release(
-                &mut self.bus,
-                &mut self.state.spans,
-                addr,
-                addr.saturating_add(1),
-            );
-        }
+        self.remove_objects(addr, 1, true);
     }
 
     /// Write the view of the object at `addr` into its block and keep it typed (before a callee
     /// that only reads the block as guest bytes).
     pub fn sync_object(&mut self, addr: u32) {
-        for t in self.state.objects.values() {
-            t.flush_range(&mut self.bus, addr, addr.saturating_add(1));
+        for i in self.state.spans.starting_in(addr, 1) {
+            let id = self.state.spans.live[i].id;
+            self.state.objects[&id].sync(&mut self.bus, addr);
         }
     }
 
@@ -928,19 +913,25 @@ impl Cpu {
     /// based in it is written back and dropped, as [`Cpu::free_block`] does for a noted block.
     pub fn release_range(&mut self, start: u32, len: u32) {
         self.cancel_loans(start, len.max(1));
-        let end = start.saturating_add(len.max(1));
-        for t in self.state.objects.values_mut() {
-            t.release(&mut self.bus, &mut self.state.spans, start, end);
-        }
+        self.remove_objects(start, len.max(1), true);
     }
 
     /// A block `[start, start + len)` was just allocated: no object lives there any more.
     pub fn forget_objects(&mut self, start: u32, len: u32) {
         self.cancel_loans(start, len);
-        let end = start.saturating_add(len);
-        for t in self.state.objects.values_mut() {
-            t.forget(&mut self.bus, &mut self.state.spans, start, end);
+        self.remove_objects(start, len, false);
+    }
+
+    fn remove_objects(&mut self, start: u32, len: u32, write_back: bool) {
+        // Write back in ascending address order. Where two arrays of one type
+        // overlap, the one starting last supplies the final bytes, as in a full flush.
+        let range = self.state.spans.starting_in(start, len);
+        for &Span { base, id, .. } in &self.state.spans.live[range.clone()] {
+            let table = self.state.objects.get_mut(&id).expect("listed table");
+            table.remove(&mut self.bus, base, write_back);
         }
+        // Draining earlier would unlist the remaining objects if a write-back panicked.
+        self.state.spans.live.drain(range);
     }
 
     /// Something a job may wait for changed (a counter it polls went up): the frame driver
@@ -1806,6 +1797,200 @@ mod tests {
             Some(5),
             "and still the typed value"
         );
+    }
+
+    #[test]
+    fn sync_and_release_find_every_type_at_the_address() {
+        let mut c = Cpu::detached();
+        let at = 0x10_0000;
+        c.object::<Long>(at).a = 1;
+        c.object::<Gap>(at).m = 2;
+        c.object::<Word>(at + 4).0 = 3;
+        c.sync_object(at);
+        assert_eq!(c.bus.ram_u32(at), 1);
+        assert_eq!(c.bus.ram_u32(at + 0xc), 2);
+        assert_eq!(c.bus.ram_u32(at + 4), 0);
+        c.live_object::<Long>(at).unwrap().a = 4;
+        c.live_object::<Gap>(at).unwrap().m = 5;
+        c.release_object(at);
+        assert_eq!(c.bus.read32(at), 4);
+        assert_eq!(c.bus.read32(at + 0xc), 5);
+        assert!(c.live_object::<Long>(at).is_none());
+        assert!(c.live_object::<Gap>(at).is_none());
+        assert!(c.live_object::<Word>(at + 4).is_some());
+    }
+
+    #[test]
+    fn free_and_reuse_stop_at_the_next_block() {
+        let mut c = Cpu::detached();
+        let at = 0x10_0000;
+        c.note_block(at, 12);
+        c.object::<Pair>(at).0 = [1, 2];
+        c.array::<Words>(at + 8).unwrap().0[0] = 3;
+        c.object::<Word>(at + 12).0 = 4;
+        // Neither the array nor the unguarded word opens a pointer window.
+        assert_eq!(opened(&mut c, at, 16), [(at, 0, 8)]);
+        c.free_block(at);
+        assert!(c.live_object::<Pair>(at).is_none());
+        assert!(c.live_array::<Words>(at + 8).is_none());
+        assert_eq!([0, 4, 8, 12].map(|i| c.bus.read32(at + i)), [1, 2, 3, 0]);
+
+        c.note_block(at, 12);
+        c.object::<Pair>(at).0 = [5, 6];
+        c.array::<Words>(at + 8).unwrap().0[0] = 7;
+        c.note_block(at, 12);
+        assert!(c.live_object::<Pair>(at).is_none());
+        assert!(c.live_array::<Words>(at + 8).is_none());
+        assert_eq!([0, 4, 8].map(|i| c.bus.read32(at + i)), [1, 2, 3]);
+        assert_eq!(c.live_object::<Word>(at + 12).unwrap().0, 4);
+        // A free without a recorded allocation still releases the object at that address.
+        c.free_block(at + 12);
+        assert!(c.live_object::<Word>(at + 12).is_none());
+    }
+
+    #[test]
+    #[should_panic(expected = "listed object")]
+    fn reuse_detects_an_interrupted_free() {
+        use std::panic::{AssertUnwindSafe, catch_unwind};
+
+        struct Bomb(u32);
+
+        impl GuestObject for Bomb {
+            fn load(bus: &mut Bus, addr: u32) -> Self {
+                Self(bus.read32(addr))
+            }
+
+            fn store(&self, bus: &mut Bus, addr: u32) {
+                assert_ne!(self.0, 99, "write-back failed");
+                bus.write32(addr, self.0);
+            }
+        }
+
+        let mut c = Cpu::detached();
+        let at = 0x10_0000;
+        c.note_block(at, 8);
+        c.object::<Bomb>(at).0 = 99;
+        c.object::<Bomb>(at + 4).0 = 5;
+        assert!(catch_unwind(AssertUnwindSafe(|| c.free_block(at))).is_err());
+
+        // Reuse must detect the missing first object before the second can
+        // hide a raw write to the new allocation.
+        c.note_block(at, 8);
+        c.bus.write32(at + 4, 7);
+        assert_eq!(c.object::<Bomb>(at + 4).0, 7);
+    }
+
+    #[test]
+    fn a_free_keeps_the_bytes_of_the_array_that_starts_last() {
+        let mut c = Cpu::detached();
+        let at = 0x10_0000;
+        c.note_block(at, 16);
+        c.array::<Words>(at).unwrap().0[0] = 1;
+        c.array::<Words>(at + 8).unwrap().0[0] = 3;
+        c.free_block(at);
+        assert_eq!([0, 8].map(|i| c.bus.read32(at + i)), [1, 3]);
+    }
+
+    #[test]
+    fn freeing_an_array_block_ends_the_loan_of_its_header() {
+        let mut c = Cpu::detached();
+        let at = 0x10_0000;
+        c.note_block(at, 16);
+        c.object::<Pair>(at).0 = [1, 2];
+        c.array::<Words>(at + 8).unwrap().0[0] = 3;
+        c.lend_whole(&[at, at + 8], |c| {
+            assert!(c.live_array::<Words>(at + 8).is_some());
+            c.free_block(at);
+            assert!(c.live_array::<Words>(at + 8).is_none());
+            assert_eq!(c.bus.read32(at + 8), 3);
+            c.note_block(at, 4);
+            c.array::<Words>(at).unwrap().0[0] = 4;
+        });
+        assert!(c.live_object::<Pair>(at).is_none());
+        assert_eq!(c.live_array::<Words>(at).unwrap().0, [4]);
+        c.free_block(at);
+        assert_eq!(c.bus.read32(at), 4);
+    }
+
+    #[test]
+    fn freeing_one_byte_of_a_partial_object_ends_its_outer_loan() {
+        let mut c = Cpu::detached();
+        let at = 0x10_0000;
+        c.object::<Long>(at).z = 1;
+        c.object::<Pair>(at + 0x20).0 = [2, 3];
+        c.lend_whole(&[at], |c| {
+            c.lend_whole(&[at + 0x20], |c| c.release_range(at + 0x1f, 1));
+        });
+        assert!(c.live_object::<Long>(at).is_none());
+        assert_eq!(c.live_object::<Pair>(at + 0x20).unwrap().0, [2, 3]);
+    }
+
+    #[test]
+    fn an_unguarded_loan_survives_a_handoff_but_ends_at_free() {
+        let mut c = Cpu::detached();
+        let at = 0x10_0000;
+        c.object::<Word>(at).0 = 1;
+        c.lend_object::<Word, _>(at, |c| {
+            c.release_object(at);
+            c.bus.write32(at, 2);
+        });
+        assert_eq!(c.live_object::<Word>(at).unwrap().0, 2);
+        c.lend_object::<Word, _>(at, |c| c.free_block(at));
+        assert!(c.live_object::<Word>(at).is_none());
+    }
+
+    crate::guest_struct! {
+        struct Visible: 4 {
+            0 => pub field: u32,
+        }
+        snapshot: true
+    }
+
+    #[test]
+    fn a_frame_sees_only_snapshot_types_but_a_save_sees_all() {
+        let mut c = Cpu::detached();
+        Visible::check_layout();
+        c.object::<Visible>(0).field = 1;
+        c.object::<Word>(4).0 = 2;
+        c.object::<Visible>(8).field = 3;
+        c.flush_snapshot_objects();
+        assert_eq!([0, 4, 8].map(|a| c.bus.ram_u32(a)), [1, 0, 3]);
+        c.release_object(0);
+        c.release_object(8);
+        c.bus.write32(8, 0);
+        c.object::<Visible>(0).field = 4;
+        c.flush_snapshot_objects();
+        assert_eq!([0, 4, 8].map(|a| c.bus.ram_u32(a)), [4, 0, 0]);
+        c.live_object::<Visible>(0).unwrap().field = 5;
+        c.flush_objects();
+        let mut restored = Cpu::detached();
+        restored.bus.write_bytes(0, &c.bus.ram[..8]);
+        assert_eq!(restored.object::<Visible>(0).field, 5);
+        assert_eq!(restored.object::<Word>(4).0, 2);
+    }
+
+    #[test]
+    fn block_operations_reach_the_last_address_without_wrapping() {
+        let mut c = Cpu::detached();
+        let last = u32::MAX;
+        c.object::<Word>(0).0 = 1;
+        c.object::<Word>(last);
+        // The last address is unmapped. A write-back still reaches the bus.
+        let before = c.bus.unmapped;
+        c.sync_object(last);
+        assert_eq!(c.bus.unmapped, before + 1);
+        c.release_object(last);
+        assert!(c.live_object::<Word>(last).is_none());
+        c.note_block(last - 3, 4);
+        c.object::<Word>(last);
+        c.forget_objects(last, 0);
+        assert!(c.live_object::<Word>(last).is_some());
+        c.free_block(last - 3);
+        assert!(c.live_object::<Word>(last).is_none());
+        c.object::<Word>(last);
+        c.note_block(last, 2);
+        assert!(c.live_object::<Word>(last).is_none());
+        assert_eq!(c.live_object::<Word>(0).unwrap().0, 1);
     }
 
     #[derive(Default)]
