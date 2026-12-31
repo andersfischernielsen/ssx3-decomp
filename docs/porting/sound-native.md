@@ -241,3 +241,32 @@ What stays guest memory for now, and why:
 - the caller's memory block, the guest out-structs of the status calls, the SND heap blocks
   behind the time-stretch and user data, the user-data message to the game's event callback;
 - the driver hook words that hold the service and restore entry points.
+
+Done (#431):
+
+- `snd::stream::state::SndStreams` holds the stream records with their requests and the packet
+  player; nothing reads them from guest RAM any more (the guard owns `sndss[]`, `sndpps` and the
+  head of each stream block). `sndstrm.rs` is re-exports only: the functions live in
+  `snd::stream::packets` (the packet player), `snd::stream::channels` (open, close, queue,
+  status, the setters) and `snd::stream::feed` (the service pass, the chunk parsers, the
+  callbacks, the typed core of `SND_ParseStreamHeader`).
+- The packet callbacks are an enum; the decoders take `SNDSTRM_PopBlock`'s block by value (no
+  lent out-words); calls inside the area are plain Rust.
+- Not reproduced: reads and writes through a null request or an unopened slot, a fifth
+  user-data tag, more than six channels (all halt now); fields the old packet record never
+  cleared start at zero; `SND_InitPatchParams` and the `memset`s of the header parser (the
+  typed core builds the defaults).
+- Verification: the WAV captures of the nine events are bit-identical, the events and
+  scenarios finish, the replay gate was re-baselined. Boundary tests of the moved functions and
+  of the game's stream callers whose fixtures faked the old records are retired.
+
+Census (quick): `PathfinderStream` 24.5M → 23.0M accesses (accessors 81 → 42), `Stream`
+5.2M → 4.4M (73 → 29). What is left is the ring and the stream-file layer.
+
+Next:
+
+- The `STREAM_*` stream files (`ea_stream`): typed headers, requests, filters and taps, without
+  `parsechunks`' resume points and the eight offset tables; shared with world streaming, the
+  script cache and the menu movie.
+- The ring as a Rust buffer for the stream files sound owns: the disc reader writes into it,
+  the decoders and the header parser read slices.
