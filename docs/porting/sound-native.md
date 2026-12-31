@@ -221,3 +221,23 @@ Next (each its own PR):
 - The bank images themselves (`audio.big|*.bnk`, `StaticSoundMem`): read by the parser and the
   mixer in guest RAM.
 - The game's sound system (`ssx3-game-sound`), split into responsibility modules (#348).
+
+## The streams (third PR)
+
+The census books 24M accesses on `PathfinderStream` and 5M on `Stream`. Nearly all of them are
+the stream file's ring buffer: the disc reader writes the sample data into it and the decoders
+read it back. The control records are the rest (about 2M).
+
+This PR types the control state: the stream records (`sndss[]` and the SNDSTREAMCHANNEL with
+its requests at the start of each caller block) and the packet player (`sndpps` and the
+SNDPACKETCHAN in each block) become `snd::stream::state::SndStreams`. The functions move from
+`sndstrm.rs` into `snd::stream::{packets, channels, feed}`; the packet callbacks become an enum;
+`SNDSTRM_PopBlock` hands the decoders a block by value.
+
+What stays guest memory for now, and why:
+
+- the ring bytes and the `STREAM_*` stream files: world streaming, the script cache and the menu
+  movie share them (their own PR next, then the ring as a Rust buffer for the files sound owns);
+- the caller's memory block, the guest out-structs of the status calls, the SND heap blocks
+  behind the time-stretch and user data, the user-data message to the game's event callback;
+- the driver hook words that hold the service and restore entry points.
