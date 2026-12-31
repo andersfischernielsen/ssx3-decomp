@@ -118,7 +118,7 @@ emulated PS2 path for comparison:
 | `SSX3_DISC_DIR=<dir>` | Where plugins look for disc images (other games), before the folder of the SSX 3 image and the data folder. |
 | `SSX3_IOP_SIO2=1` | The recompiled IOP controller and memory-card modules (SIO2MAN, PADMAN, MCMAN, MCSERV) on a modelled card, instead of the native padman server and memory card (`ssx3-mc`). |
 | `SSX3_VU1=emu` | The translated VU1 microcode instead of the native Rust programs (only used outside native rendering). |
-| `SSX3_TICK_HZ=120` | Game rate (settings: "Game rate"): the game updates N times a second, one image per update (no interpolation needed). Every 1/60 step the game loads follows the rate; per-tick code the conversion pass has not reached yet may still run fast. See [`plans/configurable-tick-rate.md`](plans/configurable-tick-rate.md). |
+| `SSX3_TICK_HZ=120` | Game rate (default 60 Hz). `display` (Match display) picks the highest rate in the menu that the monitor shows at launch, within 1%, or 60 Hz if its rate is unknown. Every 1/60 step the game loads follows the rate; per-tick code the conversion pass has not reached yet may still run fast. See [`plans/configurable-tick-rate.md`](plans/configurable-tick-rate.md). |
 | `SSX3_SKIP_TYPED=<lo>-<hi>,...` | Debugging the typed rewrites: leave the typed game-area functions whose addresses fall in these hex ranges out, so the register-level bodies still in `ssx3-game` run instead (bisect a fault to one function). |
 | `SSX3_GS=cpu` | With `SSX3_RENDER=emu`: software rasterizer instead of the GPU one (slow; for debugging). |
 | `SSX3_RENDER_NATIVE=all` | With `SSX3_RENDER=emu`: the emulated GS draws with wgpu render pipelines instead of the compute GS. |

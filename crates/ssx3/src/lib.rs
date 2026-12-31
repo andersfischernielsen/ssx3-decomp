@@ -206,11 +206,18 @@ fn pad_bit(k: KeyCode) -> Option<u16> {
     })
 }
 
-impl ApplicationHandler for App {
+/// Opens the window, then boots the game: the display decides the game rate, and boot
+/// schedules the first VSync. There is no `app` before that.
+struct Shell {
+    plugins: Vec<Box<dyn ssx3_engine::ssx3_plugin::Plugin>>,
+    app: Option<App>,
+}
+
+impl ApplicationHandler for Shell {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.window.is_some() {
-            self.suspended = false;
-            self.sync_pause();
+        if let Some(app) = &mut self.app {
+            app.suspended = false;
+            app.sync_pause();
             return;
         }
         let attrs = Window::default_attributes()
@@ -234,38 +241,72 @@ impl ApplicationHandler for App {
         // No mouse in the game (the overlay too is keys and pad only): hide
         // the pointer while it is over the window.
         window.set_cursor_visible(false);
+        // On Wayland a window is on no monitor before its first image: then the slowest one,
+        // which fits wherever the window opens.
+        let monitors: Vec<_> = match window.current_monitor() {
+            Some(m) => vec![m],
+            None => window.available_monitors().collect(),
+        };
+        let display_hz = monitors
+            .iter()
+            .filter_map(|m| m.refresh_rate_millihertz())
+            .filter(|&mhz| mhz > 0)
+            .min()
+            .map(|mhz| mhz as f64 / 1000.0);
+        let app = self
+            .app
+            .insert(boot(std::mem::take(&mut self.plugins), display_hz));
         let gs = ssx3_ps2::gpu::context();
-        self.gpu_ctx = gs;
-        self.presenter = Some(gpu_wait::wait(Site::PresenterNew, || {
+        app.gpu_ctx = gs;
+        app.presenter = Some(gpu_wait::wait(Site::PresenterNew, || {
             pollster::block_on(Presenter::new(window.clone(), gs))
         }));
         let size = window.inner_size();
-        let display_hz = window
-            .current_monitor()
-            .and_then(|m| m.refresh_rate_millihertz())
-            .map_or(60.0, |m| (m as f64 / 1000.0).clamp(24.0, 500.0));
-        let locked = self.engine.set_display_hz(display_hz);
+        let locked = app
+            .engine
+            .set_display_hz(display_hz.unwrap_or(60.0).clamp(24.0, 500.0));
         eprintln!(
-            "[window] display {:.0} Hz, game {} Hz{}",
-            display_hz,
-            self.engine.vsync_hz(),
+            "[window] {}display {}, game {} Hz{}",
+            if settings::get("SSX3_TICK_HZ").as_deref() == Some(ssx3_game::tick::MATCH_DISPLAY) {
+                "Match display: "
+            } else {
+                ""
+            },
+            display_hz.map_or("unknown".into(), |hz| format!("{hz:.0} Hz")),
+            app.engine.vsync_hz(),
             if locked {
                 ", locked to the display"
             } else {
                 ""
             }
         );
-        self.window = Some(window);
-        self.engine.set_surface_size(size.width, size.height);
+        app.window = Some(window);
+        app.engine.set_surface_size(size.width, size.height);
     }
 
     /// Mobile and web platforms suspend the app (never called on desktops).
     fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
-        self.suspended = true;
-        self.sync_pause();
+        if let Some(app) = &mut self.app {
+            app.suspended = true;
+            app.sync_pause();
+        }
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        if let Some(app) = &mut self.app {
+            app.window_event(event_loop, event);
+        }
+    }
+
+    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
+        if let Some(w) = self.app.as_ref().and_then(|app| app.window.as_ref()) {
+            w.request_redraw();
+        }
+    }
+}
+
+impl App {
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, event: WindowEvent) {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => {
@@ -385,14 +426,6 @@ impl ApplicationHandler for App {
         }
     }
 
-    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
-        if let Some(w) = self.window.as_ref() {
-            w.request_redraw();
-        }
-    }
-}
-
-impl App {
     /// Run one game frame; false when the game halted.
     fn step(&mut self, event_loop: &ActiveEventLoop) -> bool {
         self.update_pad();
@@ -632,13 +665,22 @@ pub fn run(plugins: Vec<Box<dyn ssx3_engine::ssx3_plugin::Plugin>>) {
         std::process::exit(plugins_cli::run(&args[2..], &plugins));
     }
     env_logger::init();
+    let event_loop = EventLoop::new().expect("event loop");
+    event_loop.set_control_flow(ControlFlow::Poll);
+    let mut shell = Shell { plugins, app: None };
+    if let Err(e) = event_loop.run_app(&mut shell) {
+        eprintln!("event loop error: {e}");
+        std::process::exit(1);
+    }
+}
+
+fn boot(plugins: Vec<Box<dyn ssx3_engine::ssx3_plugin::Plugin>>, display_hz: Option<f64>) -> App {
     let engine = Engine::boot(EngineConfig {
         find_pack: true,
+        display_hz,
         plugins,
         ..EngineConfig::new(Box::new(settings::Desktop))
     });
-    let event_loop = EventLoop::new().expect("event loop");
-    event_loop.set_control_flow(ControlFlow::Poll);
     let mut app = App {
         engine,
         window: None,
@@ -673,8 +715,5 @@ pub fn run(plugins: Vec<Box<dyn ssx3_engine::ssx3_plugin::Plugin>>) {
     // SSX3_CATCHUP (on by default): game time and audio follow the wall
     // clock when the host is slower than the game rate.
     app.engine.setting_changed("SSX3_CATCHUP");
-    if let Err(e) = event_loop.run_app(&mut app) {
-        eprintln!("event loop error: {e}");
-        std::process::exit(1);
-    }
+    app
 }

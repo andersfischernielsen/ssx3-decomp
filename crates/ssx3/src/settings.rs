@@ -434,7 +434,7 @@ mod tests {
     fn step_to_default_removes_the_line() {
         // Stepping a row back to its "" choice drops the line (and the
         // read-back falls to the default).
-        with_temp_store("SSX3_TICK_HZ = 120\n", &[("SSX3_TICK_HZ", None)], || {
+        with_temp_store("SSX3_TICK_HZ = 90\n", &[("SSX3_TICK_HZ", None)], || {
             let mut menu = open_menu();
             assert!(matches!(
                 menu.input(&Desktop, Action::Left),

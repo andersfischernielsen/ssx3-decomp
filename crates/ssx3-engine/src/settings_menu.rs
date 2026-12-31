@@ -27,16 +27,32 @@ pub struct Item<'a> {
     pub debug: bool,
 }
 
+const GAME_RATES: &[(&str, &str)] = &[
+    ("", "60 Hz"),
+    ("90", "90 Hz (exp.)"),
+    ("120", "120 Hz (exp.)"),
+    ("144", "144 Hz (exp.)"),
+    ("240", "240 Hz (exp.)"),
+    (ssx3_game::tick::MATCH_DISPLAY, "Match display (exp.)"),
+];
+
+/// The highest offered rate that fits the active refresh rate, allowing 1% for modes
+/// such as 119.88 Hz, rounded down: Windows reports 89.91 Hz as 89. The default (empty
+/// setting) is 60 Hz.
+pub(crate) fn display_rate(display_hz: Option<f64>) -> u32 {
+    GAME_RATES
+        .iter()
+        .filter_map(|(value, _)| value.parse::<u32>().ok())
+        .filter(|&rate| display_hz.is_some_and(|hz| hz >= (f64::from(rate) * 0.99).floor()))
+        .max()
+        .unwrap_or(60)
+}
+
 pub const ITEMS: &[Item<'static>] = &[
     Item {
         key: "SSX3_TICK_HZ",
         label: "Game rate",
-        choices: &[
-            ("", "60 Hz"),
-            ("120", "120 Hz (exp.)"),
-            ("144", "144 Hz (exp.)"),
-            ("240", "240 Hz (exp.)"),
-        ],
+        choices: GAME_RATES,
         live: false,
         debug: false,
     },
@@ -517,6 +533,54 @@ mod tests {
             ("SSX3_SUN", "flare"),
         ]);
         (settings, Menu::new(full_rows()))
+    }
+
+    #[test]
+    fn match_display_is_a_choice_that_needs_a_restart() {
+        let settings = MemSettings::with(&[]);
+        let mut menu = Menu::new(full_rows());
+        assert_eq!(menu.view(&settings).rows[0].value, "60 Hz");
+        menu.input(&settings, Action::Left);
+        assert_eq!(settings.get("SSX3_TICK_HZ").as_deref(), Some("display"));
+        assert_eq!(menu.view(&settings).rows[0].value, "Match display (exp.)");
+        assert!(menu.view(&settings).restart_pending);
+        menu.input(&settings, Action::Right);
+        assert!(menu.view(&settings).rows[0].default);
+        menu.input(&settings, Action::Right);
+        assert_eq!(menu.view(&settings).rows[0].value, "90 Hz (exp.)");
+        assert_eq!(settings.get("SSX3_TICK_HZ").as_deref(), Some("90"));
+    }
+
+    #[test]
+    fn match_display_uses_the_active_refresh_rate() {
+        assert_eq!(display_rate(None), 60);
+        for (hz, rate) in [
+            (30.0, 60),
+            (59.94, 60),
+            (60.0, 60), // Even on a 240 Hz monitor running at 60 Hz.
+            (75.0, 60),
+            (88.9, 60),
+            (89.0, 90),
+            (90.0, 90),
+            (100.0, 90),
+            (110.0, 90),
+            (117.9, 90),
+            (118.0, 120),
+            (119.88, 120),
+            (120.0, 120),
+            (141.9, 120),
+            (142.0, 144),
+            (143.86, 144),
+            (144.0, 144),
+            (165.0, 144),
+            (236.9, 144),
+            (237.0, 240),
+            (239.76, 240),
+            (240.0, 240),
+            (360.0, 240),
+        ] {
+            assert_eq!(display_rate(Some(hz)), rate, "{hz} Hz");
+        }
     }
 
     #[test]

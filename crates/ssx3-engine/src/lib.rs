@@ -119,6 +119,8 @@ pub struct EngineConfig {
     pub save_pipelines: bool,
     /// Look for a standalone pack (`cargo bundle`); see [`init_paths`].
     pub find_pack: bool,
+    /// Active refresh rate of the starting display, for the Match display setting.
+    pub display_hz: Option<f64>,
     /// Skip the boot movies unless the `SSX3_SKIP_MOVIES` setting says
     /// otherwise (scripted input timings assume they are skipped).
     pub skip_movies: bool,
@@ -147,6 +149,7 @@ impl EngineConfig {
             cache_root: None,
             save_pipelines: true,
             find_pack: false,
+            display_hz: None,
             skip_movies: false,
             short_memcard_screens: true,
             audio: Audio::Device,
@@ -255,7 +258,7 @@ impl Engine {
             .get("SSX3_SKIP_MOVIES")
             .map(|v| v != "0")
             .unwrap_or(config.skip_movies);
-        let (mut cpu, plugins) = boot::boot(skip, config.plugins);
+        let (mut cpu, plugins) = boot::boot(skip, config.plugins, config.display_hz);
         let gfx = render::install_renderer(&mut cpu, &*settings, config.save_pipelines);
         Engine {
             cpu,

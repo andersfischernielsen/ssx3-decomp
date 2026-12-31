@@ -1,6 +1,6 @@
 # Configurable tick rate (no interpolation)
 
-Goal: the game's base update rate is a setting (60, 120, 144, 240 Hz).
+Goal: the game's base update rate is a setting (60, 90, 120, 144, 240 Hz).
 Every tick is 1/N seconds of game time; the renderer shows each tick's frame,
 so no interpolation is needed. Game speed, physics, timers, animation and
 audio cues are the same at every rate. At 60 Hz the game stays exactly the
