@@ -10,9 +10,9 @@
 //! lists are no longer guest memory: what `SNDSTRMI_create` laid out at the start of the caller's
 //! block is now a [`StreamChannel`] that keeps the block's address and size. What stays guest
 //! memory is used as before: the rest of the block (the EA stream file `STREAM_create` builds
-//! there, or nothing for a borrowed tap), the caller's play options (copied in), the guest
-//! out-structs of the two status calls, the SND heap blocks behind `ptsdata` (freed by
-//! `SNDSTRM_purge`). The `STREAM_*` functions, the SND voice functions and the SND lock are
+//! there, whose ring the typed state then owns, or nothing for a borrowed tap), the caller's
+//! play options (copied in), the guest out-structs of the two status calls, the SND heap blocks
+//! behind `ptsdata` (freed by `SNDSTRM_purge`). The `STREAM_*` functions, the SND voice functions and the SND lock are
 //! called by address or through their `call_*` wrappers, after the borrow of
 //! [`streams`] has ended; the packet player (`packets.rs`) is called as plain Rust.
 //!
@@ -59,8 +59,6 @@ const UNLOCK: u32 = 0x003b_58d8;
 const STREAM_QUEUE_RANGE: u32 = 0x003e_0c88;
 /// `STREAM_gettable` (`StreamFile_GetChannelBytes`): the bytes buffered for a tap.
 const STREAM_GET_CHANNEL_BYTES: u32 = 0x003e_14c8;
-/// `STREAM_create(requests, filters, taps, mem, size)`: the stream file in the rest of a block.
-const STREAM_CREATE: u32 = 0x003e_06d8;
 
 /// `SNDSTRMI_service` (`SNDSTRM_Service`): the driver service callback the first open stream
 /// registers (the entry point stays, `feed.rs`).
@@ -233,7 +231,8 @@ pub fn count_open(c: &mut Cpu) -> u32 {
 /// the block after them (`SNDSTRM_CalcSlotMemSize(max_chunks)` bytes, `SNDPKTPLAY_create`: its
 /// negative answer, -9 or -6, is returned as it is). Then either the caller's tap `tap` is adopted (`from_tap` nonzero; flagged
 /// borrowed) or a stream file is created in the rest of the block (`STREAM_create(requests +
-/// 2, 1, 1, ...)`; failure: the packet slot is freed, -9). The play options (0x18 bytes at
+/// 2, 1, 1, ...)`, called as Rust; failure: the packet slot is freed, -9), whose ring then
+/// becomes the typed state's ([`crate::ea_stream::ring::own`]). The play options (0x18 bytes at
 /// `opts`) are copied in, the first open stream registers the service callback and the restore
 /// hook, the stream is published, an own stream file gets a third of its buffer size as low
 /// water mark, and the stream is purged (reset). Returns the stream id.
@@ -291,14 +290,19 @@ pub fn open(
         ch.from_tap = true;
         ch.tap = tap;
     } else {
-        let file = gcall(
-            c,
-            STREAM_CREATE,
-            [requests.wrapping_add(2), 1, 1, file_mem, left],
-        )?;
+        let file =
+            crate::ea_stream::file::create(c, requests.wrapping_add(2), 1, 1, file_mem, left);
         if file == 0 {
             packets::free_slot(c, packet);
             return Ok(ERR_NO_SLOT);
+        }
+        // The ring of a stream file sound made is the typed state's (`from_tap` streams keep
+        // theirs in guest memory: their consumers still read it there).
+        let header = crate::ea_stream::state::files(c)
+            .validate(file)
+            .map(|(header, _)| header);
+        if let Some(header) = header {
+            crate::ea_stream::ring::own(c, header);
         }
         ch.tap = file;
         ch.from_tap = false;

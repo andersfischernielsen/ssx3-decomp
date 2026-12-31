@@ -12,12 +12,15 @@
 //! old entry, [`super::state::StreamFiles::validate`]). Calls inside the stream-file area are
 //! plain Rust ([`super::file`] for the request pool).
 //!
-//! What stays guest memory: the ring (`actualbufferstart .. bufferend`), the chunk headers in it
-//! (read and written with `lw` / `sw`: the wrap marker, the released mark, the tap number in the
-//! size's top byte), the bytes the disc read and `MEM_copy` put there; the EAFile layer
+//! The ring (`actualbufferstart .. bufferend`) and the chunk headers in it (the wrap marker, the
+//! released mark, the tap number in the size's top byte) are read and written through
+//! [`super::ring`]: the typed state's bytes when it owns the ring, guest memory otherwise;
+//! positions stay guest addresses. The compaction move and the memory requests' copy
+//! (`MEM_copy`) are [`ring::copy`]. What stays guest memory: the EAFile layer
 //! (`EAFile_QueueRead` / `QueueOpen` / `QueueClose` / `ReleaseRequest` / `SetRequestPriority`
-//! through their typed functions, `EAFile_SetRequestCallback` by address, as before). The header's
-//! file name goes to `EAFile_QueueOpen` as a copy lent below `sp`.
+//! through their typed functions, `EAFile_SetRequestCallback` by address, as before; the disc
+//! read itself stores at `dataend` through [`ring::write_bytes`]). The header's file name goes to
+//! `EAFile_QueueOpen` as a copy lent below `sp`.
 //!
 //! Not reproduced on purpose:
 //! - the stream file's mutex (`EAMutex_Lock` / `Unlock` on `sf+4`): one loop, nothing else runs
@@ -37,6 +40,7 @@
 //!   `bufferstart`: on the 32-bit words the compiled callers pass (sign-extended), the unsigned
 //!   32-bit compare is the same.
 
+use super::ring;
 use super::state::chunk as hdr;
 use super::state::{Filter, Name, ReadState, RequestKind, RequestState, StreamFile, files};
 use crate::call::{Unwound, gcall};
@@ -72,12 +76,12 @@ fn halt(c: &mut Cpu, what: &str) -> Unwound {
     Unwound
 }
 
-fn rd32(c: &mut Cpu, a: u32) -> u32 {
-    c.lw(a) as u32
-}
-
-fn wr32(c: &mut Cpu, a: u32, v: u32) {
-    c.sw(a, v as u64);
+/// `EA_MemCopy(dst, src, n)` into the ring ([`ring::copy`], a forward byte copy); nothing for
+/// `n <= 0`, as `EA_MemCopy` does nothing then.
+fn mem_copy(c: &mut Cpu, dst: u32, src: u32, n: i32) {
+    if n > 0 {
+        ring::copy(c, dst, src, n as u32);
+    }
 }
 
 /// Run `f` on the open stream file whose header is at `header`; halt when there is none (the
@@ -169,7 +173,7 @@ pub fn classify(filters: &[Filter], key: u32) -> i32 {
 /// 0x3dfe88): the tap number for the chunk at `chunk` (its type word, in the ring) by the file's
 /// filters ([`classify`]); -2 when no filter matches.
 pub fn classify_chunk(c: &mut Cpu, header: u32, chunk: u32) -> R<i32> {
-    let key = rd32(c, chunk);
+    let key = ring::read32(c, chunk);
     with_file(c, header, |f| classify(&f.filters, key))
 }
 
@@ -200,16 +204,16 @@ pub fn parse_chunks(c: &mut Cpu, header: u32) -> R<u32> {
         };
         let end_id = with_file(c, header, |f| f.requests[cur].end_chunk_id)?;
         let chunk = tail;
-        let mut len = rd32(c, chunk.wrapping_add(4));
+        let mut len = ring::read32(c, chunk.wrapping_add(4));
         if len & hdr::TAP_MASK != 0 {
-            wr32(c, chunk, end_id);
+            ring::write32(c, chunk, end_id);
             len = hdr::HEADER_SIZE;
-            wr32(c, chunk.wrapping_add(4), len);
+            ring::write32(c, chunk.wrapping_add(4), len);
         }
         if end < tail.wrapping_add(len) {
             return Ok(0);
         }
-        if rd32(c, chunk) == end_id {
+        if ring::read32(c, chunk) == end_id {
             len = align64(len, tail);
         }
         let tapnum = classify_chunk(c, header, chunk)?;
@@ -222,11 +226,11 @@ pub fn parse_chunks(c: &mut Cpu, header: u32) -> R<u32> {
                 busy
             })?;
             if !busy {
-                wr32(c, chunk, hdr::RELEASED);
+                ring::write32(c, chunk, hdr::RELEASED);
             }
             busy
         } else {
-            wr32(
+            ring::write32(
                 c,
                 chunk.wrapping_add(4),
                 len | ((tapnum as u32) << hdr::TAP_SHIFT),
@@ -263,10 +267,10 @@ pub fn parse_chunks(c: &mut Cpu, header: u32) -> R<u32> {
             }
         };
         if busy {
-            if rd32(c, chunk) != end_id {
+            if ring::read32(c, chunk) != end_id {
                 let tail = with_file(c, header, |f| f.data_tail)?;
                 let padded = align64(len, tail);
-                wr32(
+                ring::write32(
                     c,
                     chunk.wrapping_add(4),
                     padded | ((tapnum as u32) << hdr::TAP_SHIFT),
@@ -274,7 +278,7 @@ pub fn parse_chunks(c: &mut Cpu, header: u32) -> R<u32> {
             }
             return Ok(0);
         }
-        if rd32(c, chunk) == end_id {
+        if ring::read32(c, chunk) == end_id {
             return Ok(1);
         }
     }
@@ -303,9 +307,9 @@ pub fn issue_read(c: &mut Cpu, header: u32, priority: u32) -> R<()> {
         if start == tail {
             break;
         }
-        let next = match rd32(c, start) {
+        let next = match ring::read32(c, start) {
             hdr::WRAP => buffer_start,
-            hdr::RELEASED => start.wrapping_add(rd32(c, start.wrapping_add(4))),
+            hdr::RELEASED => start.wrapping_add(ring::read32(c, start.wrapping_add(4))),
             _ => break,
         };
         with_file(c, header, |f| f.data_start = next)?;
@@ -367,16 +371,16 @@ pub fn issue_read(c: &mut Cpu, header: u32, priority: u32) -> R<()> {
             actual.wrapping_sub(used.wrapping_rem(0x40).wrapping_sub(0x40) as u32)
         };
         with_file(c, header, |f| f.buffer_start = start)?;
-        ssx3_game_libc::mem::call_ea_mem_copy(c, start, tail, used as u32)?;
+        mem_copy(c, start, tail, used);
         // A wrap marker where the data was.
-        wr32(c, tail.wrapping_add(4), hdr::HEADER_SIZE);
-        wr32(c, tail, hdr::WRAP);
+        ring::write32(c, tail.wrapping_add(4), hdr::HEADER_SIZE);
+        ring::write32(c, tail, hdr::WRAP);
         let new_end = start.wrapping_add(used as u32);
         with_file(c, header, |f| {
             f.data_tail = start;
             f.data_end = new_end;
         })?;
-        if rd32(c, rd) == hdr::WRAP {
+        if ring::read32(c, rd) == hdr::WRAP {
             with_file(c, header, |f| f.data_start = start)?;
             avail = buffer_end.wrapping_sub(new_end).wrapping_sub(0x40) as i32;
         } else {
@@ -406,7 +410,7 @@ pub fn issue_read(c: &mut Cpu, header: u32, priority: u32) -> R<()> {
             f.read_size = n;
             (n, rq.address)
         })?;
-        ssx3_game_libc::mem::call_ea_mem_copy(c, data_end, from, n as u32)?;
+        mem_copy(c, data_end, from, n);
         with_file(c, header, |f| {
             let rq = &mut f.requests[cur];
             rq.address = rq.address.wrapping_add(n as u32);
@@ -596,8 +600,8 @@ pub fn get_chunk(c: &mut Cpu, handle: u32) -> R<u32> {
     if gettable == 0 {
         return Ok(0);
     }
-    let n = rd32(c, chunk.wrapping_add(4)) & hdr::SIZE_MASK;
-    wr32(c, chunk.wrapping_add(4), n);
+    let n = ring::read32(c, chunk.wrapping_add(4)) & hdr::SIZE_MASK;
+    ring::write32(c, chunk.wrapping_add(4), n);
     let (rem, tag, buffer_start) = with_file(c, header, |f| {
         let t = &mut f.taps[tap];
         t.gettable = t.gettable.wrapping_sub(n as i32);
@@ -609,11 +613,11 @@ pub fn get_chunk(c: &mut Cpu, handle: u32) -> R<u32> {
     })?;
     if rem > 0 {
         let mut next = chunk.wrapping_add(n);
-        while rd32(c, next.wrapping_add(4)) & hdr::TAP_MASK != tag {
-            next = if rd32(c, next) == hdr::WRAP {
+        while ring::read32(c, next.wrapping_add(4)) & hdr::TAP_MASK != tag {
+            next = if ring::read32(c, next) == hdr::WRAP {
                 buffer_start
             } else {
-                next.wrapping_add(rd32(c, next.wrapping_add(4)) & hdr::SIZE_MASK)
+                next.wrapping_add(ring::read32(c, next.wrapping_add(4)) & hdr::SIZE_MASK)
             };
         }
         with_file(c, header, |f| f.taps[tap].getptr = next)?;
@@ -637,11 +641,11 @@ pub fn release_chunk(c: &mut Cpu, handle: u32, chunk: u32) -> R<()> {
     if chunk < start || end.wrapping_sub(hdr::HEADER_SIZE) < chunk {
         return Ok(());
     }
-    if rd32(c, chunk) == hdr::RELEASED {
+    if ring::read32(c, chunk) == hdr::RELEASED {
         return Ok(());
     }
-    let size = rd32(c, chunk.wrapping_add(4));
-    wr32(c, chunk, hdr::RELEASED);
+    let size = ring::read32(c, chunk.wrapping_add(4));
+    ring::write32(c, chunk, hdr::RELEASED);
     consume_bytes(c, header, size)?;
     let restart = with_file(c, header, |f| {
         if f.state != ReadState::Stopped {
@@ -1112,5 +1116,117 @@ mod tests {
         f.state = ReadState::Running;
         assert!(issue_read(&mut c, BLOCK, 150).is_ok());
         assert_eq!(file(&mut c).state, ReadState::Stopped);
+    }
+
+    /// [`open`] with the ring owned by the typed state ([`ring::own`]).
+    fn open_owned(c: &mut Cpu) -> (u32, u32) {
+        let (base, tap) = open(c);
+        ring::own(c, BLOCK);
+        assert!(ring::is_owned(c, base));
+        (base, tap)
+    }
+
+    fn put_owned(c: &mut Cpu, at: u32, ty: u32, size: u32) {
+        ring::write32(c, at, ty);
+        ring::write32(c, at + 4, size);
+    }
+
+    #[test]
+    fn an_owned_ring_takes_the_chunk_header_writes() {
+        let mut c = Cpu::detached();
+        let (base, tap) = open_owned(&mut c);
+        put_owned(&mut c, base, HEAD, 0x20);
+        put_owned(&mut c, base + 0x20, OTHER, 0x10);
+        put_owned(&mut c, base + 0x30, END, 0x18);
+        files(&mut c).file_mut(BLOCK).expect("open").data_end = base + 0x48;
+        assert!(matches!(parse_chunks(&mut c, BLOCK), Ok(1)));
+        assert_eq!(ring::read32(&mut c, base + 4), 0x20 | (1 << 24));
+        assert_eq!(ring::read32(&mut c, base + 0x20), hdr::RELEASED);
+        assert_eq!(ring::read32(&mut c, base + 0x34), 0x50 | (2 << 24));
+        // The guest bytes under the ring are untouched.
+        for at in [0, 4, 0x20, 0x34] {
+            assert_eq!(c.bus.read32(base + at), 0);
+        }
+        // STREAM_get clears the tap number, STREAM_release marks the chunk, in the ring.
+        assert!(matches!(get_chunk(&mut c, tap), Ok(r) if r == base));
+        assert_eq!(ring::read32(&mut c, base + 4), 0x20);
+        assert!(release_chunk(&mut c, tap, base).is_ok());
+        assert_eq!(ring::read32(&mut c, base), hdr::RELEASED);
+        assert_eq!(c.bus.read32(base), 0);
+        assert_eq!(file(&mut c).buffer_usage, 0x50);
+    }
+
+    #[test]
+    fn a_memory_request_copies_into_an_owned_ring() {
+        let mut c = Cpu::detached();
+        let (base, _) = open_owned(&mut c);
+        // The memory block (guest memory): a header chunk, one no filter takes, the end chunk.
+        let src = 0x0030_0000;
+        for (at, word) in [
+            (0, HEAD),
+            (4, 0x20),
+            (0x20, OTHER),
+            (0x24, 0x10),
+            (0x30, END),
+            (0x34, 0x18),
+        ] {
+            c.bus.write32(src + at, word);
+        }
+        let f = files(&mut c).file_mut(BLOCK).expect("open");
+        f.requests[0].kind = RequestKind::Memory;
+        f.requests[0].parm = 0x48;
+        f.requests[0].address = src;
+        f.read_block_size = 0x100;
+        f.state = ReadState::Running;
+        assert!(issue_read(&mut c, BLOCK, 150).is_ok());
+        // Copied, parsed and done: the request completes and the file goes idle.
+        let f = file(&mut c);
+        assert_eq!((f.data_end, f.data_tail), (base + 0x48, base + 0x80));
+        assert_eq!(f.requests[0].state, RequestState::Completed);
+        assert_eq!(f.requests[0].address, src + 0x48);
+        assert_eq!(f.state, ReadState::Idle);
+        assert_eq!(ring::read32(&mut c, base), HEAD);
+        assert_eq!(ring::read32(&mut c, base + 4), 0x20 | (1 << 24));
+        assert_eq!(ring::read32(&mut c, base + 0x20), hdr::RELEASED);
+        assert_eq!(ring::read32(&mut c, base + 0x30), END);
+        assert_eq!(c.bus.read32(base), 0);
+        // The source is read, not changed.
+        assert_eq!(c.bus.read32(src + 4), 0x20);
+    }
+
+    #[test]
+    fn compaction_moves_the_unread_data_inside_an_owned_ring() {
+        let mut c = Cpu::detached();
+        let (base, _) = open_owned(&mut c);
+        let wr = BLOCK + SIZE - 0x80;
+        let tail = wr - 0x20;
+        // The unread chunk at the top of the ring, the end chunk still in guest memory.
+        put_owned(&mut c, tail, HEAD, 0x20);
+        let src = 0x0030_0000;
+        c.bus.write32(src, END);
+        c.bus.write32(src + 4, 0x18);
+        let f = files(&mut c).file_mut(BLOCK).expect("open");
+        f.requests[0].kind = RequestKind::Memory;
+        f.requests[0].parm = 0x18;
+        f.requests[0].address = src;
+        f.read_block_size = 0x100;
+        f.data_start = tail;
+        f.data_tail = tail;
+        f.data_end = wr;
+        f.state = ReadState::Running;
+        assert!(issue_read(&mut c, BLOCK, 150).is_ok());
+        // A wrap marker where the data was; the data at the ring's start, then the new chunk.
+        assert_eq!(ring::read32(&mut c, tail), hdr::WRAP);
+        assert_eq!(ring::read32(&mut c, tail + 4), hdr::HEADER_SIZE);
+        assert_eq!(ring::read32(&mut c, base), HEAD);
+        assert_eq!(ring::read32(&mut c, base + 4), 0x20 | (1 << 24));
+        assert_eq!(ring::read32(&mut c, base + 0x20), END);
+        assert_eq!(ring::read32(&mut c, base + 0x24), 0x20 | (2 << 24));
+        assert_eq!((c.bus.read32(base), c.bus.read32(tail)), (0, 0));
+        let f = file(&mut c);
+        assert_eq!((f.data_start, f.buffer_start), (base, base));
+        assert_eq!((f.data_end, f.data_tail), (base + 0x38, base + 0x40));
+        assert_eq!(f.requests[0].state, RequestState::Completed);
+        assert_eq!(f.state, ReadState::Idle);
     }
 }

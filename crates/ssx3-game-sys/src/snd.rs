@@ -339,16 +339,22 @@ pub fn restore_vu0_context(c: &mut Cpu, ctx: u32) -> R<()> {
 
 // --- Tag streams. ------------------------------------------------------------------------------
 
+/// A byte of a tag list: a stream file ring (owned by the typed state or guest) or bank data
+/// ([`crate::ea_stream::ring`]).
+fn tag_byte(c: &mut Cpu, a: u32) -> u32 {
+    u32::from(crate::ea_stream::ring::read8(c, a))
+}
+
 /// `u32 SND_ReadBigEndian(const u8* p, int n)` (0x3c72f8): an `n`-byte big-endian integer; 1, 2
 /// and 3 byte fields are sign-extended, wider ones taken as they are (shifted out past 4). A
-/// negative length ran (almost) forever: it halts.
+/// negative length ran (almost) forever: it halts. The bytes may lie in a stream file ring.
 pub fn read_big_endian(c: &mut Cpu, p: u32, n: i32) -> R<u32> {
     if n < 0 {
         return Err(halt(c, "SND_ReadBigEndian: negative length"));
     }
     let mut acc = 0u32;
     for k in 0..n as u32 {
-        acc = (acc << 8).wrapping_add(rd8(c, p.wrapping_add(k)));
+        acc = (acc << 8).wrapping_add(tag_byte(c, p.wrapping_add(k)));
     }
     Ok(match n {
         1 if acc >= 0x80 => acc.wrapping_sub(0x100),
@@ -362,20 +368,22 @@ pub fn read_big_endian(c: &mut Cpu, p: u32, n: i32) -> R<u32> {
 /// (stored at `+4`); 0xff ends the stream (0); 0xfd and 0xfe are bare markers; otherwise the
 /// length byte (0xff: a 4-byte big-endian length follows), the payload pointer and length are
 /// noted, payloads of up to 4 bytes are decoded as a big-endian value, and the read pointer
-/// moves past the payload. Returns 1.
+/// moves past the payload. Returns 1. The tag list may lie in a stream file ring (its bytes are
+/// read through [`crate::ea_stream::ring`]); the tag stream record `s` is the caller's guest
+/// record.
 pub fn parse_next_tag(c: &mut Cpu, s: u32) -> R<u32> {
     let mut p = rd32(c, s + TG_P);
-    if rd8(c, p) == 0xfc {
+    if tag_byte(c, p) == 0xfc {
         loop {
             p = p.wrapping_add(1);
             wr32(c, s + TG_P, p);
-            if rd8(c, p) != 0xfc {
+            if tag_byte(c, p) != 0xfc {
                 break;
             }
         }
     }
     let p = rd32(c, s + TG_P);
-    let tag = rd8(c, p);
+    let tag = tag_byte(c, p);
     wr32(c, s + TG_TAG, tag);
     if tag == 0xff {
         return Ok(0);
@@ -384,7 +392,7 @@ pub fn parse_next_tag(c: &mut Cpu, s: u32) -> R<u32> {
     if tag == 0xfd || tag == 0xfe {
         return Ok(1);
     }
-    let len = rd8(c, p.wrapping_add(1));
+    let len = tag_byte(c, p.wrapping_add(1));
     wr32(c, s + TG_LEN, len);
     if len == 0xff {
         let long = call_read_big_endian(c, p.wrapping_add(2), 4)?;

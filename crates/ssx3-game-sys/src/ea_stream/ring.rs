@@ -6,9 +6,9 @@
 //! of files whose consumers still read through guest pointers, bank data parsed by the same
 //! header parser, the sources of memory requests).
 
-use super::state::{StreamFiles, files};
 #[cfg(test)]
 use super::state::StreamFile;
+use super::state::{StreamFiles, files};
 use ssx3_ee_rt::Cpu;
 
 /// The owned ring holding `addr`: `(header, offset into the ring)`.
@@ -147,8 +147,9 @@ pub fn read8(c: &mut Cpu, addr: u32) -> u8 {
     b[0]
 }
 
-/// The little-endian halfword at `addr`.
+/// The little-endian halfword at `addr` (rounded down to a halfword, as the bus does).
 pub fn read16(c: &mut Cpu, addr: u32) -> u16 {
+    let addr = addr & !1;
     if !near_owned(c, addr, 2) {
         return c.bus.read16(addr);
     }
@@ -157,8 +158,9 @@ pub fn read16(c: &mut Cpu, addr: u32) -> u16 {
     u16::from_le_bytes(b)
 }
 
-/// The little-endian word at `addr`.
+/// The little-endian word at `addr` (rounded down to a word, as the bus does).
 pub fn read32(c: &mut Cpu, addr: u32) -> u32 {
+    let addr = addr & !3;
     if !near_owned(c, addr, 4) {
         return c.bus.read32(addr);
     }
@@ -172,8 +174,9 @@ pub fn write8(c: &mut Cpu, addr: u32, v: u8) {
     write_bytes(c, addr, &[v]);
 }
 
-/// Store the little-endian word `v` at `addr`.
+/// Store the little-endian word `v` at `addr` (rounded down to a word, as the bus does).
 pub fn write32(c: &mut Cpu, addr: u32, v: u32) {
+    let addr = addr & !3;
     write_bytes(c, addr, &v.to_le_bytes());
 }
 
@@ -222,7 +225,10 @@ mod tests {
     fn owning_takes_the_guest_bytes() {
         let (mut c, header, start, end) = owned();
         assert_eq!(read32(&mut c, start), 0x1122_3344);
-        assert_eq!(bytes(files(&mut c).file(header).unwrap()).len(), (end - start) as usize);
+        assert_eq!(
+            bytes(files(&mut c).file(header).unwrap()).len(),
+            (end - start) as usize
+        );
         assert!(is_owned(&mut c, start));
         assert!(is_owned(&mut c, end - 1));
         assert!(!is_owned(&mut c, end));
@@ -247,8 +253,9 @@ mod tests {
         let mut b = [0u8; 4];
         read_bytes(&mut c, end - 2, &mut b);
         assert_eq!(b, [1, 2, 3, 4]);
-        c.bus.write8(start - 1, 9);
-        assert_eq!(read16(&mut c, start - 1), 9 | (0x44 << 8));
+        c.bus.write8(start - 2, 9);
+        assert_eq!(read32(&mut c, start - 1), 9 << 16);
+        assert_eq!(read32(&mut c, start + 3), 0x1122_3344);
     }
 
     #[test]

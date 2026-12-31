@@ -10,12 +10,17 @@
 //! [`StreamChannel::requests`], a packet channel its slot. Calls inside the streams area are
 //! plain Rust ([`super::packets`], [`super::channels`]).
 //!
-//! What stays guest memory: the stream file ring (the chunks are guest addresses, read with
-//! `lw`/`lbu`), the `STREAM_*` functions (`STREAM_get`, `STREAM_release`, called by address),
-//! ParseData's two ring writes (the chunk address in the word before the first channel's
-//! samples, the request handle in the chunk's first word: `SNDSTRMI_releasecallback` finds the
-//! chunk and its stream through them), the SND heap blocks behind `ptsdata` (allocated and
-//! filled by the header parser through `SND_MemAlloc` / `SND_MemCopy`), the user-data message
+//! The stream file ring: the chunks are guest addresses (positions), their bytes are read and
+//! written through [`crate::ea_stream::ring`] (the typed ring of a stream file sound created,
+//! guest memory for any other ring and for bank data parsed by the same header parser),
+//! including ParseData's two ring writes (the chunk address in the word before the first
+//! channel's samples, the request handle in the chunk's first word: `SNDSTRMI_releasecallback`
+//! finds the chunk and its stream through them).
+//!
+//! What stays guest memory: the `STREAM_*` functions (`STREAM_get`, `STREAM_release`, called by
+//! address), the SND heap blocks behind `ptsdata` (allocated and filled by the header parser
+//! through `SND_MemAlloc` / `SND_MemCopy`; a payload in an owned ring is copied with
+//! [`ring::copy`] instead of `SND_MemCopy`), the user-data message
 //! to the driver's event callbacks (lent guest memory, `gcall`), and the `SND_Lock` /
 //! `SND_Unlock` calls by address (as the rest of SND makes them).
 //!
@@ -40,6 +45,7 @@ use super::state::{
     Packet, PlayState, SampleAttr, SampleFormat, StreamChannel, StreamRequest, slot_count, streams,
 };
 use crate::call::{Unwound, gcall};
+use crate::ea_stream::ring;
 use crate::snd::state::snd;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -86,14 +92,22 @@ fn halt(c: &mut Cpu, what: &str) -> Unwound {
     Unwound
 }
 
+/// A ring byte (or a byte of bank data parsed by the same code).
 fn rd8(c: &mut Cpu, a: u32) -> u32 {
-    c.lbu(a) as u32
+    u32::from(ring::read8(c, a))
 }
 
+/// A ring word (or a word of bank data), at `a` rounded down to a word as `lw` read it.
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
-    c.lw(a) as u32
+    ring::read32(c, a & !3)
 }
 
+/// Store the ring word `v` at `a` rounded down to a word, as `sw` stored it.
+fn ring_wr32(c: &mut Cpu, a: u32, v: u32) {
+    ring::write32(c, a & !3, v);
+}
+
+/// A word of guest memory that is never a ring (the lent message, the caller's out-structs).
 fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
 }
@@ -394,13 +408,25 @@ pub fn parse_data(c: &mut Cpu, id: usize, chunk: u32) -> R<()> {
         ));
     }
     let fix = |v: u32| if rq.big_endian { v.swap_bytes() } else { v };
-    let count = fix(rd32(c, chunk.wrapping_add(CH_FRAMES))) & 0x7fff_ffff;
+    // The frame count and the offset table, one read of the ring (word-aligned as the old
+    // `lw`s read each field).
+    let mut fields = [0u8; 4 + 4 * 6];
+    let fields = &mut fields[..4 + 4 * channels as usize];
+    ring::read_bytes(c, chunk.wrapping_add(CH_FRAMES) & !3, fields);
+    let word = |i: usize| {
+        u32::from_le_bytes([
+            fields[4 * i],
+            fields[4 * i + 1],
+            fields[4 * i + 2],
+            fields[4 * i + 3],
+        ])
+    };
+    let count = fix(word(0)) & 0x7fff_ffff;
     let offsets = chunk.wrapping_add(CH_OFFSETS);
     let data = offsets.wrapping_add(channels << 2);
     let mut samples = [0u32; 6];
     for (i, s) in samples.iter_mut().enumerate().take(channels as usize) {
-        let off = fix(rd32(c, offsets.wrapping_add(4 * i as u32)));
-        *s = data.wrapping_add(off);
+        *s = data.wrapping_add(fix(word(1 + i)));
     }
     if count == 0 {
         gcall(c, STREAM_RELEASE, [tap, chunk])?;
@@ -408,9 +434,9 @@ pub fn parse_data(c: &mut Cpu, id: usize, chunk: u32) -> R<()> {
     }
     // The ring words: the chunk before the first channel's samples, the handle in the chunk.
     if channels != 0 {
-        wr32(c, samples[0].wrapping_sub(4), chunk);
+        ring_wr32(c, samples[0].wrapping_sub(4), chunk);
     }
-    wr32(c, chunk, rq.handle);
+    ring_wr32(c, chunk, rq.handle);
     let continuation = with_request(c, id, req, WHO, |rq| {
         rq.outstanding = rq.outstanding.wrapping_add(count);
         rq.continuation
@@ -727,6 +753,23 @@ fn parse_pt_header_value(c: &mut Cpu, src: u32) -> R<StreamHeader> {
     })
 }
 
+/// `SND_MemCopy(mem, payload, len)` of a time-stretch tag: a payload in an owned ring is copied
+/// out of the ring ([`ring::copy`], a forward byte copy into the SND heap block, which is never a
+/// ring); any other payload (a guest ring, bank data) keeps the guest call. For a source that
+/// does not overlap the heap block `SND_MemCopy` copies `len` bytes when the length is positive
+/// as a signed word (its count is the sign-extended register) and nothing otherwise; the ring
+/// copy does the same.
+fn copy_payload(c: &mut Cpu, mem: u32, payload: u32, len: u32) -> R<()> {
+    let in_ring = ring::is_owned(c, payload)
+        || (len != 0 && ring::is_owned(c, payload.wrapping_add(len - 1)));
+    if !in_ring {
+        crate::snd_memory::call_mem_copy(c, mem, payload, len)?;
+    } else if (len as i32) > 0 {
+        ring::copy(c, mem, payload, len);
+    }
+    Ok(())
+}
+
 /// The typed core of `void SND_ParseStreamHeader(int base, const u8* src, SNDSAMPLEFORMAT* hdr,
 /// SNDSAMPLEATTR* out, u32* extra, u8* isGstr)` (0x3bb820): parse an EA stream header at `src`
 /// (a tag list after a 4-byte magic, in guest memory). A "GSTR" header is a PT header
@@ -739,14 +782,10 @@ fn parse_pt_header_value(c: &mut Cpu, src: u32) -> R<StreamHeader> {
 /// (`base +`, flags & 0x14 or no flags) or relative to the reference offset (flags & 0x308).
 pub fn parse_stream_header_value(c: &mut Cpu, base: u32, src: u32) -> R<StreamHeader> {
     const WHO: &str = "SND_ParseStreamHeader";
-    let magic = [
-        rd8(c, src),
-        rd8(c, src + 1),
-        rd8(c, src + 2),
-        rd8(c, src + 3),
-    ];
-    let pt = magic[0] == u32::from(b'P') && magic[1] == u32::from(b'T');
-    let gstr = !pt && magic == b"GSTR".map(u32::from);
+    let mut magic = [0u8; 4];
+    ring::read_bytes(c, src, &mut magic);
+    let pt = magic[0] == b'P' && magic[1] == b'T';
+    let gstr = !pt && magic == *b"GSTR";
     if gstr {
         return parse_pt_header_value(c, src);
     }
@@ -781,7 +820,7 @@ pub fn parse_stream_header_value(c: &mut Cpu, base: u32, src: u32) -> R<StreamHe
                 let len = tags.len;
                 let mem = crate::snd_memory::call_mem_alloc(c, len)?;
                 h.attr.ts_data[k] = mem;
-                crate::snd_memory::call_mem_copy(c, mem, tags.payload, len)?;
+                copy_payload(c, mem, tags.payload, len)?;
                 h.attr.ts_data_size[k] = len as i32;
             }
             0x80 => h.attr.platform_ver = v as u8,
@@ -1215,6 +1254,75 @@ mod tests {
         let e = s.packet(5).unwrap().entries[1];
         assert_eq!((e.frames, e.continuation), (0x20, true));
         assert_eq!(e.samples[..2], [data + 0x10, data + 0x20]);
+    }
+
+    /// A stream file block whose ring the typed state owns; the ring's start.
+    fn owned_ring(c: &mut Cpu) -> u32 {
+        use crate::ea_stream::state::{StreamFile, files};
+        const BLOCK: u32 = 0x0040_0000;
+        let f = StreamFile::new(BLOCK, 0x4000, 4, 1, 1);
+        let start = f.actual_buffer_start;
+        files(c).insert(f);
+        ring::own(c, BLOCK);
+        assert!(ring::is_owned(c, start));
+        start
+    }
+
+    #[test]
+    fn a_data_chunk_in_an_owned_ring_is_read_and_marked_there() {
+        let mut c = Cpu::detached();
+        open_stream(&mut c);
+        let chunk = owned_ring(&mut c) + 0x40;
+        let mut bytes = Vec::new();
+        for w in [TAG_DATA, 0x100, 0x8000_0040, 8, 0x48] {
+            bytes.extend_from_slice(&w.to_le_bytes());
+        }
+        ring::write_bytes(&mut c, chunk, &bytes);
+        assert_eq!(handle_chunk(&mut c, 3, chunk).unwrap(), 1);
+        let data = chunk + CH_OFFSETS + 8;
+        // The ring words went to the ring, not to the guest bytes under it.
+        assert_eq!(rd32(&mut c, data + 8 - 4), chunk);
+        assert_eq!(rd32(&mut c, chunk), 0x103);
+        assert_eq!(c.bus.read32(chunk), 0);
+        assert_eq!(c.bus.read32(data + 4), 0);
+        let e = streams(&mut c).packet(5).unwrap().entries[0];
+        assert_eq!(e.frames, 0x40);
+        assert_eq!(e.samples[..2], [data + 8, data + 0x48]);
+    }
+
+    #[test]
+    fn a_stream_header_in_an_owned_ring_parses_from_the_ring() {
+        let mut c = Cpu::detached();
+        let src = owned_ring(&mut c) + 0x10;
+        ring::write_bytes(
+            &mut c,
+            src,
+            &[
+                b'P', b'T', 0, 0, // magic
+                0x82, 1, 2, // channels 2
+                0x84, 2, 0x7d, 0x00, // rate 32000
+                0x85, 0xff, 0, 0, 0, 4, 0, 1, 0, 0, // frames 0x10000, long length form
+                0x8c, 1, 0, // no flags
+                0xff,
+            ],
+        );
+        let h = parse_stream_header_value(&mut c, 0, src).unwrap();
+        assert_eq!((h.format.channels, h.format.sample_rate), (2, 32000));
+        assert_eq!(h.frames, 0x10000);
+        assert_eq!(h.attr.render_mode, 0);
+    }
+
+    #[test]
+    fn a_payload_in_an_owned_ring_is_copied_out_of_the_ring() {
+        let mut c = Cpu::detached();
+        let payload = owned_ring(&mut c) + 0x21;
+        ring::write_bytes(&mut c, payload, &[1, 2, 3, 4, 5]);
+        let mem = 0x0020_0000;
+        copy_payload(&mut c, mem, payload, 5).unwrap();
+        assert_eq!(c.bus.read_bytes(mem, 6), [1, 2, 3, 4, 5, 0]);
+        // A length that is negative as a signed word copies nothing (as `SND_MemCopy`).
+        copy_payload(&mut c, mem + 0x10, payload, 0x8000_0000).unwrap();
+        assert_eq!(c.bus.read8(mem + 0x10), 0);
     }
 
     #[test]

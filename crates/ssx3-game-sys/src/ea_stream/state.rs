@@ -695,7 +695,11 @@ impl StreamFiles {
     /// the id): its handles no longer validate, as the cleared id made them.
     pub fn remove(&mut self, header: u32) -> Option<StreamFile> {
         let file = self.files.remove(&header)?;
-        if self.rings.get(&file.actual_buffer_start).is_some_and(|&(_, h)| h == header) {
+        if self
+            .rings
+            .get(&file.actual_buffer_start)
+            .is_some_and(|&(_, h)| h == header)
+        {
             self.rings.remove(&file.actual_buffer_start);
         }
         for i in 0..file.taps.len() {
