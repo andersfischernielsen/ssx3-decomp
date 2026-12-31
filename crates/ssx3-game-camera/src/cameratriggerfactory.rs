@@ -26,6 +26,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::camera_target::target_rider;
 use ssx3_game_base::race::{ChaseAlgorithm, Rider, read_rider, with_chase};
 use ssx3_game_base::scratch::lend;
 
@@ -110,7 +111,6 @@ const ACT_FIELD_28: u32 = 0x28;
 /// The virtual method table of a reset's bound object and of the algorithm itself.
 const OBJ_VTABLE: u32 = 0x10;
 const OBJ_OWNER: u32 = 0x30;
-const OWNER_OBJ: u32 = 0x4;
 const OWNER_BOUND: u32 = 0x6c0;
 const VT_SELF_RESET: u32 = 0x18;
 const VT_SELF_RESET_FN: u32 = 0x1c;
@@ -568,7 +568,7 @@ pub fn bounded_camera_algorithm_base_reset(c: &mut Cpu, this: u32) -> R<u64> {
     let owner_wrapper = rd32(c, this + OBJ_OWNER);
     let delta = c.lh(vt.wrapping_add(VT_SELF_RESET)) as u32;
     let self_this = this.wrapping_add(delta);
-    let owner = rd32(c, owner_wrapper.wrapping_add(OWNER_OBJ));
+    let owner = target_rider(c, owner_wrapper);
     let bound = owner.wrapping_add(OWNER_BOUND);
     let bound_vt = rd32(c, bound);
     let bound_delta = c.lh(bound_vt.wrapping_add(VT_BOUND_GET)) as u32;
@@ -868,8 +868,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
-    use crate::difftest::{DATA, GAME_GP, Rng};
+    use crate::difftest::{DATA, GAME_GP, Rng, maybe_stale};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::camera_target::RiderCameraTarget;
 
     const SEEDS: u32 = 120;
     /// This module's gate word and magic (the real bodies run when the gate is off).
@@ -888,6 +889,8 @@ mod tests {
     const SELF: u32 = FIX + 0x7000;
     const VT: u32 = FIX + 0x7100;
     const OWNER_WRAP: u32 = FIX + 0x7200;
+    /// The target's rider.
+    const OWNER_OBJ: u32 = 0x4;
     const OWNER: u32 = FIX + 0x7300;
     const VT2: u32 = FIX + 0x7400;
     const VEC: u32 = FIX + 0x8000;
@@ -1312,6 +1315,7 @@ mod tests {
             c.bus.write16(VT2 + VT_BOUND_GET, d2 as u16);
             put32(c, VT2 + VT_BOUND_GET_FN, RESET_TARGET_A);
             args(c, &[SELF]);
+            maybe_stale::<RiderCameraTarget>(c, r, OWNER_WRAP);
         });
     }
 
