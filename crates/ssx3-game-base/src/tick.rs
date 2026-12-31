@@ -318,6 +318,7 @@ pub fn patch_per_tick(c: &mut Cpu, hz: u32) {
             let cur = c.bus.read32(a);
             let known = [
                 60,
+                90,
                 120,
                 144,
                 180,
@@ -369,9 +370,16 @@ pub fn step_bits(hz: u32) -> u32 {
     }
 }
 
-/// Read `SSX3_TICK_HZ` at boot; returns the configured rate.
-pub fn install() -> u32 {
-    if let Some(hz) = ssx3_core::config::var("SSX3_TICK_HZ").and_then(|v| v.parse::<u32>().ok()) {
+/// The value of `SSX3_TICK_HZ` that lets the front end choose for its display.
+pub const MATCH_DISPLAY: &str = "display";
+
+/// Read the game rate at boot. Only [`MATCH_DISPLAY`] uses the front end's choice.
+pub fn install(display_rate: u32) -> u32 {
+    let hz = match ssx3_core::config::var("SSX3_TICK_HZ").as_deref() {
+        Some(MATCH_DISPLAY) => Some(display_rate),
+        value => value.and_then(|v| v.parse().ok()),
+    };
+    if let Some(hz) = hz {
         set(hz);
     }
     configured()

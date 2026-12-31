@@ -39,6 +39,7 @@ pub struct EngineConfig {
     pub cache_root: Option<PathBuf>, // rebuildable files (pipelines)
     pub save_pipelines: bool,      // keep pipelines between runs (default on; the browser turns it off)
     pub find_pack: bool,            // standalone pack (`cargo pack`)
+    pub display_hz: Option<f64>,    // the display's refresh rate, for "Match display" (None: 60 Hz)
     pub skip_movies: bool,          // default; SSX3_SKIP_MOVIES overrides
     pub short_memcard_screens: bool, // default true; SSX3_SHORT_MEMCARD_SCREENS overrides
     pub audio: Audio,               // Device (default) | Off | Pull; SSX3_AUDIO overrides

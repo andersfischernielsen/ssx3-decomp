@@ -88,6 +88,7 @@ fn vblank(c: &mut Cpu) {
 pub(crate) fn boot(
     skip_movies: bool,
     code_plugins: Vec<Box<dyn ssx3_plugin::Plugin>>,
+    display_hz: Option<f64>,
 ) -> (Box<Cpu>, ssx3_plugin::Loaded) {
     machine::register_functions(ssx3_game_base::ports::ranges());
     // Hand-written replacements (crates/ssx3-game); SSX3_NO_OVERRIDES=1 runs
@@ -101,7 +102,9 @@ pub(crate) fn boot(
     // last (phase 2, below), after every installer of the game itself.
     let mut plugins = crate::plugins::resolve(&code_plugins);
     // The tick rate (SSX3_TICK_HZ, settings "Game rate").
-    machine::set_vsync_hz(ssx3_game::tick::install());
+    machine::set_vsync_hz(ssx3_game::tick::install(
+        crate::settings_menu::display_rate(display_hz),
+    ));
     machine::set_vblank_hook(vblank);
     ssx3_game::debug::install();
     // SSX3_EVENT / SSX3_RIDER: straight into an event.
