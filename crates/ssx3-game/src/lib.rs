@@ -205,6 +205,24 @@ mod tests {
     fn every_function_has_a_port() {
         let installed: std::collections::HashSet<u32> =
             super::overrides().into_iter().map(|(a, _, _)| a).collect();
+        // Functions internal to a native subsystem: no port, and none may be installed.
+        let retired: std::collections::HashSet<u32> = include_str!("../retired.tsv")
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+            .map(|line| {
+                let addr = line.split('\t').next().unwrap();
+                u32::from_str_radix(addr.trim_start_matches("0x"), 16).unwrap()
+            })
+            .collect();
+        let still_installed: Vec<String> = retired
+            .iter()
+            .filter(|a| installed.contains(a))
+            .map(|a| format!("{a:#x}"))
+            .collect();
+        assert!(
+            still_installed.is_empty(),
+            "retired functions still installed: {still_installed:?}"
+        );
         let mut missing = Vec::new();
         for line in include_str!("../../../generated/ee-symbols.tsv").lines() {
             let cols: Vec<&str> = line.split('\t').collect();
@@ -212,7 +230,7 @@ mod tests {
                 continue;
             }
             let addr = u32::from_str_radix(cols[1], 16).unwrap();
-            if !installed.contains(&addr) {
+            if !installed.contains(&addr) && !retired.contains(&addr) {
                 missing.push(format!("{addr:#x} {}", cols[4]));
             }
         }
