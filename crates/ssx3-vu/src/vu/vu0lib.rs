@@ -1,7 +1,7 @@
 //! The game's VU0 microprogram, by hand: its visibility library (3904 bytes
-//! of microcode uploaded at boot, segment hash 0x27649fa55223cbbf). The EE
-//! calls it with VCALLMS / VCALLMSR after loading the operands into VF/VI
-//! (macro mode); results come back in VI1/VI2 and VF registers.
+//! of microcode, segment hash 0x27649fa55223cbbf). The original uploaded it
+//! at boot and called it with VCALLMS / VCALLMSR after loading the operands
+//! into VF/VI (macro mode); results came back in VI1/VI2 and VF registers.
 //!
 //! | entry | what |
 //! | ----- | ---- |

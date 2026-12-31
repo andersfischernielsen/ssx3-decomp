@@ -426,10 +426,10 @@ once in the platform:
   handler only decodes the generated reference code's registers into the same call
   (`Firmware::from_syscall`).
 - `Hooks::hardware(Hardware::..)` (`machine::hardware`): the flip packet's GIF send (`GifSend`),
-  the VU0 microcode chains (`Vif0Chain`), the GS path, VIF0 and DMAC resets (`ResetPath`,
-  `ResetVif0`, `ResetDmac`) and the SIF0 status acknowledge (`AckDmac`). The game writes no DMAC,
-  INTC, timer or VIF register any more; it still writes the GS privileged registers and polls
-  CSR for the VSync (`Renderer_SetDisplayRegs`, `Renderer_SetDisplayMode`).
+  the GS path, VIF0 and DMAC resets (`ResetPath`, `ResetVif0`, `ResetDmac`) and the SIF0
+  status acknowledge (`AckDmac`). The game writes no DMAC, INTC, timer or VIF register any more;
+  it still writes the GS privileged registers and polls CSR for the VSync
+  (`Renderer_SetDisplayRegs`, `Renderer_SetDisplayMode`).
 - `Hooks::tick_timer` (the EA timer: a periodic callback instead of timer 0's compare
   interrupt), `Hooks::start_job`/`end_job`/`job_alive` (EA threads, the power-off callback),
   `Hooks::add_handler`/`remove_handler`/`irq_enable` (interrupt handlers), `Hooks::kick`.

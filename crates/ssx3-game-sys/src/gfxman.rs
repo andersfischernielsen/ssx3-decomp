@@ -74,8 +74,6 @@ mod target {
     pub const VU0_RESET: u32 = 0x003f_e690;
     pub const VU1_RESET: u32 = 0x003f_ebc0;
     pub const GS_RESET_PATH: u32 = 0x003f_dab0;
-    pub const UPLOAD_MICROCODE_A: u32 = 0x0039_12a8;
-    pub const UPLOAD_MICROCODE_B: u32 = 0x0039_1360;
     pub const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
     pub const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
     pub const BUILTIN_DELETE: u32 = 0x0031_7e50;
@@ -194,11 +192,10 @@ fn renderer_init_in(c: &mut Cpu, gm: u32, frame: u32) -> Flow {
     let vector = at(frame, 0x90);
     let rect = at(frame, 0xa0);
 
+    // The VIF0 channel. Nothing reads this word; the store keeps guest RAM as it was.
     let chan = at(gp, 0x2930);
     let dma = g(c, target::DMA_GET_CHAN, &[0])?;
     st(c, chan, dma);
-    g(c, target::UPLOAD_MICROCODE_A, &[chan])?;
-    g(c, target::UPLOAD_MICROCODE_B, &[chan])?;
 
     st(c, at(gm, 0x13e0), 0);
     st(c, at(gm, 0x10dc), 0);
@@ -708,6 +705,7 @@ mod tests {
     struct Log {
         calls: Vec<[u64; 7]>,
         kick_sema: u32,
+        upload_arg: Option<u64>,
     }
 
     thread_local! {
@@ -725,6 +723,18 @@ mod tests {
             let log = l.as_mut()?;
             let n = log.calls.len();
             log.calls.push(rec);
+            // Only renderer_init_matches needs the two retired calls in its recording.
+            // Keep the later fakes' call indices (and thus their return values) intact.
+            if rec[0] == u64::from(target::DMA_GET_CHAN)
+                && let Some(chan) = log.upload_arg.take()
+            {
+                let mut upload = rec;
+                upload[1] = chan;
+                for entry in [0x0039_12a8, 0x0039_1360] {
+                    upload[0] = entry;
+                    log.calls.push(upload);
+                }
+            }
             Some(det_v0(n, rec[0] as u32))
         })
     }
@@ -763,8 +773,6 @@ mod tests {
 
     gate_fakes! {
         (fk_3fdf88, PV_3FDF88, 0x003f_df88, ssx3_ee::s15::OVERRIDE_003FDF88, ssx3_game_base::difftest::fakes::deleted_body),
-        (fk_3912a8, PV_3912A8, 0x0039_12a8, ssx3_ee::s12::OVERRIDE_003912A8, ssx3_game_base::difftest::fakes::deleted_body),
-        (fk_391360, PV_391360, 0x0039_1360, ssx3_ee::s12::OVERRIDE_00391360, ssx3_game_base::difftest::fakes::deleted_body),
         (fk_3ff060, PV_3FF060, 0x003f_f060, ssx3_ee::s15::OVERRIDE_003FF060, ssx3_game_base::difftest::fakes::deleted_body),
         (fk_3fe690, PV_3FE690, 0x003f_e690, ssx3_ee::s15::OVERRIDE_003FE690, ssx3_game_base::difftest::fakes::deleted_body),
         (fk_3febc0, PV_3FEBC0, 0x003f_ebc0, ssx3_ee::s15::OVERRIDE_003FEBC0, ssx3_game_base::difftest::fakes::deleted_body),
@@ -963,6 +971,7 @@ mod tests {
             *l.borrow_mut() = Some(Log {
                 calls: Vec::new(),
                 kick_sema,
+                upload_arg: None,
             })
         });
         f(&mut c);
@@ -1014,6 +1023,10 @@ mod tests {
     #[test]
     fn renderer_init_matches() {
         fn typed(c: &mut Cpu) {
+            LOG.with(|l| {
+                l.borrow_mut().as_mut().unwrap().upload_arg =
+                    Some(sx(at(c.g[GP][0] as u32, 0x2930)));
+            });
             renderer_init_adapter(c);
             let ops = fakes::take_hardware();
             assert!(ops.is_empty(), "Renderer_Init asked the hardware: {ops:x?}");

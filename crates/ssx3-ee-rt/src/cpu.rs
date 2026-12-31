@@ -129,8 +129,6 @@ pub enum Hardware {
     /// then `qwc` qwords at `madr` (the MADR form: bit 31 selects the scratchpad) into the GS by
     /// PATH3 (DMA channel 2, normal mode).
     GifSend { madr: u32, qwc: u32 },
-    /// `Vu0_UploadMicrocodeA/B`: the source chain at `tadr` through VIF0 (DMA channel 0).
-    Vif0Chain { tadr: u32 },
     /// `sceGsResetPath`: VIF1 reset (FBRST 1, ERR 2), the VIF1 reset codes (`STCYCL 4,4`,
     /// `STMASK 0`, `STMOD 0`, `MSKPATH3 0`, `BASE 0`, `OFFSET 0`, `ITOP 0`), GIF reset.
     ResetPath,

@@ -1,16 +1,15 @@
 //! `lightman` (renderer), native (`docs/plans/single-loop.md`, cluster n25, list
 //! `list-n25-render-lightman-1`): the light-manager vtable wrappers, the plant sway matrix
 //! selector, the scratchpad SprStream layout/download/wait helpers, the T8 block swizzle, the
-//! colour-filter reset, the screen-tint animation, the VU0 microcode uploads and the font
-//! destructor/loader.
+//! colour-filter reset, the screen-tint animation and the font destructor/loader.
 
 use crate::abi::{arg, arg64, farg, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::{Cpu, Hardware};
 
 type R<T> = Result<T, Unwound>;
 
@@ -128,10 +127,6 @@ const TINT_PEAK4_RED: u32 = 0x155c;
 const TINT_PEAK4_GREEN: u32 = 0x1560;
 const TINT_PEAK4_BLUE: u32 = 0x1564;
 const SEGMENT_LABEL: u32 = 5;
-
-/// The VU0 microcode source chains the two uploads send through VIF0.
-const VU0_CHAIN_A: u32 = 0x0043_bd00;
-const VU0_CHAIN_B: u32 = 0x0043_cca0;
 
 /// `Font_Load` writes its name into the font object at +0x64.
 const FONT_NAME_BUFFER: u32 = 0x64;
@@ -691,23 +686,6 @@ pub fn vfx_screen_tint_poll_flash_sound(c: &mut Cpu) -> bool {
     true
 }
 
-// --- Vu0_UploadMicrocodeA / B (0x003912a8 / 0x00391360). --------------------------------------
-
-/// `void Vu0_UploadMicrocodeA(void)` (0x003912a8): send the VU0 microcode chain at `0x43bd00`
-/// through VIF0 (`Hardware::Vif0Chain`; complete on return). The old body waited for VIF0 to
-/// stop, wrote `TADR`/`QWC`/`CHCR` and waited for the transfer to end; DMA completes inside the
-/// start on this machine, so both waits were satisfied at their first check. The old kernel
-/// cache flush is not needed on the native machine.
-pub fn vu0_upload_microcode_a(c: &mut Cpu) {
-    (c.hooks.hardware)(c, Hardware::Vif0Chain { tadr: VU0_CHAIN_A });
-}
-
-/// `void Vu0_UploadMicrocodeB(void)` (0x00391360): the second VU0 microcode upload, the chain at
-/// `0x43cca0`, as [`vu0_upload_microcode_a`].
-pub fn vu0_upload_microcode_b(c: &mut Cpu) {
-    (c.hooks.hardware)(c, Hardware::Vif0Chain { tadr: VU0_CHAIN_B });
-}
-
 // --- Font_dtor (0x003916c0). ------------------------------------------------------------------
 
 /// `void Font_dtor(Font* font, int flags)` (0x003916c0): free the font, then the object when
@@ -876,16 +854,6 @@ fn a_vfx_screen_tint_poll_flash_sound(c: &mut Cpu) {
     crate::abi::ret(c);
 }
 
-fn a_vu0_upload_microcode_a(c: &mut Cpu) {
-    vu0_upload_microcode_a(c);
-    crate::abi::ret(c);
-}
-
-fn a_vu0_upload_microcode_b(c: &mut Cpu) {
-    vu0_upload_microcode_b(c);
-    crate::abi::ret(c);
-}
-
 fn a_font_dtor(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = font_dtor(c, arg64(c, 0), arg64(c, 1));
@@ -1036,16 +1004,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         0x0039_0ef8,
         a_vfx_screen_tint_poll_flash_sound,
         "VfxScreenTint_PollFlashSound",
-    ),
-    (
-        0x0039_12a8,
-        a_vu0_upload_microcode_a,
-        "Vu0_UploadMicrocodeA",
-    ),
-    (
-        0x0039_1360,
-        a_vu0_upload_microcode_b,
-        "Vu0_UploadMicrocodeB",
     ),
     (0x0039_16c0, a_font_dtor, "Font_dtor"),
     (0x0039_1708, a_font_load, "Font_Load"),
@@ -1867,56 +1825,6 @@ mod tests {
                 };
                 c.bus.write32(GAME_GP + TINT_ENABLED, enabled);
                 c.bus.write32(GAME_GP + TINT_COOLDOWN, countdown);
-            },
-            fakes::kernel_map,
-            &[],
-        );
-    }
-
-    // --- Vu0_UploadMicrocodeA / B. -------------------------------------------------------------
-
-    /// The typed upload's hardware request: exactly one VIF0 chain from `tadr`.
-    fn assert_one_chain(tadr: u32) {
-        assert_eq!(fakes::take_hardware(), [Hardware::Vif0Chain { tadr }]);
-    }
-
-    /// Branches: the only path (the old body's VIF0 waits are satisfied at their first check,
-    /// as on the machine: the channel is idle and the transfer completes inside the `CHCR`
-    /// write). Compared: calls and RAM (the VIF0 registers are not RAM); the old FlushCache call
-    /// is dropped by `kernel_map`. The typed side asks for one `Vif0Chain` from `0x43bd00`.
-    #[test]
-    fn vu0_upload_microcode_a_boundary() {
-        fn new(c: &mut Cpu) {
-            a_vu0_upload_microcode_a(c);
-            assert_one_chain(VU0_CHAIN_A);
-        }
-        fakes::boundary_mapped(
-            new,
-            24,
-            &|c, seed| {
-                arm();
-                let _ = prepare(c, seed, 0x0039_12a8);
-                fakes::record_hardware(c);
-            },
-            fakes::kernel_map,
-            &[],
-        );
-    }
-
-    /// Branches: as upload A, the chain at `0x43cca0`.
-    #[test]
-    fn vu0_upload_microcode_b_boundary() {
-        fn new(c: &mut Cpu) {
-            a_vu0_upload_microcode_b(c);
-            assert_one_chain(VU0_CHAIN_B);
-        }
-        fakes::boundary_mapped(
-            new,
-            24,
-            &|c, seed| {
-                arm();
-                let _ = prepare(c, seed, 0x0039_1360);
-                fakes::record_hardware(c);
             },
             fakes::kernel_map,
             &[],

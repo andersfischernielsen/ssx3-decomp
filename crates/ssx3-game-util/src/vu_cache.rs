@@ -3,30 +3,15 @@
 //! `Vu0_LoadRegsAndCall` (0x391418), `Vu0_CopyOutputMem` (0x391480) and `Vu0_ReadVI1`
 //! (0x3914f8).
 //!
-//! The microprogram `Vu0_LoadRegsAndCall` starts (VU0 address 0: 3904 bytes uploaded by
-//! `Vu0_UploadMicrocodeA` as two MPG commands from 0x43bd38 and 0x43c540; the hand port is
-//! `vu0lib::matrix_chain`) is a bicubic patch evaluation on a 10 x 10 grid, not a forward
-//! difference. The 16 coefficient quads are four column sets of four; pass `k` combines each
+//! The original `Vu0_LoadRegsAndCall` started the microprogram at VU0 address 0
+//! (`vu0lib::matrix_chain`). It evaluates a bicubic patch on a 10 x 10 grid without forward
+//! differences. The 16 coefficient quads are four column sets of four; pass `k` combines each
 //! set with `BASIS[k]` (`[t^3, t^2, t, 1]`, `t = k / 9`) into one vector per set, and vector
-//! `j` of the pass is those four combined with `BASIS[j]`. The basis is the constant table
-//! `Vu0_UploadMicrocodeB` unpacks into VU0 data quads 16..25 (stream at 0x43ccb8); nothing else
-//! writes there, so it is a constant here ([`patch_grid`], in the microprogram's `MUL`/`MADD`
-//! order with the VU's truncating arithmetic). The 100 result quads (`w` = 1.0, the table's
-//! `w`) go to VU0 data quad 32 (0x11004200), where `Vu0_CopyOutputMem` copies them out and the
-//! visibility routines of the same microprogram (entries 0xdb8, 0xe80, 0xef0) read them.
-//!
-//! The basis constant has exactly one producer. `Vu0_UploadMicrocodeB` (0x391360, called once,
-//! from `Renderer_Init` at 0x375a94, right after `Vu0_UploadMicrocodeA` at 0x375a8c) kicks the
-//! DMA chain at 0x43cca0 into VIF0: `STCYCL 4/4`, `UNPACK V4-32` to data quad 16, 10 quads.
-//! Nothing else reaches VU0 data memory: the only other VIF0 chain (A's, 0x43bd00) is two MPG
-//! commands (code at 0 and 0x800, 3904 bytes); the only EE code that touches VIF0/D0 is the
-//! two uploads and the SDK's `sceDevVif0*` register helpers (no data transfer); no EE code
-//! forms an address in 0x11004000..0x11008000 except `Vu0_CopyOutputMem` itself (reads); the
-//! unreferenced DMA sender at 0x371a58 (no call, jump or pointer reaches it) is dead; and the
-//! microprogram stores only through `SQI` in entry 0x000, from quad 32 (the hand port
-//! `vu0lib` has no other store and is tested against the translated microcode, memory
-//! included). `BASIS` is the stream the boot code unpacks (checked against the executable while
-//! the test image was the executable's, before #339).
+//! `j` of the pass is those four combined with `BASIS[j]`. The original game
+//! uploaded the basis to VU0 data quads 16..25 at startup. [`patch_grid`] reads [`BASIS`]
+//! directly and keeps the microprogram's `MUL`/`MADD` order and truncating arithmetic.
+//! The 100 result quads (`w` = 1.0) start at VU0 data quad 32 (0x11004200), where
+//! `Vu0_CopyOutputMem` copies them out.
 //!
 //! `Vu0_LoadRegsAndCall` reads its 16 quads before it writes (its source may alias the window)
 //! and publishes the grid in VU0 data memory, the one place register-level readers still look.
@@ -266,7 +251,7 @@ mod tests {
     use ssx3_ps2::platform::machine_of;
     use ssx3_ps2::vu::vu0lib;
 
-    /// VU0 data memory, and its quads 16..25 where the boot upload leaves the basis.
+    /// VU0 data memory, and its quads 16..25 where the original boot upload left the basis.
     const VU0_DATA: u32 = 0x1100_4000;
     const VU0_TABLE: u32 = 0x1100_4100;
     /// The coefficients of a run of the real microprogram are staged here.
@@ -291,7 +276,7 @@ mod tests {
     }
 
     /// The game's VU0 state after boot, as far as the builder needs it: the basis in data memory
-    /// (quads 16..25, as the boot upload leaves them: [`BASIS`]) and the microprogram. The
+    /// (quads 16..25, as the original upload left them: [`BASIS`]) and the microprogram. The
     /// synthetic image holds no microcode to upload, so the microprogram runs as its hand port
     /// (`vu0lib`, tested against the translated microcode in `ssx3-vu`), the executor of every
     /// pc with no upload segment, as the other VU0 fixtures run it.

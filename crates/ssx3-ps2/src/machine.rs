@@ -131,7 +131,7 @@ pub fn tick_timer(c: &mut Cpu, timer: Option<ssx3_ee_rt::TickTimer>) {
 }
 
 /// [`ssx3_ee_rt::Hooks::hardware`]: a DMAC/VIF/GIF operation on the model at the current time,
-/// complete on return, with VU0 data memory lent to the model as an I/O write lends it.
+/// complete on return.
 pub fn hardware(c: &mut Cpu, op: ssx3_ee_rt::Hardware) -> u32 {
     use ssx3_ee_rt::Hardware;
     let now = c.now();
@@ -139,14 +139,9 @@ pub fn hardware(c: &mut Cpu, op: ssx3_ee_rt::Hardware) -> u32 {
     let hw = &mut crate::platform::machine_of(&mut bus.plat).hw;
     let (ram, spr) = (&mut bus.ram[..], &mut bus.spr[..]);
     hw.now = now;
-    std::mem::swap(&mut hw.vu0.data, &mut bus.vu0_data);
     let result = match op {
         Hardware::GifSend { madr, qwc } => {
             hw.gif_send(madr, qwc, ram, spr);
-            0
-        }
-        Hardware::Vif0Chain { tadr } => {
-            hw.vif0_chain(tadr, ram, spr);
             0
         }
         Hardware::ResetPath => {
@@ -160,7 +155,6 @@ pub fn hardware(c: &mut Cpu, op: ssx3_ee_rt::Hardware) -> u32 {
         Hardware::ResetDmac { channels, enable } => hw.dmac_reset(channels, enable),
         Hardware::AckDmac { channels } => hw.dmac_ack(channels),
     };
-    std::mem::swap(&mut hw.vu0.data, &mut bus.vu0_data);
     if hw.irq_dirty {
         c.request_event();
     }

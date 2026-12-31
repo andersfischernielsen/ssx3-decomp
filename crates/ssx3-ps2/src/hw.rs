@@ -91,8 +91,6 @@ const GIF_CTRL_PSE: u32 = 8;
 const GIF_MODE_M3R: u32 = 1;
 const GIF_MODE_IMT: u32 = 4;
 const CHCR_FROM_MEMORY: u32 = 1;
-/// MOD 1: source chain.
-const CHCR_CHAIN: u32 = 1 << 2;
 const CHCR_STR: u32 = 0x100;
 const D_CTRL_DMAE: u32 = 1;
 /// The `D_CTRL` fields `sceDmaPutEnv` sets: RELE, MFD, STS and STD.
@@ -663,16 +661,6 @@ impl Hw {
         self.dma_start(ch::GIF, ram, spr);
     }
 
-    /// `Vu0_UploadMicrocodeA/B`: the source chain at `tadr` through VIF0 (DMA channel 0). VU0
-    /// data memory must be lent to `self.vu0` for the call.
-    pub fn vif0_chain(&mut self, tadr: u32, ram: &mut [u8], spr: &mut [u8]) {
-        let vif0 = &mut self.ch[ch::VIF0];
-        vif0.tadr = tadr;
-        vif0.qwc = 0;
-        vif0.chcr = CHCR_STR | CHCR_CHAIN;
-        self.dma_start(ch::VIF0, ram, spr);
-    }
-
     /// `sceGsResetPath`: VIF1 reset with its DMAtag-mismatch error masked, the VIF1 reset codes,
     /// then a GIF (PATH3) reset.
     pub fn reset_path(&mut self) {
@@ -1148,36 +1136,6 @@ mod tests {
             assert_eq!((ram, spr), (ram_new, spr_new));
             assert_eq!(new.ch[ch::GIF].chcr & CHCR_STR, 0);
         }
-    }
-
-    #[test]
-    fn vif0_chain_is_vu0_upload_microcode() {
-        let (mut ram, mut spr) = memory();
-        // cnt (two qwords): STCYCL 1,1, NOPs, UNPACK V4-32 of one qword to VU0 quadword 5;
-        // then end.
-        put_q(&mut ram, 0x100, 1 << 28 | 2);
-        put_q(&mut ram, 0x110, quad([0x0100_0101, 0, 0, 0x6c01_0005]));
-        put_q(
-            &mut ram,
-            0x120,
-            quad([0x1111_1111, 0x2222_2222, 0x3333_3333, 0x4444_4444]),
-        );
-        put_q(&mut ram, 0x130, 7 << 28);
-        let (mut old, mut new) = (Hw::new(), Hw::new());
-        for hw in [&mut old, &mut new] {
-            hw.ch[ch::VIF0].qwc = 9;
-            hw.d_stat = 0x0001_0000;
-        }
-        let (mut ram_new, mut spr_new) = (ram.clone(), spr.clone());
-
-        old.write32(0x1000_8030, 0x100, &mut ram, &mut spr);
-        old.write32(0x1000_8020, 0, &mut ram, &mut spr);
-        old.write32(0x1000_8000, 0x104, &mut ram, &mut spr);
-
-        new.vif0_chain(0x100, &mut ram_new, &mut spr_new);
-        assert_eq!(snapshot(&mut old), snapshot(&mut new));
-        assert_eq!(&new.vu0.data[0x50..0x54], &0x1111_1111u32.to_le_bytes());
-        assert_eq!(new.d_stat & 1, 1);
     }
 
     #[test]
