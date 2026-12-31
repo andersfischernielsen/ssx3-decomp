@@ -3,18 +3,19 @@
 //!
 //! The voice objects the start functions filled in the old guest heap (decode callback at `+0`,
 //! the fields from `+0x1c`) are [`Pcm16Mem`], [`Pcm16Loop`] and [`Pcm16Stream`]; the output goes
-//! to the caller's [`Buf`]. The samples stay guest memory (EE bank images and stream blocks),
-//! read through [`Input`]; stream blocks still come from `SNDSTRM_PopBlock` and go back with
+//! to the caller's [`Buf`]. The samples are EE bank images (guest memory) and stream blocks (in a
+//! stream file's ring, which the typed state may own), read through [`Input`] ([`Source`] in the
+//! game); stream blocks still come from `SNDSTRM_PopBlock` and go back with
 //! `SNDSTRM_ReleaseBytes`, called as before.
 
-use super::eaxa::{Input, pop_block, release, voice_stream};
+use super::eaxa::{Input, Source, pop_block, release, voice_stream};
 use super::graph::{Graph, NodeId};
 use super::{Buf, DecoderParams, FpuF32, R, Variant};
 use ssx3_ee_rt::Cpu;
 
 /// `void SND_Pcm16ToFloat(int n, short *src, float *dst)` (0x3c9e50, `MIXI_convert16ToFloat`)
-/// and `SND_Pcm16ToFloatScalar` (0x3c9da0): `out.len()` int16 samples from the guest address
-/// `src` to floats (`cvt.s.w` of a halfword: exact).
+/// and `SND_Pcm16ToFloatScalar` (0x3c9da0): `out.len()` int16 samples from the address `src` (a
+/// bank sample or a stream block, through `input`) to floats (`cvt.s.w` of a halfword: exact).
 ///
 /// The old pair picked a scalar loop or VU0 blocks of sixteen by the alignment of `src` and the
 /// guest output buffer; every path gives the same values. Not reproduced: the vector path's
@@ -200,7 +201,7 @@ impl Pcm16Stream {
                 }
                 if self.bits16 != 0 {
                     let from = self.sample.wrapping_add(self.current << 1);
-                    pcm16_to_float(c, from, &mut out[cur..cur + run as usize]);
+                    pcm16_to_float(&mut Source::new(c), from, &mut out[cur..cur + run as usize]);
                 }
                 self.current = self.current.wrapping_add(run as u32);
                 self.handed = self.handed.wrapping_add(run as u32);
@@ -245,8 +246,8 @@ impl Pcm16Voice {
         b: &mut Buf,
     ) -> R<i32> {
         match self {
-            Pcm16Voice::Mem(d) => Ok(d.decode(c, n, b)),
-            Pcm16Voice::Loop(d) => Ok(d.decode(c, n, b)),
+            Pcm16Voice::Mem(d) => Ok(d.decode(&mut Source::new(c), n, b)),
+            Pcm16Voice::Loop(d) => Ok(d.decode(&mut Source::new(c), n, b)),
             Pcm16Voice::Stream(d) => d.decode(c, n, b),
         }
     }
@@ -366,5 +367,27 @@ mod tests {
             assert_eq!(*o, f(i * 100 - 300));
         }
         assert_eq!(l.pos, 6);
+    }
+
+    #[test]
+    fn samples_in_an_owned_ring_are_read_from_the_ring() {
+        use crate::ea_stream::ring;
+        use crate::ea_stream::state::{StreamFile, files};
+        let mut c = Cpu::detached();
+        let file = StreamFile::new(BASE, 0x4000, 4, 1, 1);
+        let start = file.actual_buffer_start;
+        files(&mut c).insert(file);
+        ring::own(&mut c, BASE);
+        // 300 samples (more than one window) at an odd address: read from `src & !1`.
+        let at = start + 0x41;
+        let samples: Vec<i16> = (0..300).map(|i| (i * 211 - 30000) as i16).collect();
+        let bytes: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
+        ring::write_bytes(&mut c, at - 1, &bytes);
+        let mut out = vec![FpuF32::ZERO; 300];
+        pcm16_to_float(&mut Source::new(&mut c), at, &mut out);
+        for (i, (o, s)) in out.iter().zip(&samples).enumerate() {
+            assert_eq!(*o, f(*s as i32), "sample {i}");
+        }
+        assert_eq!(c.bus.read16(at - 1), 0, "the guest bytes are not read");
     }
 }
