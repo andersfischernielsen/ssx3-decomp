@@ -12,9 +12,8 @@ use crate::chase_post::{ChaseTuning, store_tuning};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::read_chase;
 
-/// `ChaseCameraAlgorithm::mResetFlag`.
-const CHASE_RESET_FLAG: u32 = 0x2f0;
 /// The word `GetTuning` clears in the tuning block (the fixtures read it).
 #[cfg(test)]
 const TUNING_CLEARED: u32 = 0x10;
@@ -72,7 +71,7 @@ fn a_camera_algorithm_get_reset_flag(c: &mut Cpu) {
 
 /// `ChaseCameraAlgorithm_GetResetFlag`: `this->mResetFlag`.
 fn chase_camera_algorithm_get_reset_flag(c: &mut Cpu, this: u32) -> u32 {
-    c.lw(this.wrapping_add(CHASE_RESET_FLAG)) as u32
+    read_chase(c, this, |a| a.do_snap) as u32
 }
 
 fn a_chase_camera_algorithm_get_reset_flag(c: &mut Cpu) {
@@ -225,9 +224,10 @@ mod tests {
 
     use super::*;
     use crate::difftest::fakes;
-    use crate::difftest::{DATA, Rng, fill};
+    use crate::difftest::{DATA, Rng, fill, maybe_stale};
     use ssx3_ee_rt::cpu::reg::*;
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::race::ChaseAlgorithm;
 
     const SEEDS: u32 = 120;
     /// Where the wrappers store `v0` (both halves) and `f0`. This unit's fixture data lives in
@@ -237,6 +237,8 @@ mod tests {
     const RESF: u32 = DATA + 0xf818;
     /// The object (`this`) and the tuning block.
     const OBJ: u32 = DATA + 0xfa00;
+    /// `ChaseCameraAlgorithm::mResetFlag`.
+    const CHASE_RESET_FLAG: u32 = 0x2f0;
     const OUT: u32 = DATA + 0x10000;
 
     macro_rules! wrap {
@@ -277,6 +279,7 @@ mod tests {
             _ => r.next_u32(),
         };
         c.bus.write32(OBJ + CHASE_RESET_FLAG, v);
+        maybe_stale::<ChaseAlgorithm>(c, &mut r, OBJ);
     }
 
     fn out_block(c: &mut Cpu, seed: u32) {
