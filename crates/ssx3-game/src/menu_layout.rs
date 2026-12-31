@@ -1244,8 +1244,12 @@ const POPUP: &[Part] = &[Part::span(0x0885_e124, 0.0, 640.0, -BEYOND, BEYOND)];
 
 /// The haze a confirm popup (saving a replay or the records) lays behind its
 /// dim, over a race. The front end's screens hide it, and it would cover
-/// their gap fill.
-const POPUP_HAZE: &[Part] = &[Part::span(0x05cb_ab62, 0.0, 640.0, -BEYOND, BEYOND)];
+/// their gap fill. The black backdrop of the memory card messages at startup
+/// covers it too, or it shows at the sides.
+const POPUP_HAZE: &[Part] = &[
+    Part::span(0x05cb_ab62, 0.0, 640.0, -BEYOND, BEYOND),
+    Part::span(0x0279_dba7, 0.0, 640.0, -BEYOND, BEYOND),
+];
 
 /// The pause menu's frame over a race: the `uncapped` state that marks the
 /// frame as a laid-out menu (the others are drawn over it).
@@ -2058,7 +2062,9 @@ mod tests {
         // Over a race, a confirm popup's haze covers the window as well.
         for over in [Screen::Race, Screen::Paused] {
             let popup = template(0x00, 0x0046_c890, || over).unwrap();
-            assert_eq!(popup.parts.concat().len(), 3);
+            // The memory card message's backdrop.
+            covers(find(popup.parts, 0x0279_dba7).unwrap());
+            assert_eq!(popup.parts.concat().len(), 4);
             covers(find(popup.parts, 0x0885_e124).unwrap());
             covers(find(popup.parts, 0x05cb_ab62).unwrap());
             // "Your opponent has quit the game", after an online race.
@@ -2100,7 +2106,7 @@ mod tests {
             }
         }
         assert!(!POPUP[0].in_box());
-        assert!(!POPUP_HAZE[0].in_box());
+        assert!(POPUP_HAZE.iter().all(|p| !p.in_box()));
     }
 
     #[test]
@@ -2726,8 +2732,10 @@ mod tests {
     #[test]
     fn a_popup_over_no_screen_has_a_haze_that_covers_the_window() {
         let popup = fe(0x00).unwrap();
-        let haze = |t: &Template| find(t.parts, 0x05cb_ab62).is_some();
-        assert!(!haze(over(popup, true)) && haze(over(popup, false)));
+        for id in [0x05cb_ab62, 0x0279_dba7] {
+            assert!(find(over(popup, true).parts, id).is_none());
+            assert!(find(over(popup, false).parts, id).is_some());
+        }
         for t in TEMPLATES.iter().filter(|t| t.fill.is_some()) {
             assert!(std::ptr::eq(over(t, false), t), "{:#x}", t.state);
         }
