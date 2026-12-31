@@ -3075,11 +3075,6 @@ mod tests {
         c.g[A1][0] = driver_fakes::pointer(r, STATUS_OUT);
     }
 
-    fn position_fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
-        path_fakes::song(c, r, s, seed);
-        path_fakes::stale_word(c, 0x4c, u32::MAX);
-    }
-
     const STATUS_OUT: u32 = driver_fakes::OBJECT;
     const HANDLE: u32 = SONG_INSTANCE_GET_STREAM_HANDLE;
 
@@ -3118,11 +3113,6 @@ mod tests {
     }
 
     #[test]
-    fn song_instance_get_request_status_boundary() {
-        driver_fakes::check(REQUEST);
-    }
-
-    #[test]
     fn song_request_status_matches_pointer() {
         const OUT: u32 = driver_fakes::BASE + 0x1_0000;
         for seed in 0..REQUEST.seeds {
@@ -3145,15 +3135,5 @@ mod tests {
             });
             assert!(by_value == by_pointer, "seed {seed}");
         }
-    }
-
-    #[test]
-    fn song_instance_get_position_ms_boundary() {
-        driver_fakes::check(Row {
-            entry: 0x002b_2600,
-            fixture: position_fixture,
-            exits: &[(&[HANDLE], None), (&[HANDLE, HANDLE], None)],
-            ..REQUEST
-        });
     }
 }

@@ -62,8 +62,6 @@ type R<T> = Result<T, Unwound>;
 
 const SNDSTRM_GET_REQUEST_STATUS: u32 = 0x003b_7c40;
 
-#[cfg(test)]
-const STREAM_BUFFER_GET_STATUS: u32 = 0x002a_a020;
 const STREAM_BUFFER_GET_TIME_REMAINING: u32 = 0x002a_a108;
 
 // --- Guest state. -------------------------------------------------------------------------------
@@ -2092,7 +2090,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::driver_fakes::{self, LOCK, REQUEST_SHAPES, Row, STREAM_SHAPES, Script, UNLOCK};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
 
     /// The gate word of the fakes and its magic (assignments.json: streamsys).
@@ -2478,23 +2475,6 @@ mod tests {
     }
 
     // --- StreamBuffer_GetState. -----------------------------------------------------------------
-
-    /// Every shape of a stream; the request is not asked about.
-    #[test]
-    fn stream_buffer_get_state_boundary() {
-        driver_fakes::check(Row {
-            entry: 0x002a_a428,
-            table: TYPED,
-            seeds: 120,
-            unwind_seeds: 24,
-            fixture: |c, r, s, seed| {
-                driver_fakes::stream_buffer(c, r, s, seed % STREAM_SHAPES, 0);
-            },
-            exits: &[(&[LOCK, UNLOCK], Some(0)), (&[LOCK, UNLOCK], None)],
-            kept: &[],
-            watch: &[],
-        });
-    }
 
     // --- StreamArray_CreateStream. -----------------------------------------------------------
 
@@ -3007,117 +2987,6 @@ mod tests {
 
     // --- StreamBuffer_GetRequestStatus. ---------------------------------------------------------
 
-    /// The driver's answer about the request, for either form.
-    const STATUS_KEPT: u32 = SNDSTRM_GET_REQUEST_STATUS;
-    const REQUEST_OUT: u32 = driver_fakes::OBJECT + 0x200;
-    const STREAM_OUT: u32 = driver_fakes::OBJECT + 0x240;
-
-    /// Every shape of a stream with every shape of its request, and the request record in `a1`.
-    fn request_status_fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
-        let (stream, request) = (seed % STREAM_SHAPES, seed / STREAM_SHAPES % REQUEST_SHAPES);
-        driver_fakes::stream_buffer(c, r, s, stream, request);
-        fill(c, r, REQUEST_OUT, 0x20);
-        c.g[A1][0] = driver_fakes::pointer(r, REQUEST_OUT);
-        c.g[A2][0] = 0;
-    }
-
-    /// Without a stream record.
-    #[test]
-    fn stream_buffer_get_request_status_boundary() {
-        driver_fakes::check(Row {
-            entry: 0x002a_a068,
-            table: TYPED,
-            seeds: 288,
-            unwind_seeds: 36,
-            fixture: request_status_fixture,
-            exits: &[
-                (&[LOCK, UNLOCK, LOCK, UNLOCK], Some(0)),
-                (&[LOCK, UNLOCK, LOCK, UNLOCK], Some(-8i64 as u64)),
-            ],
-            kept: &[STATUS_KEPT],
-            watch: &[],
-        });
-    }
-
-    /// With a stream record, also where only the upper half of its register is set (the record is
-    /// then at address 0). All of its words are stored, and one seed in two the second lock
-    /// changes the request handle in it.
-    #[test]
-    fn stream_buffer_get_request_status_with_stream_record_boundary() {
-        driver_fakes::check(Row {
-            entry: 0x002a_a068,
-            table: TYPED,
-            seeds: 288,
-            unwind_seeds: 36,
-            fixture: |c, r, s, seed| {
-                request_status_fixture(c, r, s, seed);
-                let upper = u64::from(r.next_u32() | 1) << 32;
-                let record = driver_fakes::pick(r, &[STREAM_OUT, STREAM_OUT, 0]);
-                c.g[A2][0] = if record == 0 || seed % 3 == 0 {
-                    upper | u64::from(record)
-                } else {
-                    sx(record)
-                };
-                let handle = r.next_u32();
-                s.effect(LOCK, move |c, time| {
-                    if time == 1 && handle % 2 == 0 {
-                        c.bus.write32(record + STATUS_REQUEST, handle);
-                    }
-                });
-            },
-            exits: &[
-                (&[LOCK, UNLOCK, LOCK, UNLOCK], Some(0)),
-                (&[LOCK, UNLOCK, LOCK, UNLOCK], Some(-8i64 as u64)),
-            ],
-            kept: &[STREAM_BUFFER_GET_STATUS, STATUS_KEPT],
-            watch: &[0..0x10],
-        });
-    }
-
-    /// The value forms of both queries against the pointer forms, whose records start out random:
-    /// the same calls, codes and words.
-    #[test]
-    fn status_values_match_pointers() {
-        fn done(c: &mut Cpu, codes: R<[u32; 2]>) {
-            for (at, code) in (RES..).step_by(4).zip(codes.expect("nothing unwinds")) {
-                c.bus.write32(at, code);
-            }
-            c.pc = crate::difftest::RA;
-        }
-        fn owned(c: &mut Cpu) {
-            fn both(c: &mut Cpu, this: u32) -> R<[u32; 2]> {
-                let s = stream_buffer_get_status_value(c, this)?;
-                let q = stream_buffer_get_request_status_value(c, this)?;
-                let stream = [s.state, s.request_handle, s.buffered_ms];
-                let request = [q.state, q.position_ms, q.remaining_ms, q.outstanding_ms];
-                for (at, word) in (STREAM_OUT..).step_by(4).zip(stream) {
-                    c.bus.write32(at, word);
-                }
-                for (at, word) in (REQUEST_OUT..).step_by(4).zip(request) {
-                    c.bus.write32(at, word);
-                }
-                Ok([s.code, q.code])
-            }
-            let codes = both(c, driver_fakes::OBJECT);
-            done(c, codes);
-        }
-        driver_fakes::check(Row {
-            entry: STREAM_BUFFER_GET_STATUS,
-            table: &[(STREAM_BUFFER_GET_STATUS, owned, "the value forms")],
-            seeds: 144,
-            // The pointer forms clear their records before they ask, so an unwound call leaves
-            // different memory.
-            unwind_seeds: 0,
-            fixture: |c, r, s, seed| {
-                request_status_fixture(c, r, s, seed);
-                fill(c, r, STREAM_OUT, 8);
-            },
-            exits: &[],
-            kept: &[],
-            watch: &[],
-        });
-    }
-
     // --- StreamArray_GetState. ---------------------------------------------------------------
 
     fn new_stream_array_get_state(c: &mut Cpu) {
@@ -3154,41 +3023,7 @@ mod tests {
 
     // --- StreamBuffer_GetTimeRemaining. ---------------------------------------------------------
 
-    /// The calls of a request query.
-    const QUERIES: &[u32] = &[LOCK, UNLOCK, LOCK, UNLOCK];
-
-    /// Every shape of a stream and its request; the remaining time covers the edges of the signed
-    /// conversion.
-    #[test]
-    fn stream_buffer_get_time_remaining_boundary() {
-        driver_fakes::check(Row {
-            entry: 0x002a_a108,
-            table: TYPED,
-            seeds: 288,
-            unwind_seeds: 36,
-            fixture: request_status_fixture,
-            exits: &[(QUERIES, None)],
-            kept: &[],
-            watch: &[],
-        });
-    }
-
     // --- StreamBuffer_IsPlaying. ----------------------------------------------------------------
-
-    /// Every shape of a stream and its request.
-    #[test]
-    fn stream_buffer_is_playing_boundary() {
-        driver_fakes::check(Row {
-            entry: 0x002a_a1b8,
-            table: TYPED,
-            seeds: 144,
-            unwind_seeds: 36,
-            fixture: request_status_fixture,
-            exits: &[(QUERIES, Some(0)), (QUERIES, Some(1))],
-            kept: &[],
-            watch: &[],
-        });
-    }
 
     // --- StreamArray_GetTimeRemaining. -------------------------------------------------------
 

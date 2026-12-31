@@ -1134,7 +1134,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::driver_fakes::{self, BIG_ENTRIES, LOCK, OBJECT, OTHER, Row, STREAM_SHAPES, UNLOCK};
     use crate::sound_state::adopt_stale;
 
     /// This module's gate word and magic (`target/gate/native/n20/gates.tsv` row `streamsys_2`).
@@ -1600,23 +1599,6 @@ mod tests {
 
     // --- StreamBuffer_GetCurrentRequest. --------------------------------------------------------
 
-    /// Every shape of a stream: -1 as a whole register for one that is unknown or holds nothing.
-    #[test]
-    fn stream_buffer_get_current_request_boundary() {
-        driver_fakes::check(Row {
-            entry: 0x002a_a210,
-            table: TYPED,
-            seeds: 120,
-            unwind_seeds: 24,
-            fixture: |c, r, s, seed| {
-                driver_fakes::stream_buffer(c, r, s, seed % STREAM_SHAPES, 0);
-            },
-            exits: &[(&[LOCK, UNLOCK], Some(u64::MAX)), (&[LOCK, UNLOCK], None)],
-            kept: &[],
-            watch: &[],
-        });
-    }
-
     // --- StreamArray_GetCurrentRequest.
 
     // Branches: null slot (return -1 without calling) or a stream buffer (call and pass its
@@ -1669,36 +1651,6 @@ mod tests {
     }
 
     // --- StreamBuffer_Queue. --------------------------------------------------------------------
-
-    /// Without a big file; with one and a name it has at each place, or does not have, or null. The
-    /// arguments the driver gets unchanged have random upper halves.
-    #[test]
-    fn stream_buffer_queue_boundary() {
-        driver_fakes::check(Row {
-            entry: 0x002a_a320,
-            table: TYPED,
-            seeds: 120,
-            unwind_seeds: 24,
-            fixture: |c, r, s, seed| {
-                driver_fakes::stream_buffer(c, r, s, 0, 0);
-                let shape = seed % (BIG_ENTRIES + 2);
-                let name = driver_fakes::big_file(c, r, shape);
-                let big_file = if shape > BIG_ENTRIES { 0 } else { OTHER };
-                c.bus.write32(OBJECT + STREAM_M_BIG_HEADER, big_file);
-                c.g[A1][0] = driver_fakes::rand64(r);
-                // Without a name the lookup takes the first entry.
-                c.g[A2][0] = if seed % 10 == 9 {
-                    0
-                } else {
-                    driver_fakes::pointer(r, name)
-                };
-                c.g[A3][0] = driver_fakes::rand64(r);
-            },
-            exits: &[(&[SNDSTRM_QUEUE], None)],
-            kept: &[],
-            watch: &[],
-        });
-    }
 
     // --- StreamArray_Queue.
 

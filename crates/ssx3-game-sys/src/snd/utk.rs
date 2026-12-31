@@ -27,7 +27,6 @@
 use super::graph::{Graph, NodeId};
 use super::{Buf, DecoderParams, FpuF32, R, Variant};
 use ssx3_ee_rt::Cpu;
-use ssx3_game_base::scratch::lend;
 
 // --- Tables in the game image. -------------------------------------------------------------
 
@@ -771,7 +770,7 @@ impl UtkVoice {
             }
             Variant::Stream => {
                 let master = super::mixer::voice_get_master_channel(c, p.voice);
-                let handle = crate::sndstrm::call_adapt_find_by_channel(c, master)?;
+                let handle = super::stream::packets::find_by_channel(c, master)?;
                 let channel = super::mixer::voice_get_sub_index(c, p.voice) as u8;
                 UtkKind::Stream(StreamState {
                     psample: 0,
@@ -889,7 +888,7 @@ fn restart(utk: &mut Utk, first: bool, from_v3: bool) {
 /// `SND_DecUtk_DecodeStream` (see [`UtkVoice::process`]).
 fn decode_stream(c: &mut Cpu, utk: &mut Utk, st: &mut StreamState, n: u32, b: &mut Buf) -> R<i32> {
     if st.prev != 0 {
-        crate::sndstrm::call_adapt_release_bytes(c, st.handle, st.channel as u32, st.prev)?;
+        super::stream::packets::release_bytes(c, st.handle, st.channel as u32, st.prev);
         st.prev = 0;
     }
     let mut n = n as i32;
@@ -906,16 +905,13 @@ fn decode_stream(c: &mut Cpu, utk: &mut Utk, st: &mut StreamState, n: u32, b: &m
         if !dry {
             continue;
         }
-        // PopBlock writes the block's frame count and its "continued" flag through pointers:
-        // two lent words (the count slot starts with the current count, as the node's field the
-        // old body passed did).
-        let (handle, channel, frames) = (st.handle, st.channel as u32, st.total);
-        let (block, frames, last) = lend(c, 8, |c, s| -> R<(u32, u32, u32)> {
-            c.bus.write32(s, frames);
-            c.bus.write32(s.wrapping_add(4), 0);
-            let block = crate::sndstrm::call_adapt_pop_block(c, handle, channel, s, s + 4)?;
-            Ok((block, rw(c, s), rw(c, s.wrapping_add(4))))
-        })?;
+        // PopBlock's frame count and "continued" flag: the current count and 0 when there is
+        // no block.
+        let (block, frames, last) =
+            match super::stream::packets::pop_block(c, st.handle, st.channel as u32) {
+                Some(b) => (b.samples, b.frames as u32, b.flag_word()),
+                None => (0, st.total, 0),
+            };
         st.total = frames;
         st.psample = block;
         if block == 0 {

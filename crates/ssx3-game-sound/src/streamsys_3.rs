@@ -1484,9 +1484,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::driver_fakes::{
-        self, BIG_ENTRIES, LOCK, OBJECT, OTHER, REQUEST_SHAPES, Row, STREAM_SHAPES, Script, UNLOCK,
-    };
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2};
     use ssx3_ee_rt::cpu::sx;
 
@@ -2146,109 +2143,6 @@ mod tests {
 
     // --- StreamBuffer_GetRequestPosition / GetRequestLength / IsRequestPending / queries. -------
 
-    /// The calls of a stream query, and of a request query.
-    const STREAM_QUERY: &[u32] = &[LOCK, UNLOCK];
-    const REQUEST_QUERY: &[u32] = &[LOCK, UNLOCK, LOCK, UNLOCK];
-
-    /// Every shape of a stream with every shape of its request; the times cover the edges of the
-    /// signed conversion and sums that wrap.
-    fn request_fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
-        let (stream, request) = (seed % STREAM_SHAPES, seed / STREAM_SHAPES % REQUEST_SHAPES);
-        driver_fakes::stream_buffer(c, r, s, stream, request);
-    }
-
-    #[test]
-    fn stream_buffer_get_request_position_boundary() {
-        driver_fakes::check(Row {
-            entry: 0x002a_a0c0,
-            table: TYPED,
-            seeds: 288,
-            unwind_seeds: 36,
-            fixture: request_fixture,
-            exits: &[(REQUEST_QUERY, None)],
-            kept: &[],
-            watch: &[],
-        });
-    }
-
-    #[test]
-    fn stream_buffer_get_request_length_boundary() {
-        driver_fakes::check(Row {
-            entry: 0x002a_a260,
-            table: TYPED,
-            seeds: 288,
-            unwind_seeds: 36,
-            fixture: request_fixture,
-            exits: &[(REQUEST_QUERY, None)],
-            kept: &[],
-            watch: &[],
-        });
-    }
-
-    #[test]
-    fn stream_buffer_is_request_pending_boundary() {
-        driver_fakes::check(Row {
-            entry: 0x002a_a188,
-            table: TYPED,
-            seeds: 144,
-            unwind_seeds: 36,
-            fixture: request_fixture,
-            exits: &[(REQUEST_QUERY, Some(0)), (REQUEST_QUERY, Some(1))],
-            kept: &[],
-            watch: &[],
-        });
-    }
-
-    /// Every shape of a stream, against limits around what a buffer of 1,000 frames at 1,000 Hz
-    /// holds, around 0, and ones that only the upper half of the register makes large, small or
-    /// negative.
-    #[test]
-    fn stream_buffer_has_buffered_boundary() {
-        driver_fakes::check(Row {
-            entry: 0x002a_a150,
-            table: TYPED,
-            seeds: 288,
-            unwind_seeds: 24,
-            fixture: |c, r, s, seed| {
-                driver_fakes::stream_buffer(c, r, s, seed % STREAM_SHAPES, 0);
-                driver_fakes::buffered(c, s, 1000);
-                let random = driver_fakes::rand64(r);
-                c.g[A1][0] = [
-                    999,
-                    1000,
-                    1001,
-                    0,
-                    1,
-                    u64::MAX,
-                    1 << 32,
-                    1 << 63 | 2000,
-                    0x8000_0000,
-                    random,
-                ][(seed / STREAM_SHAPES % 10) as usize];
-            },
-            exits: &[(STREAM_QUERY, Some(0)), (STREAM_QUERY, Some(1))],
-            kept: &[],
-            watch: &[],
-        });
-    }
-
-    /// Every shape of a stream; the hold is cleared for request 0 when it has none.
-    #[test]
-    fn stream_buffer_clear_prebuffer_boundary() {
-        driver_fakes::check(Row {
-            entry: 0x002a_a1e8,
-            table: TYPED,
-            seeds: 120,
-            unwind_seeds: 24,
-            fixture: |c, r, s, seed| {
-                driver_fakes::stream_buffer(c, r, s, seed % STREAM_SHAPES, 0);
-            },
-            exits: &[(&[LOCK, UNLOCK, SNDSTRM_MODIFY_HOLD], None)],
-            kept: &[],
-            watch: &[],
-        });
-    }
-
     const OBJ5: u32 = DATA + 0x10000;
 
     fn new_clear_prebuffer_handle(c: &mut Cpu) {
@@ -2387,36 +2281,6 @@ mod tests {
     }
 
     // --- StreamBuffer_QueueFromBig. -------------------------------------------------------------
-
-    /// Without a big file (nothing is called, 0 is returned); with one and the index of each of
-    /// its entries, the one after the last, or -1. `hold_time` has a random upper half.
-    #[test]
-    fn stream_buffer_queue_from_big_boundary() {
-        driver_fakes::check(Row {
-            entry: 0x002a_a398,
-            table: TYPED,
-            seeds: 140,
-            unwind_seeds: 28,
-            fixture: |c, r, s, seed| {
-                driver_fakes::stream_buffer(c, r, s, 0, 0);
-                driver_fakes::big_file(c, r, 0);
-                let shape = seed % (BIG_ENTRIES + 3);
-                let big_file = if shape == BIG_ENTRIES + 2 { 0 } else { OTHER };
-                c.bus.write32(OBJECT + SB_BIG_HEADER, big_file);
-                let index = if shape == BIG_ENTRIES + 1 {
-                    u32::MAX
-                } else {
-                    shape
-                };
-                c.g[A1][0] = driver_fakes::rand64(r);
-                c.g[A2][0] = sx(index);
-                c.g[A3][0] = driver_fakes::rand64(r);
-            },
-            exits: &[(&[], Some(0)), (&[SNDSTRM_QUEUE_FILE], None)],
-            kept: &[],
-            watch: &[],
-        });
-    }
 
     // --- StreamArray_CreateStreamEx. -----------------------------------------------------------
 

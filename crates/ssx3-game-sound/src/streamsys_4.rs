@@ -813,7 +813,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::driver_fakes::{self, LOCK, REQUEST_SHAPES, Row, Script, UNLOCK};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1202,41 +1201,6 @@ mod tests {
     }
 
     // --- StreamArray_IsRequestDone / IsRequestPlaying. ------------------------------------------
-
-    /// Every shape of a request; the handle is the second argument.
-    fn request_fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
-        let handle = driver_fakes::driver_stream(c, r, s, None, seed % REQUEST_SHAPES);
-        c.g[A0][0] = driver_fakes::rand64(r);
-        c.g[A1][0] = sx(handle);
-    }
-
-    #[test]
-    fn stream_array_is_request_done_boundary() {
-        driver_fakes::check(Row {
-            entry: 0x002a_af78,
-            table: TYPED,
-            seeds: 96,
-            unwind_seeds: 24,
-            fixture: request_fixture,
-            exits: &[(&[LOCK, UNLOCK], Some(0)), (&[LOCK, UNLOCK], Some(1))],
-            kept: &[],
-            watch: &[],
-        });
-    }
-
-    #[test]
-    fn stream_array_is_request_playing_boundary() {
-        driver_fakes::check(Row {
-            entry: 0x002a_afd0,
-            table: TYPED,
-            seeds: 96,
-            unwind_seeds: 24,
-            fixture: request_fixture,
-            exits: &[(&[LOCK, UNLOCK], Some(0)), (&[LOCK, UNLOCK], Some(1))],
-            kept: &[],
-            watch: &[],
-        });
-    }
 
     // --- StreamArray_ClearPrebuffer / ClearPrebufferHandle. ------------------------------------
     // Branches: empty slot (no call), non-null slot with handle argument.

@@ -35,8 +35,8 @@ use crate::snd_state::{
 };
 use crate::waits::{At, pass_scanline};
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::cpu::SifRpc;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::{SifRpc, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch::lend;
@@ -56,6 +56,7 @@ pub mod mixer;
 pub mod pcm16;
 pub mod play;
 pub mod state;
+pub mod stream;
 pub mod stretch;
 pub mod utk;
 pub mod voice_out;
@@ -278,8 +279,6 @@ pub fn restore_vu0_flags(_c: &mut Cpu, _status: u32) {}
 
 // --- List `list-n5-snd-2`: more of the core API. -----------------------------------------------
 
-const PARSE_PT_HEADER: u32 = 0x003b_bda0;
-
 /// Tag stream fields (`SND_ParseNextTag`): the read pointer, the tag, its value (payloads up to
 /// 4 bytes), the payload pointer and length.
 const TG_P: u32 = 0x0;
@@ -287,16 +286,6 @@ const TG_TAG: u32 = 0x4;
 const TG_VALUE: u32 = 0x8;
 const TG_PAYLOAD: u32 = 0xc;
 const TG_LEN: u32 = 0x10;
-
-/// Stream header (`hdr`), patch parameters (`out`) and extra info (`extra`) fields.
-const HDR_RATE: u32 = 0x0;
-const HDR_CHANNELS: u32 = 0x2;
-const HDR_CODEC: u32 = 0x3;
-const OUT_FLAGS: u32 = 0x8;
-const OUT_CHAN_OFF: u32 = 0xc;
-const OUT_MARKER_DATA: u32 = 0x48;
-const OUT_MARKER_SIZE: u32 = 0x58;
-const EX_OFFS: u32 = 0x4;
 
 /// A halt: the machine stops with a message; the caller returns at once.
 fn halt(c: &mut Cpu, what: &str) -> Unwound {
@@ -423,8 +412,8 @@ pub fn parse_next_tag(c: &mut Cpu, s: u32) -> R<u32> {
 /// 4-byte magic) into the header, the patch parameters and the extra info. A "GSTR" header goes
 /// to `SND_ParsePtHeader` and sets `*isGstr`. After the tags every channel gets its output
 /// offset from the layout table, and its data offset made absolute (`base +`) or relative to the
-/// reference offset, by the output flags. The tag record and the six per-channel base values
-/// are lent guest memory (`SND_ParseNextTag` fills the record).
+/// reference offset, by the output flags. The typed core is
+/// [`crate::snd::stream::feed::parse_stream_header_value`].
 pub fn parse_stream_header(
     c: &mut Cpu,
     base: u32,
@@ -434,150 +423,7 @@ pub fn parse_stream_header(
     extra: u32,
     is_gstr: u32,
 ) -> R<()> {
-    lend(c, 0x40, |c, rec| {
-        let vals = rec + 0x20;
-        ssx3_game_libc::mem::call_memset(c, vals, 0, 0x18)?;
-        ssx3_game_libc::mem::call_memset(c, hdr, 0, 4)?;
-        ssx3_game_libc::mem::call_memset(c, out, 0, 0x68)?;
-        ssx3_game_libc::mem::call_memset(c, extra, 0, 0x1c)?;
-        // "PT" is a stream header, "GSTR" a PT header.
-        let b: [u32; 4] = [
-            rd8(c, src),
-            rd8(c, src + 1),
-            rd8(c, src + 2),
-            rd8(c, src + 3),
-        ];
-        let pt = b[0] == b'P' as u32 && b[1] == b'T' as u32;
-        let gstr = !pt && b == [b'G' as u32, b'S' as u32, b'T' as u32, b'R' as u32];
-        if gstr {
-            c.g[T0][0] = sx(extra);
-            gcall(c, PARSE_PT_HEADER, [0, src, hdr, out])?;
-            if is_gstr != 0 {
-                wr8(c, is_gstr, 1);
-            }
-            return Ok(());
-        }
-        if is_gstr != 0 {
-            wr8(c, is_gstr, 0);
-        }
-        call_init_patch_params(c, out)?;
-        // Defaults: 22050 Hz, mono, codec 5; the tag reader starts after the magic.
-        wr16(c, hdr + HDR_RATE, 0x5622);
-        wr8(c, hdr + HDR_CHANNELS, 1);
-        wr8(c, hdr + HDR_CODEC, 5);
-        wr32(c, rec + TG_P, src.wrapping_add(4));
-        wr32(c, extra, 0);
-        let mut markers = 0u32;
-        let mut flags = 8u32;
-        let mut reference = 0u32;
-        while call_parse_next_tag(c, rec)? != 0 {
-            let id = rd32(c, rec + TG_TAG);
-            let value = rec + TG_VALUE;
-            let byte = |c: &mut Cpu, to: u32| {
-                let v = rd8(c, value);
-                wr8(c, to, v);
-            };
-            let word = |c: &mut Cpu, to: u32| {
-                let v = rd32(c, value);
-                wr32(c, to, v);
-            };
-            match id {
-                0xa0 => byte(c, hdr + HDR_CODEC),
-                0x9c..=0x9f => word(c, vals + 4 * (id - 0x9c)),
-                0xa6 => word(c, vals + 0x10),
-                0xa7 => word(c, vals + 0x14),
-                0x98 | 0x99 | 0x9a | 0x9b | 0xa4 | 0xa5 => {
-                    let (data, size) = match id {
-                        0x98 => (0x18, 0x30),
-                        0x99 => (0x1c, 0x34),
-                        0x9a => (0x20, 0x38),
-                        0x9b => (0x24, 0x3c),
-                        0xa4 => (0x28, 0x40),
-                        _ => (0x2c, 0x44),
-                    };
-                    let len = rd32(c, rec + TG_LEN);
-                    let mem = crate::snd_memory::call_mem_alloc(c, len)?;
-                    let payload = rd32(c, rec + TG_PAYLOAD);
-                    let len = rd32(c, rec + TG_LEN);
-                    wr32(c, out + data, mem);
-                    crate::snd_memory::call_mem_copy(c, mem, payload, len)?;
-                    let len = rd32(c, rec + TG_LEN);
-                    wr32(c, out + size, len);
-                }
-                0x80 => byte(c, out + 7),
-                0x82 => byte(c, hdr + HDR_CHANNELS),
-                0x84 => {
-                    let v = rd16(c, value);
-                    wr16(c, hdr + HDR_RATE, v);
-                }
-                0x85 => word(c, extra),
-                0x8a => reference = rd32(c, rec + TG_PAYLOAD),
-                0x13 => byte(c, out + 5),
-                0x0a => byte(c, out + 6),
-                0x06 => byte(c, out + 2),
-                0x8c => flags = rd32(c, value),
-                0x88 => word(c, extra + EX_OFFS),
-                0x89 => word(c, extra + EX_OFFS + 0x4),
-                0x94 => word(c, extra + EX_OFFS + 0x8),
-                0x95 => word(c, extra + EX_OFFS + 0xc),
-                0xa2 => word(c, extra + EX_OFFS + 0x10),
-                0xa3 => word(c, extra + EX_OFFS + 0x14),
-                0x14 => {
-                    let data = rd32(c, rec + TG_PAYLOAD);
-                    let entry = out.wrapping_add(markers << 2);
-                    let size = rd32(c, rec + TG_LEN);
-                    wr32(c, entry + OUT_MARKER_DATA, data);
-                    wr32(c, entry + OUT_MARKER_SIZE, size);
-                    markers = markers.wrapping_add(1);
-                }
-                _ => {}
-            }
-        }
-        wr16(c, out + OUT_FLAGS, flags);
-        let mut ch = rd8(c, hdr + HDR_CHANNELS) as i32 - 1;
-        while ch >= 0 {
-            let n = ch as u32;
-            let val_at = vals + 4 * n;
-            if output_channels(c) == 2 && rd8(c, hdr + HDR_CHANNELS) == 2 {
-                wr32(c, val_at, 0);
-            }
-            // out->chanOff[ch] = table[channels - 1][ch] + (u16)vals[ch]
-            let channels = rd8(c, hdr + HDR_CHANNELS);
-            let own = rd16(c, val_at);
-            // The azimuth table of the driver state, row `channels - 1`.
-            let flat = channels.wrapping_sub(1).wrapping_mul(6).wrapping_add(n) as usize;
-            let table = u32::from(
-                *crate::snd::state::snd(c)
-                    .driver
-                    .azimuths
-                    .as_flattened()
-                    .get(flat)
-                    .expect("SND_ParseStreamHeader: a channel past the azimuth table"),
-            );
-            wr16(c, out + OUT_CHAN_OFF + 2 * n, table.wrapping_add(own));
-            let flags = rd16(c, out + OUT_FLAGS);
-            let slot = extra + EX_OFFS + 4 * n;
-            // Absolute offsets (flags & 0x14, or no flags): offs[ch] += base.
-            if flags & 0x14 != 0 || flags == 0 {
-                let v = base.wrapping_add(rd32(c, slot));
-                wr32(c, slot, v);
-            }
-            // Relative to the reference (flags & 0x308, a reference set).
-            if flags & 0x308 != 0 && reference != 0 {
-                if n != 0 {
-                    let own = rd32(c, slot);
-                    let first = rd32(c, extra + EX_OFFS);
-                    let at = rd32(c, reference);
-                    wr32(c, slot, at.wrapping_add(own.wrapping_sub(first)));
-                } else {
-                    let at = rd32(c, reference);
-                    wr32(c, extra + EX_OFFS, at);
-                }
-            }
-            ch -= 1;
-        }
-        Ok(())
-    })
+    crate::snd::stream::feed::parse_stream_header_into(c, base, src, hdr, out, extra, is_gstr)
 }
 
 // --- Callback lists. ---------------------------------------------------------------------------
@@ -1412,6 +1258,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng};
+    use ssx3_ee_rt::cpu::sx;
 
     const SEEDS: u32 = 300;
     /// Where the wrappers store `v0` (and the VU0 state of the flags test).

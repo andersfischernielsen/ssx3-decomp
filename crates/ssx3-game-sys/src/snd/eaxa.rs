@@ -17,7 +17,6 @@
 use super::graph::{Graph, NodeId};
 use super::{Buf, DecoderParams, FpuF32, R, Variant};
 use ssx3_ee_rt::Cpu;
-use ssx3_game_base::scratch::lend;
 
 /// Where a decoder's input bytes come from: guest RAM in the game ([`Cpu`]'s bus), a byte
 /// vector in the unit tests.
@@ -273,26 +272,25 @@ impl Eaxa {
 /// `SND_EeVoiceGetSubIndex`, in this order). These read the channel table only, not the mixer.
 pub(super) fn voice_stream(c: &mut Cpu, voice: u32) -> R<(u32, u8)> {
     let master = crate::snd_ee::call_voice_get_master_channel(c, voice)?;
-    let stream = crate::sndstrm::call_adapt_find_by_channel(c, master)?;
+    let stream = super::stream::packets::find_by_channel(c, master)?;
     let sub = crate::snd_ee::call_voice_get_sub_index(c, voice)?;
     Ok((stream, sub as u8))
 }
 
-/// `SNDSTRM_PopBlock(stream, channel, &len, &flag)` with the two out-words lent below `sp`: the
-/// block (a guest address, 0 for none) and the length word, which keeps `len` when the pop does
-/// not write it.
+/// `SNDSTRM_PopBlock(stream, channel, &len, &flag)`: the block (a guest address, 0 for none) and
+/// the length, which stays `len` when there is no block.
 pub(super) fn pop_block(c: &mut Cpu, stream: u32, channel: u8, len: u32) -> R<(u32, u32)> {
-    lend(c, 0x10, |c, s| {
-        c.bus.write32(s, len);
-        let block =
-            crate::sndstrm::call_adapt_pop_block(c, stream, channel as u32, s, s.wrapping_add(4))?;
-        Ok((block, c.bus.read32(s)))
-    })
+    Ok(
+        match super::stream::packets::pop_block(c, stream, channel as u32) {
+            Some(b) => (b.samples, b.frames as u32),
+            None => (0, len),
+        },
+    )
 }
 
 /// `SNDSTRM_ReleaseBytes(stream, channel, n)`.
 pub(super) fn release(c: &mut Cpu, stream: u32, channel: u8, n: u32) -> R<()> {
-    crate::sndstrm::call_adapt_release_bytes(c, stream, channel as u32, n)?;
+    super::stream::packets::release_bytes(c, stream, channel as u32, n);
     Ok(())
 }
 
