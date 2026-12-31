@@ -270,3 +270,32 @@ Next:
   script cache and the menu movie.
 - The ring as a Rust buffer for the stream files sound owns: the disc reader writes into it,
   the decoders and the header parser read slices.
+
+## The stream files (fourth PR)
+
+EA's stream files (`STREAM_*`, `StreamFile_*`, stream.c) feed the SND streams, world streaming,
+the script cache and the menu movie from the disc through a ring. Their header (`STREAMHEADERtag`,
+0x180 bytes at the start of the caller's block) and the request (0x124), filter (0xc) and tap
+(0x10) arrays after it are `ea_stream::state::StreamFiles`: files keyed by the block address
+(the user data the EAFile layer hands the callbacks), taps keyed by the guest address of their
+old entry (the handle `STREAM_create` returns and every caller keeps), the request-id serial
+(0x519c18, adopted once). The ring, its chunk headers and the EAFile records stay guest memory.
+
+- `ea_stream::file`: create, destroy, kill, cancel, queueing, the request pool, the setters and
+  queries, validation. `ea_stream::read`: the disc reads into the ring (restartstream), the
+  EAFile callbacks, chunk parsing, `STREAM_get` and `STREAM_release`. They came from eight
+  files in two crates (`ealib.rs`, `ea_stream_file.rs`, `misc_3/6/7/8/11/12.rs`), each with its
+  own names for the header offsets.
+- Gone: the EAMutex on `sf+4`, `ParseChunks`' pc-dispatched resume (a plain loop now), event
+  delivery at loop heads, the `strncpy`/`strcmp`/`strcpy` guest calls on names, gcalls by address
+  inside the area. Callers outside keep calling the entry points with their tap handles.
+- Not reproduced: reads and writes through null request pointers and an unknown handle (they
+  halt), the leftover `v0` of void functions, the pad byte and the uninitialised fields of fresh
+  requests (zero now). `EAFile_QueueOpen` gets a lent copy of the name instead of the header's
+  address.
+- Verification: the WAV captures of the nine events are bit-identical, the events and scenarios
+  finish, the replay gate was re-baselined. Boundary tests of the moved functions and the tests
+  of their callers whose fixtures faked the old records or calls are retired.
+
+Next: the ring as a Rust buffer for the stream files sound owns (the disc read writes into it,
+the decoders and the header parser read slices), then the tag-buffer handoff to `ssx3-snd`.
