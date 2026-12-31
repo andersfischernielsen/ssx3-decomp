@@ -48,7 +48,9 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::nash::{NashCell, NashHash, read_hash, with_cell, with_hash};
-use ssx3_game_base::race::{FwdDiff, read_fwd_diff_cache, with_fwd_diff, with_fwd_diff_cache};
+use ssx3_game_base::race::{
+    FwdDiff, RiderSphereTree, read_fwd_diff_cache, with_fwd_diff, with_fwd_diff_cache,
+};
 use ssx3_game_base::scratch::lend;
 
 use crate::aifwddiff::{Key, root_holds};
@@ -505,8 +507,16 @@ fn rider_sphere_tree_collide(
     a2_reg: u64,
     a3_reg: u64,
 ) -> R<u32> {
-    let (this, shape) = (this_reg as u32, shape_reg as u32);
-    refresh_masks(c, this)?;
+    let shape = shape_reg as u32;
+    refresh_masks(c, this_reg as u32)?;
+    // The shape can be a live `RiderSphereTree`: the node test reads the centres through pointers.
+    c.peek_span(shape, RiderSphereTree::SIZE, |c| {
+        collide_shape(c, this_reg, shape, a2_reg, a3_reg)
+    })
+}
+
+/// The shape's nodes against the tree, on the shape's guest bytes.
+fn collide_shape(c: &mut Cpu, this_reg: u64, shape: u32, a2_reg: u64, a3_reg: u64) -> R<u32> {
     let radius = rd32(c, shape.wrapping_add(SHAPE_RADIUS));
     if !collide_node(
         c,
@@ -729,7 +739,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill, maybe_stale};
 
     const SEEDS: u32 = 120;
     /// The gate word of the fakes (the real bodies run when it is off) and its magic (also the
@@ -747,6 +757,8 @@ mod tests {
     const CNT_WALK: u32 = DATA + 0x10014;
     const CNT_VM: u32 = DATA + 0x10018;
     const CNT_COPY: u32 = DATA + 0x1001c;
+    /// Nonzero: the node collision also keeps the centre at `a1` ([`REC_CENTRE`]).
+    const KEEP_CENTRES: u32 = DATA + 0x10020;
     /// The high words of the `v0` the allocator `operator_new_named` answers (the first block,
     /// the second block).
     const HI_NEW: u32 = DATA + 0x10080;
@@ -764,6 +776,8 @@ mod tests {
     /// Per walk call (`0x40`): `t0` whole, the quadword at `a2` at `+0x10`, then `a0`, `a1`, `a3`
     /// whole at `+0x20`.
     const REC_WALK: u32 = DATA + 0x10600;
+    /// Per collide call: the quadword at `a1`.
+    const REC_CENTRE: u32 = DATA + 0x10800;
     /// The word the result wrappers store `v0` to.
     const RESULT: u32 = DATA + 0x10ff0;
 
@@ -927,6 +941,10 @@ mod tests {
         put64(c, rec + 0x10, t1);
         put64(c, rec + 0x18, t2);
         put64(c, rec + 0x20, a0);
+        if c.bus.read32(KEEP_CENTRES) != 0 {
+            let centre = c.g[A1][0] as u32;
+            copy16(c, REC_CENTRE + 0x10 * (n % 8), centre);
+        }
         let v = c.bus.read64(SCRIPT + 8 * (n % 16));
         answer64(c, v)
     }
@@ -1248,7 +1266,45 @@ mod tests {
                 reg(r, a3, w & 8 != 0),
             ];
             args64(c, &regs);
+            maybe_stale::<RiderSphereTree>(c, r, BUF);
         });
+    }
+
+    /// The node test reads the centres of a live shape through the pointers it is given: the
+    /// bound's first, then each sphere's.
+    #[test]
+    fn rider_sphere_tree_collide_shows_the_live_centres() {
+        const CENTRES: [[f32; 4]; 3] = [
+            [1.0, 2.0, 3.0, 1.0],
+            [-4.0, 5.0, 6.0, 1.0],
+            [7.0, -8.0, 9.0, 1.0],
+        ];
+        let mut c = crate::difftest::fresh();
+        let c = &mut *c;
+        fakes::machine(c, 0, MAGIC as u64, 0);
+        arm(c);
+        put32(c, TREE + TREE_BLOCK, BLOCK);
+        put32(c, KEEP_CENTRES, 1);
+        // The bound is hit, the spheres are not: every node is tested.
+        put64(c, SCRIPT, 1);
+        for (at, centre) in [SHAPE_NODE, SHAPE_SUBS, SHAPE_SUBS + SUB_SIZE]
+            .into_iter()
+            .zip(CENTRES)
+        {
+            for (lane, v) in centre.into_iter().enumerate() {
+                put32(c, BUF + at + 4 * lane as u32, v.to_bits());
+            }
+        }
+        put32(c, BUF + SHAPE_COUNT, 2);
+        adopt_stale::<RiderSphereTree>(c, BUF);
+        let hit = rider_sphere_tree_collide(c, sx(TREE), sx(BUF), 0, 0);
+        assert_eq!(hit.ok(), Some(0));
+        assert_eq!(c.bus.read32(CNT_COLLIDE), 3);
+        for (node, centre) in CENTRES.into_iter().enumerate() {
+            let rec = REC_CENTRE + 0x10 * node as u32;
+            let seen = [0, 4, 8, 12].map(|lane| f32::from_bits(c.bus.read32(rec + lane)));
+            assert_eq!(seen, centre, "node {node}");
+        }
     }
 
     // --- SphereTree_WalkLevels. ------------------------------------------------------------
