@@ -32,6 +32,10 @@ const SCE_OPEN: u32 = 0x0042_7d60;
 const SCE_CLOSE: u32 = 0x0042_7fe8;
 #[cfg(test)]
 const SCE_READ: u32 = 0x0042_83a0;
+
+mod native_cd;
+pub use native_cd::native_cd_init;
+
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::waits::{pass_scanlines, wait_round};

@@ -111,7 +111,7 @@ emulated PS2 path for comparison:
 | Variable | Effect |
 | --- | --- |
 | `SSX3_SND=iop` | The recompiled IOP sound driver instead of the native mixer (`ssx3-snd`). |
-| `SSX3_NATIVE_FILES=0` | The emulated CD instead of reading game files through `std::fs` (from the ISO, or an extracted `DATA/` folder with `SSX3_DATA_DIR=<dir>`). |
+| `SSX3_NATIVE_FILES=0` | The emulated CD instead of reading game files through `std::fs` (from the ISO, or an extracted disc with `SSX3_DATA_DIR` set to the folder containing `DATA/`). |
 | `SSX3_DATA_OVERLAY_DIR=<dir>` | Files served before the disc's (`<dir>/DATA/WORLDS/FOO.BIG` replaces or adds the disc's `DATA/WORLDS/FOO.BIG`, any case). Plugins add their own overlays after this one. |
 | `SSX3_PLUGINS=0` | Plugins off (`docs/plugins.md`). A comma-separated list loads only those ids. |
 | `SSX3_PLUGIN_DIR=<dir>` | A folder of plugin folders, searched before `plugins/` in the data folder. |

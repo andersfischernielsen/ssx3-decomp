@@ -147,11 +147,12 @@ pub(crate) fn boot(
         "SSX 3 (USA).iso",
         repo_root().join("SSX 3 (USA).iso"),
     );
-    if let Err(e) = ssx3_ps2::m!(c).sif.open_disc(iso.clone()) {
-        // CD initialization still needs the image even with an extracted folder.
+    if !native_files && let Err(e) = ssx3_ps2::m!(c).sif.open_disc(iso.clone()) {
+        // Without the disc and without native files nothing can serve the game's files: the
+        // boot would wait on the CD forever.
         if !cfg!(target_arch = "wasm32") {
             eprintln!(
-                "error: cannot open disc image {}: {e}. The game needs the disc image to start, also with SSX3_DATA_DIR. Set SSX3_ISO to it.",
+                "error: cannot open disc image {}: {e}. Set SSX3_ISO to the disc image, or SSX3_DATA_DIR to a folder with all of its files.",
                 iso.display()
             );
             std::process::exit(1);

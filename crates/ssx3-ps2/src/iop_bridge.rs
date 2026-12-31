@@ -31,7 +31,6 @@ use ssx3_iop::sif::Incoming;
 use ssx3_iop::{Iop, kernel};
 
 use crate::cpu::Cpu;
-use crate::iso::SECTOR;
 
 const SERVER_XOR: u32 = 0xACAC_ACAC;
 
@@ -149,13 +148,7 @@ pub fn load_module(c: &mut Cpu, path: &str) -> Option<(u32, u32)> {
     if sio2_module && !sio2_enabled() {
         return None;
     }
-    let bytes = {
-        let d = m!(c).sif.disc.as_mut()?;
-        let e = d.find(path)?;
-        let mut v = d.read_vec(e.sector, e.size.div_ceil(SECTOR as u32));
-        v.truncate(e.size as usize);
-        v
-    };
+    let bytes = ssx3_core::assets::boot_file(path).ok()?;
     ensure(c);
     if name == "SIO2MAN" {
         let side = m!(c).sif.iop.as_mut().unwrap();

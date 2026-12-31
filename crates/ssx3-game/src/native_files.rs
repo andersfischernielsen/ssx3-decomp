@@ -13,11 +13,9 @@
 //!   EE RAM and completes the request (`EAFile_CompleteRequest`), as the CD
 //!   path does for a sector it has cached.
 //! - `EAFile_PlatformGetSize` / `EAFile_PlatformClose` answer for device 3.
-//!
-//! What still touches the emulated CD: `EAFile_CdInit` at boot (sceCdInit,
-//! disc type, TOC) and its directory walk for the CD name table, 20 sectors.
-//! The walk cannot simply be skipped: `EAFile_CdInit` returns the number of
-//! entries and startup treats 0 as "no file system".
+//! - `EAFile_CdInit` keeps the drive's startup waits and its timer, and says
+//!   that the disc is there. The CD name table stays empty: only opens on
+//!   device 1 read it.
 //!
 //! Files come from the disc image (`SSX3_ISO`, by ISO9660 name) or, with
 //! `SSX3_DATA_DIR`, from an extracted copy of the disc (any case), which makes
@@ -45,6 +43,7 @@ use crate::call::{Callee, guest};
 /// 2 = host0:).
 pub const DEV_NATIVE: u32 = 3;
 
+const CD_INIT: u32 = 0x003e_4040;
 const PLATFORM_OPEN: u32 = 0x003e_3208;
 const PLATFORM_READ: u32 = 0x003e_3350;
 const PLATFORM_CLOSE: u32 = 0x003e_32f8;
@@ -220,6 +219,7 @@ pub fn install() -> bool {
     });
     for (addr, f) in [
         (PLATFORM_OPEN, platform_open as fn(&mut Cpu)),
+        (CD_INIT, ssx3_game_sys::eafile::native_cd_init),
         (PLATFORM_READ, platform_read),
         (PLATFORM_CLOSE, platform_close),
         (PLATFORM_GET_SIZE, platform_get_size),
@@ -414,6 +414,7 @@ pub fn platform_open(c: &mut Cpu) {
             true
         }
         None => {
+            eprintln!("[native files] not found: {name}");
             c.bus.write32(out, 0);
             false
         }
