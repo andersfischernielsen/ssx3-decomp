@@ -1,9 +1,9 @@
 //! `misc_12` (`misc`), native (cluster n32, list `list-n32-misc-misc-12`): the three
-//! world-script commands (make dead node, start object loop, particle control), the stream
-//! request/queue helpers, the random-trick roll, `isnan`, CRT `frame_dummy`, and the comm
+//! world-script commands (make dead node, start object loop, particle control), the random-trick
+//! roll, `isnan`, CRT `frame_dummy`, and the comm
 //! system lifecycle/channel methods, in list order.
 //!
-//! Guest objects, script defaults, result blocks, stream files and comm-system globals stay in
+//! Guest objects, script defaults, result blocks and comm-system globals stay in
 //! guest RAM at their real layouts, reached through the named offsets below. Calls into code
 //! that is still register-level go through [`call_full`] (whole 64-bit argument lanes and whole
 //! 64-bit `v0` results) by address, so the call logs match the old bodies'. The script commands'
@@ -21,11 +21,6 @@
 //! 60 Hz fixtures never make an event due), FPU leftovers other than the latency callee's `f0`,
 //! and stale argument registers for callees that ignore them. Kernel services: none.
 //!
-//! `StreamFile_GetChannelBytes` (0x003e14c8) and `StreamFile_IsIdle` (0x003e1530) take the
-//! validated stream block and channel entry from the owned
-//! `ssx3_game_sys::ea_stream_file::stream_file_validate_value` core (no out-pointer scratch), and
-//! read `stream+0x38` and `channel+8` straight from the guest stream structures. Their boundary
-//! tests fold the old side's real `StreamFile_Validate`.
 
 use crate::abi::set_ret;
 use crate::call::Unwound;
@@ -41,7 +36,6 @@ use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world::find_instance;
 use ssx3_game_base::wscript_state::wscript_inst;
 use ssx3_game_intersect::mod_state::block_of;
-use ssx3_game_sys::ea_stream_file::stream_file_validate_value;
 
 type R<T> = Result<T, Unwound>;
 
@@ -54,8 +48,6 @@ const SSX_AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
 const SSX_AUDIO_START_OBJECT_LOOP: u32 = 0x0029_7950;
 const MODIFIER_BLOCK_RESET_PARTICLES: u32 = 0x0035_3228;
 const MODIFIER_BLOCK_REMOVE_DEAD_PARTICLES: u32 = 0x0035_3278;
-const EA_MUTEX_LOCK: u32 = 0x003e_5700;
-const EA_MUTEX_UNLOCK: u32 = 0x003e_5760;
 const RAND_NEXT_GAME: u32 = 0x0031_7810;
 const FRAME_REGISTER_TABLE: u32 = 0x0041_4728;
 const MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
@@ -114,17 +106,6 @@ const PC_BLOCK_BYTES: u32 = 4 * PC_BLOCK_WORDS as u32;
 const SCRIPT_ARG_STRIDE: u32 = 0x10;
 const SCRIPT_ARG_TYPE: u32 = 0x0c;
 const SCRIPT_KIND_FLOAT: u32 = 2;
-
-/// Stream file and request fields.
-const STREAM_MUTEX: u32 = 0x04;
-const STREAM_HEAD: u32 = 0x5c;
-const STREAM_CURRENT: u32 = 0x60;
-const STREAM_TAIL: u32 = 0x64;
-const STREAM_FREE: u32 = 0x68;
-const REQUEST_STATE: u32 = 0x04;
-const REQUEST_PREV: u32 = 0x08;
-const REQUEST_NEXT: u32 = 0x0c;
-const REQUEST_SERIAL: u32 = 0x0051_9c18;
 
 /// `ComputerActorRider_RollRandomTrick`: 40.0f / 60.0f.
 const CAR_FORTY: u32 = 0x4220_0000;
@@ -454,104 +435,9 @@ pub fn wscript_fn_particle_control(
 
 // --- StreamFile_AllocRequest (0x003dfcd8). ----------------------------------------------------
 
-/// `StreamFileRequest* StreamFile_AllocRequest(StreamFile* sf)` (0x3dfcd8): under the stream
-/// file's mutex, pop a request off the free list, give it the next serial (`serial += 0x100`,
-/// skipping 0) in its tag word preserving the low byte; returns it (whole sign-extended `v0`)
-/// or 0 when empty.
-pub fn stream_file_alloc_request(c: &mut Cpu, sf: u32) -> R<u64> {
-    let mutex = sf.wrapping_add(STREAM_MUTEX);
-    call_full(c, EA_MUTEX_LOCK, [sx(mutex), 0, 0, 0, 0, 0, 0, 0])?;
-    let head_full = c.lw(sf.wrapping_add(STREAM_FREE));
-    let mut ret = 0u64;
-    if head_full != 0 {
-        ret = head_full;
-        let req = head_full as u32;
-        let serial = c.lw(REQUEST_SERIAL) as u32;
-        let next_full = c.lw(req.wrapping_add(REQUEST_NEXT));
-        let new_serial = serial.wrapping_add(0x100);
-        c.sw(sf.wrapping_add(STREAM_FREE), next_full);
-        c.sw(REQUEST_SERIAL, new_serial as u64);
-        if new_serial == 0 {
-            c.sw(REQUEST_SERIAL, 0x100);
-        }
-        let serial = c.lw(REQUEST_SERIAL) as u32;
-        let low = c.lbu(req) as u32;
-        c.sw(req, (low | serial) as u64);
-    }
-    call_full(c, EA_MUTEX_UNLOCK, [sx(mutex), 0, 0, 0, 0, 0, 0, 0])?;
-    Ok(ret)
-}
-
 // --- StreamFile_EnqueueRequest (0x003dfd58). --------------------------------------------------
 
-/// `void StreamFile_EnqueueRequest(StreamFile* sf, Request* req)` (0x3dfd58): mark the request
-/// queued (state 1, no next) and append it to the stream file's doubly linked list under the
-/// file's mutex; an empty list makes it head, current and tail.
-pub fn stream_file_enqueue_request(c: &mut Cpu, sf: u32, req: u32) -> R<()> {
-    let mutex = sf.wrapping_add(STREAM_MUTEX);
-    c.sw(req.wrapping_add(REQUEST_NEXT), 0);
-    c.sw(req.wrapping_add(REQUEST_STATE), 1);
-    call_full(c, EA_MUTEX_LOCK, [sx(mutex), 0, 0, 0, 0, 0, 0, 0])?;
-    let tail_full = c.lw(sf.wrapping_add(STREAM_TAIL));
-    if tail_full != 0 {
-        c.sw(req.wrapping_add(REQUEST_PREV), tail_full);
-        let tail = c.lw(sf.wrapping_add(STREAM_TAIL)) as u32;
-        c.sw(tail.wrapping_add(REQUEST_NEXT), req as u64);
-        c.sw(sf.wrapping_add(STREAM_TAIL), req as u64);
-    } else {
-        c.sw(req.wrapping_add(REQUEST_PREV), 0);
-        c.sw(sf.wrapping_add(STREAM_TAIL), req as u64);
-        c.sw(sf.wrapping_add(STREAM_HEAD), req as u64);
-        c.sw(sf.wrapping_add(STREAM_CURRENT), req as u64);
-    }
-    call_full(c, EA_MUTEX_UNLOCK, [sx(mutex), 0, 0, 0, 0, 0, 0, 0])?;
-    Ok(())
-}
-
 // --- StreamFile_FreeRequest (0x003dfe18). -----------------------------------------------------
-
-/// `void StreamFile_FreeRequest(StreamFile* file, Request* req)` (0x3dfe18): unlink `req` from
-/// the file's doubly linked request list (head/tail fixes, current moved to its next neighbour
-/// else previous), mark it unused and push it on the free list. Returns the old free head
-/// (the live `v0` of the old body).
-pub fn stream_file_free_request(c: &mut Cpu, file: u32, req_word: u64) -> u64 {
-    let req = req_word as u32;
-    let head = c.lw(file.wrapping_add(STREAM_HEAD));
-    if req_word != head {
-        let prev = c.lw(req.wrapping_add(REQUEST_PREV)) as u32;
-        let next = c.lw(req.wrapping_add(REQUEST_NEXT));
-        c.sw(prev.wrapping_add(REQUEST_NEXT), next);
-    } else {
-        let next = c.lw(req.wrapping_add(REQUEST_NEXT));
-        c.sw(file.wrapping_add(STREAM_HEAD), next);
-    }
-    let tail = c.lw(file.wrapping_add(STREAM_TAIL));
-    if req_word != tail {
-        let next = c.lw(req.wrapping_add(REQUEST_NEXT)) as u32;
-        let prev = c.lw(req.wrapping_add(REQUEST_PREV));
-        c.sw(next.wrapping_add(REQUEST_PREV), prev);
-    } else {
-        let prev = c.lw(req.wrapping_add(REQUEST_PREV));
-        c.sw(file.wrapping_add(STREAM_TAIL), prev);
-    }
-    let current = c.lw(file.wrapping_add(STREAM_CURRENT));
-    if req_word != current {
-        c.sw(req.wrapping_add(REQUEST_STATE), 0);
-    } else {
-        let next = c.lw(req.wrapping_add(REQUEST_NEXT));
-        let neighbor = if next == 0 {
-            c.lw(req.wrapping_add(REQUEST_PREV))
-        } else {
-            next
-        };
-        c.sw(file.wrapping_add(STREAM_CURRENT), neighbor);
-        c.sw(req.wrapping_add(REQUEST_STATE), 0);
-    }
-    let free = c.lw(file.wrapping_add(STREAM_FREE));
-    c.sw(req.wrapping_add(REQUEST_NEXT), free);
-    c.sw(file.wrapping_add(STREAM_FREE), req_word);
-    free
-}
 
 // --- ComputerActorRider_RollRandomTrick (0x0010c3b8). -----------------------------------------
 
@@ -836,21 +722,6 @@ pub fn c_comm_system_get_channel_latency(c: &mut Cpu, base: u32, index: u32) -> 
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_wscript_fn_make_dead_node(c: &mut Cpu) {
     adapt(c, e_wscript_fn_make_dead_node)
 }
@@ -888,31 +759,6 @@ fn e_wscript_fn_particle_control(c: &mut Cpu, a: &Args) -> Done {
         a.d(1),
         a.w(2),
     )?))
-}
-
-fn a_stream_file_alloc_request(c: &mut Cpu) {
-    adapt(c, e_stream_file_alloc_request)
-}
-
-fn e_stream_file_alloc_request(c: &mut Cpu, a: &Args) -> Done {
-    Ok(Out::raw(stream_file_alloc_request(c, a.w(0))?))
-}
-
-fn a_stream_file_enqueue_request(c: &mut Cpu) {
-    adapt(c, e_stream_file_enqueue_request)
-}
-
-fn e_stream_file_enqueue_request(c: &mut Cpu, a: &Args) -> Done {
-    stream_file_enqueue_request(c, a.w(0), a.w(1))?;
-    Ok(Out::VOID)
-}
-
-fn a_stream_file_free_request(c: &mut Cpu) {
-    adapt(c, e_stream_file_free_request)
-}
-
-fn e_stream_file_free_request(c: &mut Cpu, a: &Args) -> Done {
-    Ok(Out::raw(stream_file_free_request(c, a.w(0), a.d(1))))
 }
 
 fn a_computer_actor_rider_roll_random_trick(c: &mut Cpu) {
@@ -1021,116 +867,6 @@ fn e_c_comm_system_get_channel_latency(c: &mut Cpu, a: &Args) -> Done {
 
 // --- StreamFile_GetChannelBytes (0x003e14c8), StreamFile_IsIdle (0x003e1530). ----------------
 
-/// `StreamFile` read state word (`header + 0x38`) and the channel entry's queued byte count
-/// (`handle + 8`).
-const SFILE_HEADER_READ_STATE: u32 = 0x38;
-const SFILE_HANDLE_CHANNEL_BYTES: u32 = 8;
-
-/// `int StreamFile_GetChannelBytes(StreamFile* file)` (0x3e14c8): the channel's queued byte count
-/// (`handle+8`, sign-extended `v0`), 0 for an invalid handle. The handle is tested as the whole
-/// 64-bit register, as `StreamFile_Validate` does.
-pub fn stream_file_get_channel_bytes(c: &mut Cpu, file_full: u64) -> u64 {
-    let Some(valid) = stream_file_validate_value(c, file_full) else {
-        return 0;
-    };
-    c.lw(valid.channel.wrapping_add(SFILE_HANDLE_CHANNEL_BYTES))
-}
-
-fn a_stream_file_get_channel_bytes(c: &mut Cpu) {
-    adapt(c, e_stream_file_get_channel_bytes)
-}
-
-fn e_stream_file_get_channel_bytes(c: &mut Cpu, a: &Args) -> Done {
-    Ok(Out::raw(stream_file_get_channel_bytes(c, a.d(0))))
-}
-
-/// `bool StreamFile_IsIdle(StreamFile* file)` (0x3e1530): a valid stream whose read state
-/// (`header+0x38`) is zero and whose channel has no queued bytes; 0 otherwise.
-pub fn stream_file_is_idle(c: &mut Cpu, file_full: u64) -> u64 {
-    let Some(valid) = stream_file_validate_value(c, file_full) else {
-        return 0;
-    };
-    if c.lw(valid.stream.wrapping_add(SFILE_HEADER_READ_STATE)) != 0 {
-        return 0;
-    }
-    let bytes = c.lw(valid.channel.wrapping_add(SFILE_HANDLE_CHANNEL_BYTES));
-    (bytes == 0) as u64
-}
-
-fn a_stream_file_is_idle(c: &mut Cpu) {
-    adapt(c, e_stream_file_is_idle)
-}
-
-fn e_stream_file_is_idle(c: &mut Cpu, a: &Args) -> Done {
-    Ok(Out::raw(stream_file_is_idle(c, a.d(0))))
-}
-
-/// The replacements of this unit: (address, adapter, name).
-/// StreamFile_AllocRequest called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
-/// its slot when something re-hooked it after the ports were installed.
-pub fn call_stream_file_alloc_request(
-    c: &mut Cpu,
-    x0: u32,
-) -> Result<u32, ssx3_game_base::call::Unwound> {
-    const AT: u32 = 0x003dfcd8;
-    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
-    if SLOT
-        .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked(a_stream_file_alloc_request)
-    {
-        return ssx3_game_base::call::gcall(c, AT, [x0]);
-    }
-    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
-    // The argument registers `gcall` leaves, for register-level code below the callee.
-    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
-    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
-    c.pc = AT;
-    #[allow(clippy::redundant_closure_call)]
-    (|c: &mut Cpu| {
-        let ra = c.g[RA][0];
-        let r = stream_file_alloc_request(c, x0);
-        done_u64(c, ra, r);
-    })(c);
-    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
-    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
-}
-
-/// StreamFile_EnqueueRequest called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
-/// its slot when something re-hooked it after the ports were installed.
-pub fn call_stream_file_enqueue_request(
-    c: &mut Cpu,
-    x0: u32,
-    x1: u32,
-) -> Result<u32, ssx3_game_base::call::Unwound> {
-    const AT: u32 = 0x003dfd58;
-    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
-    if SLOT
-        .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked(a_stream_file_enqueue_request)
-    {
-        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
-    }
-    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
-    // The argument registers `gcall` leaves, for register-level code below the callee.
-    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
-    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
-    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
-    c.pc = AT;
-    #[allow(clippy::redundant_closure_call)]
-    (|c: &mut Cpu| {
-        let ra = c.g[RA][0];
-        let r = stream_file_enqueue_request(c, x0, x1);
-        done_void(c, ra, r);
-    })(c);
-    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
-    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
-}
-
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x002f_c420,
@@ -1148,31 +884,10 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         "WScriptFn_ParticleControl",
     ),
     (
-        0x003d_fcd8,
-        a_stream_file_alloc_request,
-        "StreamFile_AllocRequest",
-    ),
-    (
-        0x003d_fd58,
-        a_stream_file_enqueue_request,
-        "StreamFile_EnqueueRequest",
-    ),
-    (
-        0x003d_fe18,
-        a_stream_file_free_request,
-        "StreamFile_FreeRequest",
-    ),
-    (
         0x0010_c3b8,
         a_computer_actor_rider_roll_random_trick,
         "ComputerActorRider_RollRandomTrick",
     ),
-    (
-        0x003e_14c8,
-        a_stream_file_get_channel_bytes,
-        "StreamFile_GetChannelBytes",
-    ),
-    (0x003e_1530, a_stream_file_is_idle, "StreamFile_IsIdle"),
     (0x0040_f840, a_isnan, "isnan"),
     (0x0010_01d8, a_crt_frame_dummy, "frame_dummy"),
     (0x0025_5860, a_c_comm_system_create, "cCommSystem_Create"),
@@ -2087,158 +1802,15 @@ mod tests {
     // (reset 0x100), low tag byte ORed, mutex lock/unlock full a0, incoming high bits ignored,
     // unwinds at lock and unlock.
 
-    pair!(new_alloc_req, a_stream_file_alloc_request);
-
-    #[test]
-    fn stream_file_alloc_request_boundary() {
-        fakes::boundary(new_alloc_req, 120, &|c, seed| {
-            let mut r = prepare(c, seed, 0x003d_fcd8);
-            let sf = F + 0x1000;
-            fill(c, &mut r, sf, 0x80 / 4);
-            let req = F + 0x2000 + 0x20 * (seed % 8);
-            fill(c, &mut r, req, 8);
-            put32(c, sf + STREAM_FREE, if seed % 4 == 0 { 0 } else { req });
-            let serial = if seed % 5 == 1 {
-                0xffff_ff00
-            } else {
-                r.next_u32()
-            };
-            put32(c, REQUEST_SERIAL, serial);
-            put32(
-                c,
-                CFG_UNWIND,
-                match seed % 23 {
-                    0 => 1,
-                    5 => 2,
-                    _ => 0,
-                },
-            );
-            c.g[A0][0] = (if seed % 7 == 0 {
-                0xdeaf_0000_0000_0000u64
-            } else {
-                0
-            }) | sf as u64;
-            c.g[A1][0] = r.next_u32() as u64;
-            c.g[A2][0] = r.next_u32() as u64;
-            c.g[A3][0] = r.next_u32() as u64;
-        });
-    }
-
     // --- StreamFile_EnqueueRequest. ------------------------------------------------------------
     // Branches: empty list (head/current/tail = req, prev 0) vs append after tail; request
     // state/next prestores; mutex lock/unlock; unwinds at lock and unlock; incoming high bits
     // ignored; old v0 = unlock callee's v0.
 
-    pair!(new_enqueue, a_stream_file_enqueue_request);
-
-    #[test]
-    fn stream_file_enqueue_request_boundary() {
-        fakes::boundary(new_enqueue, 120, &|c, seed| {
-            let mut r = prepare(c, seed, 0x003d_fd58);
-            let sf = F + 0x1000;
-            let req = F + 0x2000;
-            let tail = F + 0x3000;
-            fill(c, &mut r, sf, 0x80 / 4);
-            fill(c, &mut r, req, 0x20 / 4);
-            fill(c, &mut r, tail, 0x20 / 4);
-            put32(c, sf + STREAM_TAIL, if seed % 3 == 0 { 0 } else { tail });
-            put32(
-                c,
-                CFG_UNWIND,
-                match seed % 29 {
-                    0 => 1,
-                    5 => 2,
-                    _ => 0,
-                },
-            );
-            c.g[A0][0] = (if seed % 5 == 0 {
-                0x1234_0000_0000_0000u64
-            } else {
-                0
-            }) | sf as u64;
-            c.g[A1][0] = (if seed % 6 == 0 {
-                0xdeaf_0000_0000_0000u64
-            } else {
-                0
-            }) | req as u64;
-            c.g[A2][0] = r.next_u32() as u64;
-            c.g[A3][0] = r.next_u32() as u64;
-        });
-    }
-
     // --- StreamFile_FreeRequest (leaf). -------------------------------------------------------
     // Branches: head/tail/middle/only list element, current equal or not, current neighbour
     // falls back to previous when next is 0, free list empty/nonzero, high-bit free head
     // (sign-extended v0), noncanonical high bits in req word defeating the 64-bit compares.
-
-    pair!(new_free_req, a_stream_file_free_request);
-
-    #[test]
-    fn stream_file_free_request_boundary() {
-        fakes::boundary_mapped(
-            new_free_req,
-            160,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x003d_fe18);
-                let file = F + 0x1000;
-                let reqs = F + 0x2000;
-                let n = 1 + seed % 4;
-                let at = |i: u32| reqs + 0x20 * i;
-                for i in 0..n {
-                    fill(c, &mut r, at(i), 0x20 / 4);
-                    put32(c, at(i) + REQUEST_PREV, if i == 0 { 0 } else { at(i - 1) });
-                    put32(
-                        c,
-                        at(i) + REQUEST_NEXT,
-                        if i + 1 == n { 0 } else { at(i + 1) },
-                    );
-                }
-                put32(c, file + STREAM_HEAD, at(0));
-                put32(c, file + STREAM_TAIL, at(n - 1));
-                let pick = (seed / 4) % n;
-                put32(
-                    c,
-                    file + STREAM_CURRENT,
-                    match r.next_u32() % 3 {
-                        0 => at(pick),
-                        1 => at(r.next_u32() % n),
-                        _ => 0,
-                    },
-                );
-                let free = match seed % 4 {
-                    0 => 0,
-                    1 => at(0),
-                    2 => 0x8000_0000,
-                    _ => r.next_u32(),
-                };
-                put32(c, file + STREAM_FREE, free);
-                let high_word = if seed % 7 == 0 {
-                    // Keep both neighbours nonzero for the high-bits compare path.
-                    let n3: u32 = 3;
-                    for i in 0..n3 {
-                        put32(c, at(i) + REQUEST_PREV, if i == 0 { 0 } else { at(i - 1) });
-                        put32(
-                            c,
-                            at(i) + REQUEST_NEXT,
-                            if i + 1 == n3 { 0 } else { at(i + 1) },
-                        );
-                    }
-                    put32(c, file + STREAM_HEAD, at(0));
-                    put32(c, file + STREAM_TAIL, at(n3 - 1));
-                    put32(c, file + STREAM_CURRENT, at(1));
-                    0x1234_5678_0000_0000u64 | at(1) as u64
-                } else {
-                    sx(at(pick))
-                };
-                c.g[A0][0] = file as u64;
-                c.g[A1][0] = high_word;
-                c.g[A2][0] = r.next_u32() as u64;
-                c.g[A3][0] = r.next_u32() as u64;
-            },
-            fakes::kernel_map,
-            &[],
-        );
-    }
 
     // --- StreamFile_GetChannelBytes. -------------------------------------------------------------
     // The old side runs the real (folded) `StreamFile_Validate`; the typed side calls no guest
@@ -2246,103 +1818,9 @@ mod tests {
     // bytes 0 / 1 / high-bit / all-ones / random; noncanonical high a0 lane preserved (valid
     // handles only: a nonzero high lane on a null low word would make both sides read RAM at 0).
 
-    /// The stream signature `StreamFile_Validate` checks.
-    const SIGNATURE: u32 = 0x4d52_5453;
-
-    /// A stream handle fixture: channel entry at `F + 0x2000` (stream pointer, bytes at `+8`),
-    /// stream block at `F + 0x1000` (signature, read state at `+0x38`). Returns the handle low
-    /// word the seed picks (null for `seed % 5 == 0`, a bad signature for `seed % 7 == 0`).
-    fn stream_fixture(c: &mut Cpu, r: &mut Rng, seed: u32, state: u32, bytes: u32) -> u32 {
-        let stream = F + 0x1000;
-        let channel = F + 0x2000;
-        fill(c, r, stream, 0x40 / 4);
-        fill(c, r, channel, 0x20 / 4);
-        put32(c, channel, stream);
-        put32(
-            c,
-            stream,
-            if seed % 7 == 0 {
-                SIGNATURE ^ 1
-            } else {
-                SIGNATURE
-            },
-        );
-        put32(c, stream + 0x38, state);
-        put32(c, channel + 8, bytes);
-        if seed % 5 == 0 { 0 } else { channel }
-    }
-
-    fn stream_handle(handle: u32, seed: u32) -> u64 {
-        if handle != 0 && seed % 4 == 0 {
-            0xdead_beef_0000_0000u64 | handle as u64
-        } else {
-            handle as u64
-        }
-    }
-
-    pair!(new_channel_bytes, a_stream_file_get_channel_bytes);
-
-    #[test]
-    fn stream_file_get_channel_bytes_boundary() {
-        fakes::boundary_mapped(
-            new_channel_bytes,
-            96,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x003e_14c8);
-                let bytes = match seed % 5 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 0x8000_0000,
-                    3 => 0xffff_ffff,
-                    _ => r.next_u32(),
-                };
-                let handle = stream_fixture(c, &mut r, seed, 0, bytes);
-                c.g[A0][0] = stream_handle(handle, seed);
-                c.g[A1][0] = r.next_u32() as u64;
-                c.g[A2][0] = r.next_u32() as u64;
-                c.g[A3][0] = r.next_u32() as u64;
-            },
-            fakes::kernel_map,
-            &[],
-        );
-    }
-
     // --- StreamFile_IsIdle. ----------------------------------------------------------------------
     // Branches: null handle, wrong signature, read state nonzero, read state zero with channel
     // bytes 0 / nonzero / high-bit, noncanonical high a0 lane.
-
-    pair!(new_is_idle, a_stream_file_is_idle);
-
-    #[test]
-    fn stream_file_is_idle_boundary() {
-        fakes::boundary_mapped(
-            new_is_idle,
-            96,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x003e_1530);
-                let state = match seed % 5 {
-                    0 | 1 => 0,
-                    2 => 1,
-                    3 => 0x8000_0000,
-                    _ => r.next_u32() | 1,
-                };
-                let bytes = match seed % 6 {
-                    0 | 4 => 0,
-                    1 => 1,
-                    2 => 0x8000_0000,
-                    3 => 0xffff_ffff,
-                    _ => r.next_u32(),
-                };
-                let handle = stream_fixture(c, &mut r, seed / 2, state, bytes);
-                c.g[A0][0] = stream_handle(handle, seed);
-                c.g[A1][0] = r.next_u32() as u64;
-                c.g[A2][0] = r.next_u32() as u64;
-                c.g[A3][0] = r.next_u32() as u64;
-            },
-            fakes::kernel_map,
-            &[],
-        );
-    }
 
     // --- ComputerActorRider_RollRandomTrick. ---------------------------------------------------
     // Branches: roll remainders below/above threshold including ties, skill edge floats and

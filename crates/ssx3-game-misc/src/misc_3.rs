@@ -35,10 +35,6 @@
 //! buffer to `Font_DrawTextCentered`. The font's colour and scale are written through `with_font` at
 //! the original points. Its boundary test folds the old side's getters, measure, `sprintf` and `strlen`.
 //!
-//! `StreamFile_GetChunk` (0x003e12e0, n47) is typed (`stream_file_get_chunk`): the stream block and
-//! the channel entry come from the owned `stream_file_validate_value` core (no out-pointer
-//! scratch), the manager's mutex calls stay `gcall`s by address, and the ring walk reads the
-//! guest ring at its real layout. Its boundary test folds the old side's `StreamFile_Validate`.
 
 use crate::abi::ret;
 use crate::call::{Unwound, gcall, gvcall};
@@ -59,7 +55,6 @@ use ssx3_game_fe::hud_elements::{
     align_elem_position_value, elem_colour_value, elem_position_value, elem_scale_value,
 };
 use ssx3_game_render::text_draw::measure_text_value;
-use ssx3_game_sys::ea_stream_file::stream_file_validate_value;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 use ssx3_game_visualfx::lensfx_state::{FlareSet, LensFx};
 
@@ -506,73 +501,6 @@ pub fn d_intr(c: &mut Cpu) -> u32 {
 
 // --- StreamFile_GetChunk (0x003e12e0). ---------------------------------------------------------
 
-/// Stream block: its mutex and the start of the chunk ring.
-const SF_MUTEX: u32 = 0x4;
-const SF_RING: u32 = 0x30;
-/// Channel entry: its tag byte, the bytes still queued and the next chunk.
-const CH_TAG: u32 = 0x4;
-const CH_QUEUED: u32 = 0x8;
-const CH_NEXT: u32 = 0xc;
-/// Chunk header: a -1 word wraps to the ring start; the top byte of the second word is the
-/// channel tag, the low 24 bits the chunk size.
-const CHUNK_WRAP: u32 = 0x0;
-const CHUNK_TAG_SIZE: u32 = 0x4;
-const CHUNK_SIZE_MASK: u32 = 0x00ff_ffff;
-const CHUNK_TAG_MASK: u32 = 0xff00_0000;
-/// Loop back-edge head of the ring walk.
-const CHUNK_LOOP_HEAD: u32 = 0x003e_13a0;
-
-/// `u8* StreamFile_GetChunk(StreamFile* handle)` (0x3e12e0): takes the channel's next queued
-/// chunk. Null for an invalid handle or an empty queue. Otherwise clears the chunk's tag byte
-/// (keeping its size), subtracts the size from the queued count under the stream's mutex and,
-/// when data remains, walks the ring (chunks by size, a -1 word wraps to the ring start) to the
-/// next chunk carrying this channel's tag; returns the chunk taken.
-///
-/// The validated stream and channel are Rust values (the old body kept them in out-word scratch
-/// at `sp+0..8`). The handle is tested as a whole 64-bit register, as the callee does.
-///
-/// Not reproduced on purpose: cycle charges, the frame and saved registers.
-pub fn stream_file_get_chunk(c: &mut Cpu, handle: u64) -> R<u32> {
-    let Some(valid) = stream_file_validate_value(c, handle) else {
-        return Ok(0);
-    };
-    let (stream, channel) = (valid.stream, valid.channel);
-    if rd32(c, channel.wrapping_add(CH_QUEUED)) == 0 {
-        return Ok(0);
-    }
-    let chunk = rd32(c, channel.wrapping_add(CH_NEXT));
-    let size = rd32(c, chunk.wrapping_add(CHUNK_TAG_SIZE)) & CHUNK_SIZE_MASK;
-    wr32(c, chunk.wrapping_add(CHUNK_TAG_SIZE), size);
-    ssx3_game_sys::ea_mutex::call_lock(c, stream.wrapping_add(SF_MUTEX))?;
-    let left = rd32(c, channel.wrapping_add(CH_QUEUED)).wrapping_sub(size);
-    wr32(c, channel.wrapping_add(CH_QUEUED), left);
-    ssx3_game_sys::ea_mutex::call_unlock(c, stream.wrapping_add(SF_MUTEX))?;
-    let mut at = chunk.wrapping_add(size);
-    if (left as i32) > 0 {
-        let tag = rd32(c, channel.wrapping_add(CH_TAG)) << 24;
-        if rd32(c, at.wrapping_add(CHUNK_TAG_SIZE)) & CHUNK_TAG_MASK != tag {
-            let mut wrap = rd32(c, at.wrapping_add(CHUNK_WRAP));
-            loop {
-                if wrap != u32::MAX {
-                    at =
-                        at.wrapping_add(rd32(c, at.wrapping_add(CHUNK_TAG_SIZE)) & CHUNK_SIZE_MASK);
-                } else {
-                    at = rd32(c, stream.wrapping_add(SF_RING));
-                }
-                if rd32(c, at.wrapping_add(CHUNK_TAG_SIZE)) & CHUNK_TAG_MASK == tag {
-                    break;
-                }
-                wrap = rd32(c, at.wrapping_add(CHUNK_WRAP));
-                if event_due(c) {
-                    deliver_event_here(c, CHUNK_LOOP_HEAD);
-                }
-            }
-        }
-        wr32(c, channel.wrapping_add(CH_NEXT), at);
-    }
-    Ok(chunk)
-}
-
 // --- Register adapters. ------------------------------------------------------------------------
 
 fn a_lens_fx_draw_sun(c: &mut Cpu) {
@@ -598,15 +526,6 @@ fn a_d_intr(c: &mut Cpu) {
 
 fn e_d_intr(c: &mut Cpu, _: &Args) -> Done {
     Ok(Out::word(d_intr(c)))
-}
-
-fn a_stream_file_get_chunk(c: &mut Cpu) {
-    adapt(c, e_stream_file_get_chunk)
-}
-
-fn e_stream_file_get_chunk(c: &mut Cpu, a: &Args) -> Done {
-    let handle = a.d(0);
-    Ok(Out::word(stream_file_get_chunk(c, handle)?))
 }
 
 // --- HUD_DrawSpeedometer (0x002200c0). ---------------------------------------------------------
@@ -838,7 +757,6 @@ pub fn call_path_update_tracks(c: &mut Cpu) -> Result<u32, ssx3_game_base::call:
 }
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
-    (0x003e_12e0, a_stream_file_get_chunk, "StreamFile_GetChunk"),
     (0x002f_4a08, a_lens_fx_draw_sun, "LensFX_DrawSun"),
     (0x003d_4f10, a_path_update_tracks, "PATH_UpdateTracks"),
     (0x0042_c078, a_d_intr, "DIntr"),
@@ -1585,170 +1503,4 @@ mod tests {
     }
 
     // --- StreamFile_GetChunk. ------------------------------------------------------------------
-
-    const SF_ENTRY: u32 = 0x003e_12e0;
-    const SF_GATE: u32 = F + 0x3_0010;
-    const SF_MAGIC: u32 = 0x5e47_f201;
-    /// The stream block, the channel entry and the chunk ring of the fixture.
-    const SF_STREAM: u32 = F + 0x3_4000;
-    const SF_CHANNEL: u32 = F + 0x3_4400;
-    const SF_RING_BASE: u32 = F + 0x3_5000;
-    const SF_SIGNATURE: u32 = 0x4d52_5453;
-
-    macro_rules! sf_fakes {
-        ($($name:ident $shard:ident $slot:ident $gen:ident |$c:ident| $body:expr;)*) => {
-            $(
-                fn $name($c: &mut Cpu) {
-                    if $c.bus.read32(SF_GATE) != SF_MAGIC {
-                        return fall_back($c);
-                    }
-                    $body
-                }
-            )*
-
-            fn arm_sf(c: &mut Cpu) {
-                static ONCE: std::sync::Once = std::sync::Once::new();
-                ONCE.call_once(|| {
-                    $(
-                        hook(
-                            ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
-                            $name);
-                    )*
-                });
-                c.bus.write32(SF_GATE, SF_MAGIC);
-            }
-        };
-    }
-
-    sf_fakes! {
-        // The old side's validation runs for real, unrecorded (the typed side owns the core).
-        sf_validate s14 OVERRIDE_003DFBD0 f_003dfbd0__generated |c| fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
-        sf_mutex_lock s14 OVERRIDE_003E5700 f_003e5700__generated |c| fakes::fake_call(c, 0x003e_5700);
-        sf_mutex_unlock s14 OVERRIDE_003E5760 f_003e5760__generated |c| fakes::fake_call(c, 0x003e_5760);
-    }
-
-    /// A ring of chunks `[wrap word, tag|size]`: `n` real chunks then a wrap marker (-1) that
-    /// sends the walk back to the ring start. Returns (chunk addresses, tag bytes).
-    fn sf_ring(
-        c: &mut Cpu,
-        r: &mut Rng,
-        mine: u32,
-        n: usize,
-        forced: usize,
-    ) -> (Vec<u32>, Vec<u32>) {
-        let mut at = SF_RING_BASE;
-        let (mut addrs, mut tags) = (Vec::new(), Vec::new());
-        for i in 0..n {
-            let size = 0x10 + 4 * (r.next_u32() % 8);
-            let tag = if i == forced {
-                mine
-            } else {
-                1 + r.next_u32() % 3
-            };
-            c.bus.write32(at, 0);
-            c.bus.write32(at + 4, tag << 24 | size);
-            addrs.push(at);
-            tags.push(tag);
-            at += size;
-        }
-        // The marker: a tag no channel uses, so the walk always passes it.
-        c.bus.write32(at, u32::MAX);
-        c.bus.write32(at + 4, 0x0000_0010);
-        (addrs, tags)
-    }
-
-    fn sf_setup(c: &mut Cpu, seed: u32) {
-        let mut r = fakes::machine(c, seed, 0x5e47_f201_0000, 0);
-        c.pc = SF_ENTRY;
-        arm_sf(c);
-        c.bus.write32(SF_STREAM, SF_SIGNATURE);
-        c.bus.write32(SF_STREAM + SF_MUTEX, r.next_u32());
-        c.bus.write32(SF_STREAM + SF_RING, SF_RING_BASE);
-        // The channel's tag is 1..=3 (never the marker's 0).
-        let mine = 1 + r.next_u32() % 3;
-        let n = 4 + (r.next_u32() % 4) as usize;
-        let first = r.next_u32() as usize % n;
-        let forced = (first + 1 + r.next_u32() as usize % (n - 1)) % n;
-        let (addrs, tags) = sf_ring(c, &mut r, mine, n, forced);
-        // The next chunk is `first`, with a stale tag byte over its size.
-        let size = c.bus.read32(addrs[first] + 4) & CHUNK_SIZE_MASK;
-        c.bus.write32(SF_CHANNEL, SF_STREAM);
-        c.bus.write32(SF_CHANNEL + CH_TAG, mine);
-        c.bus.write32(SF_CHANNEL + CH_NEXT, addrs[first]);
-        let _ = tags;
-        // Queued: nothing, exactly the chunk (nothing left), less (negative) or more (walk on).
-        let queued = match seed % 5 {
-            0 => 0,
-            1 => size,
-            2 => size.wrapping_sub(1 + r.next_u32() % 8),
-            _ => size + 1 + r.next_u32() % 0x100,
-        };
-        c.bus.write32(SF_CHANNEL + CH_QUEUED, queued);
-        // Invalid handles: null, a block without the signature; valid ones, some with high bits.
-        let handle = match seed % 11 {
-            3 => 0,
-            6 => {
-                c.bus.write32(SF_STREAM, r.next_u32() | 1);
-                SF_CHANNEL as u64
-            }
-            9 => (SF_CHANNEL as u64) | 1 << 40,
-            _ => SF_CHANNEL as u64,
-        };
-        c.g[A0][0] = handle;
-    }
-
-    fn new_get_chunk(c: &mut Cpu) {
-        a_stream_file_get_chunk(c);
-        let v = c.g[V0][0];
-        c.bus.write64(F + 0x7008, v);
-    }
-
-    /// `StreamFile_GetChunk` against the generated body, the old side's `StreamFile_Validate`
-    /// folded and the mutex calls faked (compared by their arguments).
-    ///
-    /// Branches reached: null handle; handle with a bad signature; a high-bit handle; empty
-    /// queue (`queued == 0`); queue exactly the chunk (nothing left, no walk) and shorter than
-    /// the chunk (negative left, no walk); more queued: the next chunk already carries the tag,
-    /// or the walk passes other tags, the wrap marker (-1: back to the ring start) and finds it.
-    /// The stale tag byte of the taken chunk is cleared in all valid cases.
-    #[test]
-    fn stream_file_get_chunk_boundary() {
-        fakes::boundary(new_get_chunk, 220, &sf_setup);
-    }
-
-    /// An event in the ring walk is delivered at the loop head. It makes the chunk the walk
-    /// stands on longer, so both sides pass the next chunk of the channel and take the one after.
-    #[test]
-    fn stream_file_get_chunk_delivers_events() {
-        const EVENTS: u32 = F + 0x7010;
-        const THIRD: u32 = SF_RING_BASE + 0x40;
-        fn event(c: &mut Cpu) -> bool {
-            assert_eq!(c.pc, CHUNK_LOOP_HEAD);
-            let n = c.bus.read32(EVENTS);
-            c.bus.write32(EVENTS, n + 1);
-            let word = c.bus.read32(THIRD + CHUNK_TAG_SIZE);
-            c.bus.write32(THIRD + CHUNK_TAG_SIZE, word + 0x20);
-            true
-        }
-        fn new(c: &mut Cpu) {
-            new_get_chunk(c);
-            assert_eq!(c.bus.read32(EVENTS), 1);
-            assert_eq!(c.bus.read32(SF_CHANNEL + CH_NEXT), SF_RING_BASE + 0x80);
-        }
-        fakes::boundary(new, 1, &|c, _| {
-            sf_setup(c, 4);
-            // The channel's chunk, two of others, then two of the channel's, 0x20 bytes each.
-            for (i, tag) in [1u32, 2, 3, 1, 1].into_iter().enumerate() {
-                let at = SF_RING_BASE + 0x20 * i as u32;
-                c.bus.write32(at + CHUNK_WRAP, 0);
-                c.bus.write32(at + CHUNK_TAG_SIZE, tag << 24 | 0x20);
-            }
-            c.bus.write32(SF_CHANNEL + CH_TAG, 1);
-            c.bus.write32(SF_CHANNEL + CH_NEXT, SF_RING_BASE);
-            c.bus.write32(SF_CHANNEL + CH_QUEUED, 0x60);
-            c.bus.write32(EVENTS, 0);
-            c.hooks.event = event;
-            c.next_event = 0;
-        });
-    }
 }

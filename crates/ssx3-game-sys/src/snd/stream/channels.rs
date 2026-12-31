@@ -316,7 +316,7 @@ pub fn open(
     guard_moved_ranges(c);
     guard_block(c, id, true);
     if let Some(file) = own_file {
-        let buffer = crate::ealib::call_adapt_get_buffer_size(c, file)?;
+        let buffer = crate::ea_stream::file::get_buffer_size(c, file);
         set_low_water(c, id as u32, ((buffer as i32) / 3) as u32)?;
     }
     chan(c, id).new_attr.ts_data[0] = 0;
@@ -374,7 +374,7 @@ pub fn close(c: &mut Cpu, id: u32) -> R<u32> {
     packets::free_slot(c, packet);
     streams(c).channels[s] = None;
     if !from_tap {
-        crate::ealib::call_adapt_destroy(c, tap)?;
+        crate::ea_stream::file::destroy(c, tap)?;
     }
     Ok(0)
 }
@@ -412,7 +412,7 @@ pub fn stop(c: &mut Cpu, id: u32) -> R<u32> {
         (ch.from_tap, ch.tap)
     };
     if !from_tap {
-        crate::ealib::call_adapt_cancel_all(c, tap)?;
+        crate::ea_stream::file::cancel_all(c, tap)?;
     }
     let first = chan(c, s).new_attr.ts_data[0];
     if first != 0 && chan(c, s).new_format.channels != 0 {
@@ -454,10 +454,10 @@ pub fn calc_mem_size(max_requests: u32, max_chunks: u32) -> u32 {
 
 /// `int SNDSTRM_overhead(int maxRequests, int maxChunks)` (0x3b7b00, `SNDSTRM_CalcMemSizeEx`):
 /// [`calc_mem_size`] plus the stream file's (`STREAM_overhead(maxRequests + 2, 1, 1)`).
-pub fn calc_mem_size_ex(c: &mut Cpu, max_requests: u32, max_chunks: u32) -> R<u32> {
+pub fn calc_mem_size_ex(max_requests: u32, max_chunks: u32) -> u32 {
     let streams = calc_mem_size(max_requests, max_chunks);
-    let files = crate::ealib::call_adapt_calc_mem_size(c, max_requests.wrapping_add(2), 1, 1)?;
-    Ok(streams.wrapping_add(files))
+    let files = crate::ea_stream::file::calc_mem_size(max_requests.wrapping_add(2), 1, 1);
+    streams.wrapping_add(files)
 }
 
 // --- Queueing. -------------------------------------------------------------------------------
@@ -482,7 +482,7 @@ pub fn queue_request(c: &mut Cpu, id: u32, hold: u32, a2: u32, a3: u32, mode: u3
     }
     let file_request = match mode {
         0 => gcall(c, STREAM_QUEUE_RANGE, [tap, a2, a3, TAG_QUEUE])?,
-        1 => crate::ealib::call_adapt_queue_file(c, tap, a2, 0, TAG_QUEUE)?,
+        1 => crate::ea_stream::file::queue_file(c, tap, a2, 0, TAG_QUEUE)?,
         _ => a3,
     };
     if file_request == 0 {
@@ -578,12 +578,12 @@ pub fn is_prebuffering(c: &mut Cpu, id: usize) -> R<bool> {
     let ms = divu(bytes.min(BYTES_CAP).wrapping_mul(1000), rate);
     let done = if ms >= hold as u32 {
         true
-    } else if crate::ealib::call_adapt_get_read_state(c, tap)? == 2 {
+    } else if crate::ea_stream::file::get_read_state(c, tap) == 2 {
         true
     } else if (chan(c, id).free.len() as i32) > 0 {
         return Ok(true);
     } else {
-        crate::ealib::call_adapt_get_read_state(c, tap)? == 0
+        crate::ea_stream::file::get_read_state(c, tap) == 0
     };
     if done {
         chan(c, id).requests[req].hold = 0;
@@ -914,7 +914,7 @@ pub fn set_low_water(c: &mut Cpu, id: u32, mark: u32) -> R<u32> {
         return Ok(ERR_HANDLE);
     };
     let tap = chan(c, s).tap;
-    crate::ealib::call_adapt_set_low_water(c, tap, mark)?;
+    crate::ea_stream::file::set_low_water(c, tap, mark)?;
     Ok(0)
 }
 
@@ -1048,8 +1048,8 @@ fn a_calc_mem_size_ex(c: &mut Cpu) {
     adapt(c, e_calc_mem_size_ex)
 }
 
-fn e_calc_mem_size_ex(c: &mut Cpu, a: &Args) -> Done {
-    Ok(Out::word(calc_mem_size_ex(c, a.w(0), a.w(1))?))
+fn e_calc_mem_size_ex(_: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(calc_mem_size_ex(a.w(0), a.w(1))))
 }
 
 fn a_queue_request(c: &mut Cpu) {
@@ -1310,14 +1310,6 @@ pub fn call_adapt_close(c: &mut Cpu, x0: u32) -> R<u32> {
 pub fn call_adapt_stop(c: &mut Cpu, x0: u32) -> R<u32> {
     static SLOT: Slot = OnceLock::new();
     direct(c, 0x003b_78f8, &SLOT, a_stop, &[x0], |c| stop(c, x0))
-}
-
-/// `SNDSTRM_CalcMemSizeEx` called directly.
-pub fn call_adapt_calc_mem_size_ex(c: &mut Cpu, x0: u32, x1: u32) -> R<u32> {
-    static SLOT: Slot = OnceLock::new();
-    direct(c, 0x003b_7b00, &SLOT, a_calc_mem_size_ex, &[x0, x1], |c| {
-        calc_mem_size_ex(c, x0, x1)
-    })
 }
 
 /// `SNDSTRM_Queue` called directly.

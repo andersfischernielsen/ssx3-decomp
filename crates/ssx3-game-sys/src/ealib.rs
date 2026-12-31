@@ -1,23 +1,18 @@
-//! The EA library's stream files, timer callbacks, BIG archive lookup and string search as typed
+//! The EA library's timer callbacks, BIG archive lookup and string search as typed
 //! Rust (`target/gate/native/n3/list-n3-w1-ealib.txt`), without registers, guest frames for
 //! locals or cycle charges:
 //!
-//! - a stream file is the block `StreamFile_Create` lays out (its fields keep their addresses and
-//!   layout, the register-level readers still use them); the field names below are descriptive,
-//!   the C++ source has none;
 //! - the timer callback table (`0x51ed98`, sixteen records of 0x10 bytes) and its counters keep
 //!   their addresses;
-//! - callees that are still register-level (`StreamFile_Validate`, the request queue, the EA
-//!   mutex, `EA_Mem*`, the file layer) are called by address with `gcall`, also those of this
+//! - callees that are still register-level (`EA_Mem*`, the file layer) are called by address with `gcall`, also those of this
 //!   unit, so the override table (and the tests' fakes) see every call;
-//! - buffers a register-level callee fills or reads (`StreamFile_Validate`'s two results, the
-//!   debug text, the `va_list` spills, the play options) are lent with `scratch::lend`, the only
+//! - buffers a register-level callee fills or reads (the debug text, the `va_list` spills, the play options) are lent with `scratch::lend`, the only
 //!   guest stack use;
 //! - event delivery inside the loops is not reproduced (native code charges no cycles).
 //!
 //! Not reproduced on purpose: `v0` of the functions the C++ declares `void` (the old bodies left
-//! whatever the last call returned there): `StreamFile_OnClose`, `IssueRead`, `CancelRequest`,
-//! `CancelAll`, `EATimer_AddCallback`, `EAFile_FreeRequest`.
+//! whatever the last call returned there): `EATimer_AddCallback`,
+//! `EAFile_FreeRequest`. The stream files (`StreamFile_*`) moved to [`crate::ea_stream`].
 
 #[cfg(test)]
 const EA_THREAD_DESTROY: u32 = 0x003e_51a0;
@@ -31,7 +26,6 @@ use crate::call::{Unwound, gcall};
 use crate::waits::{At, pass_scanline};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch::lend;
@@ -122,199 +116,6 @@ pub fn call_adapt_file_free_request(
     (|c: &mut Cpu| {
         let a = x0;
         guest_ret(c, |c| file_free_request(c, a).map(|_| None));
-    })(c);
-    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
-    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
-}
-
-/// StreamFile_LookupRequest called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
-/// its slot when something re-hooked it after the ports were installed.
-pub fn call_adapt_lookup_request(
-    c: &mut Cpu,
-    x0: u32,
-    x1: u32,
-) -> Result<u32, ssx3_game_base::call::Unwound> {
-    const AT: u32 = 0x003dfdd0;
-    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
-    if SLOT
-        .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked(adapt_lookup_request)
-    {
-        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
-    }
-    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
-    // The argument registers `gcall` leaves, for register-level code below the callee.
-    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
-    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
-    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
-    c.pc = AT;
-    #[allow(clippy::redundant_closure_call)]
-    (|c: &mut Cpu| {
-        let (stream, handle) = (x0, x1);
-        let v = lookup_request(c, stream, handle);
-        set_ret(c, v);
-        ret(c);
-    })(c);
-    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
-    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
-}
-
-/// StreamFile_IssueRead called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
-/// its slot when something re-hooked it after the ports were installed.
-pub fn call_adapt_issue_read(
-    c: &mut Cpu,
-    x0: u32,
-    x1: u32,
-) -> Result<u32, ssx3_game_base::call::Unwound> {
-    const AT: u32 = 0x003e03d0;
-    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
-    if SLOT
-        .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked(adapt_issue_read)
-    {
-        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
-    }
-    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
-    // The argument registers `gcall` leaves, for register-level code below the callee.
-    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
-    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
-    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
-    c.pc = AT;
-    #[allow(clippy::redundant_closure_call)]
-    (|c: &mut Cpu| {
-        let (sf, priority) = (x0, x1);
-        guest_ret(c, |c| issue_read(c, sf, priority).map(|_| None));
-    })(c);
-    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
-    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
-}
-
-/// StreamFile_CalcMemSize called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
-/// its slot when something re-hooked it after the ports were installed.
-pub fn call_adapt_calc_mem_size(
-    c: &mut Cpu,
-    x0: u32,
-    x1: u32,
-    x2: u32,
-) -> Result<u32, ssx3_game_base::call::Unwound> {
-    const AT: u32 = 0x003e06b0;
-    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
-    if SLOT
-        .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked(adapt_calc_mem_size)
-    {
-        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
-    }
-    let _call =
-        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
-    // The argument registers `gcall` leaves, for register-level code below the callee.
-    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
-    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
-    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
-    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
-    c.pc = AT;
-    #[allow(clippy::redundant_closure_call)]
-    (|c: &mut Cpu| {
-        let v = calc_mem_size(x0, x1, x2);
-        set_ret(c, v);
-        ret(c);
-    })(c);
-    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
-    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
-}
-
-/// StreamFile_SetStarved called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
-/// its slot when something re-hooked it after the ports were installed.
-pub fn call_adapt_set_starved(
-    c: &mut Cpu,
-    x0: u32,
-    x1: u32,
-) -> Result<u32, ssx3_game_base::call::Unwound> {
-    const AT: u32 = 0x003e0b98;
-    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
-    if SLOT
-        .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked(adapt_set_starved)
-    {
-        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
-    }
-    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
-    // The argument registers `gcall` leaves, for register-level code below the callee.
-    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
-    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
-    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
-    c.pc = AT;
-    #[allow(clippy::redundant_closure_call)]
-    (|c: &mut Cpu| {
-        let (handle, starved) = (x0, x1);
-        guest_ret(c, |c| set_starved(c, handle, starved).map(Some));
-    })(c);
-    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
-    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
-}
-
-/// StreamFile_CancelRequest called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
-/// its slot when something re-hooked it after the ports were installed.
-pub fn call_adapt_cancel_request(
-    c: &mut Cpu,
-    x0: u32,
-    x1: u32,
-) -> Result<u32, ssx3_game_base::call::Unwound> {
-    const AT: u32 = 0x003e0e90;
-    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
-    if SLOT
-        .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked(adapt_cancel_request)
-    {
-        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
-    }
-    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
-    // The argument registers `gcall` leaves, for register-level code below the callee.
-    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
-    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
-    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
-    c.pc = AT;
-    #[allow(clippy::redundant_closure_call)]
-    (|c: &mut Cpu| {
-        let (handle, request) = (x0, x1);
-        guest_ret(c, |c| cancel_request(c, handle, request).map(|_| None));
-    })(c);
-    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
-    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
-}
-
-/// StreamFile_CancelAll called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
-/// its slot when something re-hooked it after the ports were installed.
-pub fn call_adapt_cancel_all(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
-    const AT: u32 = 0x003e1110;
-    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
-    if SLOT
-        .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked(adapt_cancel_all)
-    {
-        return ssx3_game_base::call::gcall(c, AT, [x0]);
-    }
-    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
-    // The argument registers `gcall` leaves, for register-level code below the callee.
-    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
-    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
-    c.pc = AT;
-    #[allow(clippy::redundant_closure_call)]
-    (|c: &mut Cpu| {
-        let handle = x0;
-        guest_ret(c, |c| cancel_all(c, handle).map(|_| None));
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
@@ -913,167 +714,6 @@ pub fn call_adapt_midi_fade_volume(
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
 }
 
-/// StreamFile_Destroy called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
-/// its slot when something re-hooked it after the ports were installed.
-pub fn call_adapt_destroy(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
-    const AT: u32 = 0x003e0a28;
-    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
-    if SLOT
-        .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked(adapt_destroy)
-    {
-        return ssx3_game_base::call::gcall(c, AT, [x0]);
-    }
-    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
-    // The argument registers `gcall` leaves, for register-level code below the callee.
-    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
-    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
-    c.pc = AT;
-    #[allow(clippy::redundant_closure_call)]
-    (|c: &mut Cpu| {
-        let handle = x0;
-        guest_ret(c, |c| destroy(c, handle).map(Some));
-    })(c);
-    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
-    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
-}
-
-/// StreamFile_SetLowWater called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
-/// its slot when something re-hooked it after the ports were installed.
-pub fn call_adapt_set_low_water(
-    c: &mut Cpu,
-    x0: u32,
-    x1: u32,
-) -> Result<u32, ssx3_game_base::call::Unwound> {
-    const AT: u32 = 0x003e0b28;
-    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
-    if SLOT
-        .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked(adapt_set_low_water)
-    {
-        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
-    }
-    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
-    // The argument registers `gcall` leaves, for register-level code below the callee.
-    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
-    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
-    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
-    c.pc = AT;
-    #[allow(clippy::redundant_closure_call)]
-    (|c: &mut Cpu| {
-        let (handle, level) = (x0, x1);
-        guest_ret(c, |c| set_low_water(c, handle, level).map(Some));
-    })(c);
-    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
-    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
-}
-
-/// StreamFile_QueueFile called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
-/// its slot when something re-hooked it after the ports were installed.
-pub fn call_adapt_queue_file(
-    c: &mut Cpu,
-    x0: u32,
-    x1: u32,
-    x2: u32,
-    x3: u32,
-) -> Result<u32, ssx3_game_base::call::Unwound> {
-    const AT: u32 = 0x003e0d80;
-    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
-    if SLOT
-        .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked(adapt_queue_file)
-    {
-        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
-    }
-    let _call = ssx3_game_base::ports::Direct::enter(
-        AT,
-        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
-    );
-    // The argument registers `gcall` leaves, for register-level code below the callee.
-    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
-    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
-    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
-    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
-    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
-    c.pc = AT;
-    #[allow(clippy::redundant_closure_call)]
-    (|c: &mut Cpu| {
-        let (handle, data, len, terminator) = (x0, x1, x2, x3);
-        guest_ret(c, |c| {
-            queue_file(c, handle, data, len, terminator).map(Some)
-        });
-    })(c);
-    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
-    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
-}
-
-/// StreamFile_GetReadState called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
-/// its slot when something re-hooked it after the ports were installed.
-pub fn call_adapt_get_read_state(
-    c: &mut Cpu,
-    x0: u32,
-) -> Result<u32, ssx3_game_base::call::Unwound> {
-    const AT: u32 = 0x003e14f8;
-    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
-    if SLOT
-        .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked(adapt_get_read_state)
-    {
-        return ssx3_game_base::call::gcall(c, AT, [x0]);
-    }
-    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
-    // The argument registers `gcall` leaves, for register-level code below the callee.
-    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
-    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
-    c.pc = AT;
-    #[allow(clippy::redundant_closure_call)]
-    (|c: &mut Cpu| {
-        let handle = x0;
-        guest_ret(c, |c| get_read_state(c, handle).map(Some));
-    })(c);
-    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
-    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
-}
-
-/// StreamFile_GetBufferSize called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
-/// its slot when something re-hooked it after the ports were installed.
-pub fn call_adapt_get_buffer_size(
-    c: &mut Cpu,
-    x0: u32,
-) -> Result<u32, ssx3_game_base::call::Unwound> {
-    const AT: u32 = 0x003e1580;
-    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
-    if SLOT
-        .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked(adapt_get_buffer_size)
-    {
-        return ssx3_game_base::call::gcall(c, AT, [x0]);
-    }
-    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
-    // The argument registers `gcall` leaves, for register-level code below the callee.
-    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
-    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
-    c.pc = AT;
-    #[allow(clippy::redundant_closure_call)]
-    (|c: &mut Cpu| {
-        let handle = x0;
-        guest_ret(c, |c| get_buffer_size(c, handle).map(Some));
-    })(c);
-    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
-    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
-}
-
 /// EATimer_Delay called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
 /// its slot when something re-hooked it after the ports were installed.
 pub fn call_adapt_timer_delay(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
@@ -1225,55 +865,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x003d_e7b0, adapt_file_free_request, "EAFile_FreeRequest"),
     (0x003e_2768, adapt_big_find_entry, "EAFile_BigFindEntry"),
     (0x0041_6404, adapt_strchr, "strchr"),
-    (0x003e_0118, adapt_on_close, "StreamFile_OnClose"),
-    (0x003e_03d0, adapt_issue_read, "StreamFile_IssueRead"),
     (0x003e_57f8, adapt_timer_add_callback, "EATimer_AddCallback"),
-    (
-        0x003d_fdd0,
-        adapt_lookup_request,
-        "StreamFile_LookupRequest",
-    ),
-    (0x003e_06b0, adapt_calc_mem_size, "StreamFile_CalcMemSize"),
-    (0x003e_06d8, adapt_create, "StreamFile_Create"),
-    (
-        0x003e_0948,
-        adapt_set_channel_filter,
-        "StreamFile_SetChannelFilter",
-    ),
-    (0x003e_0a28, adapt_destroy, "StreamFile_Destroy"),
-    (0x003e_0ad8, adapt_set_priority, "StreamFile_SetPriority"),
-    (0x003e_0b28, adapt_set_low_water, "StreamFile_SetLowWater"),
-    (0x003e_0b98, adapt_set_starved, "StreamFile_SetStarved"),
-    (0x003e_0bf8, adapt_get_channel, "StreamFile_GetChannel"),
-    (0x003e_0c58, adapt_get_channel_id, "StreamFile_GetChannelId"),
-    (0x003e_0d80, adapt_queue_file, "StreamFile_QueueFile"),
-    (
-        0x003e_0e90,
-        adapt_cancel_request,
-        "StreamFile_CancelRequest",
-    ),
-    (0x003e_1110, adapt_cancel_all, "StreamFile_CancelAll"),
-    (0x003e_14f8, adapt_get_read_state, "StreamFile_GetReadState"),
-    (
-        0x003e_1580,
-        adapt_get_buffer_size,
-        "StreamFile_GetBufferSize",
-    ),
-    (
-        0x003e_15b8,
-        adapt_get_buffered_bytes,
-        "StreamFile_GetBufferedBytes",
-    ),
-    (
-        0x003e_15e8,
-        adapt_get_chunk_request,
-        "StreamFile_GetChunkRequest",
-    ),
-    (
-        0x003e_16b0,
-        adapt_get_request_status,
-        "StreamFile_GetRequestStatus",
-    ),
     (0x003e_4d68, adapt_timer_shutdown, "EATimer_Shutdown"),
     (0x003e_4ea8, adapt_timer_get_delta, "EATimer_GetDelta"),
     (0x003e_4f08, adapt_timer_set_deadline, "EATimer_SetDeadline"),
@@ -1391,66 +983,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 // ---------------------------------------------------------------------------
 // Layout.
 
-/// The stream file block (`StreamFile_Create` lays it out inside the caller's memory).
-const SF_MAGIC: u32 = 0x00;
-/// The block's mutex (two counter words, `game/lib/mutex.rs`).
-const SF_MUTEX: u32 = 0x04;
-/// The request records (`SF_NREQ` of 0x124 bytes, a linked list through `RQ_NEXT`).
-const SF_REQS: u32 = 0x14;
-const SF_NREQ: u32 = 0x18;
-/// The channel filter table (`SF_NSUB` of 0xc bytes: filter, parameter, limit).
-const SF_SUBS: u32 = 0x1c;
-const SF_NSUB: u32 = 0x20;
-/// The buffer (channel) table (`SF_NBUF` of 0x10 bytes).
-const SF_BUFS: u32 = 0x24;
-const SF_NBUF: u32 = 0x28;
-/// The ring buffer: start, where the next data goes after a wrap, end.
-const SF_RING_START: u32 = 0x2c;
-const SF_RING_CUR: u32 = 0x30;
-const SF_RING_END: u32 = 0x34;
-/// 0 idle, 1 reading, 2 no room.
-const SF_STATE: u32 = 0x38;
-const SF_PRIORITY: u32 = 0x3c;
-const SF_PRIORITY2: u32 = 0x40;
-const SF_LOW_WATER: u32 = 0x44;
-const SF_STARVED: u32 = 0x48;
-const SF_BUFFERED: u32 = 0x4c;
-/// The ring cursors: read, start of the pending data, write.
-const SF_RD: u32 = 0x50;
-const SF_PEND: u32 = 0x54;
-const SF_WR: u32 = 0x58;
-/// The request list: current, one past the last, the one being cancelled.
-const SF_REQ_HEAD: u32 = 0x5c;
-const SF_REQ_TAIL: u32 = 0x60;
-const SF_REQ_CANCEL: u32 = 0x64;
-const SF_REQS_SAVED: u32 = 0x68;
-/// The file name buffer (0x100 bytes).
-const SF_NAME: u32 = 0x6c;
-/// The source an in-memory stream reads (`+0x60` of the block: the request being read).
-const SF_SOURCE: u32 = 0x60;
-const SF_FILE: u32 = 0x16c;
-const SF_OFFSET: u32 = 0x170;
-const SF_REQUEST: u32 = 0x174;
-const SF_CHUNK: u32 = 0x178;
-const SF_MIN_READ: u32 = 0x17c;
-/// The size of the block's fixed part.
-const SF_FIXED: u32 = 0x180;
-
-/// A request record (0x124 bytes).
-const RQ_ID: u32 = 0x00;
-const RQ_STATE: u32 = 0x04;
-const RQ_NEXT: u32 = 0x0c;
-/// 1: the data is in memory.
-const RQ_KIND: u32 = 0x10;
-const RQ_SRC: u32 = 0x114;
-const RQ_LEN: u32 = 0x118;
-const RQ_TERM: u32 = 0x11c;
-const RQ_END: u32 = 0x120;
-const RQ_SIZE: u32 = 0x124;
-
-/// "MRTS": the stream block's signature.
-const SF_SIGNATURE: u32 = 0x4d52_5453;
-
 /// The timer: the tick counter, the tick the last service pass saw, the table of sixteen
 /// callbacks (function, period, tick due, running) and the adds in progress.
 const TIMER_NOW: u32 = 0x0045_0dd0;
@@ -1468,13 +1000,8 @@ const EAFILE_REQUEST_SIZE: u32 = 0x30;
 const STREAM_VALIDATE: u32 = 0x003d_fbd0;
 #[cfg(test)]
 const STREAM_RING_IN_RANGE: u32 = 0x003d_fc08;
-const STREAM_CONSUME_BYTES: u32 = 0x003d_fc48;
-const STREAM_ALLOC_REQUEST: u32 = 0x003d_fcd8;
-const STREAM_ENQUEUE_REQUEST: u32 = 0x003d_fd58;
 #[cfg(test)]
 const STREAM_LOOKUP_REQUEST: u32 = 0x003d_fdd0;
-const STREAM_FREE_REQUEST: u32 = 0x003d_fe18;
-const STREAM_START_NEXT_REQUEST: u32 = 0x003e_0270;
 #[cfg(test)]
 const STREAM_CALC_MEM_SIZE: u32 = 0x003e_06b0;
 #[cfg(test)]
@@ -1483,18 +1010,10 @@ const STREAM_SET_STARVED: u32 = 0x003e_0b98;
 const STREAM_CANCEL_REQUEST: u32 = 0x003e_0e90;
 #[cfg(test)]
 const STREAM_CANCEL_ALL: u32 = 0x003e_1110;
-const STREAM_GET_CHUNK: u32 = 0x003e_12e0;
-const STREAM_RELEASE_CHUNK: u32 = 0x003e_13e8;
-/// `StreamFile_OnRead` (0x3e0170): the read callback of a stream's requests.
-const STREAM_ON_READ: u32 = 0x003e_0170;
-/// `func_003E00D8`: the callback an opened stream sets on its request.
-const STREAM_ON_OPEN: u32 = 0x003e_00d8;
 #[cfg(test)]
 const EA_FILE_RELEASE_REQUEST: u32 = 0x003d_d310;
 #[cfg(test)]
 const EA_FILE_QUEUE_OPEN: u32 = 0x003d_d4e8;
-const EA_FILE_QUEUE_READ: u32 = 0x003d_d648;
-const EA_FILE_SET_REQUEST_CALLBACK: u32 = 0x003d_cf70;
 #[cfg(test)]
 const EA_FILE_SET_REQUEST_PRIORITY: u32 = 0x003d_cfc0;
 #[cfg(test)]
@@ -1527,10 +1046,6 @@ const BIG_GET_FOOTER: u32 = 0x003e_2610;
 const EA_FILE_STR_ICMP: u32 = 0x003e_2490;
 #[cfg(test)]
 const STRLEN: u32 = 0x0041_6810;
-
-/// Polls of `StreamFile_Destroy` for the stream to leave the reading state before the machine
-/// stops (nothing else can run meanwhile; only a timer callback could change it).
-const DESTROY_POLLS: u32 = 0x10_0000;
 
 /// The second half of the EA timer: the tick of the last `EATimer_GetDelta`, the deadline, the
 /// hblank count per tick-rate measurement, the cached tick rate and the "tick installed" mark
@@ -1586,24 +1101,6 @@ fn rw(c: &mut Cpu, a: u32) -> u32 {
 
 fn ww(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
-}
-
-/// `StreamFile_Validate(handle, &stream, &channel)`: the stream and the channel entry of a
-/// handle, or the nonzero code it answered for an invalid one.
-fn validate(c: &mut Cpu, handle: u32) -> Result<Result<(u32, u32), u32>, Unwound> {
-    lend(
-        c,
-        0x10,
-        |c, sp| -> Result<Result<(u32, u32), u32>, Unwound> {
-            let r = crate::ea_stream_file::call_validate(c, handle, sp, sp.wrapping_add(4))?;
-            if r != 0 {
-                return Ok(Err(r));
-            }
-            let stream = rw(c, sp);
-            let chan = rw(c, sp.wrapping_add(4));
-            Ok(Ok((stream, chan)))
-        },
-    )
 }
 
 // ---------------------------------------------------------------------------
@@ -1871,777 +1368,11 @@ pub fn strchr(c: &mut Cpu, s: u32, ch: u32) -> u32 {
 // ---------------------------------------------------------------------------
 // Stream files: simple accessors.
 
-/// `u32 StreamFile_LookupRequest(stream, handle)` (0x3dfdd0): the request record of `handle`
-/// (its index in the low byte), or 0 when out of range, mismatched or free.
-pub fn lookup_request(c: &mut Cpu, stream: u32, handle: u32) -> u32 {
-    let index = handle & 0xff;
-    if (index as i32) >= (rw(c, stream + SF_NREQ) as i32) {
-        return 0;
-    }
-    let req = rw(c, stream + SF_REQS).wrapping_add(index.wrapping_mul(RQ_SIZE));
-    if rw(c, req + RQ_ID) != handle {
-        return 0;
-    }
-    if rw(c, req + RQ_STATE) == 0 {
-        return 0;
-    }
-    req
-}
-
-/// `u32 StreamFile_CalcMemSize(requests, subs, buffers)` (0x3e06b0): the bytes a stream block
-/// with that many request records, filter entries and buffer entries takes.
-pub fn calc_mem_size(requests: u32, subs: u32, buffers: u32) -> u32 {
-    requests
-        .wrapping_mul(RQ_SIZE)
-        .wrapping_add(subs.wrapping_mul(0xc))
-        .wrapping_add(SF_FIXED)
-        .wrapping_add(buffers << 4)
-        .wrapping_add(0x40)
-}
-
-/// `u32 StreamFile_GetReadState(handle)` (0x3e14f8): the stream's state word, or 0 when the
-/// handle is invalid.
-pub fn get_read_state(c: &mut Cpu, handle: u32) -> Result<u32, Unwound> {
-    Ok(match validate(c, handle)? {
-        Ok((stream, _)) => rw(c, stream + SF_STATE),
-        Err(_) => 0,
-    })
-}
-
-/// `u32 StreamFile_GetBufferSize(handle)` (0x3e1580): the ring buffer's size in bytes, or 0.
-pub fn get_buffer_size(c: &mut Cpu, handle: u32) -> Result<u32, Unwound> {
-    Ok(match validate(c, handle)? {
-        Ok((stream, _)) => {
-            let start = rw(c, stream + SF_RING_START);
-            rw(c, stream + SF_RING_END).wrapping_sub(start)
-        }
-        Err(_) => 0,
-    })
-}
-
-/// `u32 StreamFile_GetBufferedBytes(handle)` (0x3e15b8): bytes currently buffered, or 0.
-pub fn get_buffered_bytes(c: &mut Cpu, handle: u32) -> Result<u32, Unwound> {
-    Ok(match validate(c, handle)? {
-        Ok((stream, _)) => rw(c, stream + SF_BUFFERED),
-        Err(_) => 0,
-    })
-}
-
-/// `u32 StreamFile_GetChannel(handle, index)` (0x3e0bf8): the buffer entry `index` (1-based), or
-/// 0 when out of range.
-pub fn get_channel(c: &mut Cpu, handle: u32, index: u32) -> Result<u32, Unwound> {
-    let Ok((stream, _)) = validate(c, handle)? else {
-        return Ok(0);
-    };
-    let index = index as i32;
-    if index <= 0 || (rw(c, stream + SF_NBUF) as i32) < index {
-        return Ok(0);
-    }
-    let table = rw(c, stream + SF_BUFS);
-    Ok(table.wrapping_add((index as u32) << 4).wrapping_sub(0x10))
-}
-
-/// `u32 StreamFile_GetChannelId(handle)` (0x3e0c58): the id word of the handle's channel entry
-/// (`+4`), or 0 when the handle is invalid.
-pub fn get_channel_id(c: &mut Cpu, handle: u32) -> Result<u32, Unwound> {
-    Ok(match validate(c, handle)? {
-        Ok((_, chan)) => rw(c, chan + 4),
-        Err(_) => 0,
-    })
-}
-
-/// `u32 StreamFile_GetRequestStatus(handle, request)` (0x3e16b0): the state word of a queued
-/// request, or 0 when absent or the handle is invalid.
-pub fn get_request_status(c: &mut Cpu, handle: u32, request: u32) -> Result<u32, Unwound> {
-    let Ok((stream, _)) = validate(c, handle)? else {
-        return Ok(0);
-    };
-    let req = call_adapt_lookup_request(c, stream, request)?;
-    Ok(if req == 0 { 0 } else { rw(c, req + RQ_STATE) })
-}
-
-/// `u32 StreamFile_SetPriority(handle, priority, sub)` (0x3e0ad8): stores the stream's priority
-/// pair. Returns the stream (what the old body left in `v0`), or the validation code.
-pub fn set_priority(c: &mut Cpu, handle: u32, priority: u32, sub: u32) -> Result<u32, Unwound> {
-    let (stream, _) = match validate(c, handle)? {
-        Ok(v) => v,
-        Err(code) => return Ok(code),
-    };
-    ww(c, stream + SF_PRIORITY, priority);
-    ww(c, stream + SF_PRIORITY2, sub);
-    Ok(stream)
-}
-
-/// `u32 StreamFile_SetLowWater(handle, level)` (0x3e0b28): stores the starvation threshold and
-/// re-arms starvation (`StreamFile_SetStarved`) when the buffered bytes fall on the other side
-/// of the new threshold than of the old one. The result is what the old body left in `v0`.
-pub fn set_low_water(c: &mut Cpu, handle: u32, level: u32) -> Result<u32, Unwound> {
-    let (stream, _) = match validate(c, handle)? {
-        Ok(v) => v,
-        Err(code) => return Ok(code),
-    };
-    let old = rw(c, stream + SF_LOW_WATER);
-    ww(c, stream + SF_LOW_WATER, level);
-    let buffered = rw(c, stream + SF_BUFFERED) as i32;
-    let below_new = buffered < level as i32;
-    let below_old = buffered < old as i32;
-    if below_new != below_old {
-        return call_adapt_set_starved(c, handle, below_new as u32);
-    }
-    Ok(below_old as u32)
-}
-
-/// `u32 StreamFile_SetStarved(handle, starved)` (0x3e0b98): latches the starved flag and, while
-/// the stream is reading, re-arms its file request's priority. The result is what the old body
-/// left in `v0`.
-pub fn set_starved(c: &mut Cpu, handle: u32, starved: u32) -> Result<u32, Unwound> {
-    let (stream, _) = match validate(c, handle)? {
-        Ok(v) => v,
-        Err(code) => return Ok(code),
-    };
-    ww(c, stream + SF_STARVED, starved);
-    if starved == 0 {
-        return Ok(stream);
-    }
-    let state = rw(c, stream + SF_STATE);
-    if state != 1 {
-        return Ok(state);
-    }
-    let request = rw(c, stream + SF_REQUEST);
-    let priority = rw(c, stream + SF_PRIORITY2);
-    crate::eafile::call_adapt_set_request_priority(c, request, priority)
-}
-
-/// `u32 StreamFile_SetChannelFilter(handle, channel, filter, param, limit)` (0x3e0948):
-/// installs a per-channel filter entry. Returns 0 on success (and for a channel number <= 0), a
-/// nonzero value when the channel is past the table, already has a filter, the limit is not
-/// -2, -1 or within the buffer count, or the stream has started; the success value is the
-/// entry's table offset, as the old body left it in `v0`.
-pub fn set_channel_filter(
-    c: &mut Cpu,
-    handle: u32,
-    channel: u32,
-    filter: u32,
-    param: u32,
-    limit: u32,
-) -> Result<u32, Unwound> {
-    let (stream, _) = match validate(c, handle)? {
-        Ok(v) => v,
-        Err(code) => return Ok(code),
-    };
-    if (channel as i32) <= 0 {
-        return Ok(0);
-    }
-    let subs = rw(c, stream + SF_NSUB);
-    if (subs as i32) < (channel as i32) {
-        // Channel table full: report the end of the table.
-        return Ok(1);
-    }
-    if channel == subs && (filter | param) != 0 {
-        // A filter is already installed.
-        return Ok(filter | param);
-    }
-    // The limit: a buffer count, or -1 / -2.
-    let limit_i = limit as i32;
-    if limit_i <= 0 && limit_i != -1 && limit_i != -2 {
-        return Ok(0xffff_fffe);
-    }
-    if (rw(c, stream + SF_NBUF) as i32) < limit_i {
-        return Ok(1);
-    }
-    let state = rw(c, stream + SF_STATE);
-    if state != 0 {
-        return Ok(state);
-    }
-    let offset = channel.wrapping_mul(0xc).wrapping_sub(0xc);
-    let entry = rw(c, stream + SF_SUBS).wrapping_add(offset);
-    ww(c, entry + 8, limit);
-    ww(c, entry, filter);
-    ww(c, entry + 4, param);
-    Ok(offset)
-}
-
-/// `u32 StreamFile_GetChunkRequest(handle)` (0x3e15e8): the id of the first request after the
-/// stream's current one that is taken (state 1) or whose ring position is in range, under the
-/// stream mutex; 0 when the handle is invalid or the channel is idle.
-pub fn get_chunk_request(c: &mut Cpu, handle: u32) -> Result<u32, Unwound> {
-    let Ok((stream, chan)) = validate(c, handle)? else {
-        return Ok(0);
-    };
-    if rw(c, chan + 8) == 0 {
-        return Ok(0);
-    }
-    crate::ea_mutex::call_lock(c, stream + SF_MUTEX)?;
-    let mut edge = rw(c, stream + SF_RD);
-    let want = rw(c, chan + 0xc);
-    let mut node = rw(c, stream + SF_REQ_HEAD);
-    loop {
-        let next = rw(c, node + RQ_NEXT);
-        if next == 0 || rw(c, next + RQ_STATE) == 1 {
-            break;
-        }
-        let end = rw(c, next + RQ_END);
-        if crate::ea_stream_file::call_ring_in_range(c, edge, end, want)? != 0 {
-            break;
-        }
-        node = next;
-        edge = end;
-    }
-    crate::ea_mutex::call_unlock(c, stream + SF_MUTEX)?;
-    Ok(rw(c, node + RQ_ID))
-}
-
 // ---------------------------------------------------------------------------
 // Stream files: create, destroy, queue.
 
-/// `u32 StreamFile_Create(requests, subs, buffers, block, size)` (0x3e06d8): check the
-/// configuration (2 to 256 requests, 1 to 16 sub-channels, 1 to `subs` buffers, at least 6144
-/// bytes left for data) and lay out the stream block, its request, filter and buffer tables in
-/// `block`; returns the buffer table, or 0 when a check fails.
-pub fn create(
-    c: &mut Cpu,
-    requests: u32,
-    subs: u32,
-    buffers: u32,
-    block: u32,
-    size: u32,
-) -> Result<u32, Unwound> {
-    let needed = call_adapt_calc_mem_size(c, requests, subs, buffers)?;
-    let room = size.wrapping_sub(needed) as i32;
-    if room < 6144 {
-        return Ok(0);
-    }
-    if (requests as i32) < 2 || (requests as i32) >= 257 {
-        return Ok(0);
-    }
-    if subs.wrapping_sub(1) >= 0x10 {
-        return Ok(0);
-    }
-    if (buffers as i32) <= 0 || (subs as i32) < (buffers as i32) {
-        return Ok(0);
-    }
-    ww(c, block + SF_MAGIC, SF_SIGNATURE);
-    crate::eafile::call_adapt_mutex_init(c, block + SF_MUTEX)?;
-    // The tables follow the fixed part: requests, filters, buffers; the ring after them, 64-byte
-    // aligned and 0x40 further.
-    let reqs = block.wrapping_add(SF_FIXED);
-    let filters = reqs.wrapping_add(requests.wrapping_mul(RQ_SIZE));
-    let bufs = filters.wrapping_add(subs.wrapping_mul(0xc));
-    let ring = (bufs.wrapping_add(buffers << 4) & !0x3f).wrapping_add(0x40);
-    ww(c, block + SF_NREQ, requests);
-    ww(c, block + SF_NSUB, subs);
-    ww(c, block + SF_NBUF, buffers);
-    ww(c, block + SF_STATE, 0);
-    ww(c, block + SF_LOW_WATER, 0);
-    ww(c, block + SF_STARVED, 0);
-    ww(c, block + SF_BUFFERED, 0);
-    ww(c, block + SF_REQ_HEAD, 0);
-    ww(c, block + SF_REQ_TAIL, 0);
-    ww(c, block + SF_REQ_CANCEL, 0);
-    ww(c, block + SF_RING_START, ring);
-    ww(c, block + SF_RING_CUR, ring);
-    ww(c, block + SF_RD, ring);
-    ww(c, block + SF_PEND, ring);
-    ww(c, block + SF_WR, ring);
-    ww(c, block + SF_RING_END, block.wrapping_add(size));
-    ww(c, block + SF_PRIORITY, 0x96);
-    ww(c, block + SF_PRIORITY2, 0x32);
-    ww(c, block + SF_REQS_SAVED, reqs);
-    ww(c, block + SF_REQS, reqs);
-    ww(c, block + SF_SUBS, filters);
-    ww(c, block + SF_BUFS, bufs);
-    crate::ea_mem_zero::call_mem_zero(c, block + SF_NAME, 0x100)?;
-    ww(c, block + SF_FILE, 0);
-    // The smallest read, by the ring size.
-    let min_read = if room < 0x4000 {
-        0x800
-    } else if room <= 0x7fff {
-        0x1000
-    } else if room <= 0xffff {
-        0x2000
-    } else if room <= 0x1ffff {
-        0x4000
-    } else {
-        0x8000
-    };
-    ww(c, block + SF_MIN_READ, min_read);
-    // The request records, a free list through `RQ_NEXT` (the last one ends it).
-    for i in 0..requests {
-        let r = reqs.wrapping_add(i.wrapping_mul(RQ_SIZE));
-        ww(c, r + RQ_ID, i);
-        ww(c, r + RQ_STATE, 0);
-        ww(c, r + RQ_NEXT, r.wrapping_add(RQ_SIZE));
-    }
-    let after = reqs.wrapping_add(requests.wrapping_mul(RQ_SIZE));
-    ww(c, after.wrapping_sub(RQ_SIZE).wrapping_add(RQ_NEXT), 0);
-    // The filter entries: no filter, no parameter, limit 1.
-    for i in 0..subs {
-        let e = filters.wrapping_add(i * 0xc);
-        ww(c, e + 8, 1);
-        ww(c, e, 0);
-        ww(c, e + 4, 0);
-    }
-    // The buffer entries: the stream, the next index, nothing buffered.
-    for i in 0..buffers {
-        let e = bufs.wrapping_add(i << 4);
-        ww(c, e + 8, 0);
-        ww(c, e, block);
-        ww(c, e + 4, i + 1);
-    }
-    Ok(rw(c, block + SF_BUFS))
-}
-
-/// `u32 StreamFile_Destroy(handle)` (0x3e0a28): cancels all requests on a stream, waits for it to
-/// leave the reading state, invalidates and frees it. The result is what the old body left in
-/// `v0`: the validation code, the file's close result, or the stream when it has no file.
-pub fn destroy(c: &mut Cpu, handle: u32) -> Result<u32, Unwound> {
-    let (stream, _) = match validate(c, handle)? {
-        Ok(v) => v,
-        Err(code) => return Ok(code),
-    };
-    call_adapt_cancel_all(c, handle)?;
-    if rw(c, stream + SF_STATE) != 1 {
-        ww(c, stream + SF_MAGIC, 0);
-    } else {
-        // Wait for the reads in flight to end (a timer callback or a job can finish them).
-        let mut polls = 0u32;
-        loop {
-            if crate::eafile::call_adapt_thread_is_current(c, 0)? != 0 {
-                call_adapt_timer_service_callbacks(c, 0)?;
-            }
-            crate::eafile::call_adapt_thread_yield(c, 0)?;
-            if rw(c, stream + SF_STATE) != 1 {
-                ww(c, stream + SF_MAGIC, 0);
-                break;
-            }
-            polls += 1;
-            if polls >= DESTROY_POLLS {
-                halt(
-                    c,
-                    "StreamFile_Destroy: the stream never left the reading state",
-                );
-                return Err(Unwound);
-            }
-        }
-    }
-    crate::eafile::call_adapt_mutex_destroy(c, stream + SF_MUTEX)?;
-    let file = rw(c, stream + SF_FILE);
-    if file == 0 {
-        return Ok(stream);
-    }
-    crate::eafile::call_adapt_close(c, file, 0x64)
-}
-
-/// `u32 StreamFile_QueueFile(handle, data, len, terminator)` (0x3e0d80): allocates and enqueues
-/// a stream request for in-memory data (`len` bytes, or when 0 the chunks up to and including
-/// the one tagged `terminator`), then starts the queue if it was idle. Returns the request's id,
-/// or 0.
-pub fn queue_file(
-    c: &mut Cpu,
-    handle: u32,
-    data: u32,
-    len: u32,
-    terminator: u32,
-) -> Result<u32, Unwound> {
-    let (stream, _) = match validate(c, handle)? {
-        Ok(v) => v,
-        Err(_) => return Ok(0),
-    };
-    let req = gcall(c, STREAM_ALLOC_REQUEST, [stream])?;
-    if req == 0 {
-        return Ok(0);
-    }
-    let mut len = len;
-    if len == 0 {
-        // The chunks are `{tag, size, ...}`: sum their sizes through the terminator's.
-        let mut p = data;
-        if rw(c, data) != terminator {
-            loop {
-                let size = rw(c, p + 4);
-                p = p.wrapping_add(size);
-                len = len.wrapping_add(size);
-                if rw(c, p) == terminator {
-                    break;
-                }
-            }
-        }
-        len = len.wrapping_add(rw(c, p + 4));
-    }
-    ww(c, req + RQ_LEN, len);
-    ww(c, req + RQ_SRC, data);
-    ww(c, req + RQ_TERM, terminator);
-    ww(c, req + RQ_KIND, 1);
-    gcall(c, STREAM_ENQUEUE_REQUEST, [stream, req])?;
-    crate::ea_mutex::call_lock(c, stream + SF_MUTEX)?;
-    let state = rw(c, stream + SF_STATE);
-    if state == 0 {
-        ww(c, stream + SF_STATE, 1);
-    }
-    crate::ea_mutex::call_unlock(c, stream + SF_MUTEX)?;
-    if state == 0 {
-        gcall(c, STREAM_START_NEXT_REQUEST, [stream, 0])?;
-    }
-    Ok(rw(c, req + RQ_ID))
-}
-
-/// `void StreamFile_OnClose(int, int, StreamFile* st)` (0x3e0118): release the current file
-/// request, then queue a fresh open of the stream's name and, when that produced a request, set
-/// the stream's open callback on it.
-pub fn on_close(c: &mut Cpu, st: u32) -> Result<(), Unwound> {
-    let request = rw(c, st + SF_REQUEST);
-    crate::eafile::call_adapt_release_request(c, request)?;
-    let priority = rw(c, st + SF_PRIORITY2);
-    let req = crate::eafile::call_adapt_queue_open(c, st + SF_NAME, 1, priority, st)?;
-    ww(c, st + SF_REQUEST, req);
-    if req != 0 {
-        gcall(c, EA_FILE_SET_REQUEST_CALLBACK, [req, STREAM_ON_OPEN])?;
-    }
-    Ok(())
-}
-
 // ---------------------------------------------------------------------------
 // Stream files: reading and cancelling.
-
-/// `void StreamFile_IssueRead(StreamFile* sf, int priority)` (0x3e03d0): moves the ring's read
-/// cursor past wrap / skip markers (`-1`: back to the ring's start, `-2`: skip the length in the
-/// next word), frees the finished requests that no longer overlap the free space (under the
-/// block's mutex), then finds room for the next read at the write cursor: before the read
-/// cursor, at the end of the buffer, or by moving the pending data back to the start (64-byte
-/// aligned unless memory-backed). Too little room (below the smallest read): state 2. Otherwise
-/// copies from memory (source kind 1) and completes, or queues a file read with
-/// `StreamFile_OnRead` as its callback.
-pub fn issue_read(c: &mut Cpu, sf: u32, priority: u32) -> Result<(), Unwound> {
-    // Skip the markers at the read cursor.
-    let pending = rw(c, sf + SF_PEND);
-    loop {
-        let rd = rw(c, sf + SF_RD);
-        if rd == pending {
-            break;
-        }
-        let marker = rw(c, rd);
-        if marker == 0xffff_ffff {
-            let cur = rw(c, sf + SF_RING_CUR);
-            ww(c, sf + SF_RD, cur);
-        } else if marker == 0xffff_fffe {
-            let len = rw(c, rd + 4);
-            ww(c, sf + SF_RD, rd.wrapping_add(len));
-        } else {
-            break;
-        }
-    }
-    // Free the oldest requests while they are done and outside the data still to be read.
-    crate::ea_mutex::call_lock(c, sf + SF_MUTEX)?;
-    loop {
-        let node = rw(c, sf + SF_REQ_HEAD);
-        let req = rw(c, node + RQ_NEXT);
-        let mut free = false;
-        if req != 0 && rw(c, req + RQ_STATE) != 1 {
-            let rd = rw(c, sf + SF_RD);
-            let wr = rw(c, sf + SF_WR);
-            let last = rw(c, req + RQ_END).wrapping_sub(1);
-            free = crate::ea_stream_file::call_ring_in_range(c, rd, wr, last)? == 0;
-        }
-        if !free {
-            break;
-        }
-        gcall(c, STREAM_FREE_REQUEST, [sf, node])?;
-    }
-    crate::ea_mutex::call_unlock(c, sf + SF_MUTEX)?;
-    issue_read_room(c, sf, priority)
-}
-
-/// [`issue_read`] after the unlock: find the room, then fill it (or state 2).
-fn issue_read_room(c: &mut Cpu, sf: u32, priority: u32) -> Result<(), Unwound> {
-    let rd = rw(c, sf + SF_RD);
-    let wr = rw(c, sf + SF_WR);
-    let mut room: i32;
-    if wr < rd {
-        // Room up to the read cursor.
-        room = rd.wrapping_sub(wr).wrapping_sub(0x41) as i32;
-    } else {
-        // Room up to the end of the buffer.
-        let end = rw(c, sf + SF_RING_END);
-        let min = rw(c, sf + SF_MIN_READ);
-        room = end.wrapping_sub(wr).wrapping_sub(0x40) as i32;
-        if room >= min as i32 {
-            return issue_read_fill(c, sf, priority, room, min);
-        }
-        // Not enough: move the pending data to the start, if it fits before the read cursor.
-        let source = rw(c, sf + SF_SOURCE);
-        let pending = rw(c, sf + SF_PEND);
-        let memory = rw(c, source + RQ_KIND) == 1;
-        let used = wr.wrapping_sub(pending) as i32;
-        let start = rw(c, sf + SF_RING_CUR);
-        let need = used.wrapping_add(1);
-        let mut space = rd.wrapping_sub(start) as i32;
-        if !memory {
-            space = space.wrapping_sub(0x40);
-        }
-        if space < need {
-            ww(c, sf + SF_STATE, 2);
-            return Ok(());
-        }
-        if (used & 0x3f) == 0 || memory {
-            let ring = rw(c, sf + SF_RING_START);
-            ww(c, sf + SF_RING_CUR, ring);
-        } else {
-            // Keep the 64-byte phase: start - (used % 64 - 64).
-            let rounded = if used >= 0 { used } else { used + 0x3f };
-            let phase = used.wrapping_sub((rounded >> 6) << 6).wrapping_sub(0x40);
-            let ring = rw(c, sf + SF_RING_START);
-            ww(c, sf + SF_RING_CUR, ring.wrapping_sub(phase as u32));
-        }
-        let cur = rw(c, sf + SF_RING_CUR);
-        ssx3_game_libc::mem::call_ea_mem_copy(c, cur, pending, used as u32)?;
-        // A wrap marker where the data was.
-        ww(c, pending + 4, 8);
-        ww(c, pending, 0xffff_ffff);
-        let cur = rw(c, sf + SF_RING_CUR);
-        let rd = rw(c, sf + SF_RD);
-        let new_wr = cur.wrapping_add(used as u32);
-        ww(c, sf + SF_PEND, cur);
-        ww(c, sf + SF_WR, new_wr);
-        if rw(c, rd) == 0xffff_ffff {
-            let end = rw(c, sf + SF_RING_END);
-            ww(c, sf + SF_RD, cur);
-            room = end.wrapping_sub(new_wr).wrapping_sub(0x40) as i32;
-        } else {
-            room = rd.wrapping_sub(new_wr).wrapping_sub(1) as i32;
-        }
-    }
-    let min = rw(c, sf + SF_MIN_READ);
-    if room < min as i32 {
-        ww(c, sf + SF_STATE, 2);
-        return Ok(());
-    }
-    issue_read_fill(c, sf, priority, room, min)
-}
-
-/// [`issue_read`]: `room` bytes at the write cursor: copy from memory and complete, or queue the
-/// file read.
-fn issue_read_fill(
-    c: &mut Cpu,
-    sf: u32,
-    priority: u32,
-    room: i32,
-    min: u32,
-) -> Result<(), Unwound> {
-    let source = rw(c, sf + SF_SOURCE);
-    if rw(c, source + RQ_KIND) == 1 {
-        // From memory: up to the end of the source.
-        let offset = rw(c, sf + SF_OFFSET);
-        let end = rw(c, source + RQ_LEN);
-        let n = if (end as i32) < (offset.wrapping_add(room as u32) as i32) {
-            end.wrapping_sub(offset)
-        } else {
-            room as u32
-        };
-        ww(c, sf + SF_CHUNK, n);
-        let dst = rw(c, sf + SF_WR);
-        let from = rw(c, source + RQ_SRC);
-        ssx3_game_libc::mem::call_ea_mem_copy(c, dst, from, n)?;
-        let position = rw(c, source + RQ_SRC);
-        let n = rw(c, sf + SF_CHUNK);
-        ww(c, source + RQ_SRC, position.wrapping_add(n));
-        gcall(c, STREAM_ON_READ, [0, 0, sf])?;
-        return Ok(());
-    }
-    // From the file: queue the read, `StreamFile_OnRead` its callback.
-    let file = rw(c, sf + SF_FILE);
-    let offset = rw(c, sf + SF_OFFSET);
-    let wr = rw(c, sf + SF_WR);
-    ww(c, sf + SF_CHUNK, min);
-    // The fifth and sixth arguments go in t0 and t1.
-    c.g[T0][0] = sx(priority);
-    c.g[T1][0] = sx(sf);
-    let req = gcall(c, EA_FILE_QUEUE_READ, [file, offset, wr, min])?;
-    ww(c, sf + SF_REQUEST, req);
-    if req != 0 {
-        gcall(c, EA_FILE_SET_REQUEST_CALLBACK, [req, STREAM_ON_READ])?;
-    }
-    Ok(())
-}
-
-/// `void StreamFile_CancelRequest(handle, request)` (0x3e0e90): cancels a queued request: a free
-/// one is released, an active one is marked cancelled and the ring bytes it still holds are
-/// consumed or its chunks drained.
-pub fn cancel_request(c: &mut Cpu, handle: u32, request: u32) -> Result<(), Unwound> {
-    let (stream, _) = match validate(c, handle)? {
-        Ok(v) => v,
-        Err(_) => return Ok(()),
-    };
-    crate::ea_mutex::call_lock(c, stream + SF_MUTEX)?;
-    let req = call_adapt_lookup_request(c, stream, request)?;
-    // The ring range the request covers (`from..to`) and the read cursor (`head`); none when
-    // there is nothing to scan (no such request, an inactive one, or one just freed).
-    let range = if req == 0 {
-        None
-    } else {
-        let state = rw(c, req + RQ_STATE);
-        if state == 4 {
-            None
-        } else if state == 1 {
-            gcall(c, STREAM_FREE_REQUEST, [stream, req])?;
-            None
-        } else {
-            ww(c, req + RQ_STATE, 4);
-            let head = rw(c, stream + SF_RD);
-            // The range starts at the read cursor for the current request, else at its end.
-            let from = if req == rw(c, stream + SF_REQ_HEAD) {
-                head
-            } else {
-                rw(c, req + RQ_END)
-            };
-            let next = rw(c, req + RQ_NEXT);
-            let to = if next == 0 || rw(c, next + RQ_STATE) == 1 {
-                rw(c, stream + SF_PEND)
-            } else {
-                rw(c, next + RQ_END)
-            };
-            Some((head, from, to))
-        }
-    };
-    crate::ea_mutex::call_unlock(c, stream + SF_MUTEX)?;
-    let Some((head, from, to)) = range else {
-        return Ok(());
-    };
-    // Scan the buffer entries.
-    if (rw(c, stream + SF_NBUF) as i32) <= 0 {
-        return Ok(());
-    }
-    let mut i = 0u32;
-    loop {
-        let entry = rw(c, stream + SF_BUFS).wrapping_add(i << 4);
-        i += 1;
-        if (rw(c, entry + 8) as i32) > 0 {
-            let want = rw(c, entry + 0xc);
-            if crate::ea_stream_file::call_ring_in_range(c, head, from, want)? == 0 {
-                // The buffer's position is outside this request: drain its chunks while the
-                // range still holds them.
-                let want = rw(c, entry + 0xc);
-                if crate::ea_stream_file::call_ring_in_range(c, from, to, want)? != 0 {
-                    loop {
-                        let chunk = gcall(c, STREAM_GET_CHUNK, [entry])?;
-                        gcall(c, STREAM_RELEASE_CHUNK, [entry, chunk])?;
-                        if (rw(c, entry + 8) as i32) <= 0 {
-                            break;
-                        }
-                        let want = rw(c, entry + 0xc);
-                        if crate::ea_stream_file::call_ring_in_range(c, from, to, want)? == 0 {
-                            break;
-                        }
-                    }
-                }
-            } else if from != to {
-                // Consume the ring slots of this buffer between `from` and `to`.
-                let id = rw(c, entry + 4) << 24;
-                let mut at = from;
-                loop {
-                    if rw(c, at) == 0xffff_ffff {
-                        at = rw(c, stream + SF_RING_CUR);
-                    } else {
-                        let word = rw(c, at + 4);
-                        let size = word & 0x00ff_ffff;
-                        if word & 0xff00_0000 == id {
-                            crate::ea_mutex::call_lock(c, stream + SF_MUTEX)?;
-                            let pending = rw(c, entry + 8);
-                            ww(c, entry + 8, pending.wrapping_sub(size));
-                            crate::ea_mutex::call_unlock(c, stream + SF_MUTEX)?;
-                            gcall(c, STREAM_CONSUME_BYTES, [stream, size])?;
-                            ww(c, at, 0xffff_fffe);
-                            ww(c, at + 4, size);
-                        }
-                        at = at.wrapping_add(size);
-                    }
-                    if at == to {
-                        break;
-                    }
-                }
-            }
-        }
-        if (i as i32) >= (rw(c, stream + SF_NBUF) as i32) {
-            break;
-        }
-    }
-    Ok(())
-}
-
-/// `void StreamFile_CancelAll(handle)` (0x3e1110): cancel the requests still listed at `+0x64`
-/// (state 1 or 2), free the queued ones (`+0x5c` up to `+0x60`), clear the buffer table, consume
-/// the buffered bytes, turn the ring entries from the read cursor to the pending cursor into skip
-/// markers, and in state 2 move the pending cursor back (padding to 64 bytes). Does nothing when
-/// no request is listed.
-pub fn cancel_all(c: &mut Cpu, handle: u32) -> Result<(), Unwound> {
-    let (stream, _) = match validate(c, handle)? {
-        Ok(v) => v,
-        Err(_) => return Ok(()),
-    };
-    let mut req = rw(c, stream + SF_REQ_CANCEL);
-    if req == 0 {
-        return Ok(());
-    }
-    while rw(c, req + RQ_STATE).wrapping_sub(1) < 2 {
-        let id = rw(c, req + RQ_ID);
-        call_adapt_cancel_request(c, handle, id)?;
-        req = rw(c, stream + SF_REQ_CANCEL);
-    }
-    while rw(c, stream + SF_REQ_HEAD) != rw(c, stream + SF_REQ_TAIL) {
-        let head = rw(c, stream + SF_REQ_HEAD);
-        gcall(c, STREAM_FREE_REQUEST, [stream, head])?;
-    }
-    let tail = rw(c, stream + SF_REQ_TAIL);
-    ww(c, tail + RQ_STATE, 4);
-    if (rw(c, stream + SF_NBUF) as i32) > 0 {
-        let mut i = 0u32;
-        loop {
-            let entry = rw(c, stream + SF_BUFS).wrapping_add(i << 4);
-            i += 1;
-            ww(c, entry + 8, 0);
-            if (i as i32) >= (rw(c, stream + SF_NBUF) as i32) {
-                break;
-            }
-        }
-    }
-    let buffered = rw(c, stream + SF_BUFFERED);
-    gcall(c, STREAM_CONSUME_BYTES, [stream, buffered])?;
-    // Skip markers over the ring entries between the read and the pending cursors.
-    let mut size = 0u32;
-    let mut at = rw(c, stream + SF_RD);
-    if at != rw(c, stream + SF_PEND) {
-        loop {
-            if rw(c, at) != 0xffff_ffff {
-                size = rw(c, at + 4) & 0x00ff_ffff;
-                ww(c, at, 0xffff_fffe);
-                ww(c, at + 4, size);
-                at = at.wrapping_add(size);
-            } else {
-                at = rw(c, stream + SF_RING_CUR);
-            }
-            if at == rw(c, stream + SF_PEND) {
-                break;
-            }
-        }
-    }
-    if rw(c, stream + SF_STATE) != 2 {
-        return Ok(());
-    }
-    if at == rw(c, stream + SF_RING_CUR) {
-        let start = rw(c, stream + SF_RING_START);
-        ww(c, stream + SF_PEND, start);
-        let pend = rw(c, stream + SF_PEND);
-        ww(c, stream + SF_RING_CUR, pend);
-    } else {
-        let pend = rw(c, stream + SF_PEND);
-        let pad = 0x40 - (pend & 0x3f);
-        let pad = if pad == 0x40 { 0 } else { pad };
-        let last = pend.wrapping_sub(size);
-        size = size.wrapping_add(pad);
-        ww(c, last + 4, size);
-        ww(c, stream + SF_PEND, pend.wrapping_add(pad));
-    }
-    ww(c, stream + SF_STATE, 0);
-    Ok(())
-}
 
 // ---------------------------------------------------------------------------
 // EA timer (second half: shutdown, ticks, deadlines, delays, callback table, video mode).
@@ -3063,125 +1794,10 @@ fn adapt_strchr(c: &mut Cpu) {
     ret(c);
 }
 
-fn adapt_on_close(c: &mut Cpu) {
-    let st = arg(c, 2);
-    guest_ret(c, |c| on_close(c, st).map(|_| None));
-}
-
-fn adapt_issue_read(c: &mut Cpu) {
-    let (sf, priority) = (arg(c, 0), arg(c, 1));
-    guest_ret(c, |c| issue_read(c, sf, priority).map(|_| None));
-}
-
 fn adapt_timer_add_callback(c: &mut Cpu) {
     let (function, mode, delay) = (arg(c, 0), arg(c, 1), arg(c, 2));
     timer_add_callback(c, function, mode, delay);
     ret(c);
-}
-
-fn adapt_lookup_request(c: &mut Cpu) {
-    let (stream, handle) = (arg(c, 0), arg(c, 1));
-    let v = lookup_request(c, stream, handle);
-    set_ret(c, v);
-    ret(c);
-}
-
-fn adapt_calc_mem_size(c: &mut Cpu) {
-    adapt(c, adapt_calc_mem_size_entry)
-}
-
-fn adapt_calc_mem_size_entry(c: &mut Cpu, a: &Args) -> Done {
-    let v = calc_mem_size(a.w(0), a.w(1), a.w(2));
-    set_ret(c, v);
-    Ok(Out::VOID)
-}
-
-fn adapt_create(c: &mut Cpu) {
-    let (requests, subs, buffers, block, size) =
-        (arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
-    guest_ret(c, |c| {
-        create(c, requests, subs, buffers, block, size).map(Some)
-    });
-}
-
-fn adapt_set_channel_filter(c: &mut Cpu) {
-    let (handle, channel, filter, param, limit) =
-        (arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
-    guest_ret(c, |c| {
-        set_channel_filter(c, handle, channel, filter, param, limit).map(Some)
-    });
-}
-
-fn adapt_destroy(c: &mut Cpu) {
-    let handle = arg(c, 0);
-    guest_ret(c, |c| destroy(c, handle).map(Some));
-}
-
-fn adapt_set_priority(c: &mut Cpu) {
-    let (handle, priority, sub) = (arg(c, 0), arg(c, 1), arg(c, 2));
-    guest_ret(c, |c| set_priority(c, handle, priority, sub).map(Some));
-}
-
-fn adapt_set_low_water(c: &mut Cpu) {
-    let (handle, level) = (arg(c, 0), arg(c, 1));
-    guest_ret(c, |c| set_low_water(c, handle, level).map(Some));
-}
-
-fn adapt_set_starved(c: &mut Cpu) {
-    let (handle, starved) = (arg(c, 0), arg(c, 1));
-    guest_ret(c, |c| set_starved(c, handle, starved).map(Some));
-}
-
-fn adapt_get_channel(c: &mut Cpu) {
-    let (handle, index) = (arg(c, 0), arg(c, 1));
-    guest_ret(c, |c| get_channel(c, handle, index).map(Some));
-}
-
-fn adapt_get_channel_id(c: &mut Cpu) {
-    let handle = arg(c, 0);
-    guest_ret(c, |c| get_channel_id(c, handle).map(Some));
-}
-
-fn adapt_queue_file(c: &mut Cpu) {
-    let (handle, data, len, terminator) = (arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    guest_ret(c, |c| {
-        queue_file(c, handle, data, len, terminator).map(Some)
-    });
-}
-
-fn adapt_cancel_request(c: &mut Cpu) {
-    let (handle, request) = (arg(c, 0), arg(c, 1));
-    guest_ret(c, |c| cancel_request(c, handle, request).map(|_| None));
-}
-
-fn adapt_cancel_all(c: &mut Cpu) {
-    let handle = arg(c, 0);
-    guest_ret(c, |c| cancel_all(c, handle).map(|_| None));
-}
-
-fn adapt_get_read_state(c: &mut Cpu) {
-    let handle = arg(c, 0);
-    guest_ret(c, |c| get_read_state(c, handle).map(Some));
-}
-
-fn adapt_get_buffer_size(c: &mut Cpu) {
-    let handle = arg(c, 0);
-    guest_ret(c, |c| get_buffer_size(c, handle).map(Some));
-}
-
-fn adapt_get_buffered_bytes(c: &mut Cpu) {
-    let handle = arg(c, 0);
-    guest_ret(c, |c| get_buffered_bytes(c, handle).map(Some));
-}
-
-fn adapt_get_chunk_request(c: &mut Cpu) {
-    let handle = arg(c, 0);
-    guest_ret(c, |c| get_chunk_request(c, handle).map(Some));
-}
-
-fn adapt_get_request_status(c: &mut Cpu) {
-    let (handle, request) = (arg(c, 0), arg(c, 1));
-    guest_ret(c, |c| get_request_status(c, handle, request).map(Some));
 }
 
 fn adapt_timer_shutdown(c: &mut Cpu) {
@@ -4140,6 +2756,23 @@ fn adapt_pending_item_flag(c: &mut Cpu) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ssx3_ee_rt::cpu::sx;
+    /// The request list: current, one past the last, the one being cancelled.
+    const SF_REQ_HEAD: u32 = 0x5c;
+    const SF_REQ_CANCEL: u32 = 0x64;
+    const RQ_STATE: u32 = 0x04;
+    const RQ_NEXT: u32 = 0x0c;
+    const STREAM_CONSUME_BYTES: u32 = 0x003d_fc48;
+    const STREAM_ALLOC_REQUEST: u32 = 0x003d_fcd8;
+    const STREAM_ENQUEUE_REQUEST: u32 = 0x003d_fd58;
+    const STREAM_FREE_REQUEST: u32 = 0x003d_fe18;
+    const STREAM_START_NEXT_REQUEST: u32 = 0x003e_0270;
+    const STREAM_GET_CHUNK: u32 = 0x003e_12e0;
+    const STREAM_RELEASE_CHUNK: u32 = 0x003e_13e8;
+    /// `StreamFile_OnRead` (0x3e0170): the read callback of a stream's requests.
+    const STREAM_ON_READ: u32 = 0x003e_0170;
+    const EA_FILE_QUEUE_READ: u32 = 0x003d_d648;
+    const EA_FILE_SET_REQUEST_CALLBACK: u32 = 0x003d_cf70;
     use crate::difftest::fakes::{self, Map};
     use crate::difftest::{DATA, Rng, fill};
 
@@ -4440,10 +3073,6 @@ mod tests {
     /// The stream block, a channel entry, the request records, the buffer table and the ring.
     const ST: u32 = DATA + 0x2000;
     const CH: u32 = DATA + 0x3000;
-    const REQS: u32 = DATA + 0x4000;
-    const BUFS: u32 = DATA + 0x5000;
-    const SRC: u32 = DATA + 0x8000;
-    const RB: u32 = DATA + 0x1_0000;
 
     /// 0x5a5a_0000 + n words: a pattern the code under test must not disturb.
     fn pattern(c: &mut Cpu, addr: u32, words: u32) {
@@ -4454,12 +3083,6 @@ mod tests {
 
     fn put(c: &mut Cpu, a: u32, v: u32) {
         c.bus.write32(a, v);
-    }
-
-    /// A stream with the pattern in its first 0x200 bytes.
-    fn stream(c: &mut Cpu) {
-        pattern(c, ST, 0x80);
-        pattern(c, CH, 0x10);
     }
 
     // EATimer_ServiceCallbacks: free entries, entries not yet due, due ones, already running
@@ -4687,23 +3310,6 @@ mod tests {
     );
 
     // StreamFile_OnClose: the open queued with and without a request.
-    typed_test!(
-        on_close_matches,
-        ssx3_game_base::difftest::fakes::deleted_body,
-        adapt_on_close,
-        8,
-        false,
-        |c: &mut Cpu, seed: u32| {
-            base(c, seed, 0x003e_0118);
-            stream(c);
-            script(
-                c,
-                EA_FILE_QUEUE_OPEN,
-                &[[0, 0x0090_1000][(seed % 2) as usize]],
-            );
-            c.g[A2][0] = ST as u64;
-        }
-    );
 
     // StreamFile_IssueRead (seed decoded as wrapped x room x source x skip x requests, then a
     // second round with an unaligned pending size): the write cursor before the read cursor
@@ -4713,471 +3319,49 @@ mod tests {
     // file (queue the read; no request returned or one with the callback); a normal word, a
     // wrap marker (-1), a skip marker (-2) or no data at the read cursor; no request, a taken
     // one (state 1) or one the ring has left (freed, then kept).
-    typed_test!(
-        issue_read_matches,
-        ssx3_game_base::difftest::fakes::deleted_body,
-        adapt_issue_read,
-        288,
-        false,
-        |c: &mut Cpu, seed: u32| {
-            base(c, seed, 0x003e_03d0);
-            stream(c);
-            let mut k = seed % 144;
-            let wrapped = k % 2 == 0;
-            k /= 2;
-            let room = k % 3; // 0 plenty, 1 little (move), 2 tiny (full)
-            k /= 3;
-            let memory = k % 2 == 0;
-            k /= 2;
-            let skip = k % 4;
-            k /= 4;
-            let reqv = k % 3;
-            let end = RB + 0x3000;
-            put(c, ST + SF_RING_START, RB);
-            put(c, ST + SF_RING_CUR, RB);
-            put(c, ST + SF_RING_END, end);
-            put(c, ST + SF_MIN_READ, 0x800);
-            put(c, ST + SF_SOURCE, SRC);
-            put(c, ST + SF_OFFSET, 0x40);
-            put(c, ST + SF_FILE, 0x77);
-            put(c, ST + SF_STATE, 0);
-            let used = if seed / 144 == 0 { 0x80 } else { 0x83 };
-            let (rd, wr) = if wrapped {
-                let rd = RB + 0x2000;
-                (rd, if room == 0 { RB + 0x100 } else { rd - 0x100 })
-            } else {
-                let wr = if room == 0 { RB + 0x2000 } else { end - 0x400 };
-                let rd = if skip == 3 && room == 1 {
-                    RB + 0x2900
-                } else if room == 2 {
-                    RB + 0x40
-                } else {
-                    RB + 0x1000
-                };
-                (rd, wr)
-            };
-            put(c, ST + SF_RD, rd);
-            put(c, ST + SF_WR, wr);
-            let pend = if skip == 3 { rd } else { wr - used };
-            put(c, ST + SF_PEND, pend);
-            // The words at the read cursor, and where a wrap leads.
-            match skip {
-                1 => put(c, rd, 0xffff_ffff),
-                2 => {
-                    put(c, rd, 0xffff_fffe);
-                    put(c, rd + 4, 0x40);
-                    put(c, rd + 0x40, 0x2222);
-                }
-                _ => put(c, rd, 0x1234),
-            }
-            put(c, RB, 0x1111);
-            // The memory source or the file.
-            put(c, SRC + RQ_KIND, if memory { 1 } else { 2 });
-            put(c, SRC + RQ_SRC, 0x0070_0000);
-            put(
-                c,
-                SRC + RQ_LEN,
-                if seed % 3 == 0 { 0x60 } else { 0x10_0000 },
-            );
-            // The request list.
-            let (node, req) = (DATA + 0x9000, DATA + 0x9100);
-            put(c, ST + SF_REQ_HEAD, node);
-            put(c, node + RQ_NEXT, if reqv == 0 { 0 } else { req });
-            put(c, req + RQ_STATE, if reqv == 1 { 1 } else { 0 });
-            put(c, req + RQ_END, RB + 0x500);
-            script(c, STREAM_RING_IN_RANGE, &[0, 1]);
-            script(
-                c,
-                EA_FILE_QUEUE_READ,
-                &[[0, 0x0090_2000][(seed / 7 % 2) as usize]],
-            );
-            c.g[A0][0] = ST as u64;
-            c.g[A1][0] = (seed % 5) as u64;
-        }
-    );
 
     // StreamFile_LookupRequest: the index past the count, a mismatching id, a free record, a
     // hit, index bits above the low byte.
-    typed_test!(
-        lookup_request_matches,
-        ssx3_game_base::difftest::fakes::deleted_body,
-        adapt_lookup_request,
-        78,
-        true,
-        |c: &mut Cpu, seed: u32| {
-            let mut r = base(c, seed, 0x003d_fdd0);
-            stream(c);
-            put(c, ST + SF_NREQ, 4);
-            put(c, ST + SF_REQS, REQS);
-            let generation = 1 + seed % 5;
-            for i in 0..4u32 {
-                put(c, REQS + RQ_SIZE * i + RQ_ID, i | generation << 8);
-                put(c, REQS + RQ_SIZE * i + RQ_STATE, r.next_u32() % 2);
-            }
-            let idx = [0u32, 1, 3, 4, 0xff, 2][(seed % 6) as usize];
-            let id = if seed / 6 % 2 == 0 {
-                idx | generation << 8
-            } else {
-                idx | (generation + 1) << 8
-            };
-            c.g[A0][0] = ST as u64;
-            c.g[A1][0] = id as u64;
-            if seed % 13 == 0 {
-                c.g[A1][0] = (id | 0x1_0000) as u64;
-            }
-        }
-    );
 
     // StreamFile_CalcMemSize: small and large counts (the multiplications wrap).
-    typed_test!(
-        calc_mem_size_matches,
-        ssx3_game_base::difftest::fakes::deleted_body,
-        adapt_calc_mem_size,
-        24,
-        true,
-        |c: &mut Cpu, seed: u32| {
-            let mut r = base(c, seed, 0x003e_06b0);
-            c.g[A0][0] = (r.next_u32() % 300) as u64;
-            c.g[A1][0] = (r.next_u32() % 20) as u64;
-            c.g[A2][0] = if seed % 4 == 0 {
-                r.next_u32() as u64
-            } else {
-                (r.next_u32() % 20) as u64
-            };
-            if seed % 5 == 0 {
-                c.g[A0][0] = r.next_u32() as u64;
-            }
-        }
-    );
-
-    const ROOMS: [u32; 10] = [
-        0x17ff, 0x1800, 0x3fff, 0x4000, 0x7fff, 0x8000, 0xffff, 0x1_0000, 0x1_ffff, 0x2_0000,
-    ];
-    const SHAPES: [(u32, u32, u32); 9] = [
-        (2, 1, 1),
-        (5, 3, 2),
-        (256, 16, 16),
-        (3, 4, 5),
-        (1, 1, 1),
-        (257, 1, 1),
-        (4, 0, 0),
-        (4, 17, 1),
-        (4, 2, 0),
-    ];
 
     // StreamFile_Create: each failed check (too little room, fewer than 2 or more than 256
     // requests, no or too many sub-channels, no buffers or more than sub-channels), and success
     // with each of the five smallest-read classes (room just under and over each boundary).
-    typed_test!(
-        create_matches,
-        ssx3_game_base::difftest::fakes::deleted_body,
-        adapt_create,
-        90,
-        true,
-        |c: &mut Cpu, seed: u32| {
-            base(c, seed, 0x003e_06d8);
-            let (n, subs, bufs) = SHAPES[(seed / 10) as usize % 9];
-            let room = ROOMS[(seed % 10) as usize];
-            let needed = 0x400;
-            script(c, STREAM_CALC_MEM_SIZE, &[needed]);
-            pattern(c, ST, 0x5000);
-            c.g[A0][0] = n as u64;
-            c.g[A1][0] = subs as u64;
-            c.g[A2][0] = bufs as u64;
-            c.g[A3][0] = ST as u64;
-            c.g[T0][0] = (needed + room) as u64;
-        }
-    );
 
     // StreamFile_SetChannelFilter: an invalid handle, a channel <= 0, past the table, equal to
     // the table size with a filter or parameter given (already set) or none, limits -3
     // (rejected), -2, -1, 0 and positive, past the buffer count, a started stream (state != 0),
     // and success.
-    typed_test!(
-        set_channel_filter_matches,
-        ssx3_game_base::difftest::fakes::deleted_body,
-        adapt_set_channel_filter,
-        240,
-        true,
-        |c: &mut Cpu, seed: u32| {
-            let mut r = base(c, seed, 0x003e_0948);
-            stream(c);
-            put(c, VALID, (seed % 11 == 0) as u32);
-            put(c, ST + SF_NSUB, [2u32, 3, 4][(seed % 3) as usize]);
-            put(c, ST + SF_NBUF, [2u32, 3][(seed / 3 % 2) as usize]);
-            put(c, ST + SF_STATE, [0u32, 0, 0, 1][(seed / 6 % 4) as usize]);
-            put(c, ST + SF_SUBS, DATA + 0x6000);
-            pattern(c, DATA + 0x6000, 0x30);
-            c.g[A0][0] = 7;
-            c.g[A1][0] = sx([-1i32, 0, 1, 2, 3, 5][(r.next_u32() % 6) as usize] as u32);
-            c.g[A2][0] = [0u64, 5][(seed / 24 % 2) as usize];
-            c.g[A3][0] = [0u64, 7][(seed / 48 % 2) as usize];
-            c.g[T0][0] = sx([-3i32, -2, -1, 0, 1, 2, 3, 5][(seed / 5 % 8) as usize] as u32);
-        }
-    );
 
     // StreamFile_Destroy: an invalid handle, a stream not reading (state 0 or 2: invalidated at
     // once) and a reading one (state 1: polled until `EAThread_Yield` clears the state; the
     // current-thread check true and false), with a file (closed) or without.
-    typed_test!(
-        destroy_matches,
-        ssx3_game_base::difftest::fakes::deleted_body,
-        adapt_destroy,
-        48,
-        true,
-        |c: &mut Cpu, seed: u32| {
-            base(c, seed, 0x003e_0a28);
-            stream(c);
-            put(c, VALID, (seed % 12 == 0) as u32);
-            let state = [0u32, 1, 2, 1][(seed % 4) as usize];
-            put(c, ST + SF_STATE, state);
-            put(c, ST + SF_FILE, [0u32, 0x55][(seed / 4 % 2) as usize]);
-            put(c, YIELD_CLEARS, ST + SF_STATE);
-            script(
-                c,
-                EA_THREAD_IS_CURRENT,
-                &[[0u32, 1][(seed / 8 % 2) as usize]],
-            );
-            c.g[A0][0] = 9;
-        }
-    );
 
     // StreamFile_SetPriority: valid and invalid handles.
-    typed_test!(
-        set_priority_matches,
-        ssx3_game_base::difftest::fakes::deleted_body,
-        adapt_set_priority,
-        8,
-        true,
-        |c: &mut Cpu, seed: u32| {
-            base(c, seed, 0x003e_0ad8);
-            stream(c);
-            put(c, VALID, (seed % 4 == 0) as u32);
-            c.g[A0][0] = 3;
-            c.g[A1][0] = (100 + seed) as u64;
-            c.g[A2][0] = (200 + seed) as u64;
-        }
-    );
 
     // StreamFile_SetLowWater: an invalid handle; the buffered bytes on the same side of the old
     // and new level (below both, above both) or between them (starved re-armed, both ways).
-    typed_test!(
-        set_low_water_matches,
-        ssx3_game_base::difftest::fakes::deleted_body,
-        adapt_set_low_water,
-        40,
-        true,
-        |c: &mut Cpu, seed: u32| {
-            base(c, seed, 0x003e_0b28);
-            stream(c);
-            put(c, VALID, (seed % 13 == 0) as u32);
-            put(c, ST + SF_BUFFERED, 5);
-            put(c, ST + SF_LOW_WATER, [2u32, 5, 9][(seed % 3) as usize]);
-            script(c, STREAM_SET_STARVED, &[0x31]);
-            c.g[A0][0] = 3;
-            c.g[A1][0] = [3u64, 6, 10, 1][(seed / 3 % 4) as usize];
-        }
-    );
 
     // StreamFile_SetStarved: an invalid handle, starved cleared, set while reading (the request
     // priority re-armed) and while not reading (any other state).
-    typed_test!(
-        set_starved_matches,
-        ssx3_game_base::difftest::fakes::deleted_body,
-        adapt_set_starved,
-        36,
-        true,
-        |c: &mut Cpu, seed: u32| {
-            base(c, seed, 0x003e_0b98);
-            stream(c);
-            put(c, VALID, (seed % 9 == 0) as u32);
-            put(c, ST + SF_STATE, [1u32, 0, 3][(seed / 2 % 3) as usize]);
-            c.g[A0][0] = 3;
-            c.g[A1][0] = [0u64, 1][(seed % 2) as usize];
-        }
-    );
 
     // StreamFile_GetChannel: an invalid handle, an index <= 0, past the buffer count, the last
     // valid one.
-    typed_test!(
-        get_channel_matches,
-        ssx3_game_base::difftest::fakes::deleted_body,
-        adapt_get_channel,
-        28,
-        true,
-        |c: &mut Cpu, seed: u32| {
-            base(c, seed, 0x003e_0bf8);
-            stream(c);
-            put(c, VALID, (seed % 7 == 0) as u32);
-            put(c, ST + SF_NBUF, 3);
-            put(c, ST + SF_BUFS, BUFS);
-            c.g[A0][0] = 3;
-            c.g[A1][0] = sx([-1i32, 0, 1, 2, 3, 4, 100][(seed % 7) as usize] as u32);
-        }
-    );
 
     // StreamFile_GetChannelId: valid and invalid handles.
-    typed_test!(
-        get_channel_id_matches,
-        ssx3_game_base::difftest::fakes::deleted_body,
-        adapt_get_channel_id,
-        6,
-        true,
-        |c: &mut Cpu, seed: u32| {
-            base(c, seed, 0x003e_0c58);
-            stream(c);
-            put(c, VALID, (seed % 3 == 0) as u32);
-            put(c, CH + 4, 40 + seed);
-            c.g[A0][0] = 3;
-        }
-    );
 
     // StreamFile_QueueFile: an invalid handle, no request allocated, an explicit length, a
     // length summed over chunks (the terminator first, or after one or two chunks), the queue
     // idle (state set and started) or busy.
-    typed_test!(
-        queue_file_matches,
-        ssx3_game_base::difftest::fakes::deleted_body,
-        adapt_queue_file,
-        72,
-        true,
-        |c: &mut Cpu, seed: u32| {
-            base(c, seed, 0x003e_0d80);
-            stream(c);
-            pattern(c, REQS, 0x60);
-            put(c, VALID, (seed % 17 == 0) as u32);
-            put(c, ST + SF_STATE, [0u32, 3][(seed % 2) as usize]);
-            script(
-                c,
-                STREAM_ALLOC_REQUEST,
-                &[if seed % 9 == 1 { 0 } else { REQS }],
-            );
-            // Chunks: tag 1 (0x20), tag 2 (0x30), then the terminator tag 9 (0x10).
-            let data = DATA + 0xa000;
-            put(c, data, 1);
-            put(c, data + 4, 0x20);
-            put(c, data + 0x20, 2);
-            put(c, data + 0x24, 0x30);
-            put(c, data + 0x50, 9);
-            put(c, data + 0x54, 0x10);
-            let term = [1u32, 2, 9][(seed / 2 % 3) as usize];
-            c.g[A0][0] = 3;
-            c.g[A1][0] = data as u64;
-            c.g[A2][0] = [0u64, 0x123][(seed / 6 % 2) as usize];
-            c.g[A3][0] = term as u64;
-        }
-    );
 
     // StreamFile_GetReadState, GetBufferSize, GetBufferedBytes: valid and invalid handles.
-    typed_test!(
-        get_read_state_matches,
-        ssx3_game_base::difftest::fakes::deleted_body,
-        adapt_get_read_state,
-        6,
-        true,
-        |c: &mut Cpu, seed: u32| {
-            base(c, seed, 0x003e_14f8);
-            stream(c);
-            put(c, VALID, (seed % 3 == 0) as u32);
-            c.g[A0][0] = 3;
-        }
-    );
-
-    typed_test!(
-        get_buffer_size_matches,
-        ssx3_game_base::difftest::fakes::deleted_body,
-        adapt_get_buffer_size,
-        6,
-        true,
-        |c: &mut Cpu, seed: u32| {
-            base(c, seed, 0x003e_1580);
-            stream(c);
-            put(c, VALID, (seed % 3 == 0) as u32);
-            put(c, ST + SF_RING_START, 0x1000 + seed);
-            put(c, ST + SF_RING_END, 0x9000);
-            c.g[A0][0] = 3;
-        }
-    );
-
-    typed_test!(
-        get_buffered_bytes_matches,
-        ssx3_game_base::difftest::fakes::deleted_body,
-        adapt_get_buffered_bytes,
-        6,
-        true,
-        |c: &mut Cpu, seed: u32| {
-            base(c, seed, 0x003e_15b8);
-            stream(c);
-            put(c, VALID, (seed % 3 == 0) as u32);
-            c.g[A0][0] = 3;
-        }
-    );
 
     // StreamFile_GetRequestStatus: an invalid handle, no request found, a request found.
-    typed_test!(
-        get_request_status_matches,
-        ssx3_game_base::difftest::fakes::deleted_body,
-        adapt_get_request_status,
-        9,
-        true,
-        |c: &mut Cpu, seed: u32| {
-            base(c, seed, 0x003e_16b0);
-            stream(c);
-            pattern(c, REQS, 8);
-            put(c, VALID, (seed % 3 == 0) as u32);
-            script(c, STREAM_LOOKUP_REQUEST, &[[0, REQS][(seed % 2) as usize]]);
-            c.g[A0][0] = 3;
-            c.g[A1][0] = (0x105 + seed) as u64;
-        }
-    );
 
     // StreamFile_GetChunkRequest: an invalid handle, an idle channel (`+8` zero), a walk that
     // ends at the end of the list, at a taken request (state 1) and at one the ring covers
     // (after 0 to 2 requests the ring has not reached).
-    typed_test!(
-        get_chunk_request_matches,
-        ssx3_game_base::difftest::fakes::deleted_body,
-        adapt_get_chunk_request,
-        120,
-        true,
-        |c: &mut Cpu, seed: u32| {
-            base(c, seed, 0x003e_15e8);
-            stream(c);
-            put(c, VALID, (seed % 17 == 0) as u32);
-            put(c, CH + 8, (seed % 9 != 1) as u32);
-            put(c, CH + 0xc, 0x4000);
-            put(c, ST + SF_RD, 0x2000);
-            // Four requests R0 -> R1 -> R2 -> R3; the walk checks R1.. against the ring.
-            for i in 0..4u32 {
-                let r = REQS + RQ_SIZE * i;
-                put(c, r + RQ_ID, 0x10 + i);
-                put(c, r + RQ_NEXT, if i < 3 { r + RQ_SIZE } else { 0 });
-                put(c, r + RQ_STATE, ((seed / 5 % 4) == i) as u32);
-                put(c, r + RQ_END, 0x3000 + 0x100 * i);
-            }
-            put(c, ST + SF_REQ_HEAD, REQS);
-            let k = (seed / 20 % 3) as usize;
-            script(
-                c,
-                STREAM_RING_IN_RANGE,
-                &[[0, 0, 1][k], [0, 1, 1][k], [1, 1, 0][k]],
-            );
-            c.g[A0][0] = 3;
-        }
-    );
-
-    /// The ring slots the consume walk covers: four of 0x20 bytes at [`RB`].
-    fn ring_slots(c: &mut Cpu, id: u32, wrap_at: Option<u32>) {
-        for i in 0..4u32 {
-            let tag = if wrap_at == Some(i) {
-                0xffff_ffff
-            } else {
-                0x1000 + i
-            };
-            put(c, RB + 0x20 * i, tag);
-            put(c, RB + 0x20 * i + 4, id << 24 | 0x20);
-        }
-    }
 
     // StreamFile_CancelRequest (seed decoded): an invalid handle; no request, an inactive one
     // (state 4), a taken one (state 1, freed) or an active one (tied to the current request or
@@ -5185,125 +3369,12 @@ mod tests {
     // (skipped), the first range check failing (the drain walk, itself ended by the range check
     // or by the pending count) or holding (a synced range, or the slot walk: slots of this
     // channel consumed or not, a wrap marker or none); one or two entries.
-    typed_test!(
-        cancel_request_matches,
-        ssx3_game_base::difftest::fakes::deleted_body,
-        adapt_cancel_request,
-        480,
-        false,
-        |c: &mut Cpu, seed: u32| {
-            base(c, seed, 0x003e_0e90);
-            stream(c);
-            let mut k = seed;
-            let look = k % 5; // 0 missing, 1 state 4, 2 state 1, 3 active tied, 4 active
-            k /= 5;
-            let chain = k % 3;
-            k /= 3;
-            let rir = k % 4;
-            k /= 4;
-            let synced = k % 2 == 1;
-            k /= 2;
-            let wrap = k % 2 == 1;
-            k /= 2;
-            let mine = k % 2 == 0;
-            put(c, VALID, (seed % 41 == 40) as u32);
-            let (node, req, next) = (REQS, REQS + RQ_SIZE, REQS + 2 * RQ_SIZE);
-            put(c, ST + SF_REQ_HEAD, if look == 3 { req } else { node });
-            put(c, req + RQ_STATE, [0u32, 4, 1, 0, 0][look as usize]);
-            put(c, req + RQ_END, RB);
-            put(c, req + RQ_NEXT, if chain == 0 { 0 } else { next });
-            put(c, next + RQ_STATE, if chain == 2 { 1 } else { 0 });
-            put(c, next + RQ_END, RB + 0x80);
-            put(c, ST + SF_RD, RB);
-            put(c, ST + SF_PEND, RB + 0x80);
-            put(c, ST + SF_RING_CUR, RB + 0x40);
-            if synced {
-                // The range is empty: both ends the same.
-                put(c, ST + SF_RD, RB + 0x80);
-                put(c, req + RQ_END, RB + 0x80);
-            }
-            script(c, STREAM_LOOKUP_REQUEST, &[if look == 0 { 0 } else { req }]);
-            put(c, ST + SF_NBUF, 1 + seed % 2);
-            put(c, ST + SF_BUFS, BUFS);
-            for e in 0..2u32 {
-                let at = BUFS + 0x10 * e;
-                put(c, at + 4, 5);
-                put(c, at + 8, [0u32, 0x100, 0x100][((seed + e) % 3) as usize]);
-                put(c, at + 0xc, 0x4000 + e);
-            }
-            ring_slots(
-                c,
-                if mine { 5 } else { 6 },
-                if wrap { Some(1) } else { None },
-            );
-            // The range checks: the first (head, from) and the next ones.
-            let s: [&[u32]; 4] = [&[0, 1, 1], &[1, 1, 0], &[1, 0, 1], &[0, 0, 1]];
-            script(c, STREAM_RING_IN_RANGE, s[rir as usize]);
-            c.g[A0][0] = 3;
-            c.g[A1][0] = 0x105;
-        }
-    );
 
     // StreamFile_CancelAll (seed decoded): an invalid handle, no request listed, a listed one
     // not in state 1 or 2, one cancelled (the fake finishes it); the queued requests freed (none,
     // or two); no, one or two buffer entries; a ring with nothing between the cursors, or slots
     // turned into skip markers (a wrap marker or none); state 2 (the pending cursor at the wrap
     // target, or moved back with padding, and the aligned case without) or another state.
-    typed_test!(
-        cancel_all_matches,
-        ssx3_game_base::difftest::fakes::deleted_body,
-        adapt_cancel_all,
-        432,
-        false,
-        |c: &mut Cpu, seed: u32| {
-            base(c, seed, 0x003e_1110);
-            stream(c);
-            let mut k = seed;
-            let listed = k % 4; // 0 none, 1 state 3, 2 state 1, 3 state 2
-            k /= 4;
-            let pend_far = k % 2 == 1;
-            k /= 2;
-            let wrap = k % 2 == 1;
-            k /= 2;
-            let empty_ring = k % 2 == 1;
-            k /= 2;
-            let state = [0u32, 2, 2][(k % 3) as usize];
-            k /= 3;
-            let nbuf = k % 3;
-            put(c, VALID, (seed % 37 == 36) as u32);
-            put(c, FLAGS, F_CANCEL_DONE | F_FREE_ADVANCES);
-            let (cur, n0, n1, n2) = (REQS, REQS + RQ_SIZE, REQS + 2 * RQ_SIZE, REQS + 3 * RQ_SIZE);
-            put(c, ST + SF_REQ_CANCEL, if listed == 0 { 0 } else { cur });
-            put(c, cur + RQ_STATE, [0u32, 3, 1, 2][listed as usize]);
-            put(c, cur + RQ_ID, 0x105);
-            // Two queued requests to free: n0 -> n1 -> n2 (the tail).
-            put(c, ST + SF_REQ_HEAD, if seed % 5 == 0 { n2 } else { n0 });
-            put(c, n0 + RQ_NEXT, n1);
-            put(c, n1 + RQ_NEXT, n2);
-            put(c, ST + SF_REQ_TAIL, n2);
-            put(c, ST + SF_NBUF, nbuf);
-            put(c, ST + SF_BUFS, BUFS);
-            pattern(c, BUFS, 12);
-            put(c, ST + SF_BUFFERED, 0x300);
-            // The ring from the read cursor to the pending cursor.
-            let pend = if pend_far { RB + 0x80 } else { RB + 0x60 };
-            for i in 0..4u32 {
-                let tag = if wrap && i == 1 {
-                    0xffff_ffff
-                } else {
-                    0x1000 + i
-                };
-                put(c, RB + 0x20 * i, tag);
-                put(c, RB + 0x20 * i + 4, 0x7700_0020);
-            }
-            put(c, ST + SF_RD, if empty_ring { pend } else { RB });
-            put(c, ST + SF_PEND, pend);
-            put(c, ST + SF_RING_CUR, RB + 0x60);
-            put(c, ST + SF_RING_START, RB + 0x400);
-            put(c, ST + SF_STATE, state);
-            c.g[A0][0] = 3;
-        }
-    );
 
     // =========================================================================================
     // The second half of the EA timer and the debug channels
@@ -6401,7 +4472,7 @@ mod tests {
     /// The unit lists every function once.
     #[test]
     fn typed_lists_every_function() {
-        assert_eq!(TYPED.len(), 69);
+        assert_eq!(TYPED.len(), 49);
         let mut seen = std::collections::BTreeSet::new();
         for (a, _, _) in TYPED {
             assert!(seen.insert(*a), "{a:#x} listed twice");

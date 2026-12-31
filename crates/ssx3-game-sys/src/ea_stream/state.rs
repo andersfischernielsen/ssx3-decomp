@@ -883,7 +883,10 @@ mod tests {
         assert_eq!(lay.ring & 0x3f, 0);
         // An end already on a 64-byte boundary still moves a whole 0x40 on.
         let even = Layout::new(0x0020_0000, 2, 1, 1);
-        assert_eq!(even.arrays_end, 0x0020_0000 + 0x180 + 2 * 0x124 + 0xc + 0x10);
+        assert_eq!(
+            even.arrays_end,
+            0x0020_0000 + 0x180 + 2 * 0x124 + 0xc + 0x10
+        );
         let aligned = Layout::new(0x0020_001c, 2, 1, 1);
         assert_eq!(aligned.arrays_end & 0x3f, 0);
         assert_eq!(aligned.ring, aligned.arrays_end + 0x40);
@@ -936,7 +939,10 @@ mod tests {
         assert_eq!(f.actual_buffer_start, lay.ring);
         assert_eq!(f.buffer_start, lay.ring);
         assert_eq!(f.buffer_end, BLOCK + size);
-        assert_eq!((f.data_start, f.data_tail, f.data_end), (lay.ring, lay.ring, lay.ring));
+        assert_eq!(
+            (f.data_start, f.data_tail, f.data_end),
+            (lay.ring, lay.ring, lay.ring)
+        );
         assert_eq!((f.priority_low, f.priority_high), (150, 50));
         assert_eq!(f.state, ReadState::Idle);
         assert_eq!((f.first_req, f.cur_req, f.last_req), (None, None, None));

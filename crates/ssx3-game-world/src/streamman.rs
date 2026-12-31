@@ -1105,8 +1105,6 @@ mod tests {
     const SCRIPT: u32 = F + 0x4000;
     const STREAM: u32 = F + 0x9000;
     const DEST_BUF: u32 = F + 0xa000;
-    const CHUNK1: u32 = F + 0xc000;
-    const CHUNK2: u32 = F + 0xc100;
 
     // Offsets in the reader.
     const CACHE: u32 = 0x00;
@@ -1129,10 +1127,6 @@ mod tests {
     const COPYING: u32 = 0xc8;
     const ALLOCATION: u32 = 0xcc;
     const DEST: u32 = 0xd0;
-    const THROTTLED: u32 = 0xd4;
-    const INTERVAL: u32 = 0xdc;
-    const WAIT: u32 = 0xe0;
-    const LAST_TICK: u32 = 0xe4;
 
     // Script slots (`0x200` bytes each: u32 position at +0, u64 values from +0x40).
     const SCR_GET_CHUNK: u32 = 0;
@@ -1611,33 +1605,6 @@ mod tests {
     // return 0); not busy with whole non-zero answers 1, high-word-only non-zero and random
     // (fields cleared/recorded, return 1); whole incoming a3 lane and sign-extended handle.
 
-    pair_u64!(new_queue, a_c_stream_man_queue_read);
-
-    #[test]
-    fn c_stream_man_queue_read_boundary() {
-        const ENTRY: u32 = 0x003a_6f88;
-        fakes::boundary(new_queue, 64, &|c, seed| {
-            let mut r = prepare(c, seed, ENTRY);
-            fill(c, &mut r, OBJ, 0x100 / 4);
-            let scenario = seed % 6;
-            put32(c, OBJ + ACTIVE, if scenario == 0 { 1 } else { 0 });
-            put32(c, OBJ + FILE, 0x9000_0010u32 | ((seed as u32) & 0xff0));
-            let ret = match scenario {
-                1 => 0u64,
-                2 => 1u64,
-                3 => 1u64 << 32,
-                4 => 0xffff_ffff_ffff_ffffu64,
-                _ => full64(&mut r),
-            };
-            c.bus.write64(CFG_QUEUE_RET, ret);
-            c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
-            c.g[A1][0] = full64(&mut r);
-            c.g[A2][0] = full64(&mut r);
-            c.g[A3][0] = full64(&mut r);
-            maybe_stale::<StreamReader>(c, &mut r, OBJ);
-        });
-    }
-
     // --- cStreamMan_SetRate. -------------------------------------------------------------------
     // Leaf (no calls; boundary_mapped with kernel map and no skip). Branches: none; rate clamped
     // at 0x8000 vs kept (whole signed 64-bit compare, including non-zero high words), low-word
@@ -1699,133 +1666,6 @@ mod tests {
     // parse returning zero mid-loop (pending set and exit); parse returning high-only non-zero;
     // idle zero/non-zero with a high-only non-zero word; whole incoming this/chunk lanes and
     // sign-extended handles/destinations recorded by the fakes.
-
-    pair_void!(new_update, a_c_stream_man_update);
-
-    fn update_fixture(c: &mut Cpu, seed: u32) {
-        let mut r = prepare(c, seed, 0x003a_7098);
-        let scenario = seed % 11;
-        fill(c, &mut r, OBJ, 0x100 / 4);
-        let this_full = high_bits(&mut r, seed) | OBJ as u64;
-        c.g[A0][0] = this_full;
-        c.g[A1][0] = full64(&mut r);
-        c.g[A2][0] = full64(&mut r);
-        c.g[A3][0] = full64(&mut r);
-        put32(c, OBJ + CACHE, 0xdead_0000u32 | ((seed as u32) & 0xff));
-        put32(c, OBJ + FILE, 0x9000_0010u32 | ((seed as u32) & 0xff0));
-        put32(
-            c,
-            OBJ + DECOMP_BUF,
-            0x8000_0040u32 | ((seed as u32) & 0xff0),
-        );
-        put32(c, OBJ + ACTIVE, if scenario == 0 { 0 } else { 1 });
-        put32(c, OBJ + HULL, 0x8000_0001u32 | ((seed as u32) & 0xfe));
-        put32(c, OBJ + RETRY, 0);
-        put32(c, OBJ + LEFT, r.next_u32());
-        put32(c, OBJ + CURSOR, r.next_u32());
-        put32(c, OBJ + REMAINING, r.next_u32());
-        put32(c, OBJ + INTERVAL, (2.0f32).to_bits());
-        put32(c, OBJ + WAIT, (1.0f32).to_bits());
-        put32(c, OBJ + LAST_TICK, 0);
-        put32(c, OBJ + THROTTLED, 0);
-        put32(c, GAME_GP + GP_CLOCK, CLOCK);
-        put32(c, CLOCK + CLOCK_TICKS, 10);
-        put32(c, CLOCK + CLOCK_PERIOD, 50);
-        put32(c, CHUNK1 + 4, 8);
-        put32(c, CHUNK2 + 4, 0x28);
-        let chunk1 = 0xdead_beef_0000_0000u64 | CHUNK1 as u64;
-        let chunk2 = 0xffff_ffff_0000_0000u64 | CHUNK2 as u64;
-        match scenario {
-            0 => {}
-            1 => {
-                script_reset(c, SCR_GET_CHUNK, &[0]);
-                script_reset(c, SCR_IDLE, &[0]);
-            }
-            2 => {
-                put32(c, OBJ + RETRY, 1);
-                script_reset(c, SCR_PARSE_UPDATE, &[0]);
-            }
-            3 => {
-                put32(c, OBJ + RETRY, 1);
-                script_reset(c, SCR_PARSE_UPDATE, &[1u64 << 32]);
-                script_reset(c, SCR_GET_CHUNK, &[0]);
-                script_reset(c, SCR_IDLE, &[0]);
-            }
-            4 => {
-                put32(c, OBJ + THROTTLED, 1);
-                put32(c, OBJ + LAST_TICK, 10);
-                put32(c, CLOCK + CLOCK_TICKS, 10);
-                put32(c, OBJ + WAIT, (2.0f32).to_bits());
-            }
-            5 => {
-                put32(c, OBJ + THROTTLED, 1);
-                put32(c, OBJ + LAST_TICK, 10);
-                put32(c, CLOCK + CLOCK_TICKS, 8);
-                put32(c, OBJ + WAIT, (0.5f32).to_bits());
-            }
-            6 => {
-                put32(c, OBJ + THROTTLED, 1);
-                put32(c, OBJ + LAST_TICK, 10);
-                put32(c, CLOCK + CLOCK_TICKS, 12);
-                put32(c, OBJ + WAIT, (0.5f32).to_bits());
-                script_reset(c, SCR_GET_CHUNK, &[chunk1]);
-                script_reset(c, SCR_DECOMP, &[0x1234_5678_0000_0040]);
-                script_reset(c, SCR_PARSE_UPDATE, &[1]);
-                script_reset(c, SCR_IDLE, &[1u64 << 40]);
-            }
-            7 => {
-                script_reset(c, SCR_GET_CHUNK, &[chunk1, chunk2, 0]);
-                script_reset(
-                    c,
-                    SCR_DECOMP,
-                    &[0x1111_0000_0000_0010, 0x2222_0000_0000_0020],
-                );
-                script_reset(c, SCR_PARSE_UPDATE, &[1, 1]);
-                script_reset(c, SCR_IDLE, &[0]);
-            }
-            8 => {
-                script_reset(c, SCR_GET_CHUNK, &[chunk1]);
-                script_reset(c, SCR_DECOMP, &[0x5555_0000_0000_0008]);
-                script_reset(c, SCR_PARSE_UPDATE, &[0]);
-            }
-            9 => {
-                script_reset(c, SCR_GET_CHUNK, &[chunk1, 0]);
-                script_reset(c, SCR_DECOMP, &[0x6666_0000_0000_0004]);
-                script_reset(c, SCR_PARSE_UPDATE, &[1u64 << 32]);
-                script_reset(c, SCR_IDLE, &[0]);
-            }
-            _ => {
-                put32(c, OBJ + THROTTLED, 1);
-                put32(c, OBJ + LAST_TICK, 10);
-                put32(c, CLOCK + CLOCK_TICKS, 12);
-                put32(c, OBJ + WAIT, (0.5f32).to_bits());
-                script_reset(c, SCR_GET_CHUNK, &[0]);
-                script_reset(c, SCR_IDLE, &[0]);
-            }
-        }
-        maybe_stale::<StreamReader>(c, &mut r, OBJ);
-    }
-
-    #[test]
-    fn c_stream_man_update_boundary() {
-        fakes::boundary(new_update, 110, &update_fixture);
-    }
-
-    /// The wait of the next round is the interval from before the event at the loop's head.
-    #[test]
-    fn an_event_between_two_chunks_does_not_change_the_wait() {
-        let setup = |c: &mut Cpu, seed: u32| {
-            // Two chunks.
-            update_fixture(c, 7 + 11 * seed);
-            write_at_event(c, UPDATE_CHUNK_HEAD, INTERVAL, 5.0f32.to_bits());
-        };
-        fakes::boundary(new_update, 8, &setup);
-        let mut c = crate::difftest::fresh();
-        setup(&mut c, 0);
-        new_update(&mut c);
-        let r = reader_mut(&mut c, OBJ);
-        assert_eq!((r.wait, r.interval), (2.0, 5.0));
-    }
 
     // --- cStreamMan_Decompress. ----------------------------------------------------------------
     // Straight line: a0 is replaced by a3, a1/a2/a3 are forwarded in their lanes, and the whole

@@ -11,4 +11,6 @@
 //! the old layout (`STREAM_create` returns the first one), the EAFile callbacks get the header
 //! (block) address as their user data.
 
+pub mod file;
+pub mod read;
 pub mod state;
