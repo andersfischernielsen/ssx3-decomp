@@ -97,7 +97,7 @@ impl Engine {
 ```
 
 The engine re-exports the crates a front end touches (`ssx3_ps2`,
-`ssx3_gfx`, `ssx3_iop`, `ssx3_game`, `ssx3_core`), so a front end depends on
+`ssx3_gfx`, `ssx3_game`, `ssx3_core`), so a front end depends on
 `ssx3-engine` alone and gets the same versions. `ssx3_engine::vu` is
 for a front end that runs the renderer's VU1 work elsewhere (below).
 
@@ -283,7 +283,7 @@ on a published crate. Use this repository as a git submodule:
 git submodule add https://github.com/andersfischernielsen/ssx3-decomp ssx3
 cd ssx3
 cp /path/to/your/image.iso "SSX 3 (USA).iso"
-cargo setup                     # orig/, generated/ (ee, iop, vu)
+cargo setup                     # orig/, generated/vu/
 ```
 
 Then depend on the engine by path from the front end's own workspace:

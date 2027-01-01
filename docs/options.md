@@ -1,8 +1,8 @@
 # Options
 
 Most options can be changed in the game with the settings overlay (F10): display rate,
-field of view, aspect ratio, resolution, anisotropic filtering and fullscreen apply at once; renderer, sound,
-pads and memory card, game files, intro movies and fast math after a restart. They are saved in
+field of view, aspect ratio, resolution, anisotropic filtering and fullscreen apply at once. Game rate,
+intro movies and fast math take effect after a restart. They are saved in
 `saves/ssx3-settings.cfg` (next to the memory card in a standalone build)
 as `SSX3_*` lines; an environment variable of the same name overrides the file. The
 overlay's last rows are a debug group for the real-time lighting (views, sun, casters,
@@ -105,32 +105,17 @@ Alpha in the PNGs is the GS's doubled (255 = opaque). Render targets, the frame-
 passes and movie frames are not textures and are not dumped. `textures/` is ignored by git
 (the dumps are game data).
 
-**Native host implementations .** On by default; each has a switch back to the
-emulated PS2 path for comparison:
+**Host services and comparison options**
 
 | Variable | Effect |
 | --- | --- |
-| `SSX3_SND=iop` | The recompiled IOP sound driver instead of the native mixer (`ssx3-snd`). |
-| `SSX3_NATIVE_FILES=0` | The emulated CD instead of reading game files through `std::fs` (from the ISO, or an extracted `DATA/` folder with `SSX3_DATA_DIR=<dir>`). |
+| `SSX3_NATIVE_FILES=0` | Environment only: the emulated CD (currently stalls during boot) instead of reading game files through `std::fs` (from the ISO, or an extracted `DATA/` folder with `SSX3_DATA_DIR=<dir>`). |
 | `SSX3_DATA_OVERLAY_DIR=<dir>` | Files served before the disc's (`<dir>/DATA/WORLDS/FOO.BIG` replaces or adds the disc's `DATA/WORLDS/FOO.BIG`, any case). Plugins add their own overlays after this one. |
 | `SSX3_PLUGINS=0` | Plugins off (`docs/plugins.md`). A comma-separated list loads only those ids. |
 | `SSX3_PLUGIN_DIR=<dir>` | A folder of plugin folders, searched before `plugins/` in the data folder. |
 | `SSX3_DISC_DIR=<dir>` | Where plugins look for disc images (other games), before the folder of the SSX 3 image and the data folder. |
-| `SSX3_IOP_SIO2=1` | The recompiled IOP controller and memory-card modules (SIO2MAN, PADMAN, MCMAN, MCSERV) on a modelled card, instead of the native padman server and memory card (`ssx3-mc`). |
 | `SSX3_VU1=emu` | The translated VU1 microcode instead of the native Rust programs (only used outside native rendering). |
 | `SSX3_TICK_HZ=120` | Game rate (settings: "Game rate"): the game updates N times a second, one image per update (no interpolation needed). Every 1/60 step the game loads follows the rate; per-tick code the conversion pass has not reached yet may still run fast. See [`plans/configurable-tick-rate.md`](plans/configurable-tick-rate.md). |
 | `SSX3_SKIP_TYPED=<lo>-<hi>,...` | Debugging the typed rewrites: leave the typed game-area functions whose addresses fall in these hex ranges out, so the register-level bodies still in `ssx3-game` run instead (bisect a fault to one function). |
 | `SSX3_GS=cpu` | With `SSX3_RENDER=emu`: software rasterizer instead of the GPU one (slow; for debugging). |
 | `SSX3_RENDER_NATIVE=all` | With `SSX3_RENDER=emu`: the emulated GS draws with wgpu render pipelines instead of the compute GS. |
-
-The fully emulated reference path is:
-
-```sh
-SSX3_RENDER=emu SSX3_SND=iop SSX3_NATIVE_FILES=0 target/game/ssx3
-```
-
-The native paths don't keep emulated timing byte-identical (native sound and the native
-renderer's light queries shift how the game's threads interleave), so a scripted race
-plays out a little differently than on the emulated path; each path is deterministic on its
-own.
-

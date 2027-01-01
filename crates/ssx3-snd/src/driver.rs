@@ -24,10 +24,10 @@
 //! path does (the PS2 reads the sums back a tick late).
 //!
 //! SPU access goes through LIBSD-style helpers that map to the SPU2 register
-//! file (`ssx3_iop::spu2::Spu2::write_reg16` / `read`).
+//! file (`crate::spu2::Spu2::write_reg16` / `read`).
 
+use crate::spu2::{BATCH, Spu2};
 use ssx3_audio::SpeakerLayout;
-use ssx3_iop::spu2::{BATCH, Spu2};
 
 use crate::iopmix::IopMixer;
 use crate::output::{PLANE_FRAMES, PlaneMixer, Resampler};
@@ -222,10 +222,8 @@ impl Default for SndDriver {
 
 impl SndDriver {
     pub fn new() -> Self {
-        let mut spu = Spu2::new();
-        spu.trace = false;
         Self {
-            spu,
+            spu: Spu2::new(),
             cfg: None,
             mix: IopMixer::new(IOP_VOICES, 2),
             out: Resampler::new(),

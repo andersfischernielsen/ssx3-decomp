@@ -101,13 +101,11 @@ without a window, render a scene headlessly:
 git clone https://github.com/andersfischernielsen/ssx3-decomp.git
 cd ssx3-decomp
 cp /path/to/your/image.iso "SSX 3 (USA).iso"   # or set SSX3_ISO
-cargo setup                                    # extract, check, recompile into generated/
+cargo setup                                    # extract, check, translate VU microcode
 cargo run --profile game -p ssx3
 ```
 
-Run `cargo setup` again after pulling changes to the recompiler. The first build compiles
-about 55 MB of generated Rust; later builds are incremental. The binary is
-`target/game/ssx3`.
+The binary is `target/game/ssx3`.
 
 Standalone build: `cargo bundle` packs the game data into a build that runs
 without the ISO or the repository: `dist/SSX3.app` on macOS, one executable on Linux and
@@ -148,16 +146,15 @@ Tricky is the first one. No game data is shipped. See [`docs/plugins.md`](docs/p
 | `ssx3-engine` | The game as a library: boot, input, stepping and pacing, the renderer, lifecycle (pause, audio suspend). Every front end drives it; see [`docs/frontends.md`](docs/frontends.md). |
 | `ssx3` | Desktop front ends on `ssx3-engine`: the windowed `ssx3` (winit + wgpu + gilrs) and `ssx3-headless`. |
 | `ssx3-game` | The code ported to Rust: game functions in `src/game/<dir>/<unit>.rs` after the C++ source tree, each checked against the generated one; the native draw functions (`packetless`), native libmpeg (`movie.rs`), the native file layer, the tick rate (`tick.rs`). |
-| `ssx3-recomp` | `recomp-iop`, which lowers the game's IOP modules to Rust under `generated/iop/`. The EE half (`recomp-ee`, the differential tests' oracle) is deleted: every function has a hand-written port. See [`docs/archive/recompiler.md`](docs/archive/recompiler.md). |
 | `ssx3-ee-rt` | The EE core: `Cpu`, instruction semantics (MMI, bit-exact PS2 float), guest memory, the function table, the `Platform` trait, the job executor. Kept small so hardware changes never recompile the reference code. |
 | `ssx3-ps2` | The platform (`Machine`): an HLE EE kernel (semaphores, thread records, alarms, job registry, native interrupt handlers), the hardware registers the game touches, SIF and the native IOP services, the frame sink and native DMA kick; the emulated GS, VIF and IPU for the reference path. |
 | `ssx3-gfx` | The native renderer (wgpu): typed frames from the game's draws, the VU1 programs on CPU/GPU, post passes, modern graphics options. |
 | `ssx3-render` | The typed frame (captured draws, the frame build) and the VU1 rendering programs as readable Rust. |
 | `ssx3-mpeg` | The native MPEG-2 movie decoder. |
-| `ssx3-snd` | The native sound driver (EA's IOP SNDDRV in Rust). |
+| `ssx3-snd` | The native sound driver and its SPU2 model. |
 | `ssx3-mc` | The memory card: the PS2 card filesystem on the raw `.ps2` image, answering libmc as MCMAN/MCSERV do (byte-identical saves). |
 | `ssx3-vu` | VU0/VU1: registers, pipeline timing, the translated microcode (`generated/vu/`). |
-| `ssx3-iop`, `ssx3-gs` | Reference paths only: the IOP runtime for the recompiled IRX modules, and the Graphics Synthesizer model (verification builds, `emu-gs`). |
+| `ssx3-gs` | The Graphics Synthesizer model (verification builds, `emu-gs`). |
 | `ssx3-core`, `ssx3-runtime` | Machine-model and execution-state scaffolding (memory map, ISO reading). |
 
 The game's threads (main, VSync, SND, the worker) are async jobs that one executor polls from
@@ -174,7 +171,7 @@ Setup and packaging are Rust (`crates/ssx3-tools`, the `cargo setup`, `bundle`, 
 
 | Area | Tools |
 | --- | --- |
-| Setup and packaging | `ssx3-tools` (`cargo setup`: extract, check, recompile; `cargo extract`; `cargo pack`; `cargo bundle`: standalone builds with the icon from the game's logo; `cargo iso-ls`; `bundle/Dockerfile` is a Linux build environment), `upscale-textures.py` (AI-upscaled texture packs). |
+| Setup and packaging | `ssx3-tools` (`cargo setup`: extract, check, translate VU microcode; `cargo extract`; `cargo pack`; `cargo bundle`: standalone builds with the icon from the game's logo; `cargo iso-ls`; `bundle/Dockerfile` is a Linux build environment), `upscale-textures.py` (AI-upscaled texture packs). |
 | Porting to Rust | `pick_wave.py` (choose the next functions by runtime hotness from a `callgraph.py`/`SSX3_CALLPROF` profile), `refsrc.py`, `refbody.py`, `refindex.py`, `refdossier2.py` (look up the matching C++ decompilation and write per-function dossiers), `integrate_wave.py` (install ported modules: regenerate, test, build, RAM gate), `reorg_modules.py` (move ports into the source-tree layout). |
 | Verification | `scenarios.py` (scripted headless scenarios), `bisect_overrides.py` (find the port that makes a run differ), `compare-file-logs.py`, `vu-diff/` (our VU against ps2-web-recomp's interpreter, step by step), `run-headless.sh`, `contact_sheet.py` (a page of headless screenshots). |
 | Tick rate | `scan_framerate.py`, `scan_tick_patterns.py` (find 60 Hz assumptions), `tick_ab.py` (the same race at 60 Hz and N Hz, side by side). |

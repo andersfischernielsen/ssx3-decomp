@@ -3,8 +3,8 @@
 //! packet, the data DMA, the IOP's reply packet, the DMAC interrupt, the end handler and the
 //! caller's semaphore) is what the machine's servers answered at once anyway: the hook
 //! (`Hooks::sif_rpc`) answers the request directly and these functions leave the client in the
-//! state the end handler would have left it in. While the recompiled IOP serves RPCs the hook
-//! declines and the request goes out as a command packet (`game/seg/seg_325220.rs`).
+//! state the end handler would have left it in. Without a machine
+//! behind the hook the request goes out as a command packet (`game/seg/seg_325220.rs`).
 //!
 //! Each function has a typed signature and one thin register adapter in the override table.
 //! The boundary tests compare the adapters with the old bodies on the packet path (the hook

@@ -359,7 +359,7 @@ Native: one fullscreen pass, `clamp(frame·scale + offset)`.
 | **5. Flip the master** | Post effects native (§3.2), flare query compute, display/brightness present; GS VRAM no longer master. Remaining emulated payloads (slot 89 shadow volume, rare paths) rendered by an internal **GIF→wgpu** path (the same mini-GIF interpreter as stage 1, with destination alpha) | VIF1/VU1/GS per frame; GifBuff uploads (`TexMan_BindTextures` uploads skipped) | whole-frame compare vs the emulated build (both still selectable, e.g. `SSX3_RENDER=native|emu`), plus PCSX2 screenshots for post effects | GPU-bound; EE work only. 60 fps headroom ≫ | Post-effect fidelity (bloom/fog not bit-exact; tolerance compare); depth-fog index mapping |
 | **6. Resolution / widescreen** | Scale factor N for targets; widescreen projection | — | visual only; 1× must stay identical to stage 5 | GPU cost ∝ N² | see §4.3 |
 
-Each stage is behind a switch, like `SSX3_NATIVE_FILES` / `SSX3_SND=native`: `SSX3_RENDER_NATIVE=2d,type3,...`. The scripted race replay stays deterministic because rendering does not feed back into game state. The exceptions are the **flare query**, which affects only visuals, and **frame pacing**, which `AcquireFrameBuffer` already overrides.
+Each stage is behind a switch, like `SSX3_NATIVE_FILES`: `SSX3_RENDER_NATIVE=2d,type3,...`. The scripted race replay stays deterministic because rendering does not feed back into game state. The exceptions are the **flare query**, which affects only visuals, and **frame pacing**, which `AcquireFrameBuffer` already overrides.
 
 ### 4.3 Resolution scaling and widescreen
 

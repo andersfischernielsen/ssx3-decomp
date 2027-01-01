@@ -13,8 +13,7 @@
 //!   [`TOKEN`] (negated for a no-wait call, which is also what the pending table `0x455188` holds).
 //!
 //! The IOP's `sceSifCallRpc` answers into the receive buffer; the machine's RPC hook answers the
-//! fileio calls at once, so a call never waits for its completion command (the end function
-//! `sceFs_RcvIntrHandler` only runs when the recompiled IOP serves the call). Cache write-backs
+//! fileio calls at once, so a call never waits for its completion command. Cache write-backs
 //! (`sceSifWriteBackDCache`) are dropped.
 
 use crate::abi::{arg, arg64, ret};

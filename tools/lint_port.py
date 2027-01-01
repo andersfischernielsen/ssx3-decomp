@@ -169,9 +169,9 @@ def lint_file(path, size):
     return bad
 
 
-# `--time`: where `c.cycles` is meant. Old bodies and generators charge it; the IOP and the VUs have
+# `--time`: where `c.cycles` is meant. Old bodies and generators charge it; the VUs have
 # a clock of their own; the rest keeps the clock, compares charges or is only for tests.
-CYCLES_OK = ("ssx3-game/", "ssx3-recomp/", "ssx3-iop/", "ssx3-vu/", "ssx3-ee-rt/src/cpu.rs",
+CYCLES_OK = ("ssx3-game/", "ssx3-vu/", "ssx3-ee-rt/src/cpu.rs",
              "ssx3-ee-rt/src/prof.rs", "ssx3-ps2/src/machine.rs", "ssx3-game-base/src/call.rs",
              "ssx3-game-base/src/difftest", "ssx3-game-base/src/waits/testing.rs", "ssx3-game-ui/src/uianimation.rs")
 

@@ -14,8 +14,8 @@ but the default mode does not use them on the frame path.
  build time                                   run time (native mode, the default)
  ┌──────────────────────────────────────┐     ┌──────────────────────────────────────────────┐
  │ Ghidra: names, boundaries            │     │ ssx3-engine ◄ window, headless, browser      │
- │ ssx3-recomp: recomp-iop ─► generated/│     └───────────────┬──────────────────────────────┘
- │   iop (the IRX modules)              │                     │ one VBlank per frame
+ │ cargo setup: VU microcode            │     └───────────────┬──────────────────────────────┘
+ │   └─► generated/vu/                  │                     │ one VBlank per frame
  │                                      │                     ▼
  └──────────────────────────────────────┘     ┌──────────────────────────────────────────────┐
                                               │ EE game code (hand-written Rust, ssx3-game): │
@@ -50,7 +50,7 @@ but the default mode does not use them on the frame path.
 | --- | --- |
 | `ssx3-ee-rt` | EE core: `Cpu`, instruction semantics, guest RAM, function table, the `Platform`/`Vu0`/`Hooks` interfaces, the job executor (`exec`). The only dependency of the generated reference code. |
 | `ssx3-vu` | VU0/VU1: state, timing model, fast path, microcode translator, translated microcode (`generated/vu`). Re-exported as `ssx3_ps2::vu`. |
-| `ssx3-ps2` | The machine (`platform::Machine`): DMAC/INTC/timers, VIF, GS + MTGS, IPU, what is left of the kernel (job registry and frame poll, interrupt routing to the native handlers, hardware-setting syscalls), SIF HLE and the IOP bridge, the frame sink and the native kick (`kick.rs`). Implements `Platform`. |
+| `ssx3-ps2` | The machine (`platform::Machine`): DMAC/INTC/timers, VIF, GS + MTGS, IPU, what is left of the kernel (job registry and frame poll, interrupt routing to the native handlers, hardware-setting syscalls), native SIF servers, the frame sink and the native kick (`kick.rs`). Implements `Platform`. |
 | `ssx3-game-base` | What every hand-written unit builds on: the register ABI, typed guest calls and memory, PS2 floats, event checks, and the differential/boundary oracles for tests. |
 | `ssx3-game-sys` | The PS2 system libraries as native Rust: the execution manager handshake, graphics kick, libkernel, SIF, DMA, libgraph, libpad, libcdvd, libmc, libusbkb, libmpeg, sceFs, the EA file layer and EA library, the compiler runtime and C library (soft float, EH, RTTI, stdio, malloc, dtoa), and the SND library (core API, DSP chain, decoders, EE mixer, streams, speech, DTS encoder). No kernel threads, semaphores or alarms. |
 | `ssx3-game-<area>` | Independently built native game areas, installed by `ssx3-game` (`ssx3-game-sound` for the sound area, `ssx3-game-dirtysock` for the network stack, `ssx3-game-object` for the object system). Intersection owns typed collision/tree walks and inspected object/matrix helpers; boundary tests use the generated code only as an oracle. Adapters preserve layouts and outputs still read by register-level code. |
@@ -58,12 +58,10 @@ but the default mode does not use them on the frame path.
 | `ssx3-render` | The typed frame: captures (`direct`), the frame build, the native VU1 programs. |
 | `ssx3-gfx` | The wgpu renderer (window, headless, browser). |
 | `ssx3-mpeg` | MPEG-2 video: the native movie decoder and the pieces it shares with the IPU model. |
-| `ssx3-snd` | The native sound driver (EA's IOP SNDDRV in Rust). |
+| `ssx3-snd` | The native sound driver and its SPU2 model. |
 | `ssx3-mc` | The native memory card. |
 | `ssx3-engine` | The game as a library for every front end: boot, input, pacing, renderer, lifecycle (`frontends.md`). |
-| `ssx3-iop` | IOP runtime for the recompiled IRX modules, SPU2, SIO2/pad/memory card. |
 | `ssx3-audio` | Host audio: the sound ring in a speaker layout, the output device (cpal) placed by its speaker order, the front end's pull API, WAV capture. |
-| `ssx3-recomp` | `recomp-iop` (the IOP generator). |
 | `ssx3` | Desktop front ends (window, headless). |
 
 A hardware change rebuilds only its crate and relinks (GS/kernel ~3 s, VU
@@ -86,8 +84,8 @@ The full map is [`README.md`](README.md). For this overview:
 
 ## Invariants worth knowing
 
-- **Nothing decodes game instructions at run time.** The game is Rust; the IOP and VU
-  microcode used by the reference paths are translated ahead of time. A jump to code with no port
+- **Nothing decodes game instructions at run time.** The game is Rust. The VU
+  microcode used by the reference paths is translated ahead of time. A jump to code with no port
   is a fatal "miss".
 - **One job runs at a time.** The game's threads are async jobs on the frame-driving host
   thread's executor (`ssx3-ee-rt/src/exec.rs`), so the shared `Cpu` is never touched

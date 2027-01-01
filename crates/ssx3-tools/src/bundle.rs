@@ -47,8 +47,8 @@ fn cargo() -> Command {
     c
 }
 
-/// One-time setup of a fresh checkout: `orig/`, then the translated VU microcode and IOP
-/// modules in `generated/` (not in git: they are made from your own copy).
+/// One-time setup of a fresh checkout: `orig/`, then the translated VU microcode
+/// in `generated/` (not in git: they are made from your own copy).
 pub fn setup(iso: &Path) -> Res {
     disc::extract(iso)?;
     let vu = root().join("generated/vu/mod.rs");
@@ -56,19 +56,6 @@ pub fn setup(iso: &Path) -> Res {
         run(cargo().args(["run", "--release", "-p", "ssx3-ps2", "--bin", "vu_recomp"]))?;
         touch(&root().join("crates/ssx3-vu/build.rs"));
     }
-    let abs = std::path::absolute(iso).map_err(|e| e.to_string())?;
-    run(cargo()
-        .args([
-            "run",
-            "--release",
-            "-p",
-            "ssx3-recomp",
-            "--bin",
-            "recomp-iop",
-            "--",
-        ])
-        .arg(abs))?;
-    touch(&root().join("crates/ssx3-iop-gen/build.rs"));
     Ok(())
 }
 

@@ -35,7 +35,7 @@ pub use ssx3_audio::SpeakerLayout;
 pub use ssx3_gfx::Renderer;
 pub use ssx3_ps2::Cpu;
 /// The crates a front end works with, at the versions the engine uses.
-pub use {ssx3_audio, ssx3_core, ssx3_game, ssx3_gfx, ssx3_iop, ssx3_plugin, ssx3_ps2};
+pub use {ssx3_audio, ssx3_core, ssx3_game, ssx3_gfx, ssx3_plugin, ssx3_ps2};
 
 /// Running the renderer's VU1 work elsewhere (`docs/frontends.md`, "VU
 /// offload"): the browser's helper workers. A front end without threads
@@ -564,9 +564,9 @@ impl Engine {
         tick::set_updates_per_vsync(1);
     }
 
-    /// Flush the sound capture and stop the IOP side (at exit).
+    /// Flush the sound capture at exit.
     pub fn shutdown(&mut self) {
-        ssx3_ps2::iop_bridge::shutdown(&mut self.cpu);
+        ssx3_ps2::snd_native::shutdown(&mut self.cpu);
     }
 
     // ------------------------------------------------------------ image

@@ -36,11 +36,9 @@ members = [
     "crates/ssx3-game-luno",
     "crates/ssx3-game-mem",
     "crates/ssx3-gs",
-    "crates/ssx3-recomp",
     "crates/ssx3-runtime",
     "crates/ssx3-ps2",
     "crates/ssx3-vu",
-    "crates/ssx3-iop",
     "crates/ssx3-audio",
     "crates/ssx3-snd",
     "crates/ssx3-render",
@@ -52,7 +50,6 @@ members = [
     "examples/plugins/hello",
     "crates/ssx3",
     "crates/ssx3-game",
-    "crates/ssx3-iop-gen",
     "crates/ssx3-tools",
 ]
 
