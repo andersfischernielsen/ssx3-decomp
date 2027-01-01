@@ -8,7 +8,7 @@ license.workspace = true
 
 [dependencies]
 ssx3-core = { path = "../ssx3-core" }
-ssx3-audio = { path = "../ssx3-audio" }
+ssx3-snd = { path = "../ssx3-snd" }
 
 [lints]
 workspace = true

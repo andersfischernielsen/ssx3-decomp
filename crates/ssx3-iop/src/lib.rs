@@ -31,6 +31,7 @@ pub mod kernel;
 pub mod memcard;
 pub mod sif;
 pub mod sio2;
+#[path = "spu2_io.rs"]
 pub mod spu2;
 
 use std::collections::BTreeMap;

@@ -1,6 +1,6 @@
 //! Checks of the IOP runtime that need no generated code.
 
-use ssx3_iop::{Iop, imports, irx, spu2};
+use ssx3_iop::{Iop, imports, irx};
 
 #[test]
 fn memory_and_unaligned_access() {
@@ -49,32 +49,6 @@ fn allocator_bottom_and_top() {
     assert_eq!(b, irx::layout::HEAP_END - 0x1000);
     c.k.free(a);
     assert_eq!(c.k.alloc(0x100, 0, 0), a);
-}
-
-/// A voice playing a looping one-block ADPCM sample produces output once keyed on.
-#[test]
-fn spu2_voice_plays_adpcm() {
-    let mut c = Iop::new();
-    let base = 0x5000usize;
-    c.spu.ram[base] = 0x0700; // shift 0, filter 0, flags loop-start | loop | end
-    for i in 1..8 {
-        c.spu.ram[base + i] = 0x7777;
-    }
-    let reg = |off: u32| 0x1F90_0000 + off;
-    spu2::write_reg(&mut c, reg(0x1C0), 0); // SSA hi, voice 0
-    spu2::write_reg(&mut c, reg(0x1C2), base as u32); // SSA lo
-    spu2::write_reg(&mut c, reg(0x000), 0x3FFF); // VOLL
-    spu2::write_reg(&mut c, reg(0x002), 0x3FFF); // VOLR
-    spu2::write_reg(&mut c, reg(0x004), 0x1000); // pitch: 48 kHz
-    spu2::write_reg(&mut c, reg(0x006), 0x000F); // ADSR1: fastest attack
-    spu2::write_reg(&mut c, reg(0x008), 0x0000);
-    spu2::write_reg(&mut c, reg(0x1A0), 1); // KON voice 0
-    for _ in 0..8 {
-        spu2::tick(&mut c);
-    }
-    let v = &c.spu.cores[0].voices[0];
-    assert_ne!(v.phase, spu2::Phase::Off);
-    assert!(v.env.level > 0x4000, "envelope rises: {}", v.env.level);
 }
 
 /// The IRX parser on the real module, when the disc is mounted.

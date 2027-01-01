@@ -2839,8 +2839,8 @@ dependencies = [
 name = "ssx3-iop"
 version = "0.1.0"
 dependencies = [
- "ssx3-audio",
  "ssx3-core",
+ "ssx3-snd",
 ]
 
 [[package]]
@@ -2925,7 +2925,7 @@ name = "ssx3-snd"
 version = "0.1.0"
 dependencies = [
  "ssx3-audio",
- "ssx3-iop",
+ "ssx3-core",
 ]
 
 [[package]]
