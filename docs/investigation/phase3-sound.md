@@ -585,12 +585,11 @@ Supporting artefacts are all in `(scratch, not committed) `:
 - `output.rs`: the `ee*_iop*` resamplers;
 - `iopmix.rs`: EA's MIX/SFILTER software voices, including EA-XA.
 
-It runs on the SPU2 model (`ssx3_iop::spu2`). That model can now be used without the IOP
+It drives the SPU2 model (`ssx3_snd::spu2`) directly
 (`write_reg16`, `render_next`, `push_input`, `dma_write`); the split was checked to be
 behaviour-identical: same WAV and RAM after a race.
 
-`crates/ssx3-ps2/src/snd_native.rs` plugs the driver in (the default; `SSX3_SND=iop`
-selects the recompiled IOP modules instead).
+`crates/ssx3-ps2/src/snd_native.rs` plugs the driver in.
 - LIBSD/SNDDRV are not started.
 - The `'SND'` RPC and SIF user command 0 fall through to the HLE side, which calls the
   driver.

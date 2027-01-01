@@ -82,7 +82,7 @@ jobs:
       - name: Unit tests
         run: >
           cargo test --locked
-          -p ssx3-engine -p ssx3 -p ssx3-ee-rt -p ssx3-recomp -p ssx3-vu -p ssx3-ps2 -p ssx3-iop
+          -p ssx3-engine -p ssx3 -p ssx3-ee-rt -p ssx3-vu -p ssx3-ps2
           -p ssx3-core -p ssx3-mc -p ssx3-mpeg -p ssx3-snd -p ssx3-gfx
           -p ssx3-plugin -p ssx3-plugin-hello -p ssx3-tools
 

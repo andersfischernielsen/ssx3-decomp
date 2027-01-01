@@ -1,7 +1,6 @@
 //! The PS2 memory card filesystem, natively: what the IOP's MCMAN and
 //! MCSERV do for libmc, on the raw card image (`0x4000` pages of 512 data +
-//! 16 spare bytes, the layout of PCSX2's `.ps2` files and of
-//! `ssx3_iop::memcard`).
+//! 16 spare bytes, the layout of PCSX2's `.ps2` files).
 //!
 //! Layout of a formatted 8 MB card (as MCMAN writes it):
 //! - page 0: the superblock ("Sony PS2 Memory Card Format 1.2.0.0", page

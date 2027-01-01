@@ -1,7 +1,7 @@
 //! `src/seg/seg_325220.cpp`: the RPC packet path of `sceSifBindRpc` (0x426b48) and
 //! `sceSifCallRpc` (0x426d18), as typed Rust. The adapters (`game/lib/sifrpc.rs`) offer each
-//! request to `Hooks::sif_rpc` first; only while the recompiled IOP serves RPCs (the hook
-//! declines) the request goes out here, as a command packet through `sceSifSendCmd`.
+//! request to `Hooks::sif_rpc` first. Without a machine behind it (the boundary
+//! tests) the request goes out here as a command packet through `sceSifSendCmd`.
 //!
 //! What the kernel services became: the reply semaphore the old bodies created, waited on and
 //! deleted in synchronous mode (mode bit 0 clear) is gone (its ports halt: the kernel has no

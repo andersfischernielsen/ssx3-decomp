@@ -222,10 +222,8 @@ impl Default for SndDriver {
 
 impl SndDriver {
     pub fn new() -> Self {
-        let mut spu = Spu2::new();
-        spu.trace = false;
         Self {
-            spu,
+            spu: Spu2::new(),
             cfg: None,
             mix: IopMixer::new(IOP_VOICES, 2),
             out: Resampler::new(),

@@ -1,13 +1,11 @@
 //! # ssx3-ps2
 //!
 //! The PlayStation 2 platform layer for the SSX 3 recompilation: everything
-//! that is hardware or firmware rather than game code. Game code (EE and VU
-//! microcode) is translated to Rust by `ssx3-recomp`. Generated EE code is
-//! compiled against the small core crate `ssx3-ee-rt` ([`Cpu`], instruction
-//! semantics, RAM fast paths); this crate plugs into it as the
+//! that is hardware or firmware rather than game code. The game runs on
+//! `ssx3-ee-rt` ([`Cpu`], instruction semantics, RAM fast paths). This crate
+//! plugs into it as the
 //! [`Platform`](ssx3_ee_rt::Platform) behind memory-mapped I/O, VU0, syscalls
-//! and events ([`platform`]), so changing it does not recompile generated
-//! code. See `docs/archive/crate-split.md` and
+//! and events ([`platform`]). See `docs/archive/crate-split.md` and
 //! `eaaa404^:docs/plans/playable-push.md`.
 
 pub use ssx3_ee_rt::{bus, cpu, fpu, mmi};
@@ -21,7 +19,6 @@ pub mod gpu;
 pub mod gpu_wait;
 pub mod gs;
 pub mod hw;
-pub mod iop_bridge;
 pub mod ipu;
 pub use ssx3_core::iso;
 pub mod bezier_verify;

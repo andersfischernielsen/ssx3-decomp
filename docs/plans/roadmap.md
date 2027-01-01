@@ -301,8 +301,7 @@ What is left, in the order it unblocks the rest (details and per-run counts: `si
 3. **Cycle accounting.** Gone from the default build: native code charges none, the machine's
    time is `ssx3_ee_rt::Time` (VBlank, EE timers, the native sound tick and the SIF DMA as named
    durations), only the frame driver and the waits move it, and nothing reads charges (#409).
-   `Cpu::cycles` is left for the test harness; the recompiled IOP (`ssx3-iop`, idle in the default
-   build) keeps its own counter.
+   `Cpu::cycles` is left for the test harness.
 4. **PS2 arithmetic.** PS2 float rules stay bit-exact where the gate needs them (`VuF32`,
    `FpuF32`). No production code runs a VU0 macro op (#410): the VU0 math is typed, the
    microprograms are `vu0lib`'s typed routines, and the VF/ACC/Q values the old code left

@@ -10,8 +10,8 @@
 //!   `>= 0`).
 //! * "Wait for the reply" reads the answer. `sceSifMBindRpc` and `sceSifMCallRpc` first offer the
 //!   request to `Hooks::sif_rpc` (`SifRpc::Bind` / `SifRpc::Call`), which the machine answers at
-//!   once (`game/lib/sifrpc.rs`); the client is left as the reply handler would leave it. Only
-//!   while the recompiled IOP serves RPCs (the hook declines) the packet goes out through
+//!   once (`game/lib/sifrpc.rs`); the client is left as the reply handler would leave it.
+//!   Without a machine behind the hook (the boundary tests) the packet goes out through
 //!   `sceSifSendCmd`; then the reply handler has to have run inside the send (it clears
 //!   `client + 0`, the outstanding packet), and a client whose reply has not arrived halts with
 //!   a message: nothing can deliver it while this function holds the machine.

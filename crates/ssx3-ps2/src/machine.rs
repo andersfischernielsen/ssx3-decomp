@@ -325,7 +325,6 @@ fn service_events_inner(c: &mut Cpu) -> bool {
         kernel::on_vblank_start(c);
         crate::frame_sink::on_vblank(c);
         crate::pad::refresh(c);
-        crate::sif::vblank(c);
         m!(c).sched.frame_ready = true;
         if let Some(f) = VBLANK_HOOK.get() {
             f(c);
@@ -340,8 +339,7 @@ fn service_events_inner(c: &mut Cpu) -> bool {
     if m!(c).hw.gs.irq_pending() {
         m!(c).hw.raise(crate::hw::int::GS);
     }
-    crate::iop_bridge::sync(c); // recompiled IOP (SSX3_IOP=1); no-op otherwise
-    let snd_tick = crate::snd_native::service(c); // SSX3_SND=native; no-op otherwise
+    let snd_tick = crate::snd_native::service(c);
     crate::sif::pump(c);
     m!(c).hw.irq_dirty = false;
     kernel::service(c);

@@ -1,10 +1,7 @@
 //! Phase 3, sound: the native sound driver (`ssx3-snd`) in place of EA's IOP
 //! driver (`docs/investigation/phase3-sound.md`).
 //!
-//! On by default (`SSX3_SND=iop` for the recompiled IOP driver). Then LIBSD.IRX / SNDDRV.IRX are not started
-//! on the recompiled IOP (which keeps running the pad and memory-card
-//! modules), so the game's `'SND'` RPC and SIF user command 0 reach the HLE
-//! side (`sif.rs`), which hands them to [`NativeSnd`]:
+//! The SIF server passes RPC and user command 0 to [`NativeSnd`].
 //!
 //! - RPC fno 0 (init) configures the driver; the first tick follows at once,
 //!   as on the IOP (the init RPC itself wakes SNDDRV's main thread);
@@ -14,8 +11,6 @@
 //!   tick on the tag buffer the EE last DMA'd to [`TAG_RX`], writes the
 //!   status block to the EE and sends command 1 type 0 with `opt = TAG_RX`,
 //!   which wakes the EE sound thread.
-
-use std::sync::OnceLock;
 
 use ssx3_ee_rt::Time;
 use ssx3_snd::driver::{OUTPUT_RATE, SndDriver, TICK_FRAMES};
@@ -49,15 +44,9 @@ pub struct NativeSnd {
     tag_fresh: bool,
 }
 
-pub fn enabled() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    // Native by default; SSX3_SND=iop runs the recompiled IOP sound driver.
-    *ON.get_or_init(|| ssx3_core::config::var("SSX3_SND").is_none_or(|v| v != "iop"))
-}
-
 fn state(c: &mut Cpu) -> &mut NativeSnd {
     m!(c).sif.native_snd.get_or_insert_with(|| {
-        eprintln!("[snd] native sound driver (ssx3-snd) instead of SNDDRV on the IOP");
+        eprintln!("[snd] native sound driver (ssx3-snd)");
         Box::new(NativeSnd {
             drv: SndDriver::new(),
             next_tick: None,
@@ -164,9 +153,6 @@ pub fn note_dma(c: &mut Cpu, dst: u32, size: u32) {
 /// tag buffer: running one on the last buffer again would replay its PCM
 /// (the music the EE mixes) and repeat its voice commands.
 pub fn service(c: &mut Cpu) -> Option<Time> {
-    if !enabled() {
-        return None;
-    }
     let s = m!(c).sif.native_snd.as_mut()?;
     let mut due = s.next_tick?;
     while c.now() >= due {

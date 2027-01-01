@@ -1,6 +1,5 @@
 //! The memory card, natively: libmc's RPC server (MCSERV, 0x80000400)
-//! answered from `ssx3_mc::Fs` on the card image, instead of the
-//! recompiled SIO2MAN/MCMAN/MCSERV modules talking to a modelled card.
+//! answered from `ssx3_mc::Fs` on the card image.
 //!
 //! The game's libmc (0x409940..) is the old protocol (MCSERV 0x210 /
 //! MCMAN 0x222). Requests (`args` = the EE send buffer):
@@ -129,12 +128,6 @@ impl Slot {
             }
         }
     }
-}
-
-/// Native memory card (the default). `SSX3_IOP_SIO2=1` runs the recompiled
-/// IOP modules instead.
-pub fn enabled() -> bool {
-    !crate::iop_bridge::sio2_enabled()
 }
 
 fn bcd_free_secs() -> u64 {

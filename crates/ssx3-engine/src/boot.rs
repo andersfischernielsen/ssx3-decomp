@@ -121,9 +121,6 @@ pub(crate) fn boot(
     ssx3_game::career_guard::install();
     // Plugins, phase 2: hooks wrap what the installers above left in the slots.
     crate::plugins::install_hooks(&mut plugins, &code_plugins);
-    // Recompiled IOP sound modules; used when SSX3_IOP=1 (see iop_bridge.rs).
-    #[cfg(not(target_arch = "wasm32"))]
-    ssx3_iop::register_generated(&ssx3_iop_gen::GENERATED);
     let mut c = ssx3_ps2::new_cpu();
     for &(entry, job) in ssx3_game::game::bx::loopjobs::THREAD_JOBS {
         ssx3_ps2::kernel::register_thread_job(entry, job);

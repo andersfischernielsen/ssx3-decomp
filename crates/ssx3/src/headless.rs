@@ -69,7 +69,7 @@ pub fn run(plugins: Vec<Box<dyn ssx3_engine::ssx3_plugin::Plugin>>) {
     // unless SSX3_SHORT_MEMCARD_SCREENS=1 (scripted input timings assume
     // both). Headless runs
     // do not open the audio device unless asked (SSX3_AUDIO=1);
-    // SSX3_WAV=file.wav records the IOP's audio output.
+    // SSX3_WAV=file.wav records the game's audio output.
     let mut engine = Engine::boot(EngineConfig {
         find_pack: true,
         skip_movies: true,
@@ -276,9 +276,6 @@ pub fn run(plugins: Vec<Box<dyn ssx3_engine::ssx3_plugin::Plugin>>) {
                     );
                 }
             }
-            if let Some(s) = ssx3_ps2::iop_bridge::status(engine.cpu()) {
-                eprintln!("          {s}");
-            }
         }
         if shot_every > 0 && f % shot_every == 0 && f >= shot_from {
             #[cfg(feature = "emu-gs")]
@@ -455,7 +452,7 @@ pub fn run(plugins: Vec<Box<dyn ssx3_engine::ssx3_plugin::Plugin>>) {
             eprintln!("SSX3_RAM_DUMP {path}: {e}");
         }
     }
-    ssx3_ps2::iop_bridge::shutdown(c);
+    ssx3_ps2::snd_native::shutdown(c);
     if let Some(s) = ssx3_ps2::render_verify::summary() {
         eprintln!("{s}");
     }

@@ -2198,8 +2198,6 @@ dependencies = [
  "ssx3-game-base",
  "ssx3-game-visualfx",
  "ssx3-gfx",
- "ssx3-iop",
- "ssx3-iop-gen",
  "ssx3-plugin",
  "ssx3-ps2",
  "ssx3-render",
@@ -2836,21 +2834,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ssx3-iop"
-version = "0.1.0"
-dependencies = [
- "ssx3-core",
- "ssx3-snd",
-]
-
-[[package]]
-name = "ssx3-iop-gen"
-version = "0.1.0"
-dependencies = [
- "ssx3-iop",
-]
-
-[[package]]
 name = "ssx3-mc"
 version = "0.1.0"
 
@@ -2887,7 +2870,6 @@ dependencies = [
  "ssx3-audio",
  "ssx3-core",
  "ssx3-ee-rt",
- "ssx3-iop",
  "ssx3-mc",
  "ssx3-mpeg",
  "ssx3-render",
@@ -2895,14 +2877,6 @@ dependencies = [
  "ssx3-vu",
  "web-time",
  "wgpu",
-]
-
-[[package]]
-name = "ssx3-recomp"
-version = "0.1.0"
-dependencies = [
- "ssx3-core",
- "ssx3-iop",
 ]
 
 [[package]]
@@ -2925,7 +2899,6 @@ name = "ssx3-snd"
 version = "0.1.0"
 dependencies = [
  "ssx3-audio",
- "ssx3-core",
 ]
 
 [[package]]

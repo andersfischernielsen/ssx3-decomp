@@ -1,10 +1,10 @@
 # Archive
 
 Historical notes, moved here on 2026-11-13. They describe the PS2 hardware
-models (still in the tree behind `--features vu1-microcode` / `emu-gs` and the
-`SSX3_*=iop/emu` switches) and how the project got where it is. Status lines,
-measurements and "next steps" in them are from October 2026 and are not
-maintained. Current docs: [`../README.md`](../README.md).
+models (the GS, VU and IPU ones are still in the tree behind `--features
+vu1-microcode` / `emu-gs`; the recompiled IOP and its switches are gone) and
+how the project got where it is. Status lines, measurements and "next steps"
+in them are from October 2026 and are not maintained. Current docs: [`../README.md`](../README.md).
 
 | doc | what |
 | --- | --- |

@@ -194,8 +194,9 @@ pub fn install() -> bool {
             Err(e) => eprintln!("SSX3_FILE_LOG {p}: {e}"),
         }
     }
-    // On by default; SSX3_NATIVE_FILES=0 keeps the emulated CD.
-    if ssx3_core::config::var("SSX3_NATIVE_FILES").is_some_and(|v| v == "0") {
+    // On by default; SSX3_NATIVE_FILES=0 keeps the emulated CD. Only from the environment: the
+    // settings menu had a row for it, and a front end may still have the 0 in its saved settings.
+    if std::env::var("SSX3_NATIVE_FILES").is_ok_and(|v| v == "0") {
         return false;
     }
     let src = match ssx3_core::config::var_os("SSX3_DATA_DIR") {

@@ -1,11 +1,10 @@
-//! SPU2: two cores of 24 voices, 2 MiB of sound RAM, AutoDMA input, IRQ
+//! SPU2: two cores of 24 voices, 2 MiB of sound RAM, PCM input, IRQ
 //! address, output at 48 kHz.
 //!
 //! Voices decode PS-ADPCM (16-byte blocks of 28 samples), run the PSX/PS2
 //! ADSR envelope, resample by `pitch` (0x1000 = 48 kHz) with linear
-//! interpolation, and are mixed with their L/R volumes. AutoDMA (`ADMAS`)
-//! streams interleaved PCM from IOP RAM into the core input (512 bytes left,
-//! 512 bytes right per 256 frames), mixed at `BVOL`. Reverb is not modelled.
+//! interpolation, and are mixed with their L/R volumes. The driver feeds PCM
+//! directly into the core input, mixed at `BVOL`. Reverb is not modelled.
 //!
 //! Each core also writes its dry output and the voice 1/3 outputs into the
 //! fixed "ring" areas of sound RAM like the hardware does (games can clock
@@ -14,12 +13,8 @@
 //! Ported from ps2-web-recomp `runtime/src/iop/spu2.cpp` (MIT, Copyright (c)
 //! 2026 Samir Nuri), restructured for this crate.
 
-use std::collections::VecDeque;
-
 const RAM_WORDS: usize = 1 << 20;
-pub const RAM_MASK: u32 = (RAM_WORDS - 1) as u32;
-/// IOP cycles per output sample (36.864 MHz / 48 kHz).
-pub const CYCLES_PER_SAMPLE: u64 = 768;
+const RAM_MASK: u32 = (RAM_WORDS - 1) as u32;
 pub const BATCH: usize = 32;
 const INPUT_FRAMES: usize = 512;
 const INPUT_BASE: [u32; 2] = [0x2000, 0x2400];
@@ -105,17 +100,9 @@ impl Default for Buf {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
-pub struct Transfer {
-    pub madr: u32,
-    pub bytes: u32,
-    pub channel: u32,
-}
-
 pub struct Core {
     pub voices: Vec<Voice>,
     pub attr: u16,
-    pub admas: u16,
     pub irqa: u32,
     pub tsa: u32,
     pub mvol: [u16; 2],
@@ -126,7 +113,6 @@ pub struct Core {
     input: Box<[[i16; 2]; INPUT_FRAMES]>,
     input_read: usize,
     input_count: usize,
-    pub transfers: VecDeque<Transfer>,
     regs: Vec<u16>,
 }
 
@@ -135,7 +121,6 @@ impl Core {
         Self {
             voices: vec![Voice::default(); 24],
             attr: 0,
-            admas: 0,
             irqa: 0x800,
             tsa: 0,
             mvol: [0x3FFF; 2],
@@ -146,7 +131,6 @@ impl Core {
             input: Box::new([[0; 2]; INPUT_FRAMES]),
             input_read: 0,
             input_count: 0,
-            transfers: VecDeque::new(),
             regs: vec![0; 0x200],
         }
     }
@@ -158,15 +142,7 @@ pub struct Spu2 {
     spdif_out: u16,
     spdif_mode: u16,
     spdif_media: u16,
-    /// IOP cycle of the next output batch.
-    pub next_tick: u64,
-    pub ticks: u64,
-    pub sink: Option<ssx3_audio::Sink>,
-    pub samples_out: u64,
-    pub trace: bool,
-    /// Pending interrupt raise (IRQ address hit).
-    pub raise_irq: bool,
-    pub stats: [u64; 4],
+    ticks: u64,
 }
 
 impl Spu2 {
@@ -177,17 +153,11 @@ impl Spu2 {
             spdif_out: 0,
             spdif_mode: 0,
             spdif_media: 0,
-            next_tick: BATCH as u64 * CYCLES_PER_SAMPLE,
             ticks: 0,
-            sink: None,
-            samples_out: 0,
-            trace: ssx3_core::config::var("SSX3_TRACE_SPU2").is_some(),
-            raise_irq: false,
-            stats: [0; 4],
         }
     }
 
-    pub fn check_irq(&mut self, address: u32, words: u32) {
+    fn check_irq(&mut self, address: u32, words: u32) {
         for k in self.cores.iter_mut() {
             if k.attr & 0x40 == 0 || k.irq {
                 continue;
@@ -196,7 +166,6 @@ impl Spu2 {
                 continue;
             }
             k.irq = true;
-            self.raise_irq = true;
         }
     }
 
@@ -314,45 +283,6 @@ impl Spu2 {
         }
     }
 
-    /// Move queued AutoDMA data into the core's input ring. Returns channels
-    /// whose transfer was fully consumed.
-    pub fn feed_input(&mut self, core: usize, ram: &[u8], done: &mut Vec<u32>) {
-        loop {
-            let k = &mut self.cores[core];
-            if k.input_count + 256 > INPUT_FRAMES {
-                return;
-            }
-            let Some(t) = k.transfers.front_mut() else {
-                return;
-            };
-            let chunk = t.bytes.min(1024);
-            let frames = (chunk / 4).max(1) as usize;
-            let src = (t.madr & 0x1F_FFFF) as usize;
-            for i in 0..frames {
-                let rd = |o: usize| -> i16 {
-                    let o = (src + o) & 0x1F_FFFF;
-                    i16::from_le_bytes([ram[o], ram[(o + 1) & 0x1F_FFFF]])
-                };
-                let l = rd(i * 2);
-                let r = rd(chunk as usize / 2 + i * 2);
-                let slot = (k.input_read + k.input_count + i) % INPUT_FRAMES;
-                k.input[slot] = [l, r];
-                self.ram[(INPUT_BASE[core] as usize + slot) & RAM_MASK as usize] = l as u16;
-                self.ram[(INPUT_BASE[core] as usize + 0x200 + slot) & RAM_MASK as usize] = r as u16;
-            }
-            let k = &mut self.cores[core];
-            k.input_count += frames;
-            let t = k.transfers.front_mut().unwrap();
-            t.madr += chunk;
-            t.bytes -= chunk;
-            if t.bytes == 0 {
-                let ch = t.channel;
-                k.transfers.pop_front();
-                done.push(ch);
-            }
-        }
-    }
-
     fn render_input(&mut self, core: usize, left: &mut i32, right: &mut i32) -> (i16, i16) {
         let k = &mut self.cores[core];
         if k.input_count == 0 {
@@ -451,7 +381,6 @@ impl Spu2 {
             0x19E => k.irqa & 0xFFFF,
             0x1A8 => k.tsa >> 16,
             0x1AA => k.tsa & 0xFFFF,
-            0x1B0 => k.admas as u32,
             0x340 | 0x342 => {
                 let mut endx = 0u32;
                 for (i, v) in k.voices.iter().enumerate() {
@@ -543,8 +472,7 @@ fn set_lo(a: u32, v: u32) -> u32 {
 }
 
 impl Spu2 {
-    /// Register write without the IOP around it (`p` physical address or
-    /// offset, 16-bit value). An IRQ-address hit is left in `raise_irq`.
+    /// Register write (`p` physical address or offset, 16-bit value).
     pub fn write_reg16(&mut self, p: u32, value: u32) {
         let off = p & 0x7FE;
         let value = value & 0xFFFF;
@@ -566,9 +494,6 @@ impl Spu2 {
         }
         let core = ((off & 0x400) != 0) as usize;
         let off = off & 0x3FE;
-        if s.trace && (0x180..0x1C0).contains(&off) || s.trace && off >= 0x2E0 {
-            eprintln!("[spu2] core {core} reg {off:#05x} = {value:#06x}");
-        }
         let k = &mut s.cores[core];
         if off < 0x180 {
             let v = &mut k.voices[(off >> 4) as usize];
@@ -652,13 +577,6 @@ impl Spu2 {
                 s.ram[tsa as usize] = value as u16;
                 s.check_irq(tsa, 1);
             }
-            0x1B0 => {
-                k.admas = value as u16;
-                if value == 0 {
-                    k.input_count = 0;
-                    k.input_read = 0;
-                }
-            }
             0x340 => (0..16).for_each(|i| k.voices[i].end = false),
             0x342 => (16..24).for_each(|i| k.voices[i].end = false),
             _ => {}
@@ -678,13 +596,7 @@ pub struct Rendered {
 }
 
 impl Spu2 {
-    /// Render one batch (BATCH frames) of output: voices, core inputs,
-    /// masters; pushes to the sink and returns the stereo frames.
-    pub fn render_batch(&mut self) -> [i16; BATCH * 2] {
-        self.render_parts().out
-    }
-
-    /// [`Self::render_batch`], also returning each core's dry voice sum.
+    /// Render a batch, also returning each core's dry voice sum.
     fn render_parts(&mut self) -> Rendered {
         let s = self;
         let mut sum = [[[0i32; 2]; BATCH]; 2];
@@ -696,7 +608,6 @@ impl Spu2 {
                 if !voice.key_on && !voice.running {
                     continue;
                 }
-                s.stats[0] += 1;
                 match v {
                     1 => {
                         let mut r = rings[core][2];
@@ -712,14 +623,12 @@ impl Spu2 {
                 }
             }
             for n in 0..BATCH {
-                s.stats[2] += sc[n][0].unsigned_abs() as u64;
                 rings[core][4][n] = clamp16(sc[n][0]);
                 rings[core][5][n] = clamp16(sc[n][1]);
             }
             for n in 0..BATCH {
                 let (mut l, mut r) = (sc[n][0], sc[n][1]);
                 let (il, ir) = s.render_input(core, &mut l, &mut r);
-                s.stats[1] += il.unsigned_abs() as u64;
                 sc[n] = [l, r];
                 if core == 0 {
                     rings[0][0][n] = il;
@@ -743,10 +652,6 @@ impl Spu2 {
         }
         s.write_rings(0, &rings[0]);
         s.write_rings(1, &rings[1]);
-        if let Some(sink) = s.sink.as_mut() {
-            sink.push(&out);
-        }
-        s.samples_out += BATCH as u64;
         let mut dry = [[[0i16; 2]; BATCH]; 2];
         for (core, frames) in dry.iter_mut().enumerate() {
             for (n, f) in frames.iter_mut().enumerate() {
@@ -772,8 +677,8 @@ impl Spu2 {
         }
     }
 
-    /// [`Self::render_batch`] for a driver without the IOP: also advances
-    /// the batch counter (the output rings' write position).
+    /// Render one batch of stereo frames and advance the batch counter (the
+    /// output rings' write position).
     pub fn render_next(&mut self) -> [i16; BATCH * 2] {
         self.render_next_parts().out
     }
@@ -783,11 +688,6 @@ impl Spu2 {
         let r = self.render_parts();
         self.ticks += 1;
         r
-    }
-
-    /// Frames waiting in a core's input.
-    pub fn input_len(&self, core: usize) -> usize {
-        self.cores[core].input_count
     }
 
     /// Write sample data to sound RAM at a byte address (a voice DMA
@@ -800,33 +700,4 @@ impl Spu2 {
             self.ram[((start + i as u32) & RAM_MASK) as usize] = v;
         }
     }
-
-    /// Take a pending IRQ-address hit (set by register writes and rendering).
-    pub fn take_irq(&mut self) -> bool {
-        std::mem::take(&mut self.raise_irq)
-    }
-}
-
-/// One-line voice summary for diagnostics.
-pub fn describe(s: &Spu2) -> String {
-    let mut out = format!(
-        "level: input {} voices {} | ",
-        s.stats[1] / s.ticks.max(1) / BATCH as u64,
-        s.stats[2] / s.ticks.max(1) / BATCH as u64
-    );
-    for (ci, k) in s.cores.iter().enumerate() {
-        let active = k.voices.iter().filter(|v| v.phase != Phase::Off).count();
-        out += &format!(
-            "core{ci}: attr {:#x} admas {:#x} mvol {:04x}/{:04x} bvol {:04x}/{:04x} voices {active} input {} queued {} | ",
-            k.attr,
-            k.admas,
-            k.mvol[0],
-            k.mvol[1],
-            k.bvol[0],
-            k.bvol[1],
-            k.input_count,
-            k.transfers.len()
-        );
-    }
-    out
 }

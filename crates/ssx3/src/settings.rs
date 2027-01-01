@@ -345,6 +345,20 @@ mod tests {
     }
 
     #[test]
+    fn old_emulation_rows_in_the_file_are_ignored() {
+        let old = "SSX3_SND=iop\nSSX3_IOP_SIO2=1\nSSX3_RENDER=emu\nSSX3_NATIVE_FILES=0\n";
+        let unset: Vec<_> = old
+            .lines()
+            .map(|l| (l.split_once('=').unwrap().0, None))
+            .collect();
+        with_temp_store(old, &unset, || {
+            for &(key, _) in &unset {
+                assert_eq!(Desktop.get(key), None, "{key}");
+            }
+        });
+    }
+
+    #[test]
     fn file_lines() {
         // Known and unknown SSX3_* keys stay, in order; comments and other
         // keys never reach the file values.
@@ -546,7 +560,7 @@ mod tests {
 
     /// `golden_draw_hashes` over the fixture above (a restart row stepped,
     /// a live row stepped, an env-set row, a debug row).
-    const GOLDEN_DRAW_HASHES: u64 = 10019248766343761245;
+    const GOLDEN_DRAW_HASHES: u64 = 10056271509138917597;
 
     /// The desktop wiring, end to end: stepping a restart row through
     /// `Menu` over the desktop store shows the stepped value and latches

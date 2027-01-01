@@ -1,7 +1,7 @@
 //! R5900 architectural state and instruction semantics.
 //!
 //! This is **not** an interpreter: there is no fetch/decode loop here. The
-//! recompiler (`ssx3-recomp`) decodes every instruction at build time and emits
+//! old EE recompiler decoded every instruction at build time and emitted
 //! Rust that manipulates this state directly (simple ALU ops inline) or calls
 //! the semantic helpers below (loads/stores, multiply/divide, MMI, FPU, COP0).
 //! Keeping the semantics in one hand-written library keeps the generated code
@@ -79,8 +79,9 @@ pub struct Hooks {
     pub miss: fn(&mut Cpu, u32),
     /// The id of the thread whose job is being polled (`GetThreadId`, without the syscall).
     pub thread_id: fn(&mut Cpu) -> u32,
-    /// A SIF RPC done natively (the typed libsif): the machine answers it directly, or `None`
-    /// when it cannot (the recompiled IOP is in use) and the caller falls back to the packets.
+    /// A SIF RPC done natively (the typed libsif): the machine answers it directly. `None`
+    /// without a machine (the boundary tests) or for a user command that is not the sound driver's:
+    /// the caller falls back to the packets.
     pub sif_rpc: fn(&mut Cpu, SifRpc) -> Option<[u32; 3]>,
     /// The graphics manager's kick: `interrupt` false when a frame was queued (`EndFrame`),
     /// true from the VBlank handler (the display may flip); the kick runs after the handlers.

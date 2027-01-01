@@ -3,7 +3,7 @@
 ## Build and regenerate
 
 ```sh
-cargo setup                                          # fresh checkout: extract, translate VU and IOP into generated/
+cargo setup                                          # fresh checkout: extract, translate VU microcode into generated/
 cargo build --profile game -p ssx3                   # window + headless
 ```
 

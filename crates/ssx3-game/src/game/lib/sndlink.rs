@@ -3,9 +3,7 @@
 //! and the driver's user command 1 handler. The data goes to the driver straight through the
 //! machine's DMA hook, the upload command is answered by the driver directly (its token comes
 //! back as a queued reply the kernel delivers when interrupts are enabled), and neither a
-//! command packet, a SIF DMA status poll nor the DMAC interrupt is involved. While the packets
-//! are the way (`SSX3_SND=iop`, the recompiled IOP) the hooks decline and the register-level
-//! library runs.
+//! command packet, a SIF DMA status poll nor the DMAC interrupt is involved.
 
 use ssx3_ee_rt::Cpu;
 

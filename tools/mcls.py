@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """List the files on a raw PS2 memory card image (528-byte pages, e.g.
-saves/ssx3-mc0.ps2 written by the emulated card in crates/ssx3-iop/src/memcard.rs).
+saves/ssx3-mc0.ps2 written by the native card server).
 
     tools/mcls.py saves/ssx3-mc0.ps2
 

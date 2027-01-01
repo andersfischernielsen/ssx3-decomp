@@ -1,11 +1,9 @@
 //! SIF: the EE↔IOP link, with the IOP side provided natively.
 //!
-//! The game's own EE-side SIF/RPC library code runs recompiled. It talks to
-//! the IOP by DMA (`SifSetDma` syscall) and receives replies through SIF0 DMA
-//! interrupts. This module plays the IOP: it parses the command packets the EE
-//! sends, answers RPC calls with native implementations of the IOP servers
-//! (loadfile, fileio, iopheap, cdvdfsv, pad, mc, EA's sound driver), and writes
-//! reply packets into the EE's receive buffer, raising DMAC channel 5.
+//! The EE library calls the native servers through [`native_rpc`]. They
+//! handle module loading, file I/O, heap allocation, CD, pads, memory cards
+//! and sound. For packet requests the reply goes to the EE's receive buffer
+//! through SIF0 DMA, raising DMAC channel 5.
 //!
 //! Protocol details are ported from ps2-web-recomp `runtime/src/iop/sif.cpp`
 //! and `cdvdfsv.cpp` (MIT, Copyright (c) 2026 Samir Nuri).
@@ -58,11 +56,7 @@ pub struct Sif {
     pub loadfile_version: [u8; 4],
     pub pads: Vec<crate::pad::OpenPort>,
     pub pad_frame: u32,
-    /// EA's SNDDRV ('SND') has been bound; it then expects periodic ticks.
-    pub snd_bound: bool,
-    /// Recompiled IOP (`SSX3_IOP=1`), see `iop_bridge.rs`.
-    pub iop: Option<Box<crate::iop_bridge::IopSide>>,
-    /// Native sound driver (`SSX3_SND=native`), see `snd_native.rs`.
+    /// Native sound driver, see `snd_native.rs`.
     pub native_snd: Option<Box<crate::snd_native::NativeSnd>>,
 }
 
@@ -98,8 +92,6 @@ impl Sif {
             loadfile_version: *b"3000",
             pads: Vec::new(),
             pad_frame: 0,
-            snd_bound: false,
-            iop: None,
             native_snd: None,
         }
     }
@@ -121,12 +113,6 @@ fn wr(c: &mut Cpu, a: u32, v: u32) {
 /// the IOP address for the next tag buffer), 2 = upload done (opt = token).
 pub(crate) fn send_user_cmd1(c: &mut Cpu, opt: u32, kind: u32) {
     send(c, &[0x14, 0, 1, opt, kind]);
-}
-
-/// Queue a raw IOP → EE packet (used by the recompiled IOP).
-pub(crate) fn send_raw(c: &mut Cpu, bytes: Vec<u8>) {
-    m!(c).sif.outgoing.push_back(bytes);
-    pump(c);
 }
 
 fn send(c: &mut Cpu, words: &[u32]) {
@@ -290,11 +276,6 @@ fn command(c: &mut Cpu, src: u32, size: u32) {
         eprintln!("[sif] ee -> cmd {}", s.join(" "));
     }
     let _ = size;
-    // SSX3_IOP=1: commands for the recompiled IOP modules go there instead.
-    let data_addr = m!(c).sif.data_addr;
-    if crate::iop_bridge::command(c, &w, data_addr, src) {
-        return;
-    }
     match cid {
         0x8000_0001 => {
             // SET_SREG from the EE. IOP modules acknowledge their init handshakes by
@@ -313,9 +294,6 @@ fn command(c: &mut Cpu, src: u32, size: u32) {
         0x8000_0009 => {
             // Bind: record, packet, rpc, client, server id.
             let (record, packet, rpc, client, server) = (w[4], w[5], w[6], w[7], w[8]);
-            if server == 0x0053_4E44 {
-                m!(c).sif.snd_bound = true;
-            }
             let known = server_for(server).is_some();
             if !known {
                 *m!(c).sif.unknown_servers.entry(server).or_default() += 1;
@@ -383,17 +361,11 @@ fn command(c: &mut Cpu, src: u32, size: u32) {
         // (id at +0x14, see 0x3c4450); the driver acknowledges with user
         // command 1, type 2, opt = id (handled at 0x3c1578 → 0x3c4918).
         0 => {
-            if crate::snd_native::enabled() {
-                let packet: Vec<u8> = w.iter().take(12).flat_map(|v| v.to_le_bytes()).collect();
-                if let Some(token) = crate::snd_native::user_cmd0(c, &packet)
-                    && token != 0
-                {
-                    crate::snd_native::reply(c, token, 2);
-                }
-            } else if w[4] == 1 {
-                send(c, &[0x14, 0, 1, w[5], 2]);
-            } else if m!(c).sif.trace {
-                eprintln!("[snd] user cmd type {}", w[4]);
+            let packet: Vec<u8> = w.iter().take(12).flat_map(|v| v.to_le_bytes()).collect();
+            if let Some(token) = crate::snd_native::user_cmd0(c, &packet)
+                && token != 0
+            {
+                crate::snd_native::reply(c, token, 2);
             }
         }
         _ => {
@@ -416,8 +388,7 @@ fn server_for(id: u32) -> Option<Server> {
         0x8000_0597 => cd_search,
         0x8000_059A | 0x8000_059C => cd_ready,
         0x8000_0100 | 0x8000_0101 => crate::pad::rpc,
-        0x8000_0400 if crate::mc_native::enabled() => crate::mc_native::rpc,
-        0x8000_0400 => mcserv,
+        0x8000_0400 => crate::mc_native::rpc,
         0x0053_4E44 => snd,
         _ => return None,
     })
@@ -430,12 +401,6 @@ fn loadfile(c: &mut Cpu, method: u32, args: u32, _s: u32, ret: u32, _rs: u32) ->
         0x00 => {
             let path = c.bus.read_cstr(args + 8);
             eprintln!("[loadfile] {path}");
-            if let Some((id, result)) = crate::iop_bridge::load_module(c, &path) {
-                m!(c).sif.loaded_modules.push(path);
-                wr(c, ret, id);
-                wr(c, ret + 4, result);
-                return true;
-            }
             m!(c).sif.loaded_modules.push(path);
             let id = m!(c).sif.loaded_modules.len() as u32 + 1;
             wr(c, ret, id);
@@ -813,33 +778,9 @@ fn cd_ready(c: &mut Cpu, _m: u32, _a: u32, _s: u32, ret: u32, _rs: u32) -> bool 
     true
 }
 
-/// Memory card server: report no card present.
-fn mcserv(c: &mut Cpu, method: u32, _a: u32, _s: u32, ret: u32, rsize: u32) -> bool {
-    if m!(c).sif.trace {
-        eprintln!("[mcserv] method {method:#x}");
-    }
-    if rsize >= 4 {
-        // -10: no card (mcGetInfo style results are negative on absence)
-        wr(c, ret, (-10i32) as u32);
-    }
-    true
-}
-
-/// Per-VBlank IOP activity: EA's sound driver tick. SNDDRV sends user SIF
-/// command 1 with type 0 every audio frame; the EE handler (0x3c1578) signals
-/// the sound thread (0x3c19a8), which mixes and DMAs its next command buffer.
-pub fn vblank(c: &mut Cpu) {
-    crate::iop_bridge::vblank(c);
-    if m!(c).sif.snd_bound && !crate::snd_native::enabled() {
-        send(c, &[0x14, 0, 1, 0, 0]);
-    }
-}
-
 /// EA's SNDDRV ('SND'): accept every request.
-fn snd(c: &mut Cpu, method: u32, _a: u32, _s: u32, ret: u32, rsize: u32) -> bool {
-    if crate::snd_native::enabled() {
-        crate::snd_native::rpc(c, method, _a, _s);
-    }
+fn snd(c: &mut Cpu, method: u32, args: u32, size: u32, ret: u32, rsize: u32) -> bool {
+    crate::snd_native::rpc(c, method, args, size);
     if m!(c).sif.trace {
         eprintln!("[snd] method {method:#x} recv {rsize}");
     }
@@ -852,28 +793,17 @@ fn snd(c: &mut Cpu, method: u32, _a: u32, _s: u32, ret: u32, rsize: u32) -> bool
 
 /// `Hooks::sif_rpc`: an RPC answered directly (the typed libsif), without the command packets,
 /// the DMA, the interrupt and the semaphore of the real round trip. Every server here finishes
-/// at once, so the caller's wait is already over when this returns. `None` while the recompiled
-/// IOP serves RPCs (its packets are the way to it).
+/// at once, so the caller's wait is already over when this returns.
 pub fn native_rpc(c: &mut Cpu, op: ssx3_ee_rt::cpu::SifRpc) -> Option<[u32; 3]> {
     use ssx3_ee_rt::cpu::SifRpc;
-    // The DMA and status requests are the machine's own, with or without the recompiled IOP.
     match op {
         SifRpc::Dma { src, dst, size } => {
             transfer(c, src & 0x01FF_FFFF, dst, size);
-            return Some([finish_dma(c, size as u64), 0, 0]);
+            Some([finish_dma(c, size as u64), 0, 0])
         }
-        SifRpc::SetDma { transfers, count } => return Some([set_dma(c, transfers, count), 0, 0]),
-        SifRpc::DmaStat { id } => return Some([dma_stat(c, id) as u32, 0, 0]),
-        _ => {}
-    }
-    if m!(c).sif.iop.is_some() {
-        return None;
-    }
-    match op {
+        SifRpc::SetDma { transfers, count } => Some([set_dma(c, transfers, count), 0, 0]),
+        SifRpc::DmaStat { id } => Some([dma_stat(c, id) as u32, 0, 0]),
         SifRpc::UserCmd { packet } => {
-            if !crate::snd_native::enabled() {
-                return None;
-            }
             let w: Vec<u32> = (0..14).map(|i| rd(c, packet + i * 4)).collect();
             if w[2] != 0 {
                 return None;
@@ -886,11 +816,7 @@ pub fn native_rpc(c: &mut Cpu, op: ssx3_ee_rt::cpu::SifRpc) -> Option<[u32; 3]> 
             }
             Some([0; 3])
         }
-        SifRpc::Dma { .. } | SifRpc::SetDma { .. } | SifRpc::DmaStat { .. } => None,
         SifRpc::Bind { server } => {
-            if server == 0x0053_4E44 {
-                m!(c).sif.snd_bound = true;
-            }
             let known = server_for(server).is_some();
             if !known {
                 *m!(c).sif.unknown_servers.entry(server).or_default() += 1;
