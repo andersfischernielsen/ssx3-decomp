@@ -13,7 +13,7 @@ anyhow = "1"
 dirs = "7"
 flate2 = "1"
 # Only what the launcher draws with: no media, PDF, spellcheck or image codecs.
-rune = { git = "https://github.com/anomalyco/rune", rev = "b7c9263eb91eb91fc02dac8774e3be946b8b5388", default-features = false, features = [
+rune = { git = "https://github.com/anomalyco/rune", rev = "53466eb6c434d60e5f7652070f986e70c6ac40de", default-features = false, features = [
     "a11y-tree",
     "accessibility",
     "cpu-boot",
